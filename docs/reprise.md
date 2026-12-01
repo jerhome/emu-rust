@@ -40,7 +40,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
   `~/.ssh/id_ed25519_ovh_build`) : Rust 1.100, mingw-w64, Xvfb ; `. ~/.local/sysroot/env.sh` ; clone
   `~/src/emu-rust` ; clippy Linux + Windows verts (8.0.0). Builds et stockage des gros dossiers de build ; macOS
   reste sur la CI GitHub. **Ne jamais toucher `/home/jerome` ni `/home/ubuntu`.** Commandes longues détachées
-  (`setsid nohup … > ~/logs/…`). Clé : la recréer sur un autre poste (elle n'existe que dans ce conteneur).
+  (`setsid nohup … > ~/logs/…`). Clés : conteneur du PC bureau et Mac (`ssh ovh-build`, clé `~/.ssh/id_ed25519_ovh_build`, 2026-12-01) ;
+  la recréer sur tout autre poste.
 - Dettes 8.0.x restantes : mineurs PU3 / PU4, écarts PQ2, tests non écrits ; racines de bibliothèque
   supplémentaires non vérifiées avant « Oublier ses jeux ».
 
