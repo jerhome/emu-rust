@@ -4,35 +4,24 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-01 20:04 (PC du bureau)
+## État au 2026-12-01 21:05 (Mac)
 
 - **v8.0.0 publiée** (stable, tag sur 7910308 ; archives Windows, Linux, macOS Intel + `SHA256SUMS.txt`). Essai PE1
   de la rc.1 fait : 9 étapes OK ; cas fabriqués à la main retirés (règle d'agents-home « Essais réels, contenu »).
-- **8.0.1 en cours** : worktree `../emu-rust-wt801`, branche `wip-8.0.1` (f4b81c9, poussée). Contenu décidé par
-  l'utilisateur : (1) plus de plantage au lancement d'un jeu Lynx (`handy`) depuis un `.zip` ; (3) plus de chemin
-  complet dans les messages d'erreur ; (4) filtre de plate-forme appliqué dès le clic. (2) noms de boutons du core
-  → **8.0.2** (pas gênant ; tests d'enquête verts dans `handy_shape_mock.rs` : la cause n'est pas dans le runtime ;
-  pistes : `names_for` / cache côté ui, `PadStyle`, Windows).
-  Fait : (1) entrée du `.zip` écrite aussi dans un dossier temporaire privé, chemin réel passé au core, balayage des
-  orphelins de plus de 24 h au démarrage (`crash_guard.rs`) — relu opus, OK au tour 2 ; (3) partiel ; (4) fait.
-  Vérification à f4b81c9 : fmt, clippy Linux et Windows, **2082 tests verts** (un passage).
-  **Prochaine action : vague de corrections des relectures** (code-review Standards et Spec, À CORRIGER), puis
-  relecture courte, vérification, CI, tag `v8.0.1-rc.1`, fiche d'essai (3 points) :
-  - `ui` : test `start_up_sweeps_stale_content_folders` qui balaie le VRAI dossier temporaire (now + 48 h) → passer
-    le dossier en paramètre (piste du test instable) ; messages en jeu sans `display_message` (`app.rs` ~807, 1157,
-    1185, 1895 : disque plein, `work_dir_notice`, `disk_failed`) ; `display_message` ne retire que la racine des
-    données (racine de ROMs hors données, dossier temporaire) ; `message_for_user` intermédiaire inutile ; test du
-    filtre à positions de clic fixes ; second `keep` + `refilter` dupliqué dans `home.rs`.
-  - `library-assets` + `ui` : `import_firmware`, `import_firmware_expecting`, `remove_imported_firmware`
-    (`cores_ui/import.rs:263`, `bios_import.rs:226`) sans `relative_to`.
-  - `qa-systems` : `handy_shape_mock.rs` (commentaire de `run_child`, `build_zip` dupliqué → `tests/support/`,
-    `core_config()` non réutilisé, variables d'environnement sans garde RAII comme `EnvGuard`).
-  - `runtime-av` : nombre magique `ext.len() < 16` (`shorten_keeping_extension`).
-  - CHANGELOG 8.0.1 : écriture disque du jeu extrait (un `/tmp` plein peut faire échouer un `.zip`), noms d'entrée
-    longs raccourcis à 120 octets au lieu d'être refusés, fichiers voisins (MSU-1…) cherchés dans le dossier
-    temporaire pour un `.zip`.
-  - Rétro n° 5 : la règle « pas de chemin absolu » appliquée à deux endroits (erreurs typées + affichage) et
-    13 enveloppes `*_inner` : choisir une seule frontière.
+- **8.0.1 en cours** : branche `wip-8.0.1` (**48a7068**, poussée) ; worktrees `../emu-rust-wt801` (Mac) et
+  `~/src/emu-rust-wt801` (OVH). Contenu : (1) plantage Lynx `handy` depuis un `.zip` ; (3) chemins complets retirés
+  des messages ; (4) filtre de plate-forme dès le clic. (2) noms de boutons du core → **8.0.2**.
+  **Vague de corrections des relectures faite** (2026-12-01, Mac + OVH) : balayage du dossier temporaire en
+  paramètre (`emu_runtime::sweep_stale_in`, test en tempdir), `display_message` masque aussi racines de ROMs et
+  dossier temporaire (`HiddenFolders`), messages en jeu filtrés, `message_for_user` supprimé, filtre testé par id,
+  `refilter` unique, erreurs BIOS relatives à `system/`, `MAX_EXTENSION_BYTES`, `handy_shape_mock.rs` nettoyé
+  (`tests/support/zip.rs`, `env_guard.rs`), CHANGELOG 8.0.1, version 8.0.1.
+  Vérification sur OVH à 48a7068 : fmt, clippy Linux et Windows, **2087 tests verts**.
+  **Prochaine action** : relecture courte (`reviewer`, opus : chemins / données de l'utilisateur), capture Xvfb par
+  `qa-systems` (non faite), CI, tag `v8.0.1-rc.1` (accord de l'utilisateur), fiche d'essai (3 points).
+  Reste : rétro n° 5 (règle « pas de chemin absolu » à deux endroits, 13 enveloppes `*_inner` : une seule frontière).
+  Méthode qui a marché : agents qui éditent sur le Mac et compilent sur OVH via un script `ovh-cargo.sh` (rsync
+  des sources vers `~/src/emu-rust-wt801` puis cargo ; `cargo fmt` y formate sans renvoyer : rustfmt en local).
 - **8.1** : `wip-8.1` recalée sur `main` (9adf632, poussée) ; **en attente** (décision de l'utilisateur), rien à faire.
 - **8.3 = « Confort au quotidien »** (manette Super Famicom, jaquettes libretro, avertissement disquettes pour un CD,
   ligne « Infos », finitions) ; jgenesis sans version (« À envisager » de la feuille de route).
