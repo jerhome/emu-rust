@@ -202,9 +202,20 @@ pub fn check_previous_launches(dirs: &crate::DataDirs) {
     }
 }
 
+/// The `emu-rust-content-*` temporary folders a dead process left behind (a crash never ran their `Drop`): swept
+/// at start-up, only the count is logged. Returns how many were removed.
+fn sweep_content_dirs(now: std::time::SystemTime) -> usize {
+    let removed = emu_runtime::sweep_stale_temp_dirs(now);
+    if removed > 0 {
+        tracing::info!("{removed} dossier(s) temporaire(s) de contenu périmé(s) supprimé(s)");
+    }
+    removed
+}
+
 /// [`check_previous_launches`] without the global: the work of one start-up in `cache`.
 fn read_previous_launches(cache: &Path) -> Vec<CrashNotice> {
     crate::dry_run::clean_stale_dry_runs(cache);
+    sweep_content_dirs(std::time::SystemTime::now());
     let notices = orphan_markers(cache);
     for n in &notices {
         tracing::warn!(
@@ -417,5 +428,17 @@ mod tests {
     fn orphans_of_a_missing_cache_are_none() {
         let root = tempfile::tempdir().unwrap();
         assert!(orphan_markers(&root.path().join("absent")).is_empty());
+    }
+
+    #[test]
+    fn start_up_sweeps_stale_content_folders() {
+        let dir = tempfile::Builder::new()
+            .prefix("emu-rust-content-")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().to_path_buf();
+        let now = std::time::SystemTime::now() + std::time::Duration::from_secs(48 * 3600);
+        assert!(sweep_content_dirs(now) >= 1);
+        assert!(!path.exists(), "folder older than 24 h removed");
     }
 }

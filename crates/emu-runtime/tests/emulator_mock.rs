@@ -499,12 +499,9 @@ fn zip_matches_plain_file() {
             .difference(&temp_before)
             .cloned()
             .collect();
-        if variant == Variant::NeedFullpath {
-            assert_eq!(created.len(), 1, "{created:?}");
-            assert_eq!(dir_names(&created[0]), BTreeSet::from(["game.bin".into()]));
-        } else {
-            assert!(created.is_empty(), "{created:?}");
-        }
+        // In memory too: `info->path` must name a real file (path-only cores such as handy).
+        assert_eq!(created.len(), 1, "{variant:?} {created:?}");
+        assert_eq!(dir_names(&created[0]), BTreeSet::from(["game.bin".into()]));
         assert_eq!(run(&mut emu, &mut NullInput, 20), reference, "{variant:?}");
         drop(emu);
         assert!(

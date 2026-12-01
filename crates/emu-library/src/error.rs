@@ -51,6 +51,50 @@ pub enum LibraryError {
     },
 }
 
+impl LibraryError {
+    /// The same error with every path shown relative to `root` (the user-facing rule: never an absolute path in a
+    /// message). A path outside `root`, or `root` itself, is reduced to its last component(s) under `root` or its
+    /// file name; never a prefix such as `C:\` or `/home`.
+    #[must_use]
+    pub fn relative_to(self, root: &std::path::Path) -> Self {
+        let rel = |p: PathBuf| -> PathBuf {
+            if let Ok(r) = p.strip_prefix(root) {
+                if r.as_os_str().is_empty() {
+                    return PathBuf::from(".");
+                }
+                return r.to_path_buf();
+            }
+            if p.is_absolute() || p.has_root() {
+                return p.file_name().map(PathBuf::from).unwrap_or_default();
+            }
+            p
+        };
+        match self {
+            Self::Io { path, source } => Self::Io {
+                path: rel(path),
+                source,
+            },
+            Self::TooLarge { path } => Self::TooLarge { path: rel(path) },
+            Self::Archive { path, message } => Self::Archive {
+                path: rel(path),
+                message,
+            },
+            Self::TidyRootMismatch { journal } => Self::TidyRootMismatch {
+                journal: rel(journal),
+            },
+            Self::Journal { path, message } => Self::Journal {
+                path: rel(path),
+                message,
+            },
+            Self::TidyRefused { journal, reason } => Self::TidyRefused {
+                journal: rel(journal),
+                reason,
+            },
+            other => other,
+        }
+    }
+}
+
 /// Why a readable tidy journal refuses an action ([`LibraryError::TidyRefused`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

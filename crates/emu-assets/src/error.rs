@@ -54,3 +54,71 @@ impl AssetError {
         }
     }
 }
+
+/// A path as shown to the user: relative to `root` when under it, else its file name; never a prefix such as
+/// `C:\` or `/home/...` (no absolute path in a message).
+pub(crate) fn relative_to_root(path: PathBuf, root: &std::path::Path) -> PathBuf {
+    if let Ok(rel) = path.strip_prefix(root) {
+        return if rel.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            rel.to_path_buf()
+        };
+    }
+    if path.is_absolute() || path.has_root() {
+        return path.file_name().map(PathBuf::from).unwrap_or_default();
+    }
+    path
+}
+
+impl AssetError {
+    /// The same error with its path (if any) shown relative to `root` (see [`relative_to_root`]).
+    #[must_use]
+    pub fn relative_to(self, root: &std::path::Path) -> Self {
+        match self {
+            Self::Io { path, source } => Self::Io {
+                path: relative_to_root(path, root),
+                source,
+            },
+            other => other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn a_path_is_shown_relative_to_the_root_or_by_its_file_name() {
+        let root = std::env::temp_dir().join("emu-root");
+        let inside = root.join("cores").join("a.so");
+        let outside = std::env::temp_dir().join("other").join("b.so");
+        let err = |p: PathBuf| AssetError::Io {
+            path: p,
+            source: std::io::Error::other("boom"),
+        };
+        let shown = err(inside).relative_to(&root).to_string();
+        assert_eq!(
+            shown,
+            format!("{} : boom", Path::new("cores").join("a.so").display())
+        );
+        assert_eq!(err(outside).relative_to(&root).to_string(), "b.so : boom");
+        assert_eq!(err(root.clone()).relative_to(&root).to_string(), ". : boom");
+    }
+
+    #[test]
+    fn core_and_bios_errors_hide_absolute_paths_too() {
+        let root = std::env::temp_dir().join("emu-root");
+        let far = std::env::temp_dir().join("elsewhere").join("x.rom");
+        let core = crate::cores::CoreError::Io {
+            path: far.clone(),
+            source: std::io::Error::other("boom"),
+        }
+        .relative_to(&root);
+        assert_eq!(core.to_string(), "x.rom : boom");
+        let bios = crate::bios::BiosError::UserFileExists(far).relative_to(&root);
+        assert!(!bios.to_string().contains("elsewhere"), "{bios}");
+    }
+}

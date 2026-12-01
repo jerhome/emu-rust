@@ -341,6 +341,11 @@ fn notify(ctx: &egui::Context) -> Notify {
     Arc::new(move || ctx.request_repaint())
 }
 
+/// A message about to be shown: one clean line, the data folder left out of every path.
+fn message_for_user(message: &str, root: &Path) -> String {
+    crate::ui::text::display_message(message, root)
+}
+
 impl LibraryUi {
     pub(crate) fn open(dirs: DataDirs, config: Config, capture: bool) -> Self {
         let (db, db_banner) = match Library::open(&dirs.library_db) {
@@ -539,7 +544,7 @@ impl LibraryUi {
         if level == Level::Error {
             tracing::warn!("{message}");
         }
-        self.status = Some((message, level));
+        self.status = Some((message_for_user(&message, &self.dirs.root), level));
     }
 
     fn scan_roots(&self) -> Vec<PathBuf> {
@@ -1232,6 +1237,10 @@ impl LibraryUi {
     }
 
     fn open_dialog(&mut self, dialog: Dialog) {
+        let dialog = match dialog {
+            Dialog::Message(m) => Dialog::Message(message_for_user(&m, &self.dirs.root)),
+            other => other,
+        };
         self.dialog = Some(dialog);
         self.focus_dialog = true;
     }

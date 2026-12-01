@@ -1326,3 +1326,69 @@ fn custom_games_on_disk_fails_closed_past_the_entry_bound() {
     let result = custom_games_on_disk_bounded(&roms, &catalog, "zzdemo", 10, 4);
     assert!(matches!(result, Err(LibraryError::Io { .. })), "{result:?}");
 }
+
+fn assert_no_absolute_path(err: &LibraryError, root: &Path) {
+    let shown = err.to_string();
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let root_text = root.display().to_string();
+    assert!(
+        !shown.contains(&root_text),
+        "absolute path in a message: {shown}"
+    );
+    assert!(
+        !shown.contains(&tmp_root_text()),
+        "absolute path in a message: {shown}"
+    );
+}
+
+fn tmp_root_text() -> String {
+    std::env::temp_dir().display().to_string()
+}
+
+#[test]
+fn custom_errors_never_show_an_absolute_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp_path = tmp.path().canonicalize().unwrap();
+    let dir = tmp_path.join("systems");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("zzdemo.toml"), "not toml [").unwrap();
+    let catalog = Catalog::load(&dir).catalog;
+
+    let err = write_custom(&dir, &draft(), &catalog).unwrap_err();
+    assert_no_absolute_path(&err, &tmp_path);
+
+    let err = retire_custom(&dir, "zzmissing", Retirement::Removed, 1).unwrap_err();
+    assert_no_absolute_path(&err, &tmp_path);
+    assert!(err.to_string().contains("zzmissing.toml"), "{err}");
+
+    let err = retire_custom(&dir, "BAD ID", Retirement::Removed, 1).unwrap_err();
+    assert_no_absolute_path(&err, &tmp_path);
+
+    let err = restore_custom(&dir, &dir.join("nothing.toml"), &catalog).unwrap_err();
+    assert_no_absolute_path(&err, &tmp_path);
+    let kept = dir.join(".retired");
+    std::fs::create_dir_all(&kept).unwrap();
+    let err = restore_custom(&dir, &kept.join("zzx-1.toml"), &catalog).unwrap_err();
+    assert_no_absolute_path(&err, &tmp_path);
+}
+
+#[test]
+fn relative_to_keeps_a_path_under_the_root_and_hides_any_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let inside = LibraryError::Io {
+        path: root.join("a").join("b.toml"),
+        source: std::io::Error::other("x"),
+    }
+    .relative_to(&root);
+    let want = Path::new("a").join("b.toml");
+    assert!(
+        matches!(&inside, LibraryError::Io { path, .. } if *path == want),
+        "{inside:?}"
+    );
+    let outside = LibraryError::TooLarge {
+        path: std::env::temp_dir().join("elsewhere").join("c.toml"),
+    }
+    .relative_to(&root);
+    assert_eq!(outside.to_string(), "c.toml : fichier trop gros");
+}

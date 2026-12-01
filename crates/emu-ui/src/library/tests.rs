@@ -150,6 +150,7 @@ impl Harness {
                 egui::vec2(1280.0, 720.0),
             )),
             focused: true,
+            time: Some(self.ctx.cumulative_pass_nr() as f64 * 0.016),
             events,
             ..RawInput::default()
         };
@@ -228,6 +229,40 @@ fn system_filter_and_views() {
     h.ui.view = View::Recent;
     h.ui.refilter(None);
     assert!(h.ui.visible.is_empty(), "nothing played yet");
+}
+
+/// Left click at `pos` (move, press, release: egui needs the pointer to hover before the click lands).
+fn click_at(h: &mut Harness, pos: egui::Pos2) {
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![Event::PointerMoved(pos)]);
+    h.frame(vec![button(true)]);
+    h.frame(vec![button(false)]);
+}
+
+/// Sidebar entries, 1280x720 window: « Toutes » then one entry per system with games, 31 high.
+const SIDEBAR_ALL: egui::Pos2 = egui::pos2(90.0, 82.0);
+const SIDEBAR_FIRST_SYSTEM: egui::Pos2 = egui::pos2(90.0, 117.0);
+
+#[test]
+fn sidebar_click_filters_the_grid_in_the_same_frame() {
+    let mut h = harness(true);
+    h.frame(Vec::new());
+    assert!(h.ui.dialog.is_none());
+    let all = h.ui.games.len();
+    assert_eq!(h.ui.visible.len(), all);
+    click_at(&mut h, SIDEBAR_FIRST_SYSTEM);
+    let system = h.ui.filter.system.clone().expect("system entry clicked");
+    let expected = h.ui.games.iter().filter(|g| g.system == system).count();
+    assert!(expected < all, "fixture spans several systems");
+    assert_eq!(h.ui.visible.len(), expected, "grid filtered at once");
+    click_at(&mut h, SIDEBAR_ALL);
+    assert!(h.ui.filter.system.is_none(), "« Toutes » clicked");
+    assert_eq!(h.ui.visible.len(), all, "grid unfiltered at once");
 }
 
 #[test]
@@ -2208,4 +2243,27 @@ fn the_edit_form_turns_into_a_draft_or_says_what_is_wrong() {
     let mut without_core = draft;
     without_core.cores.clear();
     assert!(apply_edit(without_core, "A", "fic", "", "").is_err());
+}
+
+#[test]
+fn messages_shown_to_the_user_leave_out_the_data_folder() {
+    let mut h = harness(true);
+    let root = h.ui.dirs.root.clone();
+    let inside = root.join("roms").join("snes").join("a.sfc");
+    let msg = format!("{} : illisible", inside.display());
+    h.ui.set_status(msg.clone(), Level::Warn);
+    let shown = h.ui.status.as_ref().unwrap().0.clone();
+    assert!(
+        !shown.contains(&root.to_string_lossy().into_owned()),
+        "{shown}"
+    );
+    assert!(shown.contains("a.sfc"), "{shown}");
+    h.ui.open_dialog(Dialog::Message(msg));
+    let Some(Dialog::Message(shown)) = &h.ui.dialog else {
+        panic!("message expected");
+    };
+    assert!(
+        !shown.contains(&root.to_string_lossy().into_owned()),
+        "{shown}"
+    );
 }

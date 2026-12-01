@@ -258,6 +258,7 @@ impl LibraryUi {
             self.refilter(keep);
         }
 
+        let mut refilter_after_sidebar = false;
         egui::Panel::left("library-systems")
             .exact_size(180.0)
             .resizable(false)
@@ -283,7 +284,7 @@ impl LibraryUi {
                         .clicked()
                         {
                             self.filter.system = None;
-                            refilter = true;
+                            refilter_after_sidebar = true;
                         }
                         for (id, n) in grid::system_counts(&self.games, systems()) {
                             let name = emu_library::system(&id).map_or(id.as_str(), |s| &s.name);
@@ -292,11 +293,16 @@ impl LibraryUi {
                                 .clicked()
                             {
                                 self.filter.system = if on { None } else { Some(id.clone()) };
-                                refilter = true;
+                                refilter_after_sidebar = true;
                             }
                         }
                     });
             });
+        // The sidebar runs after the first refilter above: apply its change before the grid is drawn.
+        if refilter_after_sidebar {
+            let keep = self.selected_game().map(|g| g.id);
+            self.refilter(keep);
+        }
 
         egui::CentralPanel::default().show(ui, |ui| self.grid(ui, dialog_open));
     }

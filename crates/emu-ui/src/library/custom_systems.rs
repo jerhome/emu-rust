@@ -804,7 +804,10 @@ impl LibraryUi {
             }
             Err(e) => {
                 if let Some(edit) = &mut self.custom_systems.edit {
-                    edit.error = Some(text::edit_validation(&e.to_string()));
+                    edit.error = Some(super::message_for_user(
+                        &text::edit_validation(&e.to_string()),
+                        &self.dirs.root,
+                    ));
                 }
             }
         }
@@ -960,7 +963,7 @@ impl LibraryUi {
                     message
                 };
                 if let Some(edit) = &mut self.custom_systems.edit {
-                    edit.error = Some(shown);
+                    edit.error = Some(super::message_for_user(&shown, &self.dirs.root));
                 }
             }
         }
