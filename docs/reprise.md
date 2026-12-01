@@ -4,19 +4,45 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-01 (PC du bureau)
+## État au 2026-12-01 20:04 (PC du bureau)
 
-- **8.0.0 stable prête à taguer** (`v8.0.0` sur le commit de `main` qui porte version 8.0.0, CHANGELOG daté
-  2026-12-01, README et feuille de route). Essai réel PE1 de la rc.1 fait le 2026-12-01 : 9 étapes OK ; les cas
-  fabriqués à la main (définition abîmée, bascule) ont été retirés de l'essai, couverts par les tests automatiques.
-- **Défauts trouvés, non bloquants, à corriger en 8.0.1** (règle « taguer puis corriger ») : (1) Atari Lynx, core
-  `handy` : plantage au lancement d'un jeu depuis un `.zip` (Lemmings ; OK extrait) ; (2) noms de boutons annoncés
-  par le core (`SET_INPUT_DESCRIPTORS` dans `retro_load_game`) non affichés dans le menu des touches (l'écran montre
-  A, B, X, Y).
-- Ensuite : recaler `wip-8.1` sur `main` si l'utilisateur le demande, puis l'utilisateur lance `/emu-rust:implement`
-  (8.1 en flux mattpocock : aucun agent ni Claude n'y touche hors des skills).
-- Dettes 8.0.x : voir la section suivante (mineurs PU3 / PU4, écarts PQ2, chemins absolus dans des messages
-  d'erreur, tests non écrits) ; racines de bibliothèque supplémentaires non vérifiées avant « Oublier ses jeux ».
+- **v8.0.0 publiée** (stable, tag sur 7910308 ; archives Windows, Linux, macOS Intel + `SHA256SUMS.txt`). Essai PE1
+  de la rc.1 fait : 9 étapes OK ; cas fabriqués à la main retirés (règle d'agents-home « Essais réels, contenu »).
+- **8.0.1 en cours** : worktree `../emu-rust-wt801`, branche `wip-8.0.1` (f4b81c9, poussée). Contenu décidé par
+  l'utilisateur : (1) plus de plantage au lancement d'un jeu Lynx (`handy`) depuis un `.zip` ; (3) plus de chemin
+  complet dans les messages d'erreur ; (4) filtre de plate-forme appliqué dès le clic. (2) noms de boutons du core
+  → **8.0.2** (pas gênant ; tests d'enquête verts dans `handy_shape_mock.rs` : la cause n'est pas dans le runtime ;
+  pistes : `names_for` / cache côté ui, `PadStyle`, Windows).
+  Fait : (1) entrée du `.zip` écrite aussi dans un dossier temporaire privé, chemin réel passé au core, balayage des
+  orphelins de plus de 24 h au démarrage (`crash_guard.rs`) — relu opus, OK au tour 2 ; (3) partiel ; (4) fait.
+  Vérification à f4b81c9 : fmt, clippy Linux et Windows, **2082 tests verts** (un passage).
+  **Prochaine action : vague de corrections des relectures** (code-review Standards et Spec, À CORRIGER), puis
+  relecture courte, vérification, CI, tag `v8.0.1-rc.1`, fiche d'essai (3 points) :
+  - `ui` : test `start_up_sweeps_stale_content_folders` qui balaie le VRAI dossier temporaire (now + 48 h) → passer
+    le dossier en paramètre (piste du test instable) ; messages en jeu sans `display_message` (`app.rs` ~807, 1157,
+    1185, 1895 : disque plein, `work_dir_notice`, `disk_failed`) ; `display_message` ne retire que la racine des
+    données (racine de ROMs hors données, dossier temporaire) ; `message_for_user` intermédiaire inutile ; test du
+    filtre à positions de clic fixes ; second `keep` + `refilter` dupliqué dans `home.rs`.
+  - `library-assets` + `ui` : `import_firmware`, `import_firmware_expecting`, `remove_imported_firmware`
+    (`cores_ui/import.rs:263`, `bios_import.rs:226`) sans `relative_to`.
+  - `qa-systems` : `handy_shape_mock.rs` (commentaire de `run_child`, `build_zip` dupliqué → `tests/support/`,
+    `core_config()` non réutilisé, variables d'environnement sans garde RAII comme `EnvGuard`).
+  - `runtime-av` : nombre magique `ext.len() < 16` (`shorten_keeping_extension`).
+  - CHANGELOG 8.0.1 : écriture disque du jeu extrait (un `/tmp` plein peut faire échouer un `.zip`), noms d'entrée
+    longs raccourcis à 120 octets au lieu d'être refusés, fichiers voisins (MSU-1…) cherchés dans le dossier
+    temporaire pour un `.zip`.
+  - Rétro n° 5 : la règle « pas de chemin absolu » appliquée à deux endroits (erreurs typées + affichage) et
+    13 enveloppes `*_inner` : choisir une seule frontière.
+- **8.1** : `wip-8.1` recalée sur `main` (9adf632, poussée) ; **en attente** (décision de l'utilisateur), rien à faire.
+- **8.3 = « Confort au quotidien »** (manette Super Famicom, jaquettes libretro, avertissement disquettes pour un CD,
+  ligne « Infos », finitions) ; jgenesis sans version (« À envisager » de la feuille de route).
+- **Machine de build OVH** (`ovh.jerhome.fr`, utilisateur `claude-build`, clé du conteneur
+  `~/.ssh/id_ed25519_ovh_build`) : Rust 1.100, mingw-w64, Xvfb ; `. ~/.local/sysroot/env.sh` ; clone
+  `~/src/emu-rust` ; clippy Linux + Windows verts (8.0.0). Builds et stockage des gros dossiers de build ; macOS
+  reste sur la CI GitHub. **Ne jamais toucher `/home/jerome` ni `/home/ubuntu`.** Commandes longues détachées
+  (`setsid nohup … > ~/logs/…`). Clé : la recréer sur un autre poste (elle n'existe que dans ce conteneur).
+- Dettes 8.0.x restantes : mineurs PU3 / PU4, écarts PQ2, tests non écrits ; racines de bibliothèque
+  supplémentaires non vérifiées avant « Oublier ses jeux ».
 
 ## État au 2026-11-27 21:20 (PC du bureau)
 
