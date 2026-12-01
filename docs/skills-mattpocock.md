@@ -13,7 +13,7 @@ push par lots.
 | 8.0 systèmes personnalisés | conception acceptée, PX0 fait | tdd (PB0 puis lots de logique), code-review (en plus de `reviewer`), retro fusionnée en fin de version | lots du design (`.md`) | exécution seulement, rien à casser |
 | 8.1 archives 7z | ADR 0027 proposée, points ouverts | + grill-with-docs (points ouverts) + to-spec + implement (orchestration des lots) | `.md` | petite version à conception à finir |
 | 8.2 interface en anglais | rien de conçu | flux complet : grill → to-spec → to-tickets → implement → code-review → retro | to-tickets en `.md` | 1re version entièrement en flux, peu risquée |
-| 8.3 à 8.6 | esquissés | flux complet | `.md` | le flux devient la norme si les rétros le valident |
+| 8.4 à 8.6 (8.3 libre : jgenesis à envisager, sans version) | esquissés | flux complet | `.md` | le flux devient la norme si les rétros le valident |
 | 9.0 rendu matériel | ADR 0026 acceptée | flux à partir de to-spec | issues GitHub ? à trancher en rétro | grosse version : décision sur les issues |
 | 10 mobile | grill tour 1 fait (`docs/specs/v10-mobile-grill.md`) | flux complet depuis grill-with-docs | `.md` ou issues selon la rétro de la 9.0 | version neuve, flux de bout en bout |
 
