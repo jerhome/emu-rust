@@ -97,7 +97,7 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 3. Après la livraison de la 8.0 : recaler `wip-8.1` sur `main`, prévenir l'utilisateur (`/emu-rust:implement`).
 4. Dettes notées à l'essai 7.6 :
    - manette « Super Famicom Controller » (Windows, GUID 030000001f08000001e4000000000000) : gauche / droite inopérants
-     avec le mappage par défaut → impossible d'atteindre la configuration de la manette (déjà vu avant) ;
+     avec le mappage par défaut ; non bloquant (nouveau mappage à la souris, précision de l'utilisateur le 2026-12-01) → 8.3 ;
    - filtre de plate-forme (colonne de gauche) appliqué seulement au clic sur « Tri : » ;
    - jaquettes libretro : nom complet demandé (« Dune (USA) (En,Fr,De,Es,It) ») alors que « Dune (USA) » existe → nom
      de secours ; la règle « 8 × 404 = source en panne » se trompe sur de vrais absents → panne seulement sur erreur
