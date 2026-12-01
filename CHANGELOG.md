@@ -2,10 +2,12 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.0.0-rc.1] - 2026-11-27
+## [8.0.0] - 2026-12-01
 
-Systèmes non testés. Guide d'essai : `docs/guide-essai-8.0.md`. **Avant de lancer cette version, copiez le dossier
-des données** : le schéma de la base passe en v8 et une version 7.x refuse ensuite de l'ouvrir.
+Systèmes non testés (reprend la 8.0.0-rc.1 du 2026-11-27, essayée sous Windows le 2026-12-01 : neuf étapes OK,
+deux défauts non bloquants, voir « Problèmes connus »). Guide d'essai : `docs/guide-essai-8.0.md`. **Avant de lancer
+cette version, copiez le dossier des données** : le schéma de la base passe en v8 et une version 7.x refuse
+ensuite de l'ouvrir.
 
 ### Ajouté
 
@@ -63,6 +65,20 @@ des données** : le schéma de la base passe en v8 et une version 7.x refuse ens
 - Les systèmes viennent maintenant d'un catalogue qui peut contenir vos définitions (256 au plus ; les suivantes
   sont ignorées, une seule ligne le dit).
 
+### Corrigé
+
+- Jaquettes : réinitialiser une jaquette (ou toutes) supprime vraiment l'enregistrement et le fichier en cache ; une
+  réponse de chargement d'une recherche dépassée (après réinitialisation ou nouveau scan) n'écrase plus l'état courant.
+
+### Problèmes connus
+
+Trouvés à l'essai réel, **corrigés en 8.0.1** :
+
+- Atari Lynx (core `handy`) : l'application plante au lancement d'un jeu depuis une archive `.zip` (constaté avec
+  Lemmings). Contournement : extraire le jeu et lancer le fichier extrait.
+- Les noms de boutons annoncés par le core ne sont pas affichés dans le menu des touches de `handy` : l'écran montre
+  A, B, X, Y au lieu de B, A, Option 1 (L), Option 2 (R), Pause (Start) et Rotate screen (Select).
+
 ### Limites connues
 
 - Un core qui demande le rendu matériel, même seulement en option, est refusé (« prévu en 9.0 ») ; si son jeu se
@@ -88,13 +104,6 @@ des données** : le schéma de la base passe en v8 et une version 7.x refuse ens
 - « Effacer toutes les jaquettes » laisse sur le disque celles des jeux masqués (place perdue seulement).
 - Rotation d'écran non gérée (jeux Lynx verticaux mal orientés) ; clavier complet des ordinateurs prévu en 8.5.
 - Textes en français seulement ; l'anglais vient avec la 8.2.
-
-## [Non publié]
-
-### Corrigé
-
-- Jaquettes : réinitialiser une jaquette (ou toutes) supprime vraiment l'enregistrement et le fichier en cache ; une
-  réponse de chargement d'une recherche dépassée (après réinitialisation ou nouveau scan) n'écrase plus l'état courant.
 
 ## [7.6.0] - 2026-11-26
 

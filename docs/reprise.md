@@ -4,12 +4,15 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-11-27 22:34 (PC du bureau)
+## État au 2026-12-01 (PC du bureau)
 
-- **8.0.0-rc.1 taguée** (v8.0.0-rc.1 → 4fd5d4c, fusion de `wip-8.0` dans `main`, pre-release) : les 25 lots faits
-  sauf l'essai réel **PE1** (par l'utilisateur, guide `docs/guide-essai-8.0.md`, fiche en artifact). **Avant l'essai :
-  copier le dossier de données** (schéma v8 : une 7.x refuse la base). Défaut trouvé à l'essai → correctif en 8.0.x
-  (règle « taguer puis corriger »), puis 8.0.0 stable et ✅ dans la feuille de route.
+- **8.0.0 stable prête à taguer** (`v8.0.0` sur le commit de `main` qui porte version 8.0.0, CHANGELOG daté
+  2026-12-01, README et feuille de route). Essai réel PE1 de la rc.1 fait le 2026-12-01 : 9 étapes OK ; les cas
+  fabriqués à la main (définition abîmée, bascule) ont été retirés de l'essai, couverts par les tests automatiques.
+- **Défauts trouvés, non bloquants, à corriger en 8.0.1** (règle « taguer puis corriger ») : (1) Atari Lynx, core
+  `handy` : plantage au lancement d'un jeu depuis un `.zip` (Lemmings ; OK extrait) ; (2) noms de boutons annoncés
+  par le core (`SET_INPUT_DESCRIPTORS` dans `retro_load_game`) non affichés dans le menu des touches (l'écran montre
+  A, B, X, Y).
 - Ensuite : recaler `wip-8.1` sur `main` si l'utilisateur le demande, puis l'utilisateur lance `/emu-rust:implement`
   (8.1 en flux mattpocock : aucun agent ni Claude n'y touche hors des skills).
 - Dettes 8.0.x : voir la section suivante (mineurs PU3 / PU4, écarts PQ2, chemins absolus dans des messages

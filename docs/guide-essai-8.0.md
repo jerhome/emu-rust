@@ -1,6 +1,6 @@
 # Guide d'essai — version 8.0 (systèmes non testés)
 
-Version : **8.0.0-rc.1** (build CI de `main`). Les libellés cités sont ceux du code
+Version : **8.0.0** (build CI de `main`). Les libellés cités sont ceux du code
 (`crates/emu-ui/src/library/text.rs`, `crates/emu-ui/src/cores_ui/text.rs`) ; si l'écran affiche autre chose, notez
 le libellé réel. Ce guide couvre l'ajout, les Réglages et le lancement des systèmes non testés, puis la bascule
 vers un système officiel (étapes 9 à 14) et les noms des boutons du core (étape 15).
@@ -15,8 +15,8 @@ Durée : environ 1 h. Windows d'abord. Notez pour chaque étape « OK » ou ce q
   été faite, mettez aussi de côté le journal de bascule du dossier `rangement/` (une 7.x refuse tout rangement tant
   qu'il y est).
 - Gardez sous la main votre BIOS Lynx `lynxboot.img` (jamais téléchargé par emu-rust) et le jeu California Games.
-- Vérifiez le build : `.\emu-rust-cli.exe --version` (Windows) ou `emu-rust --version` affiche `8.0.0-rc.1+<commit>`,
-  et le pied de page de la bibliothèque affiche la même version (`emu-rust 8.0.0-rc.1+<commit>`).
+- Vérifiez le build : `.\emu-rust-cli.exe --version` (Windows) ou `emu-rust --version` affiche `8.0.0+<commit>`,
+  et le pied de page de la bibliothèque affiche la même version (`emu-rust 8.0.0+<commit>`).
 
 ## Étapes
 
