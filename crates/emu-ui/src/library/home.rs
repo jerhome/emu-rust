@@ -253,12 +253,7 @@ impl LibraryUi {
                 refilter = true;
             }
         }
-        if refilter {
-            let keep = self.selected_game().map(|g| g.id);
-            self.refilter(keep);
-        }
 
-        let mut refilter_after_sidebar = false;
         egui::Panel::left("library-systems")
             .exact_size(180.0)
             .resizable(false)
@@ -276,6 +271,7 @@ impl LibraryUi {
                         let all = self.games.len();
                         if system_entry(
                             ui,
+                            system_entry_id(None),
                             self.filter.system.is_none(),
                             text::ALL_SYSTEMS,
                             all,
@@ -284,22 +280,23 @@ impl LibraryUi {
                         .clicked()
                         {
                             self.filter.system = None;
-                            refilter_after_sidebar = true;
+                            refilter = true;
                         }
                         for (id, n) in grid::system_counts(&self.games, systems()) {
                             let name = emu_library::system(&id).map_or(id.as_str(), |s| &s.name);
                             let on = self.filter.system.as_deref() == Some(id.as_str());
-                            if system_entry(ui, on, name, n, Some(theme::system_color(&id)))
+                            let entry = system_entry_id(Some(&id));
+                            if system_entry(ui, entry, on, name, n, Some(theme::system_color(&id)))
                                 .clicked()
                             {
                                 self.filter.system = if on { None } else { Some(id.clone()) };
-                                refilter_after_sidebar = true;
+                                refilter = true;
                             }
                         }
                     });
             });
-        // The sidebar runs after the first refilter above: apply its change before the grid is drawn.
-        if refilter_after_sidebar {
+        // After the sidebar, so a click there filters the grid drawn below in the same frame.
+        if refilter {
             let keep = self.selected_game().map(|g| g.id);
             self.refilter(keep);
         }
@@ -576,17 +573,24 @@ impl LibraryUi {
 }
 
 /// One row of the systems column: name left, count right; focusable, so reachable with Tab.
+/// Id of a sidebar entry: `None` for « Toutes », else the system id. Stable, so tests find the entry.
+pub(super) fn system_entry_id(system: Option<&str>) -> egui::Id {
+    egui::Id::unique(("library-system-entry", system))
+}
+
 fn system_entry(
     ui: &mut Ui,
+    id: egui::Id,
     selected: bool,
     name: &str,
     count: usize,
     color: Option<Color32>,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(
-        vec2(ui.available_width(), theme::FONT_BODY + 2.0 * theme::SP_S),
-        Sense::click(),
-    );
+    let (_, rect) = ui.allocate_space(vec2(
+        ui.available_width(),
+        theme::FONT_BODY + 2.0 * theme::SP_S,
+    ));
+    let resp = ui.interact(rect, id, Sense::click());
     let painter = ui.painter_at(rect.expand(theme::FOCUS_WIDTH));
     let radius = CornerRadius::same(theme::RADIUS);
     if selected {

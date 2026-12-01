@@ -196,16 +196,16 @@ static PENDING: std::sync::Mutex<Vec<CrashNotice>> = std::sync::Mutex::new(Vec::
 /// orphan markers are read (and removed). Must run before any [`begin_launch`] of this process: in a container
 /// the pid can be the one of the dead instance. The notices wait for [`take_crash_notices`].
 pub fn check_previous_launches(dirs: &crate::DataDirs) {
-    let notices = read_previous_launches(&dirs.cache_dir());
+    let notices = read_previous_launches(&dirs.cache_dir(), &std::env::temp_dir());
     if let Ok(mut pending) = PENDING.lock() {
         *pending = notices;
     }
 }
 
 /// The `emu-rust-content-*` temporary folders a dead process left behind (a crash never ran their `Drop`): swept
-/// at start-up, only the count is logged. Returns how many were removed.
-fn sweep_content_dirs(now: std::time::SystemTime) -> usize {
-    let removed = emu_runtime::sweep_stale_temp_dirs(now);
+/// at start-up from `temp` (the system temporary folder), only the count is logged. Returns how many were removed.
+fn sweep_content_dirs(temp: &Path, now: std::time::SystemTime) -> usize {
+    let removed = emu_runtime::sweep_stale_in(temp, now);
     if removed > 0 {
         tracing::info!("{removed} dossier(s) temporaire(s) de contenu périmé(s) supprimé(s)");
     }
@@ -213,9 +213,9 @@ fn sweep_content_dirs(now: std::time::SystemTime) -> usize {
 }
 
 /// [`check_previous_launches`] without the global: the work of one start-up in `cache`.
-fn read_previous_launches(cache: &Path) -> Vec<CrashNotice> {
+fn read_previous_launches(cache: &Path, temp: &Path) -> Vec<CrashNotice> {
     crate::dry_run::clean_stale_dry_runs(cache);
-    sweep_content_dirs(std::time::SystemTime::now());
+    sweep_content_dirs(temp, std::time::SystemTime::now());
     let notices = orphan_markers(cache);
     for n in &notices {
         tracing::warn!(
@@ -335,12 +335,12 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         // A container: the dead instance had this very pid.
         dead_marker(cache.path(), std::process::id(), &what("old.bin"), 7);
-        let notices = read_previous_launches(cache.path());
+        let notices = read_previous_launches(cache.path(), cache.path());
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].what.game, "old.bin");
         let marker = begin_launch(cache.path(), &what("new.bin")).expect("marker");
         assert!(
-            read_previous_launches(cache.path()).is_empty(),
+            read_previous_launches(cache.path(), cache.path()).is_empty(),
             "ours is alive"
         );
         drop(marker);
@@ -430,15 +430,34 @@ mod tests {
         assert!(orphan_markers(&root.path().join("absent")).is_empty());
     }
 
+    /// `dir`'s modification time set to `at` (a folder needs backup semantics to be opened under Windows).
+    fn set_folder_mtime(dir: &Path, at: std::time::SystemTime) {
+        let mut open = std::fs::OpenOptions::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            open.write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        #[cfg(not(windows))]
+        open.read(true);
+        open.open(dir).unwrap().set_modified(at).unwrap();
+    }
+
     #[test]
     fn start_up_sweeps_stale_content_folders() {
-        let dir = tempfile::Builder::new()
-            .prefix("emu-rust-content-")
-            .tempdir()
-            .unwrap();
-        let path = dir.path().to_path_buf();
+        let tmp = tempfile::tempdir().unwrap();
+        let temp = tmp.path().canonicalize().unwrap();
+        let stale = temp.join("emu-rust-content-old");
+        let recent = temp.join("emu-rust-content-new");
+        std::fs::create_dir(&stale).unwrap();
+        std::fs::create_dir(&recent).unwrap();
+        std::fs::write(stale.join("g.lnx"), b"x").unwrap();
         let now = std::time::SystemTime::now() + std::time::Duration::from_secs(48 * 3600);
-        assert!(sweep_content_dirs(now) >= 1);
-        assert!(!path.exists(), "folder older than 24 h removed");
+        // Written just before the sweep's `now`: a live instance's folder.
+        set_folder_mtime(&recent, now - std::time::Duration::from_secs(60));
+        assert_eq!(sweep_content_dirs(&temp, now), 1);
+        assert!(!stale.exists(), "folder older than 24 h removed");
+        assert!(recent.exists(), "recent folder kept");
     }
 }

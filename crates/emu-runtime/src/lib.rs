@@ -43,7 +43,7 @@ pub use crate::audio_out::{AudioOutput, AudioStatus};
 pub use crate::audio_ring::{
     AudioConfig, AudioError, AudioStats, OutputSample, RingReader, RingSink, audio_ring,
 };
-pub use crate::content::{archive_entry_names, sweep_stale_temp_dirs};
+pub use crate::content::{archive_entry_names, sweep_stale_in, sweep_stale_temp_dirs};
 pub use crate::dialog::fatal_dialog;
 pub use crate::dry_run::{
     DryRunOutcome, DryRunReport, DryRunRequest, dry_run, suppress_crash_dialogs,

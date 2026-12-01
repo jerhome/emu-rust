@@ -79,15 +79,16 @@ pub fn identify_bios(
     src: &Path,
     catalogue: &FirmwareCatalogue,
 ) -> Result<BiosIdentified, String> {
-    let identification = identify_firmware(src, catalogue).map_err(|e| import_error(&e))?;
+    let identification =
+        identify_firmware(src, catalogue).map_err(|e| import_error(e, system_dir))?;
     Ok(match identification {
         Identification::Known { md5, targets, .. } => BiosIdentified::Known {
             md5,
             targets: targets
                 .into_iter()
                 .map(|t| {
-                    let state =
-                        target_state(system_dir, &t.name, &md5).map_err(|e| import_error(&e));
+                    let state = target_state(system_dir, &t.name, &md5)
+                        .map_err(|e| import_error(e, system_dir));
                     (t, state)
                 })
                 .collect(),
@@ -213,7 +214,7 @@ pub fn import_bios(
                 report.failed += 1;
                 report
                     .lines
-                    .push(format!("{} : {}", item.name, import_error(&e)));
+                    .push(format!("{} : {}", item.name, import_error(e, system_dir)));
             }
         }
     }
@@ -224,11 +225,12 @@ pub fn import_bios(
     report
 }
 
-/// French message of an import error (never the source path above `debug`).
-pub fn import_error(e: &BiosError) -> String {
-    match e {
-        BiosError::TooLarge(n) => text::too_large(*n),
-        BiosError::TargetExists(name) => text::target_exists(name),
+/// French message of an import error (never the source path above `debug`): paths inside `system_dir` are shown
+/// relative to it, the others by their file name only.
+pub fn import_error(e: BiosError, system_dir: &Path) -> String {
+    match e.relative_to(system_dir) {
+        BiosError::TooLarge(n) => text::too_large(n),
+        BiosError::TargetExists(name) => text::target_exists(&name),
         BiosError::Changed => text::changed_during_import(),
         other => other.to_string(),
     }
@@ -439,5 +441,37 @@ mod tests {
         };
         assert_eq!(suggested.as_deref(), Some("amiga-os-130.rom"));
         assert_eq!(names[0], "amiga-os-130.rom");
+    }
+
+    #[test]
+    fn an_import_error_shows_no_absolute_path() {
+        let system = tempfile::tempdir().unwrap();
+        let io = |path: std::path::PathBuf| BiosError::Io {
+            path,
+            source: std::io::Error::other("boom"),
+        };
+        let inside = import_error(
+            io(system.path().join("amiga").join("kick.rom")),
+            system.path(),
+        );
+        assert!(
+            !inside.contains(&*system.path().to_string_lossy()),
+            "{inside}"
+        );
+        assert!(
+            inside.contains(
+                &*std::path::Path::new("amiga")
+                    .join("kick.rom")
+                    .to_string_lossy()
+            ),
+            "{inside}"
+        );
+        let elsewhere = tempfile::tempdir().unwrap();
+        let outside = import_error(io(elsewhere.path().join("src.rom")), system.path());
+        assert!(
+            !outside.contains(&*elsewhere.path().to_string_lossy()),
+            "{outside}"
+        );
+        assert!(outside.contains("src.rom"), "{outside}");
     }
 }

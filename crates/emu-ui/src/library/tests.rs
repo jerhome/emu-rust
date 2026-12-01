@@ -244,9 +244,14 @@ fn click_at(h: &mut Harness, pos: egui::Pos2) {
     h.frame(vec![button(false)]);
 }
 
-/// Sidebar entries, 1280x720 window: « Toutes » then one entry per system with games, 31 high.
-const SIDEBAR_ALL: egui::Pos2 = egui::pos2(90.0, 82.0);
-const SIDEBAR_FIRST_SYSTEM: egui::Pos2 = egui::pos2(90.0, 117.0);
+/// Centre of the sidebar entry of `system` (`None`: « Toutes ») in the last frame.
+fn sidebar_entry(h: &Harness, system: Option<&str>) -> egui::Pos2 {
+    h.ctx
+        .read_response(super::home::system_entry_id(system))
+        .expect("sidebar entry drawn")
+        .rect
+        .center()
+}
 
 #[test]
 fn sidebar_click_filters_the_grid_in_the_same_frame() {
@@ -255,12 +260,15 @@ fn sidebar_click_filters_the_grid_in_the_same_frame() {
     assert!(h.ui.dialog.is_none());
     let all = h.ui.games.len();
     assert_eq!(h.ui.visible.len(), all);
-    click_at(&mut h, SIDEBAR_FIRST_SYSTEM);
-    let system = h.ui.filter.system.clone().expect("system entry clicked");
+    let system = h.ui.games[0].system.clone();
+    let pos = sidebar_entry(&h, Some(&system));
+    click_at(&mut h, pos);
+    assert_eq!(h.ui.filter.system.as_deref(), Some(system.as_str()));
     let expected = h.ui.games.iter().filter(|g| g.system == system).count();
     assert!(expected < all, "fixture spans several systems");
     assert_eq!(h.ui.visible.len(), expected, "grid filtered at once");
-    click_at(&mut h, SIDEBAR_ALL);
+    let pos = sidebar_entry(&h, None);
+    click_at(&mut h, pos);
     assert!(h.ui.filter.system.is_none(), "« Toutes » clicked");
     assert_eq!(h.ui.visible.len(), all, "grid unfiltered at once");
 }

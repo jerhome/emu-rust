@@ -9,8 +9,12 @@
 //! The first group runs the load in a child process (the re-executed test binary) because the failure is an
 //! `abort()` that no Rust code can survive. `MOCK_*` variables are process-global: tests are serialised.
 
+#[path = "../../../tests/support/env_guard.rs"]
+mod env_guard;
 #[path = "../../../tests/support/mock_core.rs"]
 mod mock_core;
+#[path = "../../../tests/support/zip.rs"]
+mod zip;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -22,6 +26,7 @@ use emu_runtime::{
     CollectSink, ContentSpec, Emulator, EmulatorOptions, NullInput, identity_request_for,
     resolve_game_identity,
 };
+use env_guard::EnvGuard;
 use mock_core::Variant;
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -49,54 +54,6 @@ fn options(root: &Path) -> EmulatorOptions {
         variable_state_size: false,
         port_devices: Vec::new(),
     }
-}
-
-/// One stored zip entry (no compression); same layout as `emulator_mock.rs`.
-fn build_zip(name: &str, data: &[u8]) -> Vec<u8> {
-    let mut crc = !0u32;
-    for &b in data {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    let crc = !crc;
-    let size = data.len() as u32;
-    let mut common = Vec::new();
-    for v in [20u16, 0, 0, 0, 0] {
-        common.extend_from_slice(&v.to_le_bytes());
-    }
-    common.extend_from_slice(&crc.to_le_bytes());
-    common.extend_from_slice(&size.to_le_bytes());
-    common.extend_from_slice(&size.to_le_bytes());
-    common.extend_from_slice(&(name.len() as u16).to_le_bytes());
-    common.extend_from_slice(&0u16.to_le_bytes());
-    let mut out = Vec::new();
-    out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-    out.extend_from_slice(&common);
-    out.extend_from_slice(name.as_bytes());
-    out.extend_from_slice(data);
-    let mut central = Vec::new();
-    central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-    central.extend_from_slice(&20u16.to_le_bytes());
-    central.extend_from_slice(&common);
-    central.extend_from_slice(&[0; 10]);
-    central.extend_from_slice(&0u32.to_le_bytes());
-    central.extend_from_slice(name.as_bytes());
-    let cd_offset = out.len() as u32;
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&[0; 2]);
-    out
 }
 
 fn content_temp_dirs() -> BTreeSet<PathBuf> {
@@ -170,12 +127,18 @@ fn child_load_zip_path_only() {
     println!("CHILD-OK");
 }
 
-/// Runs the child; returns (success, stdout+stderr, signal-or-code description).
+/// Re-executes this test binary on the ignored test `name`, with `MOCK_PATH_ONLY` plus `env` set, over a fresh
+/// folder holding `plain.bin` and `Zipped (World).zip`. Returns whether the child exited successfully and
+/// printed `CHILD-OK`, and its status, stdout and stderr as text.
 fn run_child(name: &str, env: &[(&str, &str)]) -> (bool, String) {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     fs::write(base.join("plain.bin"), ROM).unwrap();
-    fs::write(base.join("Zipped (World).zip"), build_zip("inner.bin", ROM)).unwrap();
+    fs::write(
+        base.join("Zipped (World).zip"),
+        zip::build_zip("inner.bin", ROM),
+    )
+    .unwrap();
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args([
         "--ignored",
@@ -267,21 +230,6 @@ fn core_config(root: &Path) -> emu_libretro::CoreConfig {
 
 // ---- Defect 2: button names ----
 
-fn set_env(vars: &[(&str, &str)]) {
-    for name in [
-        "MOCK_PATH_ONLY",
-        "MOCK_HANDY_DESCRIPTORS",
-        "MOCK_DESCRIPTORS",
-    ] {
-        // SAFETY: tests are serialised by `LOCK`; no other thread touches the environment meanwhile.
-        unsafe { std::env::remove_var(name) };
-    }
-    for (k, v) in vars {
-        // SAFETY: as above.
-        unsafe { std::env::set_var(k, v) };
-    }
-}
-
 fn announced(emu: &Emulator) -> Vec<(u32, String)> {
     emu.input_descriptors()
         .iter()
@@ -316,7 +264,7 @@ fn loaded_names(root: &Path) -> Vec<(u32, String)> {
 #[test]
 fn handy_descriptors_are_announced_after_a_launch_like_the_app() {
     let _guard = lock();
-    set_env(&[("MOCK_HANDY_DESCRIPTORS", "1")]);
+    let _env = EnvGuard::set(&[("MOCK_HANDY_DESCRIPTORS", "1")]);
     let root = tempfile::tempdir().unwrap();
     assert_handy_names(&loaded_names(root.path()));
 }
@@ -326,21 +274,11 @@ fn handy_descriptors_are_announced_after_a_launch_like_the_app() {
 #[test]
 fn handy_descriptors_survive_a_probe_core_loaded_before() {
     let _guard = lock();
-    set_env(&[("MOCK_HANDY_DESCRIPTORS", "1")]);
+    let _env = EnvGuard::set(&[("MOCK_HANDY_DESCRIPTORS", "1")]);
     let root = tempfile::tempdir().unwrap();
     {
         let core = mock_core::build(Variant::Default);
-        let cfg = emu_libretro::CoreConfig {
-            system_dir: root.path().join("system"),
-            save_dir: root.path().join("saves"),
-            assets_dir: root.path().join("assets"),
-            variables: Vec::new(),
-            provide_vfs: false,
-            copy_dir: None,
-            fastforward_override: false,
-            variable_state_size: false,
-        };
-        fs::create_dir_all(root.path().join("saves")).unwrap();
+        let cfg = core_config(root.path());
         fs::write(root.path().join("probe.bin"), ROM).unwrap();
         let mut probe = emu_libretro::Core::load(&core, cfg).unwrap();
         probe.load_game(&root.path().join("probe.bin")).unwrap();
@@ -353,7 +291,7 @@ fn handy_descriptors_survive_a_probe_core_loaded_before() {
 #[test]
 fn handy_descriptors_survive_a_previous_session() {
     let _guard = lock();
-    set_env(&[("MOCK_HANDY_DESCRIPTORS", "1")]);
+    let _env = EnvGuard::set(&[("MOCK_HANDY_DESCRIPTORS", "1")]);
     let root = tempfile::tempdir().unwrap();
     assert_handy_names(&loaded_names(root.path()));
     assert_handy_names(&loaded_names(root.path()));

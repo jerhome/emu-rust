@@ -390,13 +390,19 @@ pub(crate) fn entry_file_name(raw: &[u8]) -> Option<String> {
 /// Entry names become file names under a temporary folder: kept short for Windows' `MAX_PATH`.
 const MAX_ENTRY_NAME_BYTES: usize = 120;
 
+/// Longest extension (without the dot) still treated as one when shortening: a longer tail after the last dot
+/// is part of the name, not a file type, and keeping it would leave no room for the stem.
+const MAX_EXTENSION_BYTES: usize = 15;
+
 /// At most `max` bytes (on a char boundary), the extension kept so the core still recognises the file.
 fn shorten_keeping_extension(name: &str, max: usize) -> String {
     if name.len() <= max {
         return name.to_owned();
     }
     let (stem, ext) = match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && ext.len() < 16 => (stem, &name[stem.len()..]),
+        Some((stem, ext)) if !stem.is_empty() && ext.len() <= MAX_EXTENSION_BYTES => {
+            (stem, &name[stem.len()..])
+        }
         _ => (name, ""),
     };
     let mut end = max.saturating_sub(ext.len());
@@ -418,7 +424,8 @@ pub fn sweep_stale_temp_dirs(now: std::time::SystemTime) -> usize {
     sweep_stale_in(&std::env::temp_dir(), now)
 }
 
-pub(crate) fn sweep_stale_in(dir: &Path, now: std::time::SystemTime) -> usize {
+/// Same as [`sweep_stale_temp_dirs`] but scans `dir` instead of the system temporary directory.
+pub fn sweep_stale_in(dir: &Path, now: std::time::SystemTime) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -653,6 +660,20 @@ pub(crate) mod tests {
         assert!(name.len() <= MAX_ENTRY_NAME_BYTES, "{}", name.len());
         assert!(name.ends_with(".lnx"));
         assert_eq!(entry_file_name(b"dir/short.lnx").unwrap(), "short.lnx");
+    }
+
+    #[test]
+    fn extension_length_limit_is_inclusive() {
+        let stem = "a".repeat(200);
+        let at_limit = format!("{stem}.{}", "x".repeat(MAX_EXTENSION_BYTES));
+        let name = shorten_keeping_extension(&at_limit, MAX_ENTRY_NAME_BYTES);
+        assert_eq!(name.len(), MAX_ENTRY_NAME_BYTES);
+        assert!(name.ends_with(&format!(".{}", "x".repeat(MAX_EXTENSION_BYTES))));
+        // One byte more: not an extension, the whole name is cut.
+        let over = format!("{stem}.{}", "x".repeat(MAX_EXTENSION_BYTES + 1));
+        let name = shorten_keeping_extension(&over, MAX_ENTRY_NAME_BYTES);
+        assert_eq!(name.len(), MAX_ENTRY_NAME_BYTES);
+        assert!(!name.contains('.'));
     }
 
     #[test]
