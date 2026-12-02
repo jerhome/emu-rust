@@ -363,6 +363,15 @@ fn user_file_is_never_overwritten_without_consent() {
 
     let err = install(&manager, &bios, "192fr", ReplacePolicy::Refuse).unwrap_err();
     assert!(matches!(err, BiosError::UserFileExists(_)), "{err:?}");
+    // No absolute path in the message shown to the user.
+    let shown = err.to_string();
+    let root = dir.path().canonicalize().unwrap().display().to_string();
+    assert!(!shown.contains(&root), "{shown}");
+    assert!(
+        !shown.contains(&dir.path().display().to_string()),
+        "{shown}"
+    );
+    assert!(shown.contains("tos.img"), "{shown}");
     assert_eq!(fs::read(dir.path().join("tos.img")).unwrap(), user_tos);
     assert!(!manager.remove(&bios).unwrap());
     assert_eq!(fs::read(dir.path().join("tos.img")).unwrap(), user_tos);

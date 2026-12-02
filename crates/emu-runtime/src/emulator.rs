@@ -653,9 +653,10 @@ impl Emulator {
 
     // ---- Phase 2 (docs/design/phase2-frontend.md §2.2). Contract for `Emulator::load` from phase 2:
     // - `.zip` content: passed as is if the core lists `zip` in `valid_extensions` or sets `block_extract`;
-    //   otherwise the first entry (archive order) whose extension the core accepts is extracted, in memory
-    //   (`GameSource::Memory`, virtual path `<archive dir>/<entry file name>`) or, if `need_fullpath`, into a
-    //   private temporary directory removed on drop. Entry names are never used as paths (basename only);
+    //   otherwise the first entry (archive order) whose extension the core accepts is extracted,
+    //   in memory and in a private temporary file whose path is passed with the data (`GameSource::Memory`; some
+    //   cores read only `info->path`) or, if `need_fullpath`, as that file alone (`GameSource::Path`); the
+    //   temporary directory is removed on drop. Entry names are never used as paths (basename only);
     //   entries over `MAX_CONTENT_SIZE` (declared or actually read) are refused.
     // - creates `<save_dir>/<core_id>/` and `<state_dir>/<core_id>/`, then restores SRAM from `sram_path()`
     //   right after `retro_load_game` (shorter file: prefix copied; longer: truncated + `warn!`).

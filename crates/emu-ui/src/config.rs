@@ -109,18 +109,24 @@ impl DataDirs {
     }
 }
 
+/// The file name only: a message shown to the user never carries the folder of the data root.
+fn shown_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| ".".to_owned(), |n| n.to_string_lossy().into_owned())
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {source}", shown_name(path))]
     Io { path: PathBuf, source: io::Error },
     /// Only the parser's message and position: the offending line is never copied (it may hold a secret).
     #[error("configuration invalide : {0}")]
     Parse(String),
     #[error("sérialisation impossible : {0}")]
     Serialize(String),
-    #[error("{} est invalide : il n'est pas réécrit", path.display())]
+    #[error("{} est invalide : il n'est pas réécrit", shown_name(path))]
     Locked { path: PathBuf },
-    #[error("{} dépasse {MAX_CONFIG_SIZE} octets", path.display())]
+    #[error("{} dépasse {MAX_CONFIG_SIZE} octets", shown_name(path))]
     TooLarge { path: PathBuf },
 }
 
@@ -613,6 +619,21 @@ mod tests {
     use crate::config_computer::KeyboardModeSetting;
 
     #[test]
+    fn shown_name_never_leaks_an_absolute_path() {
+        assert_eq!(
+            shown_name(Path::new("/data/emu/config.toml")),
+            "config.toml"
+        );
+        for odd in ["/data/emu/..", "/", "/data/secret/.."] {
+            let shown = shown_name(Path::new(odd));
+            assert!(
+                !shown.contains("data") && !shown.contains('/'),
+                "{odd} -> {shown}"
+            );
+        }
+    }
+
+    #[test]
     fn round_trip() {
         let mut cfg = Config::default();
         cfg.video.vsync = false;
@@ -778,6 +799,26 @@ button = "a"
         assert!(out.contains("futur"), "{out}");
         let again: Config = toml::from_str(&out).unwrap();
         assert_eq!(again, c);
+    }
+
+    #[test]
+    fn path_errors_name_the_file_not_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, vec![b'#'; MAX_CONFIG_SIZE as usize + 1]).unwrap();
+        let too_large = Config::load(&path).unwrap_err().to_string();
+        let too_large_text = too_large.clone();
+        let locked = Config {
+            locked: true,
+            ..Config::default()
+        };
+        let locked = locked.save(&path).unwrap_err().to_string();
+        let io = Config::load(dir.path()).unwrap_err().to_string();
+        for shown in [too_large, locked, io] {
+            assert!(!shown.contains(&folder), "{shown}");
+        }
+        assert!(too_large_text.contains("config.toml"), "{too_large_text}");
     }
 
     #[test]

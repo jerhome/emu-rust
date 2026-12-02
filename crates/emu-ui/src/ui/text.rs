@@ -293,11 +293,52 @@ pub fn sanitize_core_line(s: &str) -> String {
         .to_owned()
 }
 
+/// The folders left out of every path of a message shown to the user (no absolute path on screen): the data
+/// folder, the scanned ROM folders outside it and the system temporary folder (extracted archives, work copies).
+pub(crate) struct HiddenFolders(Vec<std::path::PathBuf>);
+
+impl HiddenFolders {
+    /// `rom_roots`: the extra scanned folders (`[library] roots`); `<data>/roms` is inside the data folder.
+    pub(crate) fn new(data: &std::path::Path, rom_roots: &[std::path::PathBuf]) -> Self {
+        let temp = std::env::temp_dir();
+        // macOS hands out `/var/...` while the files opened there report `/private/var/...`.
+        let canonical = temp.canonicalize().ok().filter(|c| *c != temp);
+        Self::with_temp(
+            data,
+            rom_roots,
+            [Some(temp), canonical].into_iter().flatten(),
+        )
+    }
+
+    pub(crate) fn of(dirs: &crate::DataDirs, config: &crate::config::Config) -> Self {
+        Self::new(&dirs.root, &config.library.roots)
+    }
+
+    fn with_temp(
+        data: &std::path::Path,
+        rom_roots: &[std::path::PathBuf],
+        temp: impl IntoIterator<Item = std::path::PathBuf>,
+    ) -> Self {
+        let data_text = folder_text(data);
+        // A ROM folder inside the data folder keeps its place in the path (`roms/...`).
+        let outside = rom_roots.iter().filter(|r| {
+            !starts_with_text(&folder_text(r), &format!("{data_text}/"), cfg!(windows))
+        });
+        let mut folders: Vec<_> = std::iter::once(data.to_path_buf())
+            .chain(outside.cloned())
+            .chain(temp)
+            .collect();
+        // Nested folders: the longest is cut first, so a folder inside another one is not cut half-way.
+        folders.sort_by_key(|f| std::cmp::Reverse(folder_text(f).len()));
+        Self(folders)
+    }
+}
+
 /// A message that may carry text from a core or a child process, shown to the user: one clean line (control and
-/// format characters become spaces, see [`sanitize_core_line`]) where the data folder `root` is left out of every
+/// format characters become spaces, see [`sanitize_core_line`]) where the [`HiddenFolders`] are left out of every
 /// path, as the tidy report does (a verbatim `\\?\` prefix and the separator kind do not matter).
-pub(crate) fn display_message(message: &str, root: &std::path::Path) -> String {
-    strip_root_text(message, root, cfg!(windows))
+pub(crate) fn display_message(message: &str, hidden: &HiddenFolders) -> String {
+    strip_roots_text(message, &hidden.0, cfg!(windows))
 }
 
 /// A path text with `/` separators and neither the verbatim `\\?\` prefix nor its `UNC` form (`//?/UNC/srv` is
@@ -308,13 +349,35 @@ fn plain_path_text(s: &str) -> String {
         .replace("//?/", "")
 }
 
+/// A folder as [`plain_path_text`], without a trailing separator.
+fn folder_text(folder: &std::path::Path) -> String {
+    plain_path_text(&folder.to_string_lossy())
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+fn starts_with_text(text: &str, prefix: &str, ignore_case: bool) -> bool {
+    if ignore_case {
+        text.to_ascii_lowercase()
+            .starts_with(&prefix.to_ascii_lowercase())
+    } else {
+        text.starts_with(prefix)
+    }
+}
+
 /// [`display_message`] with the case rule given: Windows paths are case-insensitive (drive letter).
-fn strip_root_text(message: &str, root: &std::path::Path, ignore_case: bool) -> String {
-    let line = plain_path_text(&sanitize_core_line(message));
-    let root = plain_path_text(&root.to_string_lossy());
-    let root = root.trim_end_matches('/');
+fn strip_roots_text(message: &str, roots: &[std::path::PathBuf], ignore_case: bool) -> String {
+    let mut line = plain_path_text(&sanitize_core_line(message));
+    for root in roots {
+        line = cut_prefix(&line, &folder_text(root), ignore_case);
+    }
+    line
+}
+
+/// `line` without any `root/` in it.
+fn cut_prefix(line: &str, root: &str, ignore_case: bool) -> String {
     if root.is_empty() {
-        return line;
+        return line.to_owned();
     }
     let prefix = format!("{root}/");
     if ignore_case {
@@ -1026,14 +1089,21 @@ mod tests {
     #[test]
     fn a_displayed_message_is_one_clean_line_without_the_data_folder() {
         let root = std::path::Path::new("/data/emu");
-        let shown = display_message("cannot open /data/emu/cores/x.so:\nbad\u{202E}elf", root);
+        let shown = display_message(
+            "cannot open /data/emu/cores/x.so:\nbad\u{202E}elf",
+            &data_only(root),
+        );
         assert_eq!(shown, "cannot open cores/x.so: bad elf");
     }
 
     #[test]
     fn the_data_folder_is_left_out_whatever_the_separator_or_the_verbatim_prefix() {
         let root = std::path::Path::new(r"\\?\C:\Users\me\emu");
-        let shown = display_message(r"load C:\Users\me\emu\cores\x.dll failed", root);
+        let shown = strip_roots_text(
+            r"load C:\Users\me\emu\cores\x.dll failed",
+            &[root.to_path_buf()],
+            true,
+        );
         assert_eq!(shown, "load cores/x.dll failed");
     }
 
@@ -1041,7 +1111,11 @@ mod tests {
     fn a_case_insensitive_cut_never_panics_on_characters_that_change_length() {
         // `to_lowercase` turns U+0130 into two characters and U+212A (Kelvin) into one shorter one.
         let root = std::path::Path::new(r"C:\emu");
-        let shown = strip_root_text("\u{130}\u{130}\u{212A} c:/EMU/cores/x", root, true);
+        let shown = strip_roots_text(
+            "\u{130}\u{130}\u{212A} c:/EMU/cores/x",
+            &[root.to_path_buf()],
+            true,
+        );
         assert_eq!(shown, "\u{130}\u{130}\u{212A} cores/x");
     }
 
@@ -1058,7 +1132,11 @@ mod tests {
         ] {
             let root = std::path::Path::new(root);
             for ignore_case in [false, true] {
-                let shown = strip_root_text(&format!("load {line} failed"), root, ignore_case);
+                let shown = strip_roots_text(
+                    &format!("load {line} failed"),
+                    &[root.to_path_buf()],
+                    ignore_case,
+                );
                 assert_eq!(shown, "load cores/x.dll failed", "{root:?} {line}");
             }
         }
@@ -1067,7 +1145,48 @@ mod tests {
     #[test]
     fn another_folder_is_kept_as_it_is() {
         let root = std::path::Path::new("/data/emu");
-        assert_eq!(display_message("see /tmp/x", root), "see /tmp/x");
+        assert_eq!(
+            display_message("see /other/x", &data_only(root)),
+            "see /other/x"
+        );
+    }
+
+    fn data_only(root: &std::path::Path) -> HiddenFolders {
+        HiddenFolders::with_temp(root, &[], Vec::new())
+    }
+
+    #[test]
+    fn the_rom_folders_outside_the_data_and_the_temporary_folder_are_left_out() {
+        let data = std::path::Path::new("/data/emu");
+        let roms = [
+            std::path::PathBuf::from("/media/roms"),
+            data.join("my-roms"),
+        ];
+        let hidden = HiddenFolders::with_temp(data, &roms, [std::path::PathBuf::from("/tmp")]);
+        let shown = strip_roots_text(
+            "a /media/roms/x.zip b /data/emu/my-roms/y.zip c /tmp/emu-rust-content-1/z.lnx",
+            &hidden.0,
+            false,
+        );
+        assert_eq!(shown, "a x.zip b my-roms/y.zip c emu-rust-content-1/z.lnx");
+    }
+
+    #[test]
+    fn a_data_folder_inside_the_temporary_folder_keeps_its_relative_paths() {
+        let data = std::path::Path::new("/tmp/emu");
+        let hidden = HiddenFolders::with_temp(data, &[], [std::path::PathBuf::from("/tmp")]);
+        let shown = strip_roots_text("see /tmp/emu/cores/x.so", &hidden.0, false);
+        assert_eq!(shown, "see cores/x.so");
+    }
+
+    #[test]
+    fn the_real_temporary_folder_is_left_out() {
+        let file = std::env::temp_dir()
+            .join("emu-rust-content-1")
+            .join("z.lnx");
+        let hidden = HiddenFolders::new(std::path::Path::new("emu-data-root"), &[]);
+        let shown = display_message(&format!("open {}", file.display()), &hidden);
+        assert_eq!(shown, "open emu-rust-content-1/z.lnx");
     }
 
     /// The default egui fonts have no arrows nor geometric symbols: they would show as empty squares. Every text

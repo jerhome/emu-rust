@@ -126,6 +126,12 @@
  *    -DMOCK_OPTIONS_V1 forces v1, -DMOCK_LEGACY_OPTIONS forces SET_VARIABLES.
  *  - GET_LOG_INTERFACE used (printf with arguments); SET_MESSAGE when the counter is 10.
  *  - load_game writes `mock-was-here.txt` into GET_SAVE_DIRECTORY.
+ *   MOCK_PATH_ONLY  set -> handy-like: retro_load_game ignores game->data and GET_GAME_INFO_EXT and reads only
+ *                   game->path; a path that cannot be opened makes the core abort() (handy answers true then
+ *                   crashes natively). No path at all: returns false. Seed = FNV-1a of the file.
+ *   MOCK_HANDY_DESCRIPTORS set -> retro_load_game sends SET_INPUT_DESCRIPTORS (11) with the 10 static entries of
+ *                   handy, port 0 JOYPAD: Left "D-Pad Left", Up, Down, Right, B "B", A "A", L "Option 1",
+ *                   R "Option 2", Start "Pause", Select "Rotate screen", then the {0} terminator.
  *  - -DMOCK_NEED_FULLPATH: need_fullpath = true (content is read from the path, data may be NULL).
  */
 #include <stdbool.h>
@@ -1112,6 +1118,7 @@ struct hw_render_cb {
 };
 struct input_desc { unsigned port, device, index, id; const char *description; };
 
+static bool path_only_on, handy_descriptors_on;
 static bool hw_on, hw_required_on, hw_frame_on, no_frame_on, flood_on, descriptors_on, write_content_on;
 static unsigned hw_ctx, hw_major, hw_minor;
 static long crash_at = -1, hang_at = -1;
@@ -1140,6 +1147,8 @@ static void read_v8_env(void) {
     no_frame_on = env_flag("MOCK_NO_FRAME");
     flood_on = env_flag("MOCK_LOG_FLOOD");
     descriptors_on = env_flag("MOCK_DESCRIPTORS");
+    path_only_on = env_flag("MOCK_PATH_ONLY");
+    handy_descriptors_on = env_flag("MOCK_HANDY_DESCRIPTORS");
     write_content_on = env_flag("MOCK_WRITE_CONTENT");
     crash_at = env_long("MOCK_CRASH_AT_FRAME");
     hang_at = env_long("MOCK_HANG_AT_FRAME");
@@ -1191,6 +1200,20 @@ static void send_descriptors(void) {
     descs[3].port = 0; descs[3].id = 3; descs[3].description = "";
     memset(&descs[300], 0, sizeof descs[300]); /* NULL description ends the list */
     env_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, descs);
+}
+
+static void send_handy_descriptors(void) {
+    /* Static storage, like handy's: the core keeps the table for the whole session. */
+    static const struct input_desc descs[] = {
+        {0, RETRO_DEVICE_JOYPAD, 0, 6, "D-Pad Left"},   {0, RETRO_DEVICE_JOYPAD, 0, 4, "D-Pad Up"},
+        {0, RETRO_DEVICE_JOYPAD, 0, 5, "D-Pad Down"},   {0, RETRO_DEVICE_JOYPAD, 0, 7, "D-Pad Right"},
+        {0, RETRO_DEVICE_JOYPAD, 0, 0, "B"},            {0, RETRO_DEVICE_JOYPAD, 0, 8, "A"},
+        {0, RETRO_DEVICE_JOYPAD, 0, 10, "Option 1"},    {0, RETRO_DEVICE_JOYPAD, 0, 11, "Option 2"},
+        {0, RETRO_DEVICE_JOYPAD, 0, 3, "Pause"},        {0, RETRO_DEVICE_JOYPAD, 0, 2, "Rotate screen"},
+        {0, 0, 0, 0, NULL},
+    };
+    if (!handy_descriptors_on) return;
+    env_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)descs);
 }
 
 static void write_content(const struct retro_game_info *game) {
@@ -1330,7 +1353,16 @@ MOCK_API bool retro_load_game(const struct retro_game_info *game) {
     if (!env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt)) return false;
     if (!hw_request()) return false;
 
-    if (!game) {
+    if (path_only_on) {
+        uint8_t buf[4096];
+        size_t n;
+        FILE *f;
+        if (!game || !game->path) return false;
+        f = fopen(game->path, "rb");
+        if (!f) abort(); /* handy: true, then a native crash on the missing cartridge */
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) { h = fnv1a(h, buf, n); total += n; }
+        fclose(f);
+    } else if (!game) {
         loaded_no_game = true; /* no content: seed 0 */
         h = 0;
     } else if (game->data) {
@@ -1383,6 +1415,7 @@ MOCK_API bool retro_load_game(const struct retro_game_info *game) {
     ff_on_load();
     vfs_exercise();
     send_descriptors();
+    send_handy_descriptors();
     write_content(game);
     if (flood_on) flood(5000);
     return true;
