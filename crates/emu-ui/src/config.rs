@@ -111,10 +111,8 @@ impl DataDirs {
 
 /// The file name only: a message shown to the user never carries the folder of the data root.
 fn shown_name(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
+    path.file_name()
+        .map_or_else(|| ".".to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -619,6 +617,21 @@ impl<'de> Deserialize<'de> for KeyMap {
 mod tests {
     use super::*;
     use crate::config_computer::KeyboardModeSetting;
+
+    #[test]
+    fn shown_name_never_leaks_an_absolute_path() {
+        assert_eq!(
+            shown_name(Path::new("/data/emu/config.toml")),
+            "config.toml"
+        );
+        for odd in ["/data/emu/..", "/", "/data/secret/.."] {
+            let shown = shown_name(Path::new(odd));
+            assert!(
+                !shown.contains("data") && !shown.contains('/'),
+                "{odd} -> {shown}"
+            );
+        }
+    }
 
     #[test]
     fn round_trip() {

@@ -20,6 +20,12 @@ Corrections issues de l'essai réel de la 8.0.0.
 - Les noms d'entrée trop longs sont raccourcis à 120 octets en gardant l'extension, au lieu d'être refusés.
 - Pour un `.zip`, les fichiers voisins (MSU-1…) sont cherchés dans le dossier temporaire.
 
+### Limites connues
+
+- Les dossiers temporaires de lancement inutilisés depuis plus de 24 h sont supprimés au démarrage. Une instance
+  restée ouverte plus de 24 h sur le même jeu peut donc perdre le sien si une seconde instance démarre ; sans effet
+  pour les cores qui lisent le jeu une seule fois (`handy`).
+
 ## [8.0.0] - 2026-12-01
 
 Systèmes non testés (reprend la 8.0.0-rc.1 du 2026-11-27, essayée sous Windows le 2026-12-01 : neuf étapes OK,
@@ -92,10 +98,11 @@ ensuite de l'ouvrir.
 
 Trouvés à l'essai réel :
 
-- **Corrigé en 8.0.1** : Atari Lynx (core `handy`) : l'application plante au lancement d'un jeu depuis une archive `.zip` (constaté avec
-  Lemmings). Contournement : extraire le jeu et lancer le fichier extrait.
-- **Corrigé en 8.0.2** : les noms de boutons annoncés par le core ne sont pas affichés dans le menu des touches de `handy` : l'écran montre
-  A, B, X, Y au lieu de B, A, Option 1 (L), Option 2 (R), Pause (Start) et Rotate screen (Select).
+- **Corrigé en 8.0.1** : Atari Lynx (core `handy`) : l'application plante au lancement d'un jeu depuis une
+  archive `.zip` (constaté avec Lemmings). Contournement : extraire le jeu et lancer le fichier extrait.
+- **Prévu en 8.0.2** (pas encore corrigé) : les noms de boutons annoncés par le core ne sont pas affichés dans le
+  menu des touches de `handy` : l'écran montre A, B, X, Y au lieu de B, A, Option 1 (L), Option 2 (R),
+  Pause (Start) et Rotate screen (Select).
 
 ### Limites connues
 

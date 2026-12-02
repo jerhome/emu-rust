@@ -65,7 +65,9 @@ impl LibraryError {
                 return r.to_path_buf();
             }
             if p.is_absolute() || p.has_root() {
-                return p.file_name().map(PathBuf::from).unwrap_or_default();
+                return p
+                    .file_name()
+                    .map_or_else(|| PathBuf::from("."), PathBuf::from);
             }
             p
         };
@@ -129,5 +131,27 @@ impl std::fmt::Display for TidyRefusal {
             Self::SwitchPending => "une bascule de système doit d'abord être terminée",
             Self::SwitchNotReversible => "cette bascule ne peut pas être entièrement annulée",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filesystem_root_has_a_readable_fallback_name() {
+        let root = std::env::temp_dir().join("emu-root");
+        let fs_root = std::env::temp_dir()
+            .ancestors()
+            .last()
+            .unwrap()
+            .to_path_buf();
+        let shown = LibraryError::Io {
+            path: fs_root,
+            source: std::io::Error::other("boom"),
+        }
+        .relative_to(&root)
+        .to_string();
+        assert_eq!(shown, ". : boom");
     }
 }

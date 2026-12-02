@@ -66,7 +66,9 @@ pub(crate) fn relative_to_root(path: PathBuf, root: &std::path::Path) -> PathBuf
         };
     }
     if path.is_absolute() || path.has_root() {
-        return path.file_name().map(PathBuf::from).unwrap_or_default();
+        return path
+            .file_name()
+            .map_or_else(|| PathBuf::from("."), PathBuf::from);
     }
     path
 }
@@ -106,6 +108,23 @@ mod tests {
         );
         assert_eq!(err(outside).relative_to(&root).to_string(), "b.so : boom");
         assert_eq!(err(root.clone()).relative_to(&root).to_string(), ". : boom");
+    }
+
+    #[test]
+    fn a_filesystem_root_has_a_readable_fallback_name() {
+        let root = std::env::temp_dir().join("emu-root");
+        let fs_root = std::env::temp_dir()
+            .ancestors()
+            .last()
+            .unwrap()
+            .to_path_buf();
+        let shown = AssetError::Io {
+            path: fs_root,
+            source: std::io::Error::other("boom"),
+        }
+        .relative_to(&root)
+        .to_string();
+        assert_eq!(shown, ". : boom");
     }
 
     #[test]
