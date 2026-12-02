@@ -2,7 +2,7 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.0.1] - non publiée
+## [8.0.1-rc.1] - 2026-12-02
 
 Corrections issues de l'essai réel de la 8.0.0.
 
