@@ -3,7 +3,11 @@
 //! `Emulator` phase 2 (SRAM, savestates, zip, options) against the mock core (ADR 0009). Unix only: the mock
 //! core is built with the system C compiler.
 #![cfg(unix)]
+// `EnvGuard` calls `std::env::set_var`, which is `unsafe` (edition 2024).
+#![allow(unsafe_code)]
 
+#[path = "../../../tests/support/env_guard.rs"]
+mod env_guard;
 #[path = "../../../tests/support/mock_core.rs"]
 mod mock_core;
 
@@ -17,6 +21,7 @@ use emu_runtime::{
     RuntimeError, STATE_SLOTS, ScriptedInput, StateFileError, StateHeader, decode_state,
     encode_state,
 };
+use env_guard::EnvGuard;
 use mock_core::Variant;
 use tempfile::TempDir;
 
@@ -100,9 +105,32 @@ fn dir_names(dir: &Path) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// Temporary content directories created by `Emulator::load` for `need_fullpath` cores.
-fn content_temp_dirs() -> BTreeSet<PathBuf> {
-    fs::read_dir(std::env::temp_dir())
+/// A temporary directory private to one test, installed as `TMPDIR` while it lives: the `emu-rust-content-*`
+/// folders are then counted here only, never in the shared system temp dir where other test processes write.
+/// Declare it after the lock and the `Env`: it is dropped before both, which restores the previous `TMPDIR`
+/// (or removes it if there was none). Anything that may start a thread and read the environment (the `Emulator`)
+/// must be dropped before this guard.
+struct PrivateTmp {
+    dir: PathBuf,
+    _guard: EnvGuard,
+}
+
+impl PrivateTmp {
+    fn new(env: &Env) -> Self {
+        let dir = env.root().join("private-tmp");
+        fs::create_dir_all(&dir).unwrap();
+        let guard = EnvGuard::set(&[("TMPDIR", dir.to_str().unwrap())]);
+        Self { dir, _guard: guard }
+    }
+
+    /// Temporary content directories created by `Emulator::load` for `need_fullpath` cores.
+    fn content_dirs(&self) -> BTreeSet<PathBuf> {
+        content_dirs_in(&self.dir)
+    }
+}
+
+fn content_dirs_in(dir: &Path) -> BTreeSet<PathBuf> {
+    fs::read_dir(dir)
         .unwrap()
         .filter_map(|e| {
             let e = e.ok()?;
@@ -492,10 +520,12 @@ fn zip_matches_plain_file() {
                 ("second.bin", b"other content", None),
             ],
         );
-        let temp_before = content_temp_dirs();
+        let tmp = PrivateTmp::new(&env);
+        let temp_before = tmp.content_dirs();
         let mut emu = env.load(variant, &zip).unwrap();
         assert_eq!(emu.game_name(), "Zipped (Europe)");
-        let created: Vec<_> = content_temp_dirs()
+        let created: Vec<_> = tmp
+            .content_dirs()
             .difference(&temp_before)
             .cloned()
             .collect();
@@ -517,7 +547,8 @@ fn malicious_zips_are_contained() {
     for variant in [Variant::Default, Variant::NeedFullpath] {
         let env = Env::new();
         let roms = env.roms();
-        let temp_before = content_temp_dirs();
+        let tmp = PrivateTmp::new(&env);
+        let temp_before = tmp.content_dirs();
 
         // Zip-slip: the entry's directories are ignored, only its base name is used.
         let zip = write_zip(
@@ -531,7 +562,7 @@ fn malicious_zips_are_contained() {
         assert!(!roms.join("../evil.bin").exists());
         assert!(!roms.join("../../evil.bin").exists());
         assert!(!env.root().join("evil.bin").exists());
-        assert_eq!(content_temp_dirs(), temp_before, "{variant:?}");
+        assert_eq!(tmp.content_dirs(), temp_before, "{variant:?}");
 
         let zip = write_zip(&env, "huge.zip", &[("big.bin", b"tiny", Some(u32::MAX))]);
         assert!(matches!(
@@ -572,6 +603,6 @@ fn malicious_zips_are_contained() {
                 "slip.zip".into(),
             ])
         );
-        assert_eq!(content_temp_dirs(), temp_before, "{variant:?}");
+        assert_eq!(tmp.content_dirs(), temp_before, "{variant:?}");
     }
 }
