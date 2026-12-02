@@ -4,6 +4,24 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-02 21:11 (PC du bureau)
+
+- **v8.0.1-rc.1 taguée et publiée** (pré-release, tag sur la fusion 8fde131 dans `main` ; CI verte sur les trois OS ;
+  emu-rust.exe SHA-256 76EE5E6AA1123B20D153BE9F5F7EFC91EBB6A9FD918480F24C3D6264FE57223D). Relecture opus OK
+  (6 mineurs : 4 corrigés dans 96d28db, version 927261a) ; captures Xvfb faites sur OVH (filtre, messages ; Lynx `.zip`
+  impossible sans core `handy` ni ROM Lynx libre dans les données de test). Le dialogue « BIOS manquant » garde le
+  chemin du dossier `system/` (voulu depuis la 2.1).
+- **Essai réel 8.0.1-rc.1** à faire par l'utilisateur : fiche <https://claude.ai/artifact/FVdx2SiqzQHpczFC2LjM75>
+  (db, collection `essais`, docs e01 à e04 ; ne pas y écrire pendant l'essai). Ensuite : 8.0.1 stable.
+- **Test instable nommé et corrigé** : `emu-runtime/tests/emulator_mock.rs` comptait les dossiers du `/tmp` commun
+  (8 échecs sur 18 en parallèle ; 0 sur 30 après) → `TMPDIR` privé par test, `EnvGuard` restaure la valeur
+  d'avant (470e3a1 sur `wip-8.0.1`, relu, **pas encore dans `main`** : à fusionner avec la 8.0.1 stable ou 8.0.2).
+- Dettes 8.0.x ajoutées : un `.zip` est toujours extrait sur disque (dossier temporaire plein ou interdit sous
+  Windows → échec, repli possible sauf pour `handy`) ; pas de `--screen` pour le filtre après clic, le dialogue
+  « BIOS manquant » ni l'échec de chargement (captures faites par injection de clics, `xshot.py` du scratchpad).
+- Méthode du PC : agents qui éditent sur le poste et compilent sur OVH par un script `ovh-cargo.sh` (envoi des
+  fichiers suivis par `tar` sur ssh, pas de `rsync` dans le conteneur ; les suppressions ne sont pas propagées).
+
 ## État au 2026-12-01 21:05 (Mac)
 
 - **v8.0.0 publiée** (stable, tag sur 7910308 ; archives Windows, Linux, macOS Intel + `SHA256SUMS.txt`). Essai PE1
