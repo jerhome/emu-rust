@@ -4,6 +4,25 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-20 21:15 (PC du bureau)
+
+- **8.0.2 en cours** (branche `wip-8.0.2`, flux Matt complet, premier essai) : grill-with-docs (page de décisions
+  <https://claude.ai/artifact/EKFGzp6JJdoP24sMVVKvME>, db `reponses` : D1–D9 acceptées, D10 = **pas d'essai réel**,
+  D11 = 3 issues de feuille de route) → spec **#7** → tickets **#11** (ui, 05521d3) et **#12** (qa-systems, 4705514),
+  tous deux commités « Closes #n » et fusionnés dans `wip-8.0.2` ; amendement ADR 0025 du 2026-12-20 + terme du
+  glossaire (6544ec7). Issues de feuille de route : #8 (8.1–8.6), #9 (9.x), #10 (10).
+- **Diagnostic confirmé par #12** : le vrai handy envoie bien ses noms (B, A, Option 1, Option 2, Pause, Rotate screen,
+  D-Pad…), **sans** suffixe « (L) »/« (Start) » : l'écran affiche « L — Option 1 », « Start — Pause ». Le défaut était
+  l'affichage (« A — A », lignes noyées). Test `#[ignore]` `handy_real.rs` avec la ROM homebrew TreeJumper (GPL-3.0,
+  épinglée commit + SHA256, hors dépôt) ; relecture `reviewer` OK, réserve : provenance du modèle de karri cité par le
+  README → une phrase à ajouter en tête de `scripts/fetch-test-assets.sh`.
+- **Reste à faire, dans l'ordre** : lire la CI de `wip-8.0.2` ; `code-review` de `wip-8.0.2` depuis `main` ;
+  corrections (dont la phrase karri) ; point ouvert de #11 à trancher : les systèmes **officiels** au style de manette
+  `Generic` reçoivent aussi les noms (condition antérieure, non changée) alors que la spec vise les personnalisés —
+  restreindre à `custom_system` dans `app.rs` ? ; `qa-systems` vérification complète ; `platform-build` version
+  8.0.2 + CHANGELOG ; fusion dans `main` avec l'accord de l'utilisateur, tag après accord. Puis fermer #7.
+- Cron de suivi : toutes les 15 min (pas 30, choix de l'utilisateur). Arrêt de session vers 21 h 30 (utilisateur).
+
 ## État au 2026-12-20 19:56 (PC du bureau)
 
 - **8.0.1 stable** : version 8.0.1 fusionnée dans `main` (d0850cc, poussée) **sans essai réel** (décision de l'utilisateur) ; inclut 470e3a1 (test instable `emulator_mock`). Tag `v8.0.1` après CI verte (agent platform-build).
