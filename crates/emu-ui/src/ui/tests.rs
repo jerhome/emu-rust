@@ -225,6 +225,7 @@ struct Fixture {
     hosted: bool,
     eightbit: EightBitView,
     pad_dualshock: Option<bool>,
+    pad_names: Vec<(JoypadButton, String)>,
 }
 
 impl Fixture {
@@ -254,6 +255,7 @@ impl Fixture {
             hosted: false,
             eightbit: EightBitView::default(),
             pad_dualshock: None,
+            pad_names: Vec::new(),
         }
     }
 
@@ -300,7 +302,7 @@ impl Fixture {
             soundfont_hint: false,
             eightbit: &self.eightbit,
             pad_dualshock: self.pad_dualshock,
-            pad_names: &[],
+            pad_names: &self.pad_names,
         };
         let mut actions = Vec::new();
         self.ctx
@@ -450,6 +452,40 @@ fn keys_screen_enter_starts_capture() {
     let mut o = opened(Screen::Keys, &f);
     // Profile, player, then the first button row (Up).
     f.keys(&mut o, 0, &[Key::ArrowDown, Key::ArrowDown, Key::Enter]);
+    assert_eq!(o.capture(), Some((Profile::Core, 0, JoypadButton::Up)));
+}
+
+#[test]
+fn keys_screen_reaches_the_named_buttons_first_and_the_unused_ones_after() {
+    let mut f = Fixture::new();
+    f.pad_names = vec![
+        (JoypadButton::L, "Option 1 (L)".to_owned()),
+        (JoypadButton::A, "A".to_owned()),
+    ];
+    let mut o = opened(Screen::Keys, &f);
+    // Profile, player, then the first row: the pad's own order among the named buttons (A before L).
+    f.keys(&mut o, 0, &[Key::ArrowDown, Key::ArrowDown, Key::Enter]);
+    assert_eq!(o.capture(), Some((Profile::Core, 0, JoypadButton::A)));
+    let mut o = opened(Screen::Keys, &f);
+    f.keys(
+        &mut o,
+        0,
+        &[Key::ArrowDown, Key::ArrowDown, Key::ArrowDown, Key::Enter],
+    );
+    assert_eq!(o.capture(), Some((Profile::Core, 0, JoypadButton::L)));
+    // The third row is the first unused button (Up), still re-bindable.
+    let mut o = opened(Screen::Keys, &f);
+    f.keys(
+        &mut o,
+        0,
+        &[
+            Key::ArrowDown,
+            Key::ArrowDown,
+            Key::ArrowDown,
+            Key::ArrowDown,
+            Key::Enter,
+        ],
+    );
     assert_eq!(o.capture(), Some((Profile::Core, 0, JoypadButton::Up)));
 }
 

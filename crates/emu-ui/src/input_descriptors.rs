@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use crate::keyboard::PadStyle;
 use emu_runtime::{InputDescriptor, JoypadButton, MAX_INPUT_DESCRIPTORS};
 use serde::{Deserialize, Serialize};
 
@@ -153,6 +154,45 @@ pub(crate) fn name_of(names: &[(JoypadButton, String)], button: JoypadButton) ->
         .map(|(_, n)| n.as_str())
 }
 
+/// One row of the control screen of a custom system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeyRow {
+    pub button: JoypadButton,
+    pub label: String,
+    /// Named by the core (or no name at all announced): shown normally; otherwise greyed under the subtitle.
+    pub used: bool,
+}
+
+/// The rows of the control screen, in display order: the buttons the core named first (pad order), then the others.
+/// With no name at all every row is « used » and the order is the pad's own.
+pub(crate) fn key_rows(style: PadStyle, names: &[(JoypadButton, String)]) -> Vec<KeyRow> {
+    let rows: Vec<KeyRow> = style
+        .buttons()
+        .iter()
+        .map(|&button| {
+            let name = name_of(names, button);
+            KeyRow {
+                button,
+                label: crate::ui::text::button_with_name(style.button_name(button), name),
+                used: names.is_empty() || name.is_some(),
+            }
+        })
+        .collect();
+    let (mut used, unused): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.used);
+    used.extend(unused);
+    used
+}
+
+/// Journal line for the names of `style`'s pad (cleaned and bounded already; never a path).
+pub(crate) fn names_log_line(style: PadStyle, names: &[(JoypadButton, String)]) -> String {
+    let list = names
+        .iter()
+        .map(|(b, n)| format!("{}={n}", style.button_name(*b)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    crate::ui::text::core_button_names_line(names.len(), &list)
+}
+
 /// Names announced by the running core, else the ones kept from an earlier run or dry run.
 pub(crate) fn names_for(
     running: &[InputDescriptor],
@@ -277,6 +317,91 @@ mod tests {
         assert!(load(dir.path(), "vecx").is_empty());
         fs::write(folder.join("big.toml"), "#".repeat(70_000)).unwrap();
         assert!(load(dir.path(), "big").is_empty());
+    }
+
+    fn handy_names() -> Vec<(JoypadButton, String)> {
+        pad_names(&[
+            d(0, 1, 4, "D-Pad Up"),
+            d(0, 1, 5, "D-Pad Down"),
+            d(0, 1, 6, "D-Pad Left"),
+            d(0, 1, 7, "D-Pad Right"),
+            d(0, 1, 0, "B"),
+            d(0, 1, 8, "A"),
+            d(0, 1, 10, "Option 1"),
+            d(0, 1, 11, "Option 2"),
+            d(0, 1, 3, "Pause"),
+            d(0, 1, 2, "Rotate screen"),
+        ])
+    }
+
+    fn labels(rows: &[KeyRow], used: bool) -> Vec<&str> {
+        rows.iter()
+            .filter(|r| r.used == used)
+            .map(|r| r.label.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn handy_names_come_first_and_the_unused_buttons_follow() {
+        let rows = key_rows(PadStyle::Generic, &handy_names());
+        let used = labels(&rows, true);
+        assert_eq!(used.len(), 10);
+        for expected in [
+            "A",
+            "B",
+            "L — Option 1",
+            "R — Option 2",
+            "Start — Pause",
+            "Select — Rotate screen",
+            "Haut — D-Pad Up",
+        ] {
+            assert!(used.contains(&expected), "{expected} in {used:?}");
+        }
+        assert_eq!(labels(&rows, false), ["X", "Y", "L2", "R2", "L3", "R3"]);
+        let first_unused = rows.iter().position(|r| !r.used).unwrap();
+        assert!(rows[first_unused..].iter().all(|r| !r.used), "used first");
+        assert_eq!(rows.len(), PadStyle::Generic.buttons().len());
+    }
+
+    #[test]
+    fn no_name_at_all_leaves_the_screen_as_it_was() {
+        let rows = key_rows(PadStyle::Generic, &[]);
+        assert!(rows.iter().all(|r| r.used));
+        let order: Vec<JoypadButton> = rows.iter().map(|r| r.button).collect();
+        assert_eq!(order, PadStyle::Generic.buttons());
+        assert_eq!(rows[0].label, "Haut");
+    }
+
+    #[test]
+    fn edge_cases_case_spaces_other_ports_and_empty_names() {
+        let names = pad_names(&[
+            d(0, 1, 8, "a"),
+            d(0, 1, 0, " B  "),
+            d(0, 1, 9, "   "),
+            d(1, 1, 10, "Autre joueur"),
+            d(0, 1, 8, "Doublon"),
+        ]);
+        let rows = key_rows(PadStyle::Generic, &names);
+        let used = labels(&rows, true);
+        assert_eq!(used.len(), 2, "{used:?}");
+        assert!(used.contains(&"A") && used.contains(&"B"), "{used:?}");
+        let unused = labels(&rows, false);
+        assert!(unused.contains(&"X"), "empty name: not named");
+        assert!(unused.contains(&"L"), "port 1 is not the pad of port 0");
+    }
+
+    #[test]
+    fn the_journal_line_counts_and_lists_the_names_or_says_none() {
+        let line = names_log_line(PadStyle::Generic, &handy_names());
+        assert!(
+            line.starts_with("noms des boutons reçus du core : 10 ("),
+            "{line}"
+        );
+        assert!(line.contains("L=Option 1"), "{line}");
+        assert_eq!(
+            names_log_line(PadStyle::Generic, &[]),
+            "noms des boutons reçus du core : aucun"
+        );
     }
 
     #[test]

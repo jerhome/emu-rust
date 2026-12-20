@@ -1365,10 +1365,28 @@ mod tests {
 }
 
 /// « A — Tir »: the name of the button on the pad, then the one the core gave it (control of a custom system).
+/// A name equal to the button (case and surrounding spaces ignored) is not repeated: « A », not « A — A ».
 pub fn button_with_name(button: &str, core_name: Option<&str>) -> String {
     match core_name {
-        Some(name) if !name.is_empty() => format!("{button} — {name}"),
+        Some(name)
+            if !name.is_empty() && name.trim().to_lowercase() != button.trim().to_lowercase() =>
+        {
+            format!("{button} — {name}")
+        }
         _ => button.to_owned(),
+    }
+}
+
+/// Subtitle above the buttons the core did not name (control screen of a custom system).
+pub const KEYS_UNUSED_BY_CORE: &str = "Non utilisés par le core";
+
+/// Journal line at the start of a game: how many button names the core announced, and which (`list` is empty
+/// when none).
+pub fn core_button_names_line(count: usize, list: &str) -> String {
+    if count == 0 {
+        "noms des boutons reçus du core : aucun".to_owned()
+    } else {
+        format!("noms des boutons reçus du core : {count} ({list})")
     }
 }
 
@@ -1381,5 +1399,13 @@ mod button_name_tests {
         assert_eq!(button_with_name("A", Some("Tir")), "A — Tir");
         assert_eq!(button_with_name("A", None), "A");
         assert_eq!(button_with_name("A", Some("")), "A");
+    }
+
+    #[test]
+    fn a_name_equal_to_the_button_is_not_repeated_whatever_the_case_or_the_spaces() {
+        assert_eq!(button_with_name("A", Some("A")), "A");
+        assert_eq!(button_with_name("A", Some("a")), "A");
+        assert_eq!(button_with_name("A", Some("  A  ")), "A");
+        assert_eq!(button_with_name("L", Some("Option 1")), "L — Option 1");
     }
 }

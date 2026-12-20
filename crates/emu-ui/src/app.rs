@@ -676,6 +676,12 @@ impl App {
         } else {
             Vec::new()
         };
+        if style == PadStyle::Generic {
+            tracing::info!(
+                "{}",
+                crate::input_descriptors::names_log_line(style, &pad_names)
+            );
+        }
         let profile = system_info.map_or_else(
             || style.profile_key(&core_id),
             |system| profile_key_for(system, style, &core_id),

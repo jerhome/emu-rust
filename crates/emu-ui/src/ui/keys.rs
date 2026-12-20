@@ -60,11 +60,19 @@ pub(super) fn show(
                     .num_columns(2)
                     .spacing([16.0, 4.0])
                     .show(ui, |ui| {
-                        for &button in style.buttons() {
-                            ui.label(text::button_with_name(
-                                style.button_name(button),
-                                crate::input_descriptors::name_of(data.pad_names, button),
-                            ));
+                        let mut subtitle_done = false;
+                        for row in crate::input_descriptors::key_rows(style, data.pad_names) {
+                            let button = row.button;
+                            if !row.used && !subtitle_done {
+                                subtitle_done = true;
+                                ui.label(RichText::new(text::KEYS_UNUSED_BY_CORE).strong());
+                                ui.end_row();
+                            }
+                            if row.used {
+                                ui.label(row.label);
+                            } else {
+                                ui.label(RichText::new(row.label).weak());
+                            }
                             let label = if overlay.capture == Some(button) {
                                 "…".to_owned()
                             } else {
