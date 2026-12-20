@@ -31,6 +31,8 @@
 #     ArtemioUrbina/240pTestSuite, same repository and licence as the Mega Drive and SNES suites; 262144 bytes, only the
 #     .pce member is extracted). chipce8 was dropped: it embeds CHIP-8 programs of unproven provenance. flycast: core only, no content (hardware rendering,
 #     "not addable" case). No BIOS, no commercial ROM, ever.
+#     8.0.2: handy (Atari Lynx) core (TOFU) and TreeJumper (OldAtAtari, GPL-3.0, Atari Lynx homebrew, 27590 bytes), SHA256 pinned
+#     (button-names proof, crates/emu-runtime/tests/handy_real.rs).
 set -euo pipefail
 
 usage() {
@@ -45,7 +47,7 @@ Idempotent: files already present and matching their hash are not downloaded aga
   --with-5.0       also fetch the Amstrad CPC and C64 test data and the cap32 / vice_x64 / vice_x64sc cores (tests/roms/cpc/, c64/)
   --with-6.0       also fetch the GBA and 32X test data, the Mega CD Europe/Japan discs and the picodrive core (tests/roms/gba/, 32x/)
   --with-7.0       also fetch the PlayStation test data and the pcsx_rearmed / swanstation / mednafen_psx / opera cores (tests/roms/psx/)
-  --with-8.0       also fetch the Atari 2600 and PC Engine test data and the stella / mednafen_pce_fast / flycast cores (tests/roms/a2600/, pce/)
+  --with-8.0       also fetch the Atari 2600, PC Engine and Atari Lynx test data and the stella / mednafen_pce_fast / flycast / handy cores (tests/roms/a2600/, pce/, lynx/)
   --with-all       all of the above
   --help           show this help
 
@@ -564,7 +566,7 @@ fetch_psx() {
 # --- 8.0 Custom systems (--with-8.0) ----------------------------------------------------------------------------
 # Cores: stella (Atari 2600), mednafen_pce_fast (PC Engine, software rendering), flycast (hardware rendering, no content).
 # Data: docs/design/v8.0-systemes-personnalises.md section 3. One free homebrew per core, licence read in the repo's LICENSE.
-CUSTOM_CORES=(stella_libretro.so mednafen_pce_fast_libretro.so flycast_libretro.so)
+CUSTOM_CORES=(stella_libretro.so mednafen_pce_fast_libretro.so flycast_libretro.so handy_libretro.so)
 fetch_custom() {
     # vandalton/BertaAndButterflies (LICENSE = MIT, (c) 2024 vandalton), release v1.00: Atari 2600 4 KiB cartridge (.bin).
     fetch_file 'https://github.com/vandalton/BertaAndButterflies/releases/download/v1.00/berta-and-butterflies.v1.00.ntsc.en.bin' \
@@ -575,6 +577,10 @@ fetch_custom() {
         3edcb149858fbe344582775659edeedd21c5f62a8cce0b452923201476629ff1 "$roms_dir/pce/240pSuite-PCE-1.10-HuCard.zip"
     install_exact "$roms_dir/pce/240pSuite-PCE-1.10-HuCard.zip" 240pSuite.pce "$roms_dir/pce/240pSuite-PCE-1.10.pce" \
         5ecc11cd8bbc1844d6b603f8f5847f753d922273c563b06ee7f9da01cd7b8768
+    # 8.0.2, handy (Atari Lynx) button names: TreeJumper by OldAtAtari (LICENSE = GPL-3.0, whole repository, source and
+    # the built cart/treeJumper.lnx, 27590 bytes), pinned to commit a5134a5e0a3bbf8ccf9e6ab7b12390bbfa1cb299.
+    fetch_file 'https://raw.githubusercontent.com/OldAtAtari/TreeJumper/a5134a5e0a3bbf8ccf9e6ab7b12390bbfa1cb299/cart/treeJumper.lnx' \
+        lynx/treeJumper.lnx dded012c69f5536b0b3046d23e378465c7d06aa18718a3cdc9e0f7220d4da77a
 }
 
 fetch_rom "$ROM_URL" "$ROM_ZIP_SHA256" "$ROM_ZIP_NAME" "$ROM_NAME" "$ROM_NAME" "$ROM_SHA256"
