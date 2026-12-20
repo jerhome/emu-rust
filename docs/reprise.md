@@ -4,6 +4,17 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-20 19:56 (PC du bureau)
+
+- **8.0.1 stable** : version 8.0.1 fusionnée dans `main` (d0850cc, poussée) **sans essai réel** (décision de l'utilisateur) ; inclut 470e3a1 (test instable `emulator_mock`). Tag `v8.0.1` après CI verte (agent platform-build).
+- **Rétro n° 5** faite (page de décisions <https://claude.ai/artifact/D7t8eHhyPvcA1pvnrC8kCA>, db `reponses`, ne pas y écrire) :
+  copies locales des skills mattpocock **supprimées**, skills d'origine (`/mattpocock-skills:<nom>`) ; R1 `scripts/check.sh` +
+  fiche ovh-other (`OVH_LOCAL_READY` : jeju seulement si libudev) ; R2 CI aussi sur `wip-*` ; R3 `CLAUDE.local.md` réduits
+  (archives à côté) ; R5 tdd laissé au skill de Matt ; R7 setup fait (`docs/agents/`, issues GitHub, étiquettes) ; R8 CLAUDE.md
+  allégé (`docs/agents/suivi.md`, `boucle-echec.md`). **À faire** : R4 = https://github.com/jerhome/emu-rust/issues/6 ; R6 = l'utilisateur lance
+  `/mattpocock-skills:improve-codebase-architecture` (chemins absolus dans les messages) avant la 8.1. `paths-ignore` docs de ci.yml toujours pas fait.
+- **Prochaine session** : 8.0.2 (noms des boutons du core, handy) en flux Matt : grill-with-docs → to-spec → to-tickets (issues) → implement par ticket ; puis 8.1 : to-tickets depuis `docs/specs/v8.1-7z-spec.md`.
+
 ## État au 2026-12-02 21:11 (PC du bureau)
 
 - **v8.0.1-rc.1 taguée et publiée** (pré-release, tag sur la fusion 8fde131 dans `main` ; CI verte sur les trois OS ;
