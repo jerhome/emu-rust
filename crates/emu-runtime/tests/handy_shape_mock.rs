@@ -56,6 +56,8 @@ fn options(root: &Path) -> EmulatorOptions {
     }
 }
 
+/// `emu-rust-content-*` folders of the temporary directory. In the child process that directory is private to
+/// the test (`TMPDIR` set by `run_child`), so other test processes running at the same time cannot be counted.
 fn content_temp_dirs() -> BTreeSet<PathBuf> {
     fs::read_dir(std::env::temp_dir())
         .unwrap()
@@ -134,6 +136,8 @@ fn run_child(name: &str, env: &[(&str, &str)]) -> (bool, String) {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     fs::write(base.join("plain.bin"), ROM).unwrap();
+    let private_tmp = base.join("tmp");
+    fs::create_dir(&private_tmp).unwrap();
     fs::write(
         base.join("Zipped (World).zip"),
         zip::build_zip("inner.bin", ROM),
@@ -148,6 +152,7 @@ fn run_child(name: &str, env: &[(&str, &str)]) -> (bool, String) {
         "--test-threads=1",
     ])
     .env(CHILD_ENV, &base)
+    .env("TMPDIR", &private_tmp)
     .env("MOCK_PATH_ONLY", "1");
     for (k, v) in env {
         cmd.env(k, v);
