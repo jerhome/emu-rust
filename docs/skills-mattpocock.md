@@ -1,5 +1,10 @@
 # Intégration des skills mattpocock — plan version par version
 
+**2026-12-20 : copies locales supprimées (décision de l'utilisateur).** Les 6 copies de `.claude/skills/` ne se
+chargeaient plus hors du lanceur `cc` ; on utilise désormais les skills d'origine (`/mattpocock-skills:<nom>`). Nos
+règles restent celles du CLAUDE.md (pas de PR, délégation aux agents de crate, `reviewer` en plus de `code-review`,
+push par lots) et s'appliquent à ces skills. Ce qui suit est l'historique du plan.
+
 Validé par l'utilisateur le 2026-11-26. Chaque rétro de version décide, skill par skill : **garder**, **adapter** ou
 **abandonner** (tableau apport / coût / décision dans la rétro fusionnée). Si une rétro dit non pour un skill, on revient
 au processus d'avant pour ce skill seulement.
