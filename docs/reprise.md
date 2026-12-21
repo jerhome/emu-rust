@@ -4,6 +4,13 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-21 22:12 (Mac)
+
+- **v8.0.2 publiée** (stable, tag sur 9f6a277 ; archives Windows, Linux, macOS Intel + `SHA256SUMS.txt`) :
+  <https://github.com/jerhome/emu-rust/releases/tag/v8.0.2>. #7, #11, #12 fermés. Sans essai réel (D10).
+- **Prochaine étape : 8.1**, voir le ticket #14 (`needs-triage`) : recaler `wip-8.1` sur `main`, `architecte` vérifie
+  spec / ADR 0027 / design contre la 8.0.1 et la 8.0.2, puis to-spec et to-tickets ; R6 à trancher au tri.
+
 ## État au 2026-12-21 21:30 (Mac)
 
 - **8.0.2 prête à fusionner** (branche `wip-8.0.2`, worktree `../emu-rust-wt802` sur le Mac) : `code-review`
