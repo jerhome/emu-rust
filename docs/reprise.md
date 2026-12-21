@@ -4,6 +4,34 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-21 21:30 (Mac)
+
+- **8.0.2 prête à fusionner** (branche `wip-8.0.2`, worktree `../emu-rust-wt802` sur le Mac) : `code-review`
+  (Standards + Spec) faite depuis `main`, corrections commitées : 79d0166 (ui : noms du core réservés aux systèmes
+  **personnalisés**, décision de l'utilisateur du 2026-12-21 ; Journal via `display_message`, borné ; nom vide après
+  nettoyage = pas de nom ; tests de rendu egui : textes, ordre, intertitre, gris), fbc0e53 (version 8.0.2, CHANGELOG,
+  ADR 0025 complété, provenance karri), puis lignes Markdown ≤ 120 et cette reprise.
+- **Reste, dans l'ordre** : `qa-systems` (vérification complète sur OVH) ; CI de `wip-8.0.2` ; fusion dans `main` avec
+  l'accord de l'utilisateur (ferme #11 et #12, puis fermer #7) ; README « Version stable » et feuille de route à la
+  livraison ; tag après accord.
+- **Pour une 8.0.x** : un nom du core très long contenant un chemin est coupé à 64 caractères avant le masquage des
+  dossiers (bout de chemin possible) ; un chemin quelconque envoyé par le core reste affiché (comme les autres
+  messages) ; `pub` → `pub(crate)` pour `KEYS_UNUSED_BY_CORE` / `core_button_names_line` ; odeurs notées : Feature Envy
+  de `input_descriptors`, type pour (bouton, nom), aides dupliquées de `tests/handy_real.rs`.
+- **Plugin** : `mattpocock-skills` doit être installé sur chaque poste (`/plugin install mattpocock-skills@mattpocock`),
+  la marketplace seule ne suffit pas. agents-home cloné sur le Mac (`../agents-home`). `ovh-other` absent du Mac :
+  vérifications par `ssh ovh-build` ; `~/src/emu-rust-wt802-ui` n'y est pas un dépôt git (recréé par `git archive`).
+
+## État au 2026-12-20 21:15 (PC du bureau)
+
+- **8.0.2 démarrée** en flux Matt : grill-with-docs (page <https://claude.ai/artifact/EKFGzp6JJdoP24sMVVKvME>,
+  db `reponses` : D1–D9 acceptées, D10 = **pas d'essai réel**, D11 = 3 issues de feuille de route) → spec **#7** →
+  tickets **#11** (ui, 05521d3) et **#12** (qa-systems, 4705514), commités « Closes #n » dans `wip-8.0.2` ;
+  amendement ADR 0025 + terme du glossaire (6544ec7). Issues de feuille de route : #8 (8.1–8.6), #9 (9.x), #10 (10).
+- **Diagnostic confirmé par #12** : le vrai handy envoie ses noms **sans** suffixe « (L) » : « L — Option 1 ».
+  Le défaut était l'affichage. Test `#[ignore]` `handy_real.rs`, ROM homebrew TreeJumper (GPL-3.0, épinglée).
+- Cron de suivi : toutes les 15 min (choix de l'utilisateur).
+
 ## État au 2026-12-20 19:56 (PC du bureau)
 
 - **8.0.1 stable** : version 8.0.1 fusionnée dans `main` (d0850cc, poussée) **sans essai réel** (décision de l'utilisateur) ; inclut 470e3a1 (test instable `emulator_mock`). Tag `v8.0.1` après CI verte (agent platform-build).

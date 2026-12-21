@@ -667,15 +667,17 @@ impl App {
             _ => PadStyle::detect(&core_id, options.content.first().unwrap_or(Path::new(""))),
         };
         let custom_system = system_info.is_some_and(|s| s.is_custom());
-        let pad_names = if style == PadStyle::Generic {
-            crate::input_descriptors::names_for(
-                emulator.input_descriptors(),
-                &options.dirs.cache_dir(),
-                &core_id,
-            )
-        } else {
-            Vec::new()
-        };
+        let (pad_names, names_line) = crate::input_descriptors::names_at_launch(
+            custom_system,
+            style,
+            emulator.input_descriptors(),
+            &options.dirs.cache_dir(),
+            &core_id,
+            &text::HiddenFolders::of(&options.dirs, &options.config),
+        );
+        if let Some(line) = names_line {
+            tracing::info!("{line}");
+        }
         let profile = system_info.map_or_else(
             || style.profile_key(&core_id),
             |system| profile_key_for(system, style, &core_id),
