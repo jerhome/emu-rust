@@ -579,6 +579,10 @@ fetch_custom() {
         5ecc11cd8bbc1844d6b603f8f5847f753d922273c563b06ee7f9da01cd7b8768
     # 8.0.2, handy (Atari Lynx) button names: TreeJumper by OldAtAtari (LICENSE = GPL-3.0, whole repository, source and
     # the built cart/treeJumper.lnx, 27590 bytes), pinned to commit a5134a5e0a3bbf8ccf9e6ab7b12390bbfa1cb299.
+    # Provenance: the pinned README says the game is based on game.c of a Lynx template "created originally by karri"
+    # (with additions by Nop90, AtariAge Lynx Programming forum) and builds with "karri's version" of the Lynx tools
+    # (cc65). So karri is the author of that template and toolchain, not a commercial source; we download only this
+    # free GPL-3.0 homebrew ROM, never a commercial game or BIOS. Not verified: karri's own licence terms.
     fetch_file 'https://raw.githubusercontent.com/OldAtAtari/TreeJumper/a5134a5e0a3bbf8ccf9e6ab7b12390bbfa1cb299/cart/treeJumper.lnx' \
         lynx/treeJumper.lnx dded012c69f5536b0b3046d23e378465c7d06aa18718a3cdc9e0f7220d4da77a
 }

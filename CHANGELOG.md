@@ -2,6 +2,25 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.0.2] - 2026-12-21
+
+Écran des touches d'un système personnalisé (#7, #11, #12).
+
+### Modifié
+
+- Écran des touches d'un système personnalisé : chaque ligne s'affiche « bouton — nom donné par le core »
+  (par exemple « L — Option 1 » ou « Start — Pause » avec `handy`). Quand ce nom est identique au nom générique du
+  bouton (sans tenir compte de la casse ni des espaces autour), il n'est pas répété : « A » au lieu de « A — A ».
+- Les boutons nommés par le core sont listés d'abord ; les autres sont regroupés sous « Non utilisés par le core »,
+  en gris. Tous restent réattribuables.
+- Ligne du Journal « noms des boutons reçus du core : N » (ou « aucun »).
+- Les systèmes officiels et la page Manettes sont inchangés.
+
+### Ajouté
+
+- Test manuel (`#[ignore]`) avec le vrai core `handy` et la ROM homebrew TreeJumper (téléchargée par
+  `scripts/fetch-test-assets.sh`).
+
 ## [8.0.1] - 2026-12-20
 
 Corrections issues de l'essai réel de la 8.0.0 (reprend la 8.0.1-rc.1 du 2026-12-02, validée le 2026-12-20).
