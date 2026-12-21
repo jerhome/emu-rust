@@ -206,11 +206,11 @@ Contrôle du lot PU4 contre le contrat. Prime sur le §10, le §11 et l'amendeme
   autres cores écrasés par « Garder vos touches » non rendus) ; après « Oublier ses jeux » d'une bascule avec
   déplacement, l'annulation restaure la définition sans ses DAT importés.
 
-## Amendement du 2026-12-20 (8.0.2) — noms des boutons du core
+## Amendement du 2026-12-20, complété le 2026-12-21 (8.0.2) — noms des boutons du core
 
 Décidé par l'utilisateur (page de décisions de la 8.0.2, D1 à D11, le 2026-12-20, voir l'issue #7). L'amendement
-porte sur D1–D9 ; D10 (pas d'essai réel de la 8.0.2) et D11 (issues de feuille de route traitées à part) ne sont pas
-des décisions d'architecture et n'y figurent pas. Prime sur le §11 et l'amendement PU4 pour ces points.
+porte sur D1–D9 ; D10 (pas d'essai réel de la 8.0.2) et D11 (issues de feuille de route traitées à part) ne sont
+pas des décisions d'architecture et n'y figurent pas. Prime sur le §11 et l'amendement PU4 pour ces points.
 
 - **Où** : écran des touches en jeu d'un système personnalisé seulement. Inchangés : la page Manettes de la
   bibliothèque et les systèmes officiels (sans noms du core).

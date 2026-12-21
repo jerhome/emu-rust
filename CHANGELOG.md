@@ -9,8 +9,9 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage :
 ### Modifié
 
 - Écran des touches d'un système personnalisé : chaque ligne s'affiche « bouton — nom donné par le core »
-  (par exemple « L — Option 1 » ou « Start — Pause » avec `handy`). Quand ce nom est identique au nom générique du
-  bouton (sans tenir compte de la casse ni des espaces autour), il n'est pas répété : « A » au lieu de « A — A ».
+  (par exemple « L — Option 1 » ou « Start — Pause » avec `handy`). Quand ce nom est identique au nom
+  générique du bouton (sans tenir compte de la casse ni des espaces autour), il n'est pas répété :
+  « A » au lieu de « A — A ».
 - Les boutons nommés par le core sont listés d'abord ; les autres sont regroupés sous « Non utilisés par le core »,
   en gris. Tous restent réattribuables.
 - Ligne du Journal « noms des boutons reçus du core : N » (ou « aucun »).
