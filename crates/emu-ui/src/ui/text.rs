@@ -1365,16 +1365,22 @@ mod tests {
 }
 
 /// « A — Tir »: the name of the button on the pad, then the one the core gave it (control of a custom system).
-/// A name equal to the button (case and surrounding spaces ignored) is not repeated: « A », not « A — A ».
+/// A name equal to the button ([`same_name`]) is not repeated: « A », not « A — A »; a blank one is no name.
 pub fn button_with_name(button: &str, core_name: Option<&str>) -> String {
-    match core_name {
-        Some(name)
-            if !name.is_empty() && name.trim().to_lowercase() != button.trim().to_lowercase() =>
-        {
-            format!("{button} — {name}")
-        }
+    match core_name.and_then(core_name_text) {
+        Some(name) if !same_name(name, button) => format!("{button} — {name}"),
         _ => button.to_owned(),
     }
+}
+
+/// A button name from a core as shown: spaces around removed; `None` when nothing is left (no name).
+pub(crate) fn core_name_text(name: &str) -> Option<&str> {
+    Some(name.trim()).filter(|n| !n.is_empty())
+}
+
+/// Two button names read the same: case and surrounding spaces ignored.
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 /// Subtitle above the buttons the core did not name (control screen of a custom system).
@@ -1399,6 +1405,13 @@ mod button_name_tests {
         assert_eq!(button_with_name("A", Some("Tir")), "A — Tir");
         assert_eq!(button_with_name("A", None), "A");
         assert_eq!(button_with_name("A", Some("")), "A");
+    }
+
+    #[test]
+    fn a_blank_name_is_no_name_and_a_kept_name_loses_its_spaces() {
+        assert_eq!(button_with_name("A", Some("   ")), "A");
+        assert_eq!(button_with_name("A", Some(" \t ")), "A");
+        assert_eq!(button_with_name("L", Some("  Option 1 ")), "L — Option 1");
     }
 
     #[test]

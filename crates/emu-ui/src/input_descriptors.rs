@@ -146,12 +146,12 @@ pub(crate) fn pad_names(descriptors: &[InputDescriptor]) -> Vec<(JoypadButton, S
     names
 }
 
-/// The name a core gave to `button`, if it did.
+/// The name a core gave to `button`, if it did (a blank name is no name, as on screen).
 pub(crate) fn name_of(names: &[(JoypadButton, String)], button: JoypadButton) -> Option<&str> {
     names
         .iter()
         .find(|(b, _)| *b == button)
-        .map(|(_, n)| n.as_str())
+        .and_then(|(_, n)| crate::ui::text::core_name_text(n))
 }
 
 /// One row of the control screen of a custom system.
@@ -159,8 +159,9 @@ pub(crate) fn name_of(names: &[(JoypadButton, String)], button: JoypadButton) ->
 pub(crate) struct KeyRow {
     pub button: JoypadButton,
     pub label: String,
-    /// Named by the core (or no name at all announced): shown normally; otherwise greyed under the subtitle.
-    pub used: bool,
+    /// Named by the core, and also true for every row when the core announced no name at all: shown normally;
+    /// false: greyed under the « not used » header.
+    pub used_by_core: bool,
 }
 
 /// The rows of the control screen, in display order: the buttons the core named first (pad order), then the others.
@@ -174,11 +175,11 @@ pub(crate) fn key_rows(style: PadStyle, names: &[(JoypadButton, String)]) -> Vec
             KeyRow {
                 button,
                 label: crate::ui::text::button_with_name(style.button_name(button), name),
-                used: names.is_empty() || name.is_some(),
+                used_by_core: names.is_empty() || name.is_some(),
             }
         })
         .collect();
-    let (mut used, unused): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.used);
+    let (mut used, unused): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.used_by_core);
     used.extend(unused);
     used
 }
@@ -191,6 +192,26 @@ pub(crate) fn names_log_line(style: PadStyle, names: &[(JoypadButton, String)]) 
         .collect::<Vec<_>>()
         .join(", ");
     crate::ui::text::core_button_names_line(names.len(), &list)
+}
+
+/// The names of the buttons for the game being launched, and the Journal line that reports them. Only a custom
+/// system uses them: an official system keeps its control screen as it was and writes no line, whatever the core
+/// announced or the cache holds. The line goes through [`crate::ui::text::display_message`] like the other
+/// messages: one clean line, no hidden folder in it.
+pub(crate) fn names_at_launch(
+    custom_system: bool,
+    style: PadStyle,
+    running: &[InputDescriptor],
+    cache_dir: &Path,
+    core: &str,
+    hidden: &crate::ui::text::HiddenFolders,
+) -> (Vec<(JoypadButton, String)>, Option<String>) {
+    if !custom_system || style != PadStyle::Generic {
+        return (Vec::new(), None);
+    }
+    let names = names_for(running, cache_dir, core);
+    let line = crate::ui::text::display_message(&names_log_line(style, &names), hidden);
+    (names, Some(line))
 }
 
 /// Names announced by the running core, else the ones kept from an earlier run or dry run.
@@ -336,7 +357,7 @@ mod tests {
 
     fn labels(rows: &[KeyRow], used: bool) -> Vec<&str> {
         rows.iter()
-            .filter(|r| r.used == used)
+            .filter(|r| r.used_by_core == used)
             .map(|r| r.label.as_str())
             .collect()
     }
@@ -358,15 +379,18 @@ mod tests {
             assert!(used.contains(&expected), "{expected} in {used:?}");
         }
         assert_eq!(labels(&rows, false), ["X", "Y", "L2", "R2", "L3", "R3"]);
-        let first_unused = rows.iter().position(|r| !r.used).unwrap();
-        assert!(rows[first_unused..].iter().all(|r| !r.used), "used first");
+        let first_unused = rows.iter().position(|r| !r.used_by_core).unwrap();
+        assert!(
+            rows[first_unused..].iter().all(|r| !r.used_by_core),
+            "used first"
+        );
         assert_eq!(rows.len(), PadStyle::Generic.buttons().len());
     }
 
     #[test]
     fn no_name_at_all_leaves_the_screen_as_it_was() {
         let rows = key_rows(PadStyle::Generic, &[]);
-        assert!(rows.iter().all(|r| r.used));
+        assert!(rows.iter().all(|r| r.used_by_core));
         let order: Vec<JoypadButton> = rows.iter().map(|r| r.button).collect();
         assert_eq!(order, PadStyle::Generic.buttons());
         assert_eq!(rows[0].label, "Haut");
@@ -402,6 +426,142 @@ mod tests {
             names_log_line(PadStyle::Generic, &[]),
             "noms des boutons reçus du core : aucun"
         );
+    }
+
+    #[test]
+    fn a_name_of_control_or_format_characters_only_is_no_name() {
+        let names = pad_names(&[
+            d(0, 1, 9, "\u{1}\u{7}\u{1b}\u{7f}"),
+            d(0, 1, 10, " \u{202e}\u{200b}\t\n "),
+            d(0, 1, 8, "Tir"),
+        ]);
+        assert_eq!(name_of(&names, JoypadButton::X), None);
+        assert_eq!(name_of(&names, JoypadButton::L), None);
+        let rows = key_rows(PadStyle::Generic, &names);
+        assert!(labels(&rows, false).contains(&"X"), "not named: greyed");
+        assert!(labels(&rows, false).contains(&"L"), "not named: greyed");
+        assert_eq!(labels(&rows, true), ["A — Tir"]);
+        // A blank name that reached the list anyway (edited file, other path) is no name either.
+        let blank = vec![(JoypadButton::X, "   ".to_owned())];
+        assert_eq!(name_of(&blank, JoypadButton::X), None);
+        assert!(
+            key_rows(PadStyle::Generic, &blank)
+                .iter()
+                .all(|r| !r.used_by_core && !r.label.contains('—')),
+            "no « X —    »"
+        );
+    }
+
+    fn hidden() -> crate::ui::text::HiddenFolders {
+        crate::ui::text::HiddenFolders::new(Path::new("emu-data-root"), &[])
+    }
+
+    #[test]
+    fn a_custom_system_writes_the_journal_line_when_the_game_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let running = [d(0, 1, 10, "Option 1"), d(0, 1, 3, "Pause")];
+        let (names, line) = names_at_launch(
+            true,
+            PadStyle::Generic,
+            &running,
+            dir.path(),
+            "handy",
+            &hidden(),
+        );
+        assert_eq!(names.len(), 2);
+        let line = line.expect("a custom system writes the line");
+        assert_eq!(
+            line,
+            "noms des boutons reçus du core : 2 (L=Option 1, Start=Pause)"
+        );
+        let (names, line) =
+            names_at_launch(true, PadStyle::Generic, &[], dir.path(), "handy", &hidden());
+        assert!(names.is_empty());
+        assert_eq!(
+            line.as_deref(),
+            Some("noms des boutons reçus du core : aucun")
+        );
+    }
+
+    #[test]
+    fn an_official_system_with_the_generic_pad_ignores_the_names_and_writes_no_line() {
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), "handy", &[d(0, 1, 10, "Option 1")]).unwrap();
+        let running = [d(0, 1, 11, "Option 2")];
+        for announced in [&running[..], &[]] {
+            let (names, line) = names_at_launch(
+                false,
+                PadStyle::Generic,
+                announced,
+                dir.path(),
+                "handy",
+                &hidden(),
+            );
+            assert!(names.is_empty(), "{names:?}");
+            assert_eq!(line, None);
+            let rows = key_rows(PadStyle::Generic, &names);
+            let order: Vec<JoypadButton> = rows.iter().map(|r| r.button).collect();
+            assert_eq!(order, PadStyle::Generic.buttons(), "order of before");
+            assert!(
+                rows.iter()
+                    .all(|r| r.used_by_core && !r.label.contains('—'))
+            );
+        }
+    }
+
+    #[test]
+    fn the_journal_line_is_bounded_and_never_shows_a_hidden_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "n".repeat(500);
+        let mut running: Vec<InputDescriptor> = (0..32).map(|id| d(0, 1, id, &long)).collect();
+        running.extend((0..16).map(|id| d(0, 1, id, "Doublon")));
+        let (names, line) = names_at_launch(
+            true,
+            PadStyle::Generic,
+            &running,
+            dir.path(),
+            "handy",
+            &hidden(),
+        );
+        let line = line.unwrap();
+        assert_eq!(names.len(), JoypadButton::ALL.len(), "one per button");
+        assert!(
+            names
+                .iter()
+                .all(|(_, n)| n.chars().count() <= MAX_NAME_CHARS)
+        );
+        let bound = "noms des boutons reçus du core : 16 ()".chars().count()
+            + PadStyle::Generic
+                .buttons()
+                .iter()
+                .map(|b| {
+                    PadStyle::Generic.button_name(*b).chars().count() + "=, ".len() + MAX_NAME_CHARS
+                })
+                .sum::<usize>();
+        assert!(
+            line.chars().count() <= bound,
+            "{} > {bound}",
+            line.chars().count()
+        );
+        assert!(!line.contains("Doublon"), "first name per button");
+
+        let path = Path::new("emu-data-root").join("roms").join("jeu.lnx");
+        let running = [d(0, 1, 8, &format!("{}\n\u{202e}", path.display()))];
+        let (_, line) = names_at_launch(
+            true,
+            PadStyle::Generic,
+            &running,
+            dir.path(),
+            "handy",
+            &hidden(),
+        );
+        let line = line.unwrap();
+        assert!(!line.contains("emu-data-root"), "{line}");
+        assert!(
+            !line.contains('\u{202e}') && !line.contains('\n'),
+            "{line:?}"
+        );
+        assert!(line.ends_with("(A=roms/jeu.lnx)"), "{line}");
     }
 
     #[test]

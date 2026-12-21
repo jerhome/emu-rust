@@ -60,15 +60,15 @@ pub(super) fn show(
                     .num_columns(2)
                     .spacing([16.0, 4.0])
                     .show(ui, |ui| {
-                        let mut subtitle_done = false;
+                        let mut unused_header_shown = false;
                         for row in crate::input_descriptors::key_rows(style, data.pad_names) {
                             let button = row.button;
-                            if !row.used && !subtitle_done {
-                                subtitle_done = true;
+                            if !row.used_by_core && !unused_header_shown {
+                                unused_header_shown = true;
                                 ui.label(RichText::new(text::KEYS_UNUSED_BY_CORE).strong());
                                 ui.end_row();
                             }
-                            if row.used {
+                            if row.used_by_core {
                                 ui.label(row.label);
                             } else {
                                 ui.label(RichText::new(row.label).weak());
