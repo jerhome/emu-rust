@@ -273,7 +273,7 @@ fn scanned(db: &mut Library, roms: &Path) -> Vec<Game> {
 
 #[test]
 fn the_cover_of_a_7z_follows_its_file_and_changes_with_its_content() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_dir::TestDir::new();
     let roms = tmp.path().join("roms");
     let sub = roms.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
@@ -298,7 +298,7 @@ fn the_cover_of_a_7z_follows_its_file_and_changes_with_its_content() {
 /// Discs and DOS folders are never hashed: the key of 8.0, so their cached covers are found again.
 #[test]
 fn the_keys_of_discs_and_dos_folders_are_those_of_8_0() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::test_dir::TestDir::new();
     let roms = tmp.path().join("roms");
     let cd = roms.join("megacd");
     let dos = roms.join("dos").join("Monkey");

@@ -575,7 +575,7 @@ mod tests {
     /// The rule of [`unknown_core_zip_is_inspected`], for a `.7z`.
     #[test]
     fn unknown_core_7z_is_inspected() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::TestDir::new();
         let prefs = CorePreferences::builtin();
         let direct = |name: &str, files: &[(&str, &[u8])]| {
             let path = dir.path().join(name);

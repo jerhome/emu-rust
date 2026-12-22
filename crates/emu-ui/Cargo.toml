@@ -41,7 +41,8 @@ opener = { version = "0.9", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [dev-dependencies]
-# Encoders, for the archives built by tests/support/sevenz.rs.
+# Encoders and checksums, for the archives built by tests/support/sevenz.rs.
+crc32fast = "1.5"
 sevenz-rust2 = { workspace = true, features = ["compress"] }
 tempfile = { workspace = true }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }

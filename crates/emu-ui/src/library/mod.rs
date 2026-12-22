@@ -990,7 +990,9 @@ impl LibraryUi {
         }
     }
 
-    /// emu-runtime does not extract a `.7z` yet (ticket #16): it would hand the archive itself to the core, as if it
+    /// TODO(#16): remove with `text::LAUNCH_7Z` once a `.7z` is extracted before the launch.
+    ///
+    /// emu-runtime does not extract a `.7z` yet: it would hand the archive itself to the core, as if it
     /// were the game. Refused unless the core lists `7z`. A core to install whose `.info` is not known yet is
     /// installed first: the launch comes back here.
     fn is_7z_the_core_cannot_read(
@@ -1935,7 +1937,8 @@ impl LibraryUi {
         }
     }
 
-    /// ROM folder choice, folder path (container, no file manager) unclassified and unread files of the scan.
+    /// ROM folder choice, folder path (container, no file manager), unclassified files and unread files of
+    /// the scan.
     fn folder_dialog(&mut self, ctx: &egui::Context) {
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let focus = std::mem::take(&mut self.focus_dialog);

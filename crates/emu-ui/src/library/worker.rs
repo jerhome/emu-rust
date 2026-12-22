@@ -420,7 +420,7 @@ mod tests {
     /// A NES dump header has to be removed: the entry is decoded, so the scan waits for whatever else decodes.
     #[test]
     fn a_scan_decodes_under_the_gate_of_the_application() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_dir::TestDir::new();
         let roms = tmp.path().join("roms");
         std::fs::create_dir(&roms).unwrap();
         let mut rom = b"NES\x1a\x01\x01".to_vec();

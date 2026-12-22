@@ -33,9 +33,15 @@ pub mod log;
 mod pad_mode;
 mod platform;
 mod ps1_bios;
+#[cfg(test)]
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
 mod shutdown;
 #[cfg(test)]
 mod test_archive;
+#[cfg(test)]
+#[path = "../../../tests/support/test_dir.rs"]
+mod test_dir;
 mod theme;
 mod ui;
 mod window_icon;

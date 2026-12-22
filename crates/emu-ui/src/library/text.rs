@@ -196,7 +196,7 @@ pub fn scan_done(r: &ScanReport) -> String {
         r.added, r.updated, r.unchanged, r.removed
     );
     if !r.errors.is_empty() {
-        s.push_str(&format!(", {} fichiers illisibles", r.errors.len()));
+        s.push_str(&format!(", {} fichiers non lus", r.errors.len()));
     }
     if r.unclassified > 0 {
         s.push_str(&format!(", {} fichiers non classés", r.unclassified));

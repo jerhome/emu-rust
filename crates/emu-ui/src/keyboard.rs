@@ -735,7 +735,7 @@ mod tests {
 
     #[test]
     fn style_from_7z_entry() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::TestDir::new();
         let style = |core: &str, name: &str| {
             let path = dir.path().join("a.7Z");
             let files: [(&str, &[u8]); 2] = [("readme.txt", b"x"), (name, b"rom")];

@@ -15,18 +15,6 @@ use emu_ui::{Config, DataDirs};
 use sevenz::{Method, RawArchive};
 use test_dir::TestDir;
 
-// `sevenz.rs` calls `crc32fast::hash`: this file stands in for that crate, which emu-ui does not depend on.
-extern crate self as crc32fast;
-
-/// CRC-32 (IEEE), as `crc32fast::hash`.
-pub fn hash(data: &[u8]) -> u32 {
-    !data.iter().fold(!0, |crc, byte| {
-        (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
-            (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
-        })
-    })
-}
-
 const SCAN_TIME: Duration = Duration::from_secs(60);
 const ZIPPED_DISC: &str =
     "Les CD ne se lisent pas dans un zip : décompressez-le ou convertissez-le en CHD.";
@@ -90,7 +78,7 @@ fn the_games_are_listed_and_the_refusals_explained() {
     h.scan(SCAN_TIME);
     assert_eq!(h.games(), ["Good Game"]);
     let shown = h.drawn().join("\n");
-    assert!(shown.contains("8 fichiers illisibles"), "{shown}");
+    assert!(shown.contains("8 fichiers non lus"), "{shown}");
     assert!(shown.contains("Voir les fichiers non lus"), "{shown}");
 
     h.open_scan_errors();

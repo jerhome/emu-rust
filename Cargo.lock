@@ -853,6 +853,7 @@ name = "emu-ui"
 version = "8.0.2"
 dependencies = [
  "chrono",
+ "crc32fast",
  "egui",
  "egui-winit",
  "egui_glow",
