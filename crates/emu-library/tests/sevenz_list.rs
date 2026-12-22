@@ -218,6 +218,18 @@ fn unreadable_archives_say_why() {
     let d = dir();
     let hidden = d.list(&sevenz::encrypted_header("a.md", DATA));
     assert!(matches!(hidden, Err(ListError::Encrypted)), "{hidden:?}");
+    let zstd = d.file("zstd.7z", &sevenz::zstd_header("a.md", DATA).build());
+    for r in [
+        list_entries(&zstd).map(|_| ()),
+        list_extensions(&zstd).map(|_| ()),
+    ] {
+        let e = r.unwrap_err();
+        assert!(
+            matches!(&e, ListError::Unsupported(m) if m == "ZSTD"),
+            "{e:?}"
+        );
+        assert_eq!(e.to_string(), "compression non prise en charge : ZSTD");
+    }
     let good = RawArchive::stored(&[("a.md", DATA)]).build();
     for bytes in [&good[..good.len() - 1], &good[..20], b"", b"7z not at all"] {
         let r = list_entries(&d.file("cut.7z", bytes));

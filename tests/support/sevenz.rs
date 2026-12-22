@@ -237,6 +237,8 @@ pub enum HeaderForm {
     Lzma,
     /// Behind an AES coder ("encrypt file names"). The bytes are not really encrypted.
     Aes,
+    /// Behind a method emu-rust does not read (its id only: the bytes are not compressed).
+    Zstd,
 }
 
 /// A whole archive. Entries with data are taken by the folders in order.
@@ -290,6 +292,10 @@ impl RawArchive {
                 let mut hidden: Vec<u8> = plain.iter().map(|b| b ^ 0x5A).collect();
                 hidden.resize(hidden.len().next_multiple_of(16), 0);
                 encoded_header(&mut packs, Coder::aes(), hidden, &plain)
+            }
+            HeaderForm::Zstd => {
+                let coder = Coder::with_id(EncoderMethod::ID_ZSTD, &[]);
+                encoded_header(&mut packs, coder, plain.clone(), &plain)
             }
         };
         assemble(&packs, &header)
@@ -612,6 +618,14 @@ pub fn encrypted_header(name: &str, data: &[u8]) -> RawArchive {
     RawArchive {
         header: HeaderForm::Aes,
         ..encrypted_data(name, data)
+    }
+}
+
+/// Header compressed by a method emu-rust does not read: nothing can be listed.
+pub fn zstd_header(name: &str, data: &[u8]) -> RawArchive {
+    RawArchive {
+        header: HeaderForm::Zstd,
+        ..RawArchive::stored(&[(name, data)])
     }
 }
 

@@ -64,6 +64,9 @@ pub enum EntryAccess {
 pub enum ListError {
     #[error("{}", Fault::Encrypted.message())]
     Encrypted,
+    /// The header itself is compressed by a method not read: its name.
+    #[error("{}", Fault::Unsupported(.0.clone()).message())]
+    Unsupported(String),
     #[error("{}", Fault::FileTooLarge.message())]
     TooLarge,
     #[error("{}", Fault::Corrupt.message())]
@@ -168,7 +171,8 @@ impl From<Fault> for ListError {
             | Fault::HeaderTooLarge
             | Fault::BlockTooLarge
             | Fault::TooMuchMemory => ListError::TooLarge,
-            Fault::Unsupported(_) | Fault::Corrupt | Fault::Zip(_) => ListError::Corrupt,
+            Fault::Unsupported(method) => ListError::Unsupported(method),
+            Fault::Corrupt | Fault::Zip(_) => ListError::Corrupt,
         }
     }
 }
