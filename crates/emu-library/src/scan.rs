@@ -173,13 +173,33 @@ pub(crate) struct Found {
     pub(crate) is_dir: bool,
 }
 
+/// Stored hashes of a content, compared by the cover invalidation and the moved-file check.
+#[derive(Clone, Copy)]
+struct ContentId {
+    /// Size of the hashed content (the entry of an archive).
+    size: i64,
+    crc32: Option<i64>,
+    /// `None` for a content known by its archive header only.
+    sha1: Option<[u8; 20]>,
+}
+
+impl ContentId {
+    /// Two SHA1 decide alone; when one is missing, CRC32 + size. `None`: neither side has any hash.
+    fn same(&self, other: &ContentId) -> Option<bool> {
+        match (self.sha1, other.sha1, self.crc32, other.crc32) {
+            (Some(a), Some(b), _, _) => Some(a == b),
+            (None, None, None, None) => None,
+            (_, _, Some(a), Some(b)) => Some(a == b && self.size == other.size),
+            _ => Some(false),
+        }
+    }
+}
+
 struct Existing {
     id: i64,
     file_size: i64,
     mtime: i64,
-    sha1: Option<[u8; 20]>,
-    /// Full-content CRC32 (the moved-file check of 7.1 compares it when no SHA1 is stored).
-    crc32: Option<i64>,
+    content: ContentId,
     entry: Option<String>,
     system: String,
     pinned: bool,
@@ -1917,7 +1937,7 @@ fn load_existing(conn: &Connection) -> Result<HashMap<String, Existing>, Library
     let mut stmt = conn
         .prepare(
             "SELECT id, path, file_size, mtime_unix, sha1, entry, system, pinned, identification, is_dir,
-                    title, region, needs_32x, crc32
+                    title, region, needs_32x, crc32, size
              FROM game",
         )
         .map_err(db_error)?;
@@ -1928,8 +1948,11 @@ fn load_existing(conn: &Connection) -> Result<HashMap<String, Existing>, Library
                 id: r.get(0)?,
                 file_size: r.get(2)?,
                 mtime: r.get(3)?,
-                sha1: sha1_from(r.get(4)?),
-                crc32: r.get(13)?,
+                content: ContentId {
+                    size: r.get(14)?,
+                    crc32: r.get(13)?,
+                    sha1: sha1_from(r.get(4)?),
+                },
                 entry: r.get(5)?,
                 system: r.get(6)?,
                 pinned: r.get::<_, i64>(7)? != 0,
@@ -2127,9 +2150,9 @@ fn store(
             to_i64(found.file_size),
             found.mtime,
             full.map(|h| i64::from(h.crc32)),
-            full.as_ref().map(|h| &h.sha1[..]),
+            full.as_ref().and_then(|h| h.sha1.as_ref().map(|s| &s[..])),
             headerless.map(|h| i64::from(h.crc32)),
-            headerless.as_ref().map(|h| &h.sha1[..]),
+            headerless.as_ref().and_then(|h| h.sha1.as_ref().map(|s| &s[..])),
             title,
             identification_text(id.how),
             pinned,
@@ -2145,9 +2168,15 @@ fn store(
     } else {
         store_media(conn, &found.key, &found.media)?;
     }
-    // Covers are cached by content hash: a different content needs a new lookup.
+    let content = ContentId {
+        size: to_i64(analysis.size),
+        crc32: full.map(|h| i64::from(h.crc32)),
+        sha1: full.and_then(|h| h.sha1),
+    };
+    // Covers are cached by content hash: a different content needs a new lookup. A game never hashed (disc, DOS)
+    // keeps its cover.
     if let Some(old) = existing
-        && old.sha1 != full.map(|h| h.sha1)
+        && old.content.same(&content) == Some(false)
     {
         conn.execute("DELETE FROM cover WHERE game = ?1", [old.id])
             .map_err(db_error)?;
@@ -2213,8 +2242,7 @@ struct Twin {
     system: String,
     file_size: i64,
     mtime: i64,
-    sha1: Option<[u8; 20]>,
-    crc32: Option<i64>,
+    content: ContentId,
     is_dir: bool,
     name: Option<std::ffi::OsString>,
 }
@@ -2226,15 +2254,14 @@ impl Twin {
             system: old.system.clone(),
             file_size: old.file_size,
             mtime: old.mtime,
-            sha1: old.sha1,
-            crc32: old.crc32,
+            content: old.content,
             is_dir: old.is_dir,
             name: Path::new(path).file_name().map(ToOwned::to_owned),
         }
     }
 
-    /// Same system and size, then the same content (SHA1, else CRC32); without any hash on either side, the same
-    /// file name and mtime (disc images, game folders, files above the hash bound).
+    /// Same system and size, then the same content ([`ContentId::same`]); without any hash on either side, the
+    /// same file name and mtime (disc images, game folders, files above the hash bound).
     fn same_game(&self, other: &Twin) -> bool {
         if self.system != other.system
             || self.file_size != other.file_size
@@ -2242,21 +2269,16 @@ impl Twin {
         {
             return false;
         }
-        match (self.sha1, other.sha1, self.crc32, other.crc32) {
-            (Some(a), Some(b), _, _) => a == b,
-            (None, None, Some(a), Some(b)) => a == b,
-            (None, None, None, None) => {
-                self.name.is_some() && self.name == other.name && self.mtime == other.mtime
-            }
-            _ => false,
-        }
+        self.content.same(&other.content).unwrap_or_else(|| {
+            self.name.is_some() && self.name == other.name && self.mtime == other.mtime
+        })
     }
 }
 
 fn load_twins(conn: &Connection, keys: &[String]) -> Result<Vec<Twin>, LibraryError> {
     let mut stmt = conn
         .prepare_cached(
-            "SELECT id, system, file_size, mtime_unix, sha1, crc32, is_dir FROM game WHERE path = ?1",
+            "SELECT id, system, file_size, mtime_unix, sha1, crc32, is_dir, size FROM game WHERE path = ?1",
         )
         .map_err(db_error)?;
     let mut twins = Vec::new();
@@ -2268,8 +2290,11 @@ fn load_twins(conn: &Connection, keys: &[String]) -> Result<Vec<Twin>, LibraryEr
                     system: r.get(1)?,
                     file_size: r.get(2)?,
                     mtime: r.get(3)?,
-                    sha1: sha1_from(r.get(4)?),
-                    crc32: r.get(5)?,
+                    content: ContentId {
+                        size: r.get(7)?,
+                        crc32: r.get(5)?,
+                        sha1: sha1_from(r.get(4)?),
+                    },
                     is_dir: r.get::<_, i64>(6)? != 0,
                     name: Path::new(key).file_name().map(ToOwned::to_owned),
                 })
@@ -2970,6 +2995,8 @@ fn run_scan(
 
 #[cfg(test)]
 mod custom_tests;
+#[cfg(test)]
+mod no_sha1_tests;
 
 #[cfg(test)]
 mod tests {

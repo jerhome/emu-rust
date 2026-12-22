@@ -728,9 +728,9 @@ pub(crate) fn identify(
                 "SELECT system, source, game FROM dat_entry WHERE sha1 = ?1 ORDER BY rowid",
             )
             .map_err(db_error)?;
-        for v in &variants {
+        for sha1 in variants.iter().filter_map(|v| v.sha1) {
             let rows: Vec<(String, String, String)> = stmt
-                .query_map([&v.sha1[..]], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .query_map([&sha1[..]], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .map_err(db_error)?
                 .collect::<Result<_, _>>()
                 .map_err(db_error)?;
@@ -978,24 +978,19 @@ fn reidentify(cat: &'static Catalog, conn: &Connection, system: &str) -> Result<
             }
         };
         let size = u64::try_from(row.size).unwrap_or(0);
-        let hashes = match (crc_from(row.crc32), sha1_from(row.sha1)) {
-            (Some(crc32), Some(sha1)) => {
-                let full = crate::Hashes { size, crc32, sha1 };
-                let headerless = match (crc_from(row.crc32_nh), sha1_from(row.sha1_nh)) {
-                    (Some(crc32), Some(sha1)) => {
-                        let skip = candidates.first().map_or(0, |s| header_len(s));
-                        Some(crate::Hashes {
-                            size: size.saturating_sub(skip),
-                            crc32,
-                            sha1,
-                        })
-                    }
-                    _ => None,
-                };
-                Some(RomHashes { full, headerless })
-            }
-            _ => None,
-        };
+        // The CRC32 is enough: a row read from an archive header has no SHA1.
+        let hashes = crc_from(row.crc32).map(|crc32| RomHashes {
+            full: crate::Hashes {
+                size,
+                crc32,
+                sha1: sha1_from(row.sha1),
+            },
+            headerless: crc_from(row.crc32_nh).map(|crc32| crate::Hashes {
+                size: size.saturating_sub(candidates.first().map_or(0, |s| header_len(s))),
+                crc32,
+                sha1: sha1_from(row.sha1_nh),
+            }),
+        });
         let stem = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -1646,6 +1641,9 @@ impl Library {
 
 #[cfg(test)]
 mod forget_tests;
+
+#[cfg(test)]
+mod no_sha1_tests;
 
 #[cfg(test)]
 mod tests {

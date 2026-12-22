@@ -36,7 +36,7 @@ fn entry(game: &str, data: &[u8], with_sha1: bool) -> DatEntry {
         rom_name: format!("{game}.bin"),
         size: h.size,
         crc32: h.crc32,
-        sha1: with_sha1.then_some(h.sha1),
+        sha1: h.sha1.filter(|_| with_sha1),
         serial: None,
         region: None,
     }

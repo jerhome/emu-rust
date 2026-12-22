@@ -17,7 +17,8 @@ const SNES_COPIER_HEADER: u64 = 512;
 pub struct Hashes {
     pub size: u64,
     pub crc32: u32,
-    pub sha1: [u8; 20],
+    /// `None` when the hashes come from an archive header, which holds no SHA1.
+    pub sha1: Option<[u8; 20]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,7 @@ impl Hasher {
         Hashes {
             size: self.size,
             crc32: self.crc.finalize(),
-            sha1: self.sha1.finalize().into(),
+            sha1: Some(self.sha1.finalize().into()),
         }
     }
 }
@@ -172,12 +173,15 @@ mod tests {
         assert_eq!(h.crc32, 0xCBF4_3926);
         assert_eq!(h.size, 9);
         assert_eq!(
-            hex(&plain(b"abc").sha1),
+            hex(&plain(b"abc").sha1.unwrap()),
             "a9993e364706816aba3e25717850c26c9cd0d89d"
         );
         let empty = plain(b"");
         assert_eq!(empty.crc32, 0);
-        assert_eq!(hex(&empty.sha1), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        assert_eq!(
+            hex(&empty.sha1.unwrap()),
+            "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+        );
     }
 
     #[test]
