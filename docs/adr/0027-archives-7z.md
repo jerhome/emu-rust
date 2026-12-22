@@ -45,12 +45,13 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
 - **Mémoire et bornes d'entrée** (valeurs T2-8 ; détail au design §2.1) :
   - fichier d'archive ≤ **1 Gio** (comme le `.zip`), contrôlé sur le descripteur ouvert ;
   - nombre d'entrées ≤ **4 096** comme le `.zip`, 65 535 pour la conversion DOS ;
-  - listing par `Archive::read_with_memory_limit`, qui borne depuis la 0.28.0 l'en-tête et les structures lues : valeur
-    **à calibrer au premier ticket**, une archive de 4 096 entrées à noms longs devant être acceptée ;
+  - listing par `Archive::read_with_memory_limit`, qui borne depuis la 0.28.0 l'en-tête et les structures lues :
+    **24 576 Kio**, calibrés le 2026-12-22 (4 096 entrées à noms longs acceptées) ; le listing s'arrête sur annulation ou après
+    **10 s**, car cette limite ne borne pas le temps (150 s mesurées sur un en-tête piégé) ;
   - décodage par `BlockDecoder::new_with_memory_limit`, un fil. emu-rust contrôle **avant** tout décodage la **somme**
     des dictionnaires et modèles du dossier : **256 Mio** plus 8 Mio de marge (tampons LZMA2, petits flux de BCJ2) ;
     quatre codeurs au plus, méthodes de la liste blanche seulement, et **jamais un compresseur alimenté par un autre
-    compresseur** ;
+    codeur**, même à travers un filtre ;
   - la somme compte aussi les tables de probabilités LZMA (jusqu'à 6 Mio par codeur) ;
   - une panique de la dépendance est rattrapée, archive par archive, **sauf dans bzip2** : `libbz2-rs-sys` passe par
     des fonctions `extern "C"`, où une panique arrête le processus. Aucune n'est connue comme atteignable. **Risque

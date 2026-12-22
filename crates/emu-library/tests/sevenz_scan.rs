@@ -499,6 +499,11 @@ fn refused_archives_say_why_and_their_neighbours_are_recognised() {
             "compression non prise en charge : ZSTD",
         ),
         (
+            "zstd-header",
+            sevenz::zstd_header("a.md", d).build(),
+            "compression non prise en charge : ZSTD",
+        ),
+        (
             "chain",
             sevenz::chained_compressors("a.md", d).build(),
             "compression non prise en charge : DEFLATE puis LZMA2",
