@@ -55,7 +55,7 @@ impl PadStyle {
         }
     }
 
-    /// Style for `core_id` playing `content`: the content extension (for a `.zip`, the first entry
+    /// Style for `core_id` playing `content`: the content extension (for a `.zip` or a `.7z`, the first entry
     /// with a known extension), else the core's own style. `.bin` is ambiguous, so it only counts
     /// when the core itself does not point at another system.
     pub fn detect(core_id: &str, content: &Path) -> Self {
@@ -68,6 +68,11 @@ impl PadStyle {
             zip_entry_names(content)
                 .iter()
                 .find_map(|n| Self::from_extension(n.rsplit_once('.')?.1))
+        } else if ext.eq_ignore_ascii_case("7z") {
+            emu_library::archive::list_extensions(content)
+                .unwrap_or_default()
+                .iter()
+                .find_map(|e| Self::from_extension(e))
         } else {
             Self::from_extension(&ext)
         };
@@ -726,6 +731,25 @@ mod tests {
             PadStyle::detect("snes9x", &dir.path().join("missing.zip")),
             PadStyle::Snes
         );
+    }
+
+    #[test]
+    fn style_from_7z_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let style = |core: &str, name: &str| {
+            let path = dir.path().join("a.7Z");
+            let files: [(&str, &[u8]); 2] = [("readme.txt", b"x"), (name, b"rom")];
+            crate::test_archive::write_7z(&path, &files);
+            PadStyle::detect(core, &path)
+        };
+        assert_eq!(style("genesis_plus_gx", "Game.SMS"), PadStyle::MasterSystem);
+        assert_eq!(style("genesis_plus_gx", "d/Game.gg"), PadStyle::GameGear);
+        assert_eq!(style("genesis_plus_gx", "b.txt"), PadStyle::MegaDrive);
+        let bad = dir.path().join("bad.7z");
+        std::fs::write(&bad, b"not a 7z").unwrap();
+        assert_eq!(PadStyle::detect("snes9x", &bad), PadStyle::Snes);
+        let missing = dir.path().join("missing.7z");
+        assert_eq!(PadStyle::detect("snes9x", &missing), PadStyle::Snes);
     }
 
     /// Mega CD discs (2.1): Mega Drive pad and the `genesis_plus_gx` profile, whatever the disc format; the

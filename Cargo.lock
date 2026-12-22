@@ -865,6 +865,7 @@ dependencies = [
  "png",
  "rfd",
  "serde",
+ "sevenz-rust2",
  "sha2",
  "sys-locale",
  "tempfile",

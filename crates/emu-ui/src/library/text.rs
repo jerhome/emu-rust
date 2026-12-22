@@ -469,6 +469,22 @@ pub const UNCLASSIFIED_HELP: &str = "Ces fichiers ont une extension commune à p
                                      relancez « Scanner ».";
 pub const UNCLASSIFIED_SHOW: &str = "Voir les fichiers non classés";
 
+pub const SCAN_ERRORS_SHOW: &str = "Voir les fichiers non lus";
+pub const SCAN_ERRORS_HELP: &str =
+    "Le scan n'a pas pu lire ces fichiers ou n'y a reconnu aucun jeu. Raison pour chacun :";
+
+pub fn scan_errors_title(n: usize) -> String {
+    format!("{n} fichier(s) non lu(s)")
+}
+
+pub fn scan_errors_more(n: usize) -> String {
+    format!("… et {n} autre(s) : voir le Journal, filtre « Tout »")
+}
+
+/// A `.7z` recognised by the scan, for a core that does not read this format.
+pub const LAUNCH_7Z: &str = "ce jeu est dans une archive .7z, qu'emu-rust ne sait pas encore lancer. \
+                             Décompressez-la ou refaites-la en .zip, puis rescannez.";
+
 /// One unclassified file and the folders it may go to (`roms/<id>/` of every system accepting its extension).
 pub fn unclassified_line(path: &Path) -> String {
     let ext = path

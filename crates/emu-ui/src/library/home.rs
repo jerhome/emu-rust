@@ -197,6 +197,9 @@ impl LibraryUi {
                 let list = self.unclassified.clone();
                 self.open_dialog(super::Dialog::Unclassified(list));
             }
+            if self.scan_errors.total > 0 && ui.small_button(text::SCAN_ERRORS_SHOW).clicked() {
+                self.open_dialog(super::Dialog::ScanErrors(self.scan_errors.clone()));
+            }
             if !self.has_dat && !self.games.is_empty() {
                 super::weak(ui, text::NO_DAT);
             }

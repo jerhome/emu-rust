@@ -3,9 +3,9 @@
 //! event loop (egui repaint callback → winit `EventLoopProxy`), so the UI thread never polls nor blocks.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 
 use emu_assets::http::{HttpClient, HttpConfig};
@@ -138,11 +138,19 @@ pub(crate) type ScanTask = Task<ScanProgress, Result<ScanReport, String>>;
 /// Result: `(system id, entries)`.
 pub(crate) type DatTask = Task<(), Result<(String, u64), String>>;
 
+/// The one [`ScanOptions::decode_gate`] of the application (ADR 0027): whatever decodes a `.7z`, scan or launch, holds
+/// it. A global, so that a library opened again after a game shares it with a task that is still ending.
+pub(crate) fn decode_gate() -> Arc<Mutex<()>> {
+    static GATE: LazyLock<Arc<Mutex<()>>> = LazyLock::new(Arc::default);
+    Arc::clone(&GATE)
+}
+
 pub(crate) fn spawn_scan(db: PathBuf, roots: Vec<PathBuf>, notify: Notify) -> ScanTask {
     Task::spawn_pinning_catalog("scan", notify, move |cancel, progress| {
         let mut library = Library::open_existing(&db).map_err(|e| e.to_string())?;
         let options = ScanOptions {
             roots,
+            decode_gate: Some(decode_gate()),
             ..ScanOptions::default()
         };
         library
@@ -401,4 +409,36 @@ pub(crate) fn download_dats(
         }
     }
     summary
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A NES dump header has to be removed: the entry is decoded, so the scan waits for whatever else decodes.
+    #[test]
+    fn a_scan_decodes_under_the_gate_of_the_application() {
+        let tmp = tempfile::tempdir().unwrap();
+        let roms = tmp.path().join("roms");
+        std::fs::create_dir(&roms).unwrap();
+        let mut rom = b"NES\x1a\x01\x01".to_vec();
+        rom.resize(16 + 24 * 1024, 7);
+        crate::test_archive::write_7z(&roms.join("a.7z"), &[("a.nes", &rom)]);
+        let db = tmp.path().join("library.sqlite");
+        drop(Library::open(&db).unwrap());
+
+        let gate = decode_gate();
+        let held = gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut scan = spawn_scan(db, vec![roms], Arc::new(|| {}));
+        assert!(
+            !scan.wait_end(Duration::from_millis(500)),
+            "decoded without the gate"
+        );
+        drop(held);
+        assert!(scan.wait_end(Duration::from_secs(30)));
+    }
 }

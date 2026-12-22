@@ -34,6 +34,8 @@ mod pad_mode;
 mod platform;
 mod ps1_bios;
 mod shutdown;
+#[cfg(test)]
+mod test_archive;
 mod theme;
 mod ui;
 mod window_icon;

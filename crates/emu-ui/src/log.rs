@@ -230,11 +230,11 @@ impl LogBuffer {
     /// Panic hook entry: never blocks (the panicking thread may hold the lock itself). The line reaches the file
     /// past its cap ([`PANIC_RESERVE_BYTES`]) and, when the lock is taken, through the second handle (the ring
     /// misses it then; stderr still gets it from the previous hook).
-    fn push_nonblocking(&self, message: &str) {
+    fn push_nonblocking(&self, level: LogLevel, message: &str) {
         let record = LogRecord {
             seq: 0,
             unix_ms: now_ms(),
-            level: LogLevel::Error,
+            level,
             origin: LogOrigin::App,
             target: PANIC_TARGET.to_owned(),
             message: clean_message(LogOrigin::App, message),
@@ -508,6 +508,36 @@ where
     }
 }
 
+/// Crates decoding the `.7z` archives, only called by emu-library, which catches their panics and reports the archive
+/// as damaged (ADR 0027). Not `libbz2-rs-sys`: a panic there stops the process.
+const CAUGHT_CRATES: [&str; 3] = ["sevenz-rust2-", "lzma-rust2-", "ppmd-rust-"];
+
+/// `<crate>-<version>/…` of a source file of [`CAUGHT_CRATES`] in the registry of Cargo.
+fn caught_source(file: &str) -> Option<String> {
+    let parts: Vec<&str> = file.split(['/', '\\']).collect();
+    let at = parts.windows(2).position(|w| w == ["registry", "src"])? + 3;
+    let inside = parts.get(at..)?;
+    let name = inside.first()?;
+    CAUGHT_CRATES
+        .iter()
+        .any(|c| name.starts_with(c))
+        .then(|| inside.join("/"))
+}
+
+/// Level and text of the record of a panic; `place`: source file and line.
+fn panic_record(what: &str, place: Option<(&str, u32)>) -> (LogLevel, String) {
+    if let Some((file, line)) = place
+        && let Some(source) = caught_source(file)
+    {
+        return (
+            LogLevel::Info,
+            format!("archive .7z abîmée, décodeur arrêté : {what} ({source}:{line})"),
+        );
+    }
+    let place = place.map_or_else(String::new, |(file, line)| format!(" ({file}:{line})"));
+    (LogLevel::Error, format!("panique : {what}{place}"))
+}
+
 /// Chains a panic hook that writes the message and location into the buffer (hence the log file: without a
 /// console it is the only trace of a crash), then calls the previous hook.
 pub fn install_panic_hook() {
@@ -519,11 +549,13 @@ pub fn install_panic_hook() {
             .map(|s| (*s).to_owned())
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "panique sans message".to_owned());
-        let place = info
-            .location()
-            .map_or_else(String::new, |l| format!(" ({}:{})", l.file(), l.line()));
-        GLOBAL.push_nonblocking(&format!("panique : {what}{place}"));
-        previous(info);
+        let place = info.location().map(|l| (l.file(), l.line()));
+        let (level, message) = panic_record(&what, place);
+        GLOBAL.push_nonblocking(level, &message);
+        // Caught (see `CAUGHT_CRATES`): nothing on the terminal either.
+        if level == LogLevel::Error {
+            previous(info);
+        }
     }));
 }
 
@@ -772,7 +804,7 @@ mod tests {
                 tracing::warn!("{chunk}");
             }
         });
-        b.push_nonblocking("panique : capped-boom");
+        b.push_nonblocking(LogLevel::Error, "panique : capped-boom");
         let text = std::fs::read_to_string(&path).unwrap();
         let notice = text.find("journal tronqué").unwrap();
         let boom = text.find("capped-boom").expect("panic line written");
@@ -796,9 +828,9 @@ mod tests {
         {
             // The panicking thread itself holds the lock (try_lock gives WouldBlock, never a deadlock).
             let _held = b.state.lock().unwrap();
-            b.push_nonblocking("panique : locked-boom\nsecond line");
+            b.push_nonblocking(LogLevel::Error, "panique : locked-boom\nsecond line");
             for _ in 0..200 {
-                b.push_nonblocking(&"y".repeat(1000));
+                b.push_nonblocking(LogLevel::Error, &"y".repeat(1000));
             }
         }
         capture_into(b, || tracing::warn!("after"));
@@ -807,6 +839,34 @@ mod tests {
         assert!(text.find("locked-boom") < text.find("after"));
         let reserved = text.matches(&"y".repeat(1000)).count();
         assert!(reserved > 0 && reserved < 200, "{reserved}");
+    }
+
+    /// emu-library catches the panics of the `.7z` decoder: the archive is reported as damaged, nothing crashed.
+    #[test]
+    fn a_panic_of_the_7z_decoder_is_no_error_for_the_user() {
+        for place in [
+            "/home/ci/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sevenz-rust2-0.29.0/src/reader.rs",
+            r"C:\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\lzma-rust2-0.26.1\src\lib.rs",
+            "/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ppmd-rust-1.6.0/src/lib.rs",
+        ] {
+            let (level, message) = panic_record("index out of bounds", Some((place, 12)));
+            assert_eq!(level, LogLevel::Info, "{place}");
+            assert!(message.contains("index out of bounds"), "{message}");
+            assert!(message.contains("rust"), "{message}");
+            assert!(!message.contains("cargo"), "no full path: {message}");
+        }
+        for place in [
+            "crates/emu-library/src/archive.rs",
+            "crates/emu-ui/src/library/worker.rs",
+            "/home/me/sevenz-rust2-0.29.0/emu-rust/crates/emu-ui/src/app.rs",
+            // Not unwinding: the process stops (ADR 0027), this line is its only trace.
+            "/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libbz2-rs-sys-0.2.8/src/decompress.rs",
+        ] {
+            let (level, message) = panic_record("boom", Some((place, 3)));
+            assert_eq!(level, LogLevel::Error, "{place}");
+            assert_eq!(message, format!("panique : boom ({place}:3)"));
+        }
+        assert_eq!(panic_record("boom", None).0, LogLevel::Error);
     }
 
     #[test]

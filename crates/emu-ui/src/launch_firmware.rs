@@ -136,10 +136,19 @@ fn zip_entry_extensions(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Extensions of the files of an archive (`ext`: its own, lower case), from its header; empty for anything else.
+fn archive_extensions(path: &Path, ext: &str) -> Vec<String> {
+    match ext {
+        "zip" => zip_entry_extensions(path),
+        "7z" => emu_library::archive::list_extensions(path).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 /// libretro database name of the system of `first_file` for `core` when no library entry says it (CLI
-/// `--core/--rom`): the systems accepting its extension (for a `.zip`, the extension of its first recognised
+/// `--core/--rom`): the systems accepting its extension (for a `.zip` or a `.7z`, the extension of its first recognised
 /// entry) that list the core; a disc header (`disc_info`) picks a `disc = true` system, otherwise the first
-/// cartridge system. A file whose extension is unknown (`.7z`, odd name) never selects a system with a
+/// cartridge system. A file whose extension is unknown (unreadable archive, odd name) never selects a system with a
 /// `required_firmware` table by default: the first system of the core without table applies (a Mega Drive `.zip`
 /// is not a Mega CD game). `None`: no file, or the core only lists systems with a table ([`firmware_system`]).
 pub(crate) fn content_database(
@@ -165,8 +174,8 @@ pub(crate) fn content_database(
             .collect()
     };
     let mut candidates = candidates_of(&ext);
-    if candidates.is_empty() && ext == "zip" {
-        candidates = zip_entry_extensions(path)
+    if candidates.is_empty() {
+        candidates = archive_extensions(path, &ext)
             .iter()
             .map(|e| candidates_of(e))
             .find(|c| !c.is_empty())
@@ -958,6 +967,30 @@ mod tests {
         assert_eq!(
             content_database(&prefs, &pico, Some(&doom)).as_deref(),
             Some("Sega - 32X")
+        );
+        // The same answers from a `.7z`, and none from one that cannot be read.
+        for (core, entry, system) in [
+            (&gpgx, "Sonic.md", MEGA_DRIVE),
+            (&gpgx, "dir/Sonic.SMS", "Sega - Master System - Mark III"),
+            (&pico, "Doom.32x", "Sega - 32X"),
+        ] {
+            let zip = zip_of("same.zip", entry);
+            let sevenz = tmp.path().join("same.7z");
+            crate::test_archive::write_7z(&sevenz, &[("lisezmoi.txt", b"x"), (entry, b"rom")]);
+            for path in [&zip, &sevenz] {
+                assert_eq!(
+                    content_database(&prefs, core, Some(path)).as_deref(),
+                    Some(system),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+        let damaged = tmp.path().join("damaged.7z");
+        std::fs::write(&damaged, b"7z not really").unwrap();
+        assert_eq!(
+            content_database(&prefs, &pico, Some(&damaged)),
+            content_database(&prefs, &pico, Some(Path::new("/nonexistent/a.zip")))
         );
         let setup = |core: &str, path: &Path| {
             firmware_setup(
