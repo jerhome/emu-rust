@@ -51,7 +51,11 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
     des dictionnaires et modèles du dossier : **256 Mio** plus 8 Mio de marge (tampons LZMA2, petits flux de BCJ2) ;
     quatre codeurs au plus, méthodes de la liste blanche seulement, et **jamais un compresseur alimenté par un autre
     compresseur** ;
-  - une panique de la dépendance est rattrapée, archive par archive ;
+  - la somme compte aussi les tables de probabilités LZMA (jusqu'à 6 Mio par codeur) ;
+  - une panique de la dépendance est rattrapée, archive par archive, **sauf dans bzip2** : `libbz2-rs-sys` passe par
+    des fonctions `extern "C"`, où une panique arrête le processus. Aucune n'est connue comme atteignable. **Risque
+    accepté par l'utilisateur le 2026-12-22**, couvert par le fuzz de bzip2 (données et en-tête encodé) dans un
+    processus séparé ; décision à revoir si ce fuzz, refait à chaque montée de version, trouve un arrêt ;
   - **une seule archive décodée à la fois** dans l'application, scan et lancement confondus.
 - **`unsafe` de `lzma-rust2`** (assembleur du décodeur, non désactivable) : **fuzz minimal** du listing et de la
   décompression (corpus d'archives corrompues générées en test ordinaire, aucune panique ; courte campagne par
