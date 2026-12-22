@@ -17,7 +17,7 @@ use zip::ZipArchive;
 
 use crate::custom::ARCHIVE_EXTENSIONS;
 
-/// Largest archive file read.
+/// Largest `.7z` file read. (The scan has its own bound for a `.zip`, the listing none: only its directory is read.)
 pub const MAX_ARCHIVE_FILE_BYTES: u64 = 1 << 30;
 /// Entries of one archive, folders included.
 pub const MAX_7Z_ENTRIES: usize = 4096;
@@ -710,6 +710,7 @@ impl<'c> Source<'c> {
 impl Read for Source<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let end = self.buf_start + self.buf.len() as u64;
+        test_point::source_read(self.pos);
         let refill = !(self.buf_start..end).contains(&self.pos);
         self.check(refill)?;
         if refill {
@@ -753,6 +754,16 @@ mod test_point {
     pub(super) fn reached(_: &AtomicBool) {}
 
     #[cfg(not(test))]
+    pub(super) fn source_read(_: u64) {}
+
+    #[cfg(test)]
+    pub(super) fn source_read(position: u64) {
+        if PACKED.with_borrow(|packed| packed.contains(&position)) {
+            PACKED_READS.set(PACKED_READS.get() + 1);
+        }
+    }
+
+    #[cfg(not(test))]
     pub(super) fn list_time() -> Duration {
         super::MAX_7Z_LIST_TIME
     }
@@ -767,6 +778,10 @@ mod test_point {
         pub(super) static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         pub(super) static CANCEL_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         pub(super) static PANIC_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        /// Where the packed streams are, and how many reads started there: a decoder asked for its input.
+        pub(super) static PACKED: std::cell::RefCell<std::ops::Range<u64>> =
+            const { std::cell::RefCell::new(0..0) };
+        pub(super) static PACKED_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
         pub(super) static LIST_TIME: std::cell::Cell<Duration> =
             const { std::cell::Cell::new(super::MAX_7Z_LIST_TIME) };
     }

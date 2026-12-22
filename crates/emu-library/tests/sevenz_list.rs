@@ -1,33 +1,21 @@
 //! `emu_library::archive`: listing of `.zip` and `.7z` from their header (ADR 0027).
 
+mod common;
 #[path = "../../../tests/support/sevenz.rs"]
 mod sevenz;
-#[path = "../../../tests/support/test_dir.rs"]
-mod test_dir;
 
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 
+use common::{TestDir, zip_bytes};
 use emu_library::archive::{
     ArchiveEntryInfo, EntryAccess, ListError, MAX_7Z_ENTRIES, MAX_ARCHIVE_FILE_BYTES, list_entries,
     list_extensions,
 };
 use sevenz::{Entry, Folder, HeaderForm, Kind, Method, RawArchive};
 use sevenz_rust2::EncoderMethod;
-use test_dir::TestDir;
 
 const DATA: &[u8] = b"synthetic content, no game here";
-
-fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (name, data) in files {
-        w.start_file(*name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        w.write_all(data).unwrap();
-    }
-    w.finish().unwrap().into_inner()
-}
 
 struct Dir(TestDir);
 
@@ -55,7 +43,7 @@ fn dir() -> Dir {
 fn both_formats_list_the_same_entries() {
     let d = dir();
     let files = [("dir/Game.GB", DATA), ("b.txt", b"x"), ("c.gb", b"")];
-    let zip = d.file("a.ZIP", &zip_of(&files));
+    let zip = d.file("a.ZIP", &zip_bytes(&files));
     let expected = list_entries(&zip).unwrap();
     assert_eq!(expected.len(), 3);
     assert_eq!(expected[0].crc32, Some(crc32fast::hash(DATA)));

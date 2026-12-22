@@ -5,10 +5,15 @@ use crate::{Library, LibraryError, ScanOptions, hash_reader};
 
 #[path = "../../../../tests/support/sevenz.rs"]
 pub(crate) mod sevenz;
+#[path = "../../../../tests/support/test_dir.rs"]
+pub(crate) mod test_dir;
+
+mod bzip2_fuzz;
 
 use std::time::Instant;
 
 use sevenz::Method;
+use test_dir::TestDir;
 
 /// Runs `f` with the test points armed at the given counts (0: never); returns its result and the points reached.
 fn with_points<T>(cancel_at: u32, panic_at: u32, f: impl FnOnce() -> T) -> (T, u32) {
@@ -22,14 +27,14 @@ fn with_points<T>(cancel_at: u32, panic_at: u32, f: impl FnOnce() -> T) -> (T, u
 }
 
 struct Solid {
-    _tmp: tempfile::TempDir,
+    _tmp: TestDir,
     path: std::path::PathBuf,
     wanted: Vec<u8>,
 }
 
 /// One block: 1 MiB to walk through, then the wanted entry (256 KiB), then more that must never be read.
 fn solid() -> Solid {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new();
     let path = tmp.path().join("a.7z");
     let wanted: Vec<u8> = (0..65_536u32).flat_map(u32::to_le_bytes).collect();
     let (before, after) = (vec![0; 1 << 20], vec![1; 1 << 20]);
@@ -117,14 +122,14 @@ const SHORT: Duration = Duration::from_millis(10);
 const ENDLESS: Duration = Duration::from_secs(3600);
 
 struct Slow {
-    _tmp: tempfile::TempDir,
+    _tmp: TestDir,
     roms: std::path::PathBuf,
     path: std::path::PathBuf,
 }
 
 fn slow() -> Slow {
-    let tmp = tempfile::tempdir().unwrap();
-    let roms = tmp.path().canonicalize().unwrap().join("roms");
+    let tmp = TestDir::new();
+    let roms = tmp.path().join("roms");
     std::fs::create_dir(&roms).unwrap();
     let path = roms.join("b.7z");
     std::fs::write(&path, sevenz::slow_header("a.md", b"synthetic").build()).unwrap();
@@ -180,7 +185,7 @@ fn decoding_is_not_limited_by_the_time_to_list() {
     let s = solid();
     let cancel = AtomicBool::new(false);
     let time = Duration::from_secs(1);
-    let crc = with_list_time(time, || {
+    let content = with_list_time(time, || {
         let mut reader = ArchiveReader::open(&s.path, Format::SevenZ, 0, &cancel)?;
         std::thread::sleep(time);
         reader.read_entry(1, None, |r| {
@@ -188,7 +193,7 @@ fn decoding_is_not_limited_by_the_time_to_list() {
             r.read_to_end(&mut content).map(|_| content)
         })
     });
-    assert_eq!(crc.unwrap(), s.wanted);
+    assert_eq!(content.unwrap(), s.wanted);
 }
 
 #[test]

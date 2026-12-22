@@ -7,13 +7,10 @@ mod sevenz;
 
 use std::io::Cursor;
 
+use emu_library::archive::{MAX_7Z_DECODER_KIB as DECODER_KIB, MAX_7Z_HEADER_KIB as HEADER_KIB};
 use sevenz::{Entry, HeaderForm, Kind, Method, RawArchive};
 use sevenz_rust2::{Archive, BlockDecoder, EncoderMethod, Error, Password};
 
-/// Starting value of `MAX_7Z_HEADER_KIB` (design §2.1, still to be calibrated).
-const HEADER_KIB: usize = 32_768;
-/// `MAX_7Z_DECODER_KIB`: 256 MiB + 8 MiB.
-const DECODER_KIB: usize = 270_336;
 const MIB: u64 = 1 << 20;
 
 const DATA: &[u8] = b"synthetic content, repeated a little: synthetic content, synthetic content";

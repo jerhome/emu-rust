@@ -241,6 +241,7 @@ pub enum HeaderForm {
     Zstd,
     /// Behind that many PPMd coders in a row: little memory, a very long time.
     PpmdChain(usize),
+    Bzip2,
 }
 
 /// A whole archive. Entries with data are taken by the folders in order.
@@ -288,6 +289,10 @@ impl RawArchive {
             HeaderForm::Plain => plain,
             HeaderForm::Lzma => {
                 let (coder, packed) = compress(Method::Lzma, &plain);
+                encoded_header(&mut packs, coder, packed, &plain)
+            }
+            HeaderForm::Bzip2 => {
+                let (coder, packed) = compress(Method::Bzip2, &plain);
                 encoded_header(&mut packs, coder, packed, &plain)
             }
             HeaderForm::Aes => {
@@ -639,6 +644,14 @@ pub fn encrypted_header(name: &str, data: &[u8]) -> RawArchive {
     }
 }
 
+/// `archive` with its header compressed by bzip2, which 7-Zip never writes but `sevenz-rust2` reads.
+pub fn bzip2_header(archive: RawArchive) -> RawArchive {
+    RawArchive {
+        header: HeaderForm::Bzip2,
+        ..archive
+    }
+}
+
 /// Header compressed by a method emu-rust does not read: nothing can be listed.
 pub fn zstd_header(name: &str, data: &[u8]) -> RawArchive {
     RawArchive {
@@ -769,6 +782,20 @@ pub fn mutated(archive: &[u8], seed: u64) -> Vec<u8> {
     assemble(&packs, &header)
 }
 
+/// Like [`mutated`], but only the packed streams are damaged (the compressed header among them, if any): almost
+/// every copy reaches a decoder.
+pub fn mutated_data(archive: &[u8], seed: u64) -> Vec<u8> {
+    let mut rng = Rng::new(seed);
+    let range = header_range(archive).expect("mutate a valid archive");
+    let mut packs = archive[PACKED_START..range.start].to_vec();
+    for _ in 0..1 + rng.below(4) {
+        damage(&mut packs, &mut rng);
+    }
+    // Same length, or the declared positions would no longer be those of the streams.
+    packs.resize(range.start - PACKED_START, 0);
+    assemble(&packs, &archive[range])
+}
+
 fn damage(bytes: &mut Vec<u8>, rng: &mut Rng) {
     if bytes.is_empty() {
         return;
@@ -849,6 +876,7 @@ pub fn corpus() -> Vec<(String, Vec<u8>)> {
         ("symlink", with_attributes("a", b"b", ATTR_UNIX_SYMLINK)),
         ("anti-item", anti_item("a.bin", d, "b.bin")),
         ("compressed header", many_entries(8, 255)),
+        ("bzip2 header", bzip2_header(many_entries(8, 255))),
     ];
     out.extend(special.map(|(name, a)| (name.to_string(), a.build())));
     // Compressors behind a plain header, so that mutations reach their properties.
