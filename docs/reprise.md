@@ -43,6 +43,7 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Plugin** : `mattpocock-skills` doit être installé sur chaque poste (`/plugin install mattpocock-skills@mattpocock`),
   la marketplace seule ne suffit pas. agents-home cloné sur le Mac (`../agents-home`). `ovh-other` absent du Mac :
   vérifications par `ssh ovh-build` ; `~/src/emu-rust-wt802-ui` n'y est pas un dépôt git (recréé par `git archive`).
+- **Piège `.gitignore`** : dossiers `credentials*/` et `id_*/` ignorés en silence (`git check-ignore -v <chemin>`).
 
 ## État au 2026-12-20 21:15 (PC du bureau)
 

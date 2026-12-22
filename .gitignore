@@ -1,6 +1,13 @@
 /target
 /dist
-.env
+# Secrets must never be committed nor sent to the build machine (negations keep source files visible)
+.env*
+*.pem
+*.key
+credentials*
+id_*
+!credentials*.rs
+!id_*.rs
 config.toml
 
 # Runtime data (cores, BIOS, ROMs, saves, covers) never goes in git
