@@ -239,6 +239,8 @@ pub enum HeaderForm {
     Aes,
     /// Behind a method emu-rust does not read (its id only: the bytes are not compressed).
     Zstd,
+    /// Behind that many PPMd coders in a row: little memory, a very long time.
+    PpmdChain(usize),
 }
 
 /// A whole archive. Entries with data are taken by the folders in order.
@@ -296,6 +298,18 @@ impl RawArchive {
             HeaderForm::Zstd => {
                 let coder = Coder::with_id(EncoderMethod::ID_ZSTD, &[]);
                 encoded_header(&mut packs, coder, plain.clone(), &plain)
+            }
+            HeaderForm::PpmdChain(count) => {
+                let (mut coders, mut sizes, mut packed) = (Vec::new(), Vec::new(), plain.clone());
+                for _ in 0..count {
+                    sizes.push(packed.len() as u64);
+                    let (coder, smaller) = compress(Method::Ppmd, &packed);
+                    coders.push(coder);
+                    packed = smaller;
+                }
+                let mut folder = Folder::chain(coders, packed, 0, 1);
+                folder.sizes = sizes;
+                encoded_header_in(&mut packs, folder, &plain)
             }
         };
         assemble(&packs, &header)
@@ -384,9 +398,13 @@ impl RawArchive {
 
 /// Appends the packed header to `packs` and returns the small header that describes it.
 fn encoded_header(packs: &mut Vec<u8>, coder: Coder, packed: Vec<u8>, plain: &[u8]) -> Vec<u8> {
-    let position = packs.len() as u64;
-    packs.extend_from_slice(&packed);
     let folder = Folder::chain(vec![coder], packed, plain.len() as u64, 1);
+    encoded_header_in(packs, folder, plain)
+}
+
+fn encoded_header_in(packs: &mut Vec<u8>, folder: Folder, plain: &[u8]) -> Vec<u8> {
+    let position = packs.len() as u64;
+    packs.extend_from_slice(&folder.packed[0]);
     let mut out = vec![0x17]; // kEncodedHeader
     write_pack_and_folders(&mut out, position, &[folder], Some(crc32fast::hash(plain)));
     out.push(0x00);
@@ -673,6 +691,20 @@ pub fn many_entries(count: usize, name_len: usize) -> RawArchive {
         header: HeaderForm::Lzma,
         ..RawArchive::stored(&files)
     }
+}
+
+/// A small archive (about 35 KiB) whose list of files takes about a second to read.
+pub fn slow_header(name: &str, data: &[u8]) -> RawArchive {
+    let mut a = RawArchive::stored(&[(name, data)]);
+    let mut rng = Rng::new(1);
+    let mut noise = Entry::without_data("", Kind::Dir);
+    // Anything but NUL and surrogates.
+    noise.name = (0..16 * 1024)
+        .map(|_| 1 + (rng.next() % 0xD000) as u16)
+        .collect();
+    a.entries.push(noise);
+    a.header = HeaderForm::PpmdChain(3);
+    a
 }
 
 // ---------------------------------------------------------------------------------------------------------------

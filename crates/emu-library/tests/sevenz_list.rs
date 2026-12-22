@@ -13,7 +13,8 @@ use emu_library::archive::{
     ArchiveEntryInfo, EntryAccess, ListError, MAX_7Z_ENTRIES, MAX_ARCHIVE_FILE_BYTES, list_entries,
     list_extensions,
 };
-use sevenz::{Entry, Folder, Kind, Method, RawArchive};
+use sevenz::{Entry, Folder, HeaderForm, Kind, Method, RawArchive};
+use sevenz_rust2::EncoderMethod;
 use test_dir::TestDir;
 
 const DATA: &[u8] = b"synthetic content, no game here";
@@ -172,17 +173,65 @@ fn an_ultra_archive_fits_the_memory_bound_and_literal_tables_count() {
 #[test]
 fn a_filter_does_not_hide_a_compressor_behind_another() {
     let d = dir();
+    for (filter, name) in [
+        (sevenz::Coder::copy(), "COPY"),
+        (
+            sevenz::Coder::new(EncoderMethod::BCJ_X86_FILTER, &[]),
+            "BCJ_X86",
+        ),
+    ] {
+        refused_behind(&d, filter, name);
+    }
+}
+
+fn refused_behind(d: &Dir, filter: sevenz::Coder, name: &str) {
     let mut a = sevenz::chained_compressors("a.md", DATA);
     let old = a.folders.remove(0);
     let [outer, inner]: [_; 2] = old.coders.try_into().unwrap();
-    let coders = vec![outer, sevenz::Coder::copy(), inner];
+    let coders = vec![outer, filter, inner];
     let mut folder = Folder::chain(coders, old.packed[0].clone(), old.sizes[0], 1);
     folder.sizes[1] = old.sizes[1];
     folder.sizes[2] = old.sizes[1];
     a.folders.push(folder);
     assert_eq!(
         d.access(&a),
-        EntryAccess::Unsupported("DEFLATE puis LZMA2".to_owned())
+        EntryAccess::Unsupported(format!("{name} puis LZMA2"))
+    );
+}
+
+/// LZMA2 behind a filter behind LZMA2, then a filter alone before a compressor: whatever it is, the output of a coder
+/// never feeds a compressor. The usual order (filter after the compressor) is untouched.
+#[test]
+fn a_compressor_only_reads_the_file() {
+    let d = dir();
+    let (lzma2, once) = sevenz::compress(Method::Lzma2, DATA);
+    let (_, twice) = sevenz::compress(Method::Lzma2, &once);
+    let bcj = || sevenz::Coder::new(EncoderMethod::BCJ_X86_FILTER, &[]);
+    let access = |coders, packed: &[u8], sizes: &[u64]| {
+        let mut folder = Folder::chain(coders, packed.to_vec(), DATA.len() as u64, 1);
+        folder.sizes = sizes.to_vec();
+        d.access(&RawArchive::single("a.md", DATA, folder))
+    };
+    let (full, packed) = (DATA.len() as u64, once.len() as u64);
+    let refused = EntryAccess::Unsupported("BCJ_X86 puis LZMA2".to_owned());
+    let nested = vec![lzma2.clone(), bcj(), lzma2.clone()];
+    assert_eq!(access(nested, &twice, &[full, packed, packed]), refused);
+    let filter_first = vec![lzma2.clone(), bcj()];
+    assert_eq!(access(filter_first, &once, &[full, packed]), refused);
+    let usual = vec![bcj(), lzma2];
+    assert_eq!(access(usual, &once, &[full, full]), EntryAccess::Readable);
+    // The inputs of BCJ2 shift the numbers of those after it: 0 to 3, then one per LZMA.
+    assert_eq!(d.access(&sevenz::bcj2("a.md").0), EntryAccess::Readable);
+    let (mut a, _) = sevenz::bcj2("a.md");
+    let folder = &mut a.folders[0];
+    let (extra, _) = sevenz::compress(Method::Lzma, b"x");
+    folder.coders[3] = extra;
+    // The second LZMA now reads the first one, which reads the file.
+    folder.bind_pairs = vec![(0, 1), (1, 3), (6, 2)];
+    folder.packed_inputs = vec![4, 5, 2, 3];
+    assert_eq!(
+        d.access(&a),
+        EntryAccess::Unsupported("LZMA puis LZMA".to_owned())
     );
 }
 
@@ -202,6 +251,42 @@ fn access_is_per_entry() {
         .map(|e| e.access == EntryAccess::Readable)
         .collect();
     assert_eq!(readable, [true, true, true, false]);
+}
+
+#[test]
+fn the_header_bound_refuses_a_greedy_list_and_says_so() {
+    let d = dir();
+    // One name of 8 or 10 MiB, a few KiB once compressed.
+    let list = |units: usize| {
+        let mut a = RawArchive::stored(&[("a.md", DATA)]);
+        a.header = HeaderForm::Lzma;
+        a.entries[0].name = vec![u16::from(b'a'); units << 20];
+        d.list(&a)
+    };
+    assert_eq!(list(4).unwrap().len(), 1);
+    let greedy = list(5);
+    assert!(matches!(greedy, Err(ListError::TooLarge)), "{greedy:?}");
+}
+
+/// 255 characters of any alphabet, one folder per file, the longest form of a real list.
+#[test]
+fn the_header_bound_accepts_4096_long_names_not_solid() {
+    let d = dir();
+    for letter in ["n", "\u{6f22}", "\u{3a9}"] {
+        let names: Vec<String> = (0..MAX_7Z_ENTRIES)
+            .map(|i| format!("{}{i:04}.md", letter.repeat(248)))
+            .collect();
+        let folders =
+            vec![Folder::chain(vec![sevenz::Coder::copy()], b"x".to_vec(), 1, 1); names.len()];
+        let entries = names.iter().map(|n| Entry::file(n, b"x")).collect();
+        let mut a = RawArchive::new(folders, entries);
+        for header in [HeaderForm::Plain, HeaderForm::Lzma] {
+            a.header = header;
+            let listed = d.list(&a).unwrap();
+            assert_eq!(listed.len(), MAX_7Z_ENTRIES, "{letter} {header:?}");
+            assert_eq!(listed[4095].name, names[4095]);
+        }
+    }
 }
 
 #[test]

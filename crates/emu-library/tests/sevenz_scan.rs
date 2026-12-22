@@ -483,6 +483,9 @@ fn refused_archives_say_why_and_their_neighbours_are_recognised() {
     let d = &noise(3000, 1)[..];
     let nes = &ines(d)[..];
     let good = RawArchive::stored(&[("a.md", d)]).build();
+    let mut greedy = RawArchive::stored(&[("a.md", d)]);
+    greedy.header = sevenz::HeaderForm::Lzma;
+    greedy.entries[0].name = vec![u16::from(b'a'); 5 << 20];
     let mut nul = RawArchive::stored(&[("a.md", d)]);
     nul.entries[0].name[0] = 0;
     let len = nes.len() as u64;
@@ -532,6 +535,11 @@ fn refused_archives_say_why_and_their_neighbours_are_recognised() {
             "entries",
             sevenz::many_entries(MAX_7Z_ENTRIES + 1, 20).build(),
             "archive illisible : trop d'entrées (4097)",
+        ),
+        (
+            "header",
+            greedy.build(),
+            "archive trop grosse : sa liste de fichiers demande trop de mémoire",
         ),
         ("cut", good[..good.len() / 2].to_vec(), DAMAGED),
         ("garbage", b"7z not really".to_vec(), DAMAGED),

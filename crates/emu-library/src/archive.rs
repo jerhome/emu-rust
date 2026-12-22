@@ -10,7 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sevenz_rust2::{Archive, Block, BlockDecoder, Coder, EncoderMethod, Password};
 use zip::ZipArchive;
@@ -22,7 +22,9 @@ pub const MAX_ARCHIVE_FILE_BYTES: u64 = 1 << 30;
 /// Entries of one archive, folders included.
 pub const MAX_7Z_ENTRIES: usize = 4096;
 /// Header of a `.7z` and the structures read from it, together.
-pub const MAX_7Z_HEADER_KIB: usize = 32_768;
+pub const MAX_7Z_HEADER_KIB: usize = 24_576;
+/// Time to list a `.7z`: the memory bound does not limit it (150 s measured on a header made for it).
+pub const MAX_7Z_LIST_TIME: Duration = Duration::from_secs(10);
 /// Dictionaries and models of one block, together: 256 MiB, plus 8 MiB for the small streams beside them.
 pub const MAX_7Z_DECODER_KIB: usize = 270_336;
 /// Coders of one block (BCJ2 with its three compressors takes four).
@@ -123,6 +125,8 @@ pub(crate) enum Fault {
     FileTooLarge,
     TooManyEntries(Option<u64>),
     HeaderTooLarge,
+    /// [`MAX_7Z_LIST_TIME`] passed.
+    ListTooLong,
     BlockTooLarge,
     Encrypted,
     Unsupported(String),
@@ -142,6 +146,9 @@ impl Fault {
             Fault::TooManyEntries(None) => "archive illisible : trop d'entrées".to_owned(),
             Fault::HeaderTooLarge => {
                 "archive trop grosse : sa liste de fichiers demande trop de mémoire".to_owned()
+            }
+            Fault::ListTooLong => {
+                "archive trop grosse : sa liste de fichiers est trop longue à lire".to_owned()
             }
             Fault::BlockTooLarge => {
                 "archive trop grosse : plus de 512 Mio à décompresser pour reconnaître le jeu"
@@ -169,6 +176,7 @@ impl From<Fault> for ListError {
             Fault::FileTooLarge
             | Fault::TooManyEntries(_)
             | Fault::HeaderTooLarge
+            | Fault::ListTooLong
             | Fault::BlockTooLarge
             | Fault::TooMuchMemory => ListError::TooLarge,
             Fault::Unsupported(method) => ListError::Unsupported(method),
@@ -284,11 +292,16 @@ impl<'c> ArchiveReader<'c> {
         test_point::reached(cancel);
         let mut source = Source::new(file, size, cancel);
         let password = Password::empty();
-        let archive = Archive::read_with_memory_limit(&mut source, &password, MAX_7Z_HEADER_KIB)
-            .map_err(|e| match fault_of(e) {
+        source.deadline = Some(Instant::now() + test_point::list_time());
+        let archive = Archive::read_with_memory_limit(&mut source, &password, MAX_7Z_HEADER_KIB);
+        source.deadline = None;
+        let archive = archive.map_err(|e| {
+            // The library wraps the error of the source, or replaces it: only the source knows why it stopped.
+            source.stopped.take().unwrap_or_else(|| match fault_of(e) {
                 Fault::TooMuchMemory => Fault::HeaderTooLarge,
                 other => other,
-            })?;
+            })
+        })?;
         if archive.files.len() > MAX_7Z_ENTRIES {
             return Err(Fault::TooManyEntries(Some(archive.files.len() as u64)));
         }
@@ -604,45 +617,28 @@ fn block_access(block: &Block) -> EntryAccess {
     if memory > MAX_7Z_DECODER_KIB as u64 * 1024 {
         return EntryAccess::TooMuchMemory;
     }
-    if let Some((inner, outer)) = chained_compressors(block, &roles) {
+    if let Some((inner, outer)) = fed_compressor(block, &roles) {
         let name = |i: usize| coders.get(i).map(method_name).unwrap_or_default();
         return EntryAccess::Unsupported(format!("{} puis {}", name(inner), name(outer)));
     }
     EntryAccess::Readable
 }
 
-/// A compressor fed by another one, directly or through filters: the output of the first is bounded by nothing the
-/// entries declare. Indexes of the coders, in decoding order.
-fn chained_compressors(block: &Block, roles: &[Role]) -> Option<(usize, usize)> {
-    // Coder reading each input stream of the block (every coder has one output, numbered as itself).
+/// A compressor fed by another coder, be it a filter: the size of what it reads is bounded by nothing the entries
+/// declare. Indexes of the coders, in decoding order.
+fn fed_compressor(block: &Block, roles: &[Role]) -> Option<(usize, usize)> {
+    // Coder reading each input stream: they are numbered across the block, in the order of `coders`. (An output has
+    // the number of its coder, each has one.)
     let owner: Vec<usize> = block
         .coders
         .iter()
         .enumerate()
         .flat_map(|(i, c)| std::iter::repeat_n(i, c.num_in_streams() as usize))
         .collect();
-    let feeds = |consumer: usize| -> Vec<usize> {
-        block
-            .bind_pairs()
-            .filter(|(input, _)| owner.get(*input as usize) == Some(&consumer))
-            .map(|(_, output)| output as usize)
-            .collect()
-    };
-    let compresses = |i: usize| roles.get(i) == Some(&Role::Compressor);
-    for outer in (0..roles.len()).filter(|&i| compresses(i)) {
-        let mut seen = vec![false; roles.len()];
-        let mut stack = feeds(outer);
-        while let Some(i) = stack.pop() {
-            if compresses(i) {
-                return Some((i, outer));
-            }
-            // A damaged header may describe a loop.
-            if seen.get_mut(i).is_some_and(|s| !std::mem::replace(s, true)) {
-                stack.extend(feeds(i));
-            }
-        }
-    }
-    None
+    block.bind_pairs().find_map(|(input, output)| {
+        let outer = *owner.get(usize::try_from(input).ok()?)?;
+        (roles.get(outer) == Some(&Role::Compressor)).then_some((output as usize, outer))
+    })
 }
 
 /// Bytes coming out of the decoder, by bounded chunks: a few packed bytes can expand to hundreds of MiB, so the
@@ -672,6 +668,10 @@ struct Source<'c> {
     pos: u64,
     buf: Vec<u8>,
     buf_start: u64,
+    /// While listing: the library parses the whole header in one call, which only a failed read can stop.
+    deadline: Option<Instant>,
+    stopped: Option<Fault>,
+    reads: u32,
 }
 
 impl<'c> Source<'c> {
@@ -683,17 +683,36 @@ impl<'c> Source<'c> {
             pos: 0,
             buf: Vec::new(),
             buf_start: 0,
+            deadline: None,
+            stopped: None,
+            reads: 0,
         }
+    }
+
+    /// Looked at on every read, buffered or not: behind a slow decoder, a full buffer lasts for seconds. The clock is
+    /// only read once in a while, some decoders ask for one byte at a time.
+    fn check(&mut self, refill: bool) -> io::Result<()> {
+        if is_cancelled(self.cancel) {
+            self.stopped = Some(Fault::Io(cancelled_error()));
+            return Err(cancelled_error());
+        }
+        self.reads = self.reads.wrapping_add(1);
+        if (refill || self.reads.is_multiple_of(256))
+            && self.deadline.is_some_and(|d| Instant::now() >= d)
+        {
+            self.stopped = Some(Fault::ListTooLong);
+            return Err(io::Error::other(Fault::ListTooLong.message()));
+        }
+        Ok(())
     }
 }
 
 impl Read for Source<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let end = self.buf_start + self.buf.len() as u64;
-        if !(self.buf_start..end).contains(&self.pos) {
-            if is_cancelled(self.cancel) {
-                return Err(cancelled_error());
-            }
+        let refill = !(self.buf_start..end).contains(&self.pos);
+        self.check(refill)?;
+        if refill {
             self.buf.clear();
             self.buf_start = self.pos;
             self.file.seek(SeekFrom::Start(self.pos))?;
@@ -724,18 +743,32 @@ impl Seek for Source<'_> {
     }
 }
 
-/// Where unit tests make the dependency panic, or cancel between two reads. Nothing outside tests.
+/// Where unit tests make the dependency panic, cancel between two reads or shorten the time to list. Nothing
+/// outside tests.
 mod test_point {
     use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
 
     #[cfg(not(test))]
     pub(super) fn reached(_: &AtomicBool) {}
+
+    #[cfg(not(test))]
+    pub(super) fn list_time() -> Duration {
+        super::MAX_7Z_LIST_TIME
+    }
+
+    #[cfg(test)]
+    pub(super) fn list_time() -> Duration {
+        LIST_TIME.get()
+    }
 
     #[cfg(test)]
     thread_local! {
         pub(super) static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         pub(super) static CANCEL_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         pub(super) static PANIC_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        pub(super) static LIST_TIME: std::cell::Cell<Duration> =
+            const { std::cell::Cell::new(super::MAX_7Z_LIST_TIME) };
     }
 
     #[cfg(test)]
