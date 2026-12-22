@@ -2,7 +2,6 @@
 //! says why, in the words of the scan, copyable and without any full path.
 
 #[path = "../../../tests/support/sevenz.rs"]
-#[allow(dead_code)]
 mod sevenz;
 #[path = "../../../tests/support/test_dir.rs"]
 mod test_dir;
