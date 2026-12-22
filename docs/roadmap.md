@@ -66,6 +66,10 @@ Convention : une version faite et fusionnée dans `main` commence sa cellule « 
 
 Idées gardées, sans numéro de version : on les place dans une version quand l'utilisateur le décide.
 
+- **Désarchivage plus « tout terrain »** (demande de l'utilisateur du 2026-12-22, **sans urgence**) : chercher une
+  solution plus robuste et plus large que celle de la 8.1. Limites connues de la 8.1 (ADR 0027) : une panique du décodeur
+  bzip2 fermerait l'application (risque accepté) ; zstd, lz4, brotli, `.rar`, volumes et archives chiffrées non lus.
+  Pistes : décodage dans un processus séparé, autre bibliothèque.
 - **Core libretro « jgenesis »** (sortie de la 8.3 le 2026-12-01, décision de l'utilisateur : à envisager, pas de
   version allouée ; le numéro 8.3 reste libre, les versions suivantes gardent le leur, déjà cité dans l'interface de
   la 8.0.0, « prévu en 8.4 », « prévu en 8.6 »). Contenu et historique repris tels quels :
