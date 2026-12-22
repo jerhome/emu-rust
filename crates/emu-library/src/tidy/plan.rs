@@ -17,12 +17,13 @@ use super::{
     MAX_IGNORED_PATHS, SwitchMove, TidyBlock, TidyMove, TidyOptions, TidyPlan, TidyReason,
     TidyStatus, TidyUnit,
 };
+use crate::archive::is_archive_ext;
 use crate::catalog::{Catalog, catalog};
 use crate::db::{DiscIndex, NameIndex, db_error, identify};
 use crate::disc::cue_file_names;
 use crate::media::{parse_m3u, strip_group_member_name, strip_media_marker};
 use crate::scan::{
-    self, AUDIO_TRACK_ALONE, Failure, Found, MAX_CARTRIDGE_BIN, Rule, SEGA_TRACK_ALONE,
+    self, AUDIO_TRACK_ALONE, Decode, Failure, Found, MAX_CARTRIDGE_BIN, Rule, SEGA_TRACK_ALONE,
     ZIPPED_DISC, audio_track_name, is_candidate, is_console_disc, is_executable, is_m3u, lower_ext,
     mtime_of, needs_hashes, norm_key, normalize_root, probe_cached, track_format,
 };
@@ -1094,7 +1095,14 @@ impl Classifier<'_> {
         } else {
             lower_ext(&found.path).unwrap_or_default()
         };
-        let analysis = match scan::analyze_in(self.cat, found, self.max, cancel, &self.discs) {
+        let analysis = match scan::analyze_in(
+            self.cat,
+            found,
+            self.max,
+            cancel,
+            &self.discs,
+            Decode::Never,
+        ) {
             Ok(a) => a,
             Err(Failure::Cancelled) => return Err(LibraryError::Cancelled),
             Err(Failure::Empty) => return Ok(None),
@@ -1138,7 +1146,7 @@ impl Classifier<'_> {
                 let title = resolved.map_or_else(|| analysis.stem.clone(), |(id, _)| id.title);
                 if found.is_dir {
                     Classified::suggested(&system.id, TidyReason::DosFolder, title)
-                } else if ext == "zip" {
+                } else if is_archive_ext(&ext) {
                     Classified::suggested(&system.id, TidyReason::ArchiveContent, title)
                 } else {
                     Classified::sure(&system.id, TidyReason::Extension, title)
@@ -1169,14 +1177,24 @@ impl Classifier<'_> {
                     Classified::sure(&id.system, TidyReason::DatHash, title(id.title))
                 } else if candidates.len() > 1 {
                     let stem = analysis.stem.clone();
-                    let candidate_ids = if ext == "zip" {
+                    let candidate_ids = if is_archive_ext(&ext) {
                         ids(candidates)
                     } else {
                         ids(&official_for_extension(self.cat, &ext))
                     };
                     self.by_name(candidates, &stem, candidate_ids)?
                 } else {
-                    let reason = if ext == "zip" {
+                    let reason = if analysis.unprobed {
+                        // Perhaps a disc track: the header of the archive cannot tell.
+                        return Ok(Some((
+                            Classified::suggested(
+                                &id.system,
+                                TidyReason::ArchiveContent,
+                                title(id.title),
+                            ),
+                            hashed,
+                        )));
+                    } else if is_archive_ext(&ext) {
                         TidyReason::ArchiveContent
                     } else if ext == "bin" && !self.bin_header(found) {
                         // `.bin` is shared by BIOS files and stray tracks: without a Sega header, only suggested.
@@ -1200,7 +1218,7 @@ impl Classifier<'_> {
                 Some((id, _)) => Classified::sure(&id.system, TidyReason::DatHash, title(id.title)),
                 None => {
                     let stem = analysis.stem.clone();
-                    let candidate_ids = if ext == "zip" {
+                    let candidate_ids = if is_archive_ext(&ext) {
                         ids(candidates)
                     } else {
                         ids(&official_for_extension(self.cat, &ext))

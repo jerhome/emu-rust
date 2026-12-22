@@ -28,6 +28,16 @@ pub struct RomHashes {
     pub headerless: Option<Hashes>,
 }
 
+impl HeaderRule {
+    /// Whether a file of `len` bytes may carry the header; an iNES one is only certain from its first bytes.
+    pub(crate) fn may_apply(self, len: u64) -> bool {
+        match self {
+            HeaderRule::INes => len >= INES_HEADER,
+            HeaderRule::SnesCopier => len % 1024 == SNES_COPIER_HEADER,
+        }
+    }
+}
+
 struct Hasher {
     crc: crc32fast::Hasher,
     sha1: Sha1,
@@ -83,9 +93,7 @@ pub fn hash_reader(
     // (iNES needs the first 4 bytes), so the data is still read only once.
     let skip = match header {
         Some(HeaderRule::INes) => Some(INES_HEADER),
-        Some(HeaderRule::SnesCopier) if len % 1024 == SNES_COPIER_HEADER => {
-            Some(SNES_COPIER_HEADER)
-        }
+        Some(rule @ HeaderRule::SnesCopier) if rule.may_apply(len) => Some(SNES_COPIER_HEADER),
         _ => None,
     };
     let mut full = Hasher::new();

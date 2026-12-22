@@ -1,6 +1,7 @@
 //! Unit tests of the pure parts of the definitions: validation, names, ids, extensions, table.
 
 use super::*;
+use crate::archive::tests::sevenz;
 use crate::catalog::Catalog;
 
 fn origin() -> DefinitionOrigin {
@@ -1194,11 +1195,17 @@ fn custom_games_on_disk_lists_the_files_the_definition_claims() {
     zip_with(&own.join("pack.zip"), &["x/y.dmo"]);
     zip_with(&own.join("other.zip"), &["x/y.bin", "z.txt"]);
     std::fs::write(own.join("broken.zip"), b"not a zip").unwrap();
+    for (archive, entry) in [("pack.7z", "x/y.dmo"), ("other.7z", "x/y.bin")] {
+        let bytes = sevenz::write(sevenz::Method::Copy, true, &[(entry, b"1")], &[]);
+        put_file(&own.join(archive), &bytes);
+    }
+    std::fs::write(own.join("broken.7z"), b"not a 7z").unwrap();
     // Another folder, even with the same extension, is not under `roms/zzdemo/`.
     put_file(&roms.join("snes").join("c.dmo"), b"5");
     let found = custom_games_on_disk(&roms, &catalog, "zzdemo", 100).unwrap();
     let expected: Vec<PathBuf> = vec![
         own.join("B.DMO"),
+        own.join("pack.7z"),
         own.join("pack.zip"),
         own.join("sub").join("deep").join("a.xyz"),
     ];
