@@ -4,20 +4,26 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-22 (Mac) — branche `wip-8.1`
+## État au 2026-12-23 (Mac) — branche `wip-8.1`
 
-- **8.1 prête à développer** : `wip-8.1` recalée sur `main` (8.0.2), worktree `../emu-rust-wt81` sur le Mac. Conception
-  vérifiée contre le code, grill tour 2 (T2-1 à T2-11), relue par `reviewer` opus (sous conditions, reportées).
-- **Spec = ticket #14.** Tickets à la suite, chacun bloqué par le précédent : **#15** reconnaître les cartouches,
-  **#16** les lancer, **#17** disquettes et DOS, **#18** plafond et rangement, **#19** livraison 8.1.0. #6 attend #19.
-- **Prochaine étape** : `/mattpocock-skills:implement #15` en session neuve, puis `/clear` entre chaque ticket. Agents
-  simultanés et usage d'OVH : écrits dans chaque ticket.
-- **#15 commence par** : ajouter `sevenz-rust2 =0.29.0` et calibrer la limite d'en-tête (design §2.1), mesures et fuzz à
-  refaire. Avant #18 : vérifier si les sauvegardes d'état de puae et hatari retiennent le chemin des disquettes.
-- **OVH** : 7-Zip 26.06 installé pour le compte `claude-build` (`~/.local/bin/7z`, shell de connexion) ; petites
-  archives réelles 24.08 et 26.06 dans `~/7z-essai-81/out`, à garder jusqu'à la livraison. Celle à 256 Mio de
-  dictionnaire est à refaire (fichier de plus de 256 Mio, `-mx=9`).
-- R6 (`improve-codebase-architecture` avant la 8.1) : pas lancé, conseil donné à l'utilisateur, sans objection.
+- **#15 fait** (cartouches `.7z` reconnues au scan). Worktree `../emu-rust-wt81`. **Suite** : `/clear`, puis
+  `/mattpocock-skills:implement #16` ; ensuite #17, #18, #19 (spec : #14). #6 attend #19.
+- Bornes finales au design §2.1 (en-tête 24 576 Kio, listing 10 s) ; bzip2 gardé, risque accepté (ADR 0027).
+- **À reprendre en #16** :
+  - retirer le refus provisoire (`TODO(#16)`, `is_7z_the_core_cannot_read`, `text::LAUNCH_7Z`) ; la ligne de commande
+    donne encore un `.7z` brut au core ;
+  - mêmes bornes et même contrat dans `emu-runtime`, test d'égalité dans `emu-ui` (`MAX_7Z_LIST_TIME` compris) ;
+    verrou commun : `library::worker::decode_gate()` ;
+  - filtrer les noms (`list_entries` rend le nom brut) ; ne pas lister un `.7z` sur le fil de l'interface (10 s) ;
+  - rattraper les paniques du décodeur : le Journal les classe déjà en Info (`log.rs`, `CAUGHT_CRATES`) ;
+  - odeurs reportées : quatre lecteurs de répertoire zip à côté d'`emu_library::archive`, type pour le verrou, outils
+    d'E/S mêlés à `archive.rs`, `MAX_7Z_ENTRIES` qui borne aussi le `.zip`.
+- **À voir en #18** : une archive sans jeu avec un `README.md` est cochée au rangement (`.md` = Mega Drive, `.zip`
+  aussi) ; sauvegardes d'état de puae et hatari : retiennent-elles le chemin des disquettes ?
+- **Avant #19** : `cargo about generate --locked --fail`, manuel (`.7z`, « Voir les fichiers non lus »), CHANGELOG.
+- Trois avertissements de `scan.rs` gardent un chemin complet au Journal (piste illisible, jaquette, marqueur de scan).
+- **OVH** : 7-Zip dans `~/.local/bin/7z` ; vraies archives dans `~/7z-essai-81/out` (test ignoré, `EMU_7Z_DIR`), à garder
+  jusqu'à la livraison ; captures de l'application : bibliothèques X11 dans `~/cap/lib`.
 
 ## État au 2026-12-21 22:12 (Mac)
 
