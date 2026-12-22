@@ -1,10 +1,12 @@
 //! What cannot be reached from outside: a panic of the dependency, and a cancellation between two given reads.
 
 use super::*;
-use crate::hash_reader;
+use crate::{Library, LibraryError, ScanOptions, hash_reader};
 
 #[path = "../../../../tests/support/sevenz.rs"]
 pub(crate) mod sevenz;
+
+use std::time::Instant;
 
 use sevenz::Method;
 
@@ -101,4 +103,211 @@ fn entries_without_a_block_are_refused() {
         let result = reader.read_entry(index, None, |_| Ok(()));
         assert!(matches!(result, Err(Fault::Corrupt)), "{index}: {result:?}");
     }
+}
+
+/// Runs `f` with that time to list; the slow archive needs about a second.
+fn with_list_time<T>(time: Duration, f: impl FnOnce() -> T) -> T {
+    test_point::LIST_TIME.set(time);
+    let result = f();
+    test_point::LIST_TIME.set(MAX_7Z_LIST_TIME);
+    result
+}
+
+const SHORT: Duration = Duration::from_millis(10);
+const ENDLESS: Duration = Duration::from_secs(3600);
+
+struct Slow {
+    _tmp: tempfile::TempDir,
+    roms: std::path::PathBuf,
+    path: std::path::PathBuf,
+}
+
+fn slow() -> Slow {
+    let tmp = tempfile::tempdir().unwrap();
+    let roms = tmp.path().canonicalize().unwrap().join("roms");
+    std::fs::create_dir(&roms).unwrap();
+    let path = roms.join("b.7z");
+    std::fs::write(&path, sevenz::slow_header("a.md", b"synthetic").build()).unwrap();
+    for name in ["a.md", "c.md"] {
+        std::fs::write(roms.join(name), name).unwrap();
+    }
+    Slow {
+        _tmp: tmp,
+        roms,
+        path,
+    }
+}
+
+fn scan(s: &Slow, cancel: &AtomicBool) -> (Result<crate::ScanReport, LibraryError>, usize) {
+    let mut lib = Library::open_in_memory().unwrap();
+    let options = ScanOptions {
+        roots: vec![s.roms.clone()],
+        ..Default::default()
+    };
+    let result = lib.scan(&options, cancel, &mut |_| {});
+    (result, lib.games().unwrap().len())
+}
+
+const TOO_LONG: &str = "archive trop grosse : sa liste de fichiers est trop longue à lire";
+
+#[test]
+fn a_list_too_long_to_read_condemns_one_archive() {
+    let s = slow();
+    let never = AtomicBool::new(false);
+    // Nothing else is wrong with it.
+    let listed = with_list_time(ENDLESS, || list_entries(&s.path));
+    assert_eq!(listed.unwrap()[0].name, "a.md");
+
+    let opened = with_list_time(SHORT, || {
+        ArchiveReader::open(&s.path, Format::SevenZ, 0, &never).map(|_| ())
+    });
+    assert_eq!(opened.unwrap_err().message(), TOO_LONG);
+    for listed in [
+        with_list_time(SHORT, || list_entries(&s.path).map(|_| ())),
+        with_list_time(SHORT, || list_extensions(&s.path).map(|_| ())),
+    ] {
+        assert!(matches!(listed, Err(ListError::TooLarge)), "{listed:?}");
+    }
+    let (report, games) = with_list_time(SHORT, || scan(&s, &never));
+    let report = report.unwrap();
+    assert_eq!(report.errors, [(s.path.clone(), TOO_LONG.to_owned())]);
+    assert_eq!(games, 2);
+}
+
+/// The time is that of the listing: reading the content afterwards is not limited by it.
+#[test]
+fn decoding_is_not_limited_by_the_time_to_list() {
+    let s = solid();
+    let cancel = AtomicBool::new(false);
+    let time = Duration::from_secs(1);
+    let crc = with_list_time(time, || {
+        let mut reader = ArchiveReader::open(&s.path, Format::SevenZ, 0, &cancel)?;
+        std::thread::sleep(time);
+        reader.read_entry(1, None, |r| {
+            let mut content = Vec::new();
+            r.read_to_end(&mut content).map(|_| content)
+        })
+    });
+    assert_eq!(crc.unwrap(), s.wanted);
+}
+
+#[test]
+fn a_cancellation_reaches_the_listing() {
+    let s = slow();
+    let later = |f: &dyn Fn(&AtomicBool)| {
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(SHORT);
+                cancel.store(true, Ordering::Relaxed);
+            });
+            f(&cancel);
+        });
+    };
+    with_list_time(ENDLESS, || {
+        later(&|cancel| {
+            let opened = ArchiveReader::open(&s.path, Format::SevenZ, 0, cancel).map(|_| ());
+            assert!(matches!(opened, Err(Fault::Io(_))), "{opened:?}");
+        });
+        later(&|cancel| {
+            let (result, _) = scan(&s, cancel);
+            assert!(matches!(result, Err(LibraryError::Cancelled)), "{result:?}");
+        });
+    });
+}
+
+/// Real archives, made by 7-Zip: `EMU_7Z_DIR=<folder> cargo test -p emu-library --lib real_archives -- --ignored
+/// --nocapture`. Every entry is decoded to its end, where its CRC32 is checked. The folder is only read.
+#[test]
+#[ignore = "needs a folder of real archives (EMU_7Z_DIR)"]
+fn real_archives_are_listed_and_decoded() {
+    let dir = std::path::PathBuf::from(std::env::var_os("EMU_7Z_DIR").expect("EMU_7Z_DIR"));
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| format_of(p) == Some(Format::SevenZ))
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty());
+    let cancel = AtomicBool::new(false);
+    let mut failures = Vec::new();
+    let mut read = 0;
+    for path in &paths {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let start = Instant::now();
+        let mut reader = match ArchiveReader::open(path, Format::SevenZ, 0, &cancel) {
+            Ok(reader) => reader,
+            Err(Fault::TooManyEntries(Some(n))) if n > MAX_7Z_ENTRIES as u64 => {
+                println!("{name}: refused, {n} entries");
+                continue;
+            }
+            Err(e) => {
+                failures.push(format!("{name}: {} ({:?})", e.message(), start.elapsed()));
+                continue;
+            }
+        };
+        let listed = start.elapsed();
+        let Inner::SevenZ { archive, .. } = &reader.inner else {
+            unreachable!()
+        };
+        let mut methods: Vec<String> = archive
+            .blocks
+            .iter()
+            .map(|b| {
+                b.coders
+                    .iter()
+                    .map(method_name)
+                    .collect::<Vec<_>>()
+                    .join("+")
+            })
+            .collect();
+        methods.sort();
+        methods.dedup();
+        let entries: Vec<_> = reader.entries.iter().map(|e| e.info.clone()).collect();
+        let mut bytes = 0;
+        // Each read decodes, and checks, the entries before it in its block: with the last one of a solid archive
+        // everything is, so a sample is enough for the long lists.
+        let step = entries.len().div_ceil(64);
+        for (index, entry) in entries.iter().enumerate() {
+            let last = index + 1 == entries.len();
+            if !entry.is_file || entry.size == 0 || (index % step != 0 && !last) {
+                continue;
+            }
+            let content = reader.read_entry(index, None, |r| {
+                let mut crc = crc32fast::Hasher::new();
+                let mut buf = vec![0; CHUNK];
+                let mut len = 0;
+                loop {
+                    match r.read(&mut buf)? {
+                        0 => return Ok((len, crc.finalize())),
+                        n => {
+                            crc.update(&buf[..n]);
+                            len += n as u64;
+                        }
+                    }
+                }
+            });
+            match content {
+                Ok((len, crc)) if len == entry.size && entry.crc32.is_none_or(|c| c == crc) => {
+                    bytes += len;
+                    read += 1;
+                }
+                other => failures.push(format!("{name}, {}: {other:?}", entry.name)),
+            }
+        }
+        println!(
+            "{name}: {} entries listed in {listed:?}, {bytes} bytes decoded, {methods:?}",
+            entries.len()
+        );
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    println!("{} archives, {read} entries decoded", paths.len());
+
+    let mut lib = Library::open_in_memory().unwrap();
+    let options = ScanOptions {
+        roots: vec![dir],
+        ..Default::default()
+    };
+    let report = lib.scan(&options, &cancel, &mut |_| {}).unwrap();
+    println!("scan: {} games, errors {:#?}", report.added, report.errors);
 }
