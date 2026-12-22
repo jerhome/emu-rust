@@ -1,15 +1,19 @@
 //! Folder scan (ADR 0014 §1): walk, hash (zip entries included), identify, store.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use zip::ZipArchive;
 
+pub(crate) use crate::archive::is_cancelled;
+use crate::archive::{
+    ArchiveReader, CancelRead, Fault, Format, format_of, is_archive_ext, open_regular,
+};
 use crate::catalog::{Catalog, catalog};
 use crate::db::{
     DiscIndex, Identified, NameIndex, RedumpSet, SEGA_32X, dat_match, db_error, extension_of,
@@ -22,14 +26,14 @@ use crate::media::{MAX_MEDIA_IMAGES, parse_m3u, strip_group_member_name, strip_m
 use crate::systems::attribute;
 use crate::systems::{Attribution, attribute_in};
 use crate::{
-    BinKind, DISC_EXTENSIONS, DiscFormat, DiscRegion, Identification, LibraryError, MAX_HASH_SIZE,
-    RomHashes, SystemInfo, SystemKind, cue_references, disc_info, disc_needs_32x, group_media,
-    hash_reader, name_needs_32x, region_from_name,
+    BinKind, DISC_EXTENSIONS, DiscFormat, DiscRegion, Hashes, Identification, LibraryError,
+    MAX_HASH_SIZE, RomHashes, SystemInfo, SystemKind, cue_references, disc_info, disc_needs_32x,
+    group_media, hash_reader, name_needs_32x, region_from_name,
 };
 
 /// Folders are walked without following directory symlinks. A path component equal to a system `id`
 /// (`roms/gb/…`) decides between systems sharing an extension.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ScanOptions {
     pub roots: Vec<PathBuf>,
     pub max_depth: usize,
@@ -37,7 +41,26 @@ pub struct ScanOptions {
     /// against a Redump DAT (size + CRC32) up to this size too, except 3DO tracks: the default bound is raised to
     /// 800 MiB for them (design v7.0 §3.4); PlayStation tracks never are (serial, then name).
     pub max_file_size: u64,
+    /// Held while an entry of a `.7z` is decoded, one archive at a time: shared with whatever else decodes them, so
+    /// that the memory of a decoder is taken once in the whole application (ADR 0027).
+    pub decode_gate: Option<Arc<Mutex<()>>>,
 }
+
+/// The same gate is the same mutex.
+impl PartialEq for ScanOptions {
+    fn eq(&self, other: &Self) -> bool {
+        self.roots == other.roots
+            && self.max_depth == other.max_depth
+            && self.max_file_size == other.max_file_size
+            && match (&self.decode_gate, &other.decode_gate) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for ScanOptions {}
 
 impl Default for ScanOptions {
     fn default() -> Self {
@@ -45,6 +68,7 @@ impl Default for ScanOptions {
             roots: Vec::new(),
             max_depth: 8,
             max_file_size: crate::MAX_HASH_SIZE,
+            decode_gate: None,
         }
     }
 }
@@ -98,8 +122,6 @@ pub struct ScanReport {
 /// Bound of [`ScanReport::unclassified_paths`] (the count itself is not bounded).
 pub const MAX_UNCLASSIFIED_PATHS: usize = 200;
 
-/// Archives listing more entries are refused before the central directory is parsed (same bound as emu-runtime).
-const MAX_ARCHIVE_ENTRIES: u64 = 4096;
 /// Twice the hash limit: a stored entry right at the limit, plus headers, still fits (same rule as emu-runtime).
 const MAX_ARCHIVE_SIZE: u64 = 2 * MAX_HASH_SIZE;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -263,6 +285,17 @@ pub(crate) struct Analysis {
     /// Sega CD 32X boot program found in the data track (7.4; probe of a `megacd` image or playlist only). The
     /// Redump name tags are added when the row is stored.
     needs_32x: bool,
+    /// `.bin` of a `.7z` whose first bytes were not looked at ([`Decode::Never`]): maybe a disc track.
+    pub(crate) unprobed: bool,
+}
+
+/// Whether the entries of a `.7z` may be decoded (a zip always is).
+#[derive(Clone, Copy)]
+pub(crate) enum Decode<'g> {
+    /// The tidy: header only (ADR 0027, "Rangement").
+    Never,
+    /// The scan, holding `ScanOptions::decode_gate`.
+    Gated(Option<&'g Mutex<()>>),
 }
 
 pub(crate) enum Failure {
@@ -277,53 +310,16 @@ pub(crate) enum Failure {
     Message(String),
 }
 
+impl From<Fault> for Failure {
+    fn from(fault: Fault) -> Self {
+        Failure::Message(fault.message())
+    }
+}
+
 impl From<String> for Failure {
     fn from(message: String) -> Self {
         Failure::Message(message)
     }
-}
-
-pub(crate) fn is_cancelled(cancel: &AtomicBool) -> bool {
-    cancel.load(Ordering::Relaxed)
-}
-
-/// Fails every read once `cancel` is set: hashing a large file (or a zip entry) stops within one buffer.
-struct CancelRead<'c, R> {
-    inner: R,
-    cancel: &'c AtomicBool,
-}
-
-impl<R: Read> Read for CancelRead<'_, R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if is_cancelled(self.cancel) {
-            // Not `Interrupted`: `hash_reader` retries those.
-            return Err(io::Error::other("scan annulé"));
-        }
-        self.inner.read(buf)
-    }
-}
-
-impl<R: Seek> Seek for CancelRead<'_, R> {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        self.inner.seek(pos)
-    }
-}
-
-/// Opens `path` and checks that it is still a regular file: it may have been replaced since the walk. On Unix the
-/// open is non-blocking, so a FIFO swapped in does not hang the scan (no effect on regular files).
-fn open_regular(path: &Path) -> Result<File, String> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(|e| e.to_string())?;
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("pas un fichier ordinaire".to_owned());
-    }
-    Ok(file)
 }
 
 pub(crate) fn mtime_of(meta: &fs::Metadata) -> i64 {
@@ -345,7 +341,7 @@ pub(crate) fn lower_ext(path: &Path) -> Option<String> {
 }
 
 pub(crate) fn is_candidate(cat: &Catalog, path: &Path) -> bool {
-    lower_ext(path).is_some_and(|e| e == "zip" || !cat.for_extension(&e).is_empty())
+    lower_ext(path).is_some_and(|e| is_archive_ext(&e) || !cat.for_extension(&e).is_empty())
 }
 
 /// Extensions of the programs that make a folder a DOS game.
@@ -604,73 +600,6 @@ impl Walk<'_> {
     }
 }
 
-/// Total entry count announced by the end-of-central-directory record (ZIP64 record if the 16-bit field is
-/// saturated), read before `ZipArchive::new` allocates for it. `None` when no record is found.
-fn declared_entries(file: &mut File, size: u64) -> io::Result<Option<u64>> {
-    const EOCD_LEN: u64 = 22;
-    const EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
-    const LOCATOR_LEN: u64 = 20;
-    let window = size.min(EOCD_LEN + 65535);
-    let start = size - window;
-    file.seek(SeekFrom::Start(start))?;
-    let mut tail = vec![0u8; window as usize];
-    file.read_exact(&mut tail)?;
-    let Some(pos) = tail
-        .windows(EOCD_SIG.len())
-        .rposition(|w| w == EOCD_SIG)
-        .filter(|&p| p + EOCD_LEN as usize <= tail.len())
-    else {
-        return Ok(None);
-    };
-    let total = u64::from(u16::from_le_bytes([tail[pos + 10], tail[pos + 11]]));
-    if total != 0xFFFF {
-        return Ok(Some(total));
-    }
-    let eocd_at = start + pos as u64;
-    if eocd_at < LOCATOR_LEN {
-        return Ok(Some(total));
-    }
-    let mut locator = [0u8; LOCATOR_LEN as usize];
-    file.seek(SeekFrom::Start(eocd_at - LOCATOR_LEN))?;
-    file.read_exact(&mut locator)?;
-    if locator[..4] != [0x50, 0x4b, 0x06, 0x07] {
-        return Ok(Some(total));
-    }
-    let mut offset = [0u8; 8];
-    offset.copy_from_slice(&locator[8..16]);
-    let offset = u64::from_le_bytes(offset);
-    let mut record = [0u8; 56];
-    if offset
-        .checked_add(record.len() as u64)
-        .is_none_or(|end| end > size)
-    {
-        return Ok(Some(total));
-    }
-    file.seek(SeekFrom::Start(offset))?;
-    file.read_exact(&mut record)?;
-    if record[..4] != [0x50, 0x4b, 0x06, 0x06] {
-        return Ok(Some(total));
-    }
-    let mut n = [0u8; 8];
-    n.copy_from_slice(&record[32..40]);
-    Ok(Some(u64::from_le_bytes(n)))
-}
-
-/// Last component of an entry name (`/` or `\` separated), control characters replaced; `None` when empty,
-/// `.`, `..` or too long. Only used to pick and display the entry: never joined to a path.
-fn entry_file_name(raw: &[u8]) -> Option<String> {
-    let base = raw.rsplit(|&b| b == b'/' || b == b'\\').next()?;
-    let name: String = String::from_utf8_lossy(base)
-        .chars()
-        .map(|c| if c.is_control() { '_' } else { c })
-        .collect();
-    let trimmed = name.trim();
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.len() > 200 {
-        return None;
-    }
-    Some(trimmed.to_owned())
-}
-
 fn hash_error_message(e: &LibraryError) -> String {
     match e {
         LibraryError::Io { source, .. } => source.to_string(),
@@ -684,7 +613,7 @@ const MAX_M3U_SIZE: u64 = 64 * 1024;
 
 /// Existing images listed by a `.m3u` (paths as the core reads them), in playlist order.
 fn read_m3u(path: &Path) -> Result<Vec<String>, String> {
-    let file = open_regular(path)?;
+    let file = open_regular(path).map_err(|e| e.to_string())?;
     let mut text = Vec::new();
     file.take(MAX_M3U_SIZE + 1)
         .read_to_end(&mut text)
@@ -1026,7 +955,7 @@ fn pin_agrees(cat: &'static Catalog, old: &Existing, found: &Found) -> bool {
     {
         return true;
     }
-    if ext == "zip" {
+    if is_archive_ext(&ext) {
         // A DOS archive (no launched entry): only the folder rule can have changed.
         return cat.system(&old.system).is_some_and(|s| s.folder_games)
             && old.pinned
@@ -1071,10 +1000,10 @@ fn pin_agrees(cat: &'static Catalog, old: &Existing, found: &Found) -> bool {
     }
 }
 
-/// A zip stored with itself as only media (see `zip_disk_order`) is unchanged while the file is.
+/// An archive stored with itself as only media (see `zip_disk_order`) is unchanged while the file is.
 fn zip_media_agrees(old: &Existing, found: &Found) -> bool {
     found.media.is_empty()
-        && lower_ext(&found.path).as_deref() == Some("zip")
+        && lower_ext(&found.path).is_some_and(|e| is_archive_ext(&e))
         && old.media.len() == 1
         && old.media[0] == found.key
 }
@@ -1122,65 +1051,55 @@ pub(crate) const AUDIO_TRACK_ALONE: &str = "piste audio d'un disque : ignorée";
 pub(crate) const ZIPPED_DISC: &str =
     "Les CD ne se lisent pas dans un zip : décompressez-le ou convertissez-le en CHD.";
 
-fn analyze_zip(
+fn analyze_archive(
     cat: &'static Catalog,
     found: &Found,
+    format: Format,
     max: u64,
     cancel: &AtomicBool,
+    decode: Decode<'_>,
 ) -> Result<Analysis, Failure> {
     // Under a DOS folder, or a `.dosz`: a DOS game whatever the archive holds (design v4.0 §3.4).
     let folder_dos = folder_games_system(cat, &found.folders);
     let dosz = lower_ext(&found.path).as_deref() == Some("dosz");
-    // The content of a DOS archive is never read: only its central directory, so no size limit.
-    if found.file_size > MAX_ARCHIVE_SIZE && folder_dos.is_none() && !dosz {
-        return Err("archive trop grosse".to_owned().into());
-    }
-    let mut file = open_regular(&found.path)?;
-    match declared_entries(&mut file, found.file_size) {
-        Ok(Some(n)) if n > MAX_ARCHIVE_ENTRIES => {
-            return Err(format!("archive illisible : trop d'entrées ({n})").into());
-        }
-        Ok(_) => {}
-        Err(e) => return Err(e.to_string().into()),
-    }
-    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-    let mut archive = ZipArchive::new(BufReader::new(CancelRead {
-        inner: file,
-        cancel,
-    }))
-    .map_err(|e| format!("archive illisible : {e}"))?;
-    if archive.len() as u64 > MAX_ARCHIVE_ENTRIES {
-        return Err("archive illisible : trop d'entrées".to_owned().into());
-    }
+    // The content of a DOS archive is never read: only its central directory, so no size limit for a zip.
+    let max_zip = if folder_dos.is_some() || dosz {
+        u64::MAX
+    } else {
+        MAX_ARCHIVE_SIZE
+    };
+    let mut archive = ArchiveReader::open(&found.path, format, max_zip, cancel)?;
     // First file entry with a catalog extension, as emu-runtime picks the first accepted entry.
     let mut chosen = None;
     let mut saw_empty = false;
+    let mut saw_content = false;
     let mut saw_program = false;
     let mut saw_disc = false;
+    // Why the first game entry that cannot be decoded cannot (`.7z`; a zip says it when it is read).
+    let mut denied = None;
     let mut dos_files = Vec::new();
     // CPC / C64 systems that `attribute` really gives a non-empty entry here (`.dsk` = cpc, `.d64` = c64).
     // Other computers (`.st` + `.prg`) and folder-only extensions outside their folder (`.voc`) never count.
     let mut computers: HashSet<&'static str> = HashSet::new();
     // Every non-empty entry with a catalog extension: (index, name, size, extension).
     let mut useful: Vec<(usize, String, u64, String)> = Vec::new();
-    for index in 0..archive.len() {
-        let entry = archive
-            .by_index_data(index)
-            .map_err(|e| format!("archive illisible : {e}"))?;
-        if !entry.is_file() {
+    for (index, listed) in archive.entries.iter().enumerate() {
+        let entry = &listed.info;
+        if !entry.is_file {
             continue;
         }
-        let Some(name) = entry_file_name(entry.name_raw()) else {
+        let Some(name) = listed.file_name.clone() else {
             continue;
         };
-        if entry.size() == 0 {
+        if entry.size == 0 {
             saw_empty = true;
         } else {
-            dos_files.push(DosFile {
+            saw_content = true;
+            dos_files.extend(entry.crc32.map(|crc32| DosFile {
                 name: name.clone(),
-                crc32: entry.crc32(),
-                size: entry.size(),
-            });
+                crc32,
+                size: entry.size,
+            }));
         }
         let Some(ext) = lower_ext(Path::new(&name)) else {
             continue;
@@ -1188,29 +1107,39 @@ fn analyze_zip(
         saw_program |= EXECUTABLE_EXTENSIONS.contains(&ext.as_str());
         saw_disc |= is_disc_image(&ext);
         let candidates = cat.for_extension(&ext);
-        if entry.size() > 0
+        if archive.is_7z()
+            && denied.is_none()
+            && entry.size > 0
+            && (!candidates.is_empty() || EXECUTABLE_EXTENSIONS.contains(&ext.as_str()))
+        {
+            denied = entry.access.fault();
+        }
+        if entry.size > 0
             && let Some(id) = ambiguous_computer(cat, &ext, &found.folders)
         {
             computers.insert(id);
         }
-        if entry.size() > 0 && !candidates.is_empty() {
-            useful.push((index, name.clone(), entry.size(), ext.clone()));
+        if entry.size > 0 && !candidates.is_empty() {
+            useful.push((index, name.clone(), entry.size, ext.clone()));
         }
         if chosen.is_some() {
             // Kept walking to see the programs and discs listed after the chosen entry.
             continue;
         }
         if !candidates.is_empty() {
-            if entry.size() == 0 {
+            if entry.size == 0 {
                 continue;
             }
-            chosen = Some((index, name, entry.size(), candidates));
+            chosen = Some((index, name, entry.size, candidates));
         }
     }
-    if let Some(system) =
-        folder_dos.or_else(|| (dosz || saw_program).then(|| dos_system(cat)).flatten())
-    {
-        if dos_files.is_empty() {
+    let dos = folder_dos.or_else(|| (dosz || saw_program).then(|| dos_system(cat)).flatten());
+    // A disc is refused for what it is, below, whatever its compression.
+    if let Some(fault) = denied.filter(|_| dos.is_some() || !saw_disc) {
+        return Err(fault.into());
+    }
+    if let Some(system) = dos {
+        if !saw_content {
             return Err(if saw_empty {
                 Failure::Empty
             } else {
@@ -1230,6 +1159,7 @@ fn analyze_zip(
             region: None,
             zip_disks: false,
             needs_32x: false,
+            unprobed: false,
         });
     }
     if computers.len() > 1 {
@@ -1256,45 +1186,74 @@ fn analyze_zip(
         return Err("extension inconnue".to_owned().into());
     };
     let mut rule = rule_of(attribute_in(cat, &ext, &found.folders))?;
-    if ext == "bin" {
-        // A zipped 32X `.bin` (design v6.0 §3.4): the first bytes of the entry decide, bounded read.
-        let entry = archive
-            .by_index(index)
-            .map_err(|e| format!("archive illisible : {e}"))?;
-        let mut head = Vec::with_capacity(BIN_PROBE_LEN);
-        entry
-            .take(BIN_PROBE_LEN as u64)
-            .read_to_end(&mut head)
-            .map_err(|e| format!("archive illisible : {e}"))?;
-        match bin_kind(&head) {
-            // Same rule as a track outside a zip (2.1): never a Mega Drive ROM.
-            BinKind::SegaCdTrack => {
-                return Err(SEGA_TRACK_ALONE.to_owned().into());
+    let is_bin = ext == "bin";
+    // The header of a `.7z` gives the CRC32 (that of a zip is read along with the content).
+    let from_header = archive
+        .entries
+        .get(index)
+        .filter(|_| archive.is_7z())
+        .and_then(|e| e.info.crc32)
+        .map(|crc32| RomHashes {
+            full: Hashes {
+                size: declared,
+                crc32,
+                sha1: None,
+            },
+            headerless: None,
+        });
+    let header = header_of(rule_systems(&rule));
+    let to_hash =
+        declared <= max && (from_header.is_none() || header.is_some_and(|h| h.may_apply(declared)));
+    let mut hashes = from_header.filter(|_| declared <= max);
+    let gate = match decode {
+        Decode::Never if archive.is_7z() => None,
+        Decode::Never => Some(None),
+        Decode::Gated(gate) => Some(gate),
+    };
+    let unprobed = is_bin && gate.is_none();
+    if let Some(gate) = gate
+        && (is_bin || to_hash)
+    {
+        let (kind, read) = archive.read_entry(index, gate, |entry| {
+            let mut head = Vec::new();
+            let kind = if is_bin {
+                // The first bytes of a `.bin` decide (design v6.0 §3.4), bounded read.
+                (&mut *entry)
+                    .take(BIN_PROBE_LEN as u64)
+                    .read_to_end(&mut head)?;
+                Some(bin_kind(&head))
+            } else {
+                None
+            };
+            let track = matches!(
+                kind,
+                Some(BinKind::SegaCdTrack | BinKind::PsxTrack | BinKind::OperaTrack)
+            );
+            if track || !to_hash {
+                return Ok((kind, None));
             }
-            BinKind::PsxTrack | BinKind::OperaTrack => {
+            let whole = head.as_slice().chain(entry);
+            let hashes = hash_reader(whole, declared, header, max).map_err(|e| match e {
+                LibraryError::Io { source, .. } => source,
+                other => io::Error::other(hash_error_message(&other)),
+            })?;
+            Ok((kind, Some(hashes)))
+        })?;
+        match kind {
+            // Same rule as a track outside an archive (2.1): never a Mega Drive ROM.
+            Some(BinKind::SegaCdTrack) => return Err(SEGA_TRACK_ALONE.to_owned().into()),
+            Some(BinKind::PsxTrack | BinKind::OperaTrack) => {
                 return Err(ZIPPED_DISC.to_owned().into());
             }
-            BinKind::Sega32x => {
+            Some(BinKind::Sega32x) => {
                 if let Some(r) = rule_32x(cat, found) {
                     rule = r;
                 }
             }
-            BinKind::MegaDrive | BinKind::Unknown => {}
+            Some(BinKind::MegaDrive | BinKind::Unknown) | None => {}
         }
+        hashes = read.or(hashes);
     }
-    let hashes = if declared > max {
-        None
-    } else {
-        let entry = archive
-            .by_index(index)
-            .map_err(|e| format!("archive illisible : {e}"))?;
-        // `hash_reader` fails past `declared` bytes: a lying entry (zip bomb) is never read further.
-        let reader = entry.take(declared.saturating_add(1));
-        Some(
-            hash_reader(reader, declared, header_of(rule_systems(&rule)), max)
-                .map_err(|e| format!("archive illisible : {}", hash_error_message(&e)))?,
-        )
-    };
     Ok(Analysis {
         entry: Some(name),
         size: declared,
@@ -1304,6 +1263,7 @@ fn analyze_zip(
         region: None,
         zip_disks,
         needs_32x: false,
+        unprobed,
     })
 }
 
@@ -1385,7 +1345,7 @@ fn hash_file(
     if size > max {
         return Ok(None);
     }
-    let file = open_regular(path)?;
+    let file = open_regular(path).map_err(|e| e.to_string())?;
     hash_reader(
         CancelRead {
             inner: file,
@@ -1442,8 +1402,9 @@ pub(crate) fn analyze_in(
     max: u64,
     cancel: &AtomicBool,
     discs: &DiscIndex,
+    decode: Decode<'_>,
 ) -> Result<Analysis, Failure> {
-    let result = analyze_file(cat, found, max, cancel, discs);
+    let result = analyze_file(cat, found, max, cancel, discs, decode);
     // A read failed by `CancelRead` surfaces as an I/O or archive error: the flag tells them apart.
     if result.is_err() && is_cancelled(cancel) {
         return Err(Failure::Cancelled);
@@ -1457,6 +1418,7 @@ fn analyze_file(
     max: u64,
     cancel: &AtomicBool,
     discs: &DiscIndex,
+    decode: Decode<'_>,
 ) -> Result<Analysis, Failure> {
     if found.is_dir {
         return analyze_dir(cat, found, max, cancel);
@@ -1464,8 +1426,8 @@ fn analyze_file(
     let Some(ext) = lower_ext(&found.path) else {
         return Err("extension inconnue".to_owned().into());
     };
-    if ext == "zip" || ext == "dosz" {
-        return analyze_zip(cat, found, max, cancel);
+    if let Some(format) = format_of(&found.path) {
+        return analyze_archive(cat, found, format, max, cancel, decode);
     }
     // Disc images first (never hashed, probed only), before the generic attribution of design v3.0 §3.5.2.
     if is_disc_image(&ext) {
@@ -1560,6 +1522,7 @@ fn analyze_file(
         region,
         zip_disks: false,
         needs_32x,
+        unprobed: false,
     })
 }
 
@@ -1627,6 +1590,7 @@ fn analyze_dir(
         region: None,
         zip_disks: false,
         needs_32x: false,
+        unprobed: false,
     })
 }
 
@@ -1653,6 +1617,7 @@ fn analyze_disc(
         region,
         zip_disks: false,
         needs_32x: false,
+        unprobed: false,
     };
     let (system, pinned) = match attribute_in(cat, ext, &found.folders) {
         Attribution::Folder(s) if s.folder_games => {
@@ -1723,6 +1688,7 @@ fn disc_analysis(
         region,
         zip_disks: false,
         needs_32x: false,
+        unprobed: false,
     };
     if !system.disc {
         return Ok(analysis(
@@ -1798,7 +1764,7 @@ fn redump_track(path: &Path, ext: &str) -> Option<PathBuf> {
 
 /// CRC32 of a file of `size` bytes, read once (cancellable); an error if its size changed meanwhile.
 fn crc_file(path: &Path, size: u64, cancel: &AtomicBool) -> Result<u32, String> {
-    let file = open_regular(path)?;
+    let file = open_regular(path).map_err(|e| e.to_string())?;
     let mut reader = CancelRead {
         inner: file,
         cancel,
@@ -2620,7 +2586,7 @@ pub(crate) fn analyze(
     cancel: &AtomicBool,
     discs: &DiscIndex,
 ) -> Result<Analysis, Failure> {
-    analyze_in(catalog(), found, max, cancel, discs)
+    analyze_in(catalog(), found, max, cancel, discs, Decode::Gated(None))
 }
 
 /// Every row a scan writes carries `scan_pending = 1` until the scan ends normally or is cancelled. Rows still
@@ -2676,7 +2642,7 @@ pub(crate) fn accepts_row(
         return system.folder_games;
     }
     let name = match lower_ext(Path::new(path)).as_deref() {
-        Some("zip") => entry.map(Path::new),
+        Some(ext) if is_archive_ext(ext) => entry.map(Path::new),
         _ => Some(Path::new(path)),
     };
     name.and_then(lower_ext).is_some_and(|ext| {
@@ -2763,6 +2729,7 @@ fn run_scan(
         seen.retain(|key| !frozen.contains(key));
     }
     let discs = DiscIndex::load_in(cat, conn)?;
+    let decode = Decode::Gated(options.decode_gate.as_deref());
     // Rows still marked now belong to a scan killed earlier: read before this scan's own batches mark theirs.
     let marked_at_start: HashSet<i64> = {
         let mut stmt = conn
@@ -2827,7 +2794,7 @@ fn run_scan(
             }
         } else {
             // No transaction is open here: a slow read never holds the write lock.
-            match analyze_in(cat, f, options.max_file_size, cancel, &discs) {
+            match analyze_in(cat, f, options.max_file_size, cancel, &discs, decode) {
                 Ok(analysis) => {
                     if analysis.hashes.is_some() {
                         state.hashed += 1;
@@ -3000,7 +2967,10 @@ mod no_sha1_tests;
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::*;
+    use crate::archive::entry_file_name;
 
     #[test]
     fn entry_names() {
@@ -3033,7 +3003,10 @@ mod tests {
             return;
         }
         // Without O_NONBLOCK this open would wait for a writer forever.
-        assert_eq!(open_regular(&fifo).unwrap_err(), "pas un fichier ordinaire");
+        assert_eq!(
+            open_regular(&fifo).unwrap_err().to_string(),
+            "pas un fichier ordinaire"
+        );
         let file = tmp.path().join("ok.gb");
         fs::write(&file, b"x").unwrap();
         assert!(open_regular(&file).is_ok());
@@ -3472,7 +3445,7 @@ mod tests {
             write(&dir.join("Big (Track 1).bin"), &raw_track(0x64, 0));
             // Sparse 600 MiB audio track: hidden by the cue, so neither hashed nor probed.
             let big = dir.join("Big (Track 2).bin");
-            File::create(&big)
+            fs::File::create(&big)
                 .unwrap()
                 .set_len(600 * 1024 * 1024)
                 .unwrap();

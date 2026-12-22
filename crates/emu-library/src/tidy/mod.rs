@@ -133,7 +133,7 @@ pub enum TidyReason {
     Header,
     /// CRC32 / SHA1 (or serial, track 01) in an imported DAT.
     DatHash,
-    /// Extensions of the entries of a `.zip`.
+    /// Extensions of the entries of a `.zip` or `.7z`.
     ArchiveContent,
     /// Name present in exactly one DAT (`Suggested`).
     DatName,
@@ -160,7 +160,7 @@ pub enum TidyBlock {
     UngroupedTracks,
     /// The unit is (or holds) a symbolic link.
     Symlink,
-    /// A CD image inside a zip (refused since 2.1).
+    /// A CD image inside a `.zip` or `.7z` (refused since 2.1).
     DiscInArchive,
     /// `roms/<id>` exists but is a link, a junction or not a directory.
     DestinationNotPlainDir { dir: PathBuf },

@@ -1148,7 +1148,10 @@ fn custom_games_on_disk_bounded(
                 let name = entry.file_name().to_string_lossy().into_owned();
                 let hit = claims(&name)
                     || (name.to_ascii_lowercase().ends_with(".zip")
-                        && zip_has_claimed(&path, &claims));
+                        && zip_has_claimed(&path, &claims))
+                    || (name.to_ascii_lowercase().ends_with(".7z")
+                        && crate::archive::list_entries(&path)
+                            .is_ok_and(|l| l.iter().any(|e| e.is_file && claims(&e.name))));
                 if hit {
                     found.insert(path);
                     if found.len() > limit {

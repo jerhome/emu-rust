@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
+use crate::archive::is_archive_ext;
 use crate::catalog::Catalog;
 
 pub(crate) const CATALOG: &str = include_str!("../data/systems.toml");
@@ -251,8 +252,8 @@ pub(crate) fn parse_catalog(text: &str) -> Result<Vec<SystemInfo>, String> {
                 && ext
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-            // `zip` is handled by the scanner itself (one archive = one game).
-            if !ext_ok || ext == "zip" {
+            // Archives are handled by the scanner itself (one archive = one game).
+            if !ext_ok || is_archive_ext(ext) {
                 return Err(format!("`{}`: invalid extension `{ext}`", s.id));
             }
         }

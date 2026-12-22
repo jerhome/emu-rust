@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::archive::tests::sevenz;
 use crate::custom::{CustomSystemDraft, DefinitionOrigin, write_custom};
 use crate::{DatSource, Library};
 
@@ -185,6 +186,9 @@ fn a_game_under_the_folder_of_a_custom_system_belongs_to_it() {
         &roms.join("dmoone").join("Packed.zip"),
         &[("inner.dmo", blob(2))],
     );
+    let inner = [("inner.dmo", &blob(2)[..])];
+    let packed = sevenz::write(sevenz::Method::Lzma2, true, &inner, &[]);
+    fs::write(roms.join("dmoone").join("Packed.7z"), packed).unwrap();
     // `.bin` is an extension of the Mega Drive too: the folder decides.
     put(&roms.join("dmoone").join("Raw.bin"), 3);
     put(&roms.join("megadrive").join("Raw.bin"), 4);
@@ -204,6 +208,7 @@ fn a_game_under_the_folder_of_a_custom_system_belongs_to_it() {
     };
     assert_eq!(system("dmoone/Game.dmo"), "dmoone");
     assert_eq!(system("dmoone/Packed.zip"), "dmoone");
+    assert_eq!(system("dmoone/Packed.7z"), "dmoone");
     assert_eq!(system("dmoone/Raw.bin"), "dmoone");
     assert_eq!(system("megadrive/Raw.bin"), "megadrive");
     assert_eq!(system("dmotwo/Hero.gb"), "dmotwo");
