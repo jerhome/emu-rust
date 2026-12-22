@@ -13,6 +13,8 @@
 mod env_guard;
 #[path = "../../../tests/support/mock_core.rs"]
 mod mock_core;
+#[path = "../../../tests/support/test_dir.rs"]
+mod test_dir;
 #[path = "../../../tests/support/zip.rs"]
 mod zip;
 
@@ -28,6 +30,7 @@ use emu_runtime::{
 };
 use env_guard::EnvGuard;
 use mock_core::Variant;
+use test_dir::{TestDir, tmp_vars};
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -133,11 +136,10 @@ fn child_load_zip_path_only() {
 /// folder holding `plain.bin` and `Zipped (World).zip`. Returns whether the child exited successfully and
 /// printed `CHILD-OK`, and its status, stdout and stderr as text.
 fn run_child(name: &str, env: &[(&str, &str)]) -> (bool, String) {
-    let root = tempfile::tempdir().unwrap();
-    let base = root.path().canonicalize().unwrap();
+    let root = TestDir::new();
+    let base = root.path();
     fs::write(base.join("plain.bin"), ROM).unwrap();
-    let private_tmp = base.join("tmp");
-    fs::create_dir(&private_tmp).unwrap();
+    let private_tmp = root.private_tmp();
     fs::write(
         base.join("Zipped (World).zip"),
         zip::build_zip("inner.bin", ROM),
@@ -151,8 +153,8 @@ fn run_child(name: &str, env: &[(&str, &str)]) -> (bool, String) {
         "--nocapture",
         "--test-threads=1",
     ])
-    .env(CHILD_ENV, &base)
-    .env("TMPDIR", &private_tmp)
+    .env(CHILD_ENV, base)
+    .envs(tmp_vars(&private_tmp))
     .env("MOCK_PATH_ONLY", "1");
     for (k, v) in env {
         cmd.env(k, v);
@@ -182,8 +184,8 @@ fn zip_entry_reaches_a_path_only_core_and_its_folder_is_removed_on_close() {
 fn path_only_mock_aborts_on_a_missing_path() {
     use std::os::unix::process::ExitStatusExt;
     let _guard = lock();
-    let root = tempfile::tempdir().unwrap();
-    let base = root.path().canonicalize().unwrap();
+    let root = TestDir::new();
+    let base = root.path();
     let out = Command::new(std::env::current_exe().unwrap())
         .args([
             "--ignored",
@@ -192,7 +194,7 @@ fn path_only_mock_aborts_on_a_missing_path() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(CHILD_ENV, &base)
+        .env(CHILD_ENV, base)
         .env("MOCK_PATH_ONLY", "1")
         .output()
         .unwrap();
