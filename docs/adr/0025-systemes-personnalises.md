@@ -206,6 +206,29 @@ Contrôle du lot PU4 contre le contrat. Prime sur le §10, le §11 et l'amendeme
   autres cores écrasés par « Garder vos touches » non rendus) ; après « Oublier ses jeux » d'une bascule avec
   déplacement, l'annulation restaure la définition sans ses DAT importés.
 
+## Amendement du 2026-12-20, complété le 2026-12-21 (8.0.2) — noms des boutons du core
+
+Décidé par l'utilisateur (page de décisions de la 8.0.2, D1 à D11, le 2026-12-20, voir l'issue #7). L'amendement
+porte sur D1–D9 ; D10 (pas d'essai réel de la 8.0.2) et D11 (issues de feuille de route traitées à part) ne sont
+pas des décisions d'architecture et n'y figurent pas. Prime sur le §11 et l'amendement PU4 pour ces points.
+
+- **Où** : écran des touches en jeu d'un système personnalisé seulement. Inchangés : la page Manettes de la
+  bibliothèque et les systèmes officiels (sans noms du core).
+  Les noms des boutons du core ne s'appliquent qu'aux systèmes personnalisés : un système officiel, même au style de
+  manette générique, garde son écran des touches et n'écrit pas la ligne du Journal (décision de l'utilisateur du
+  2026-12-21).
+- **Nom identique** : un nom du core égal au nom générique du bouton (casse et espaces autour ignorés) n'est pas
+  répété. On affiche « A », pas « A — A ».
+- **Ligne nommée** : « <bouton> — <nom du core> ». Texte du core tel quel après nettoyage
+  (ex. « L — Option 1 »).
+- **Ordre** : si le core a nommé au moins un bouton du port 0, les boutons nommés viennent d'abord (dans l'ordre du
+  style). Les autres suivent en gris sous l'intertitre « Non utilisés par le core », toujours réattribuables.
+  Sans aucun nom : écran inchangé.
+- **Journal** : au lancement d'une partie, une ligne « noms des boutons reçus du core : N » suivie des noms, ou
+  « aucun ». Texte du core nettoyé et borné ; jamais de chemin.
+- **Transmission** : si une preuve avec le vrai core (handy) montre que les noms n'arrivent pas, la correction de la
+  transmission entre dans la 8.0.2.
+
 ## Amendements après revue (2026-11-25)
 
 Revue indépendante : `VERDICT : À AMENDER` (1 bloquant, 5 majeurs, 15 mineurs). Changements :

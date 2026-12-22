@@ -39,11 +39,8 @@ dédié (service `dind`, `DOCKER_HOST` déjà réglé), séparé de celui de l'h
 - Docker : les images se construisent et se testent en headless ici (dind) ; l'essai réel (WSLg, son, clavier)
   est fait par **l'utilisateur** sur son hôte (Windows + WSL2). Disque limité : `docker image prune` après usage.
 - Pas de build macOS possible ici ; Windows plus tard par cross-compilation.
-- **Avant toute commande cargo** : `. ~/.local/udev/env.sh; export CARGO_INCREMENTAL=0` (sinon `libudev-sys` échoue :
-  `libudev.pc` introuvable), et `CARGO_TARGET_DIR=<racine du worktree>/target` : on travaille dans le worktree
-  indiqué par la consigne, jamais dans un autre.
-- **Disque** : `df -h /workspace` avant un build. Jamais de nouveau dossier `target` (ni d'autre `CARGO_TARGET_DIR`).
-  Sous 15 Go libres : ne pas lancer le build, le signaler dans le rapport.
+- **Vérification complète** : `ovh-other auto -C <worktree> -- 'bash scripts/check.sh'` (une étape : `bash scripts/check.sh clippy` ; `--keep-going`). Le script charge l'environnement (udev ou sysroot) et fixe `CARGO_TARGET_DIR=<worktree>/target`.
+- On travaille dans le worktree indiqué par la consigne, jamais dans un autre.
 
 ## Architecture (workspace Cargo)
 
@@ -62,7 +59,7 @@ Dépendances autorisées : `emu-app → emu-ui → (emu-runtime, emu-library, em
 
 ## Commandes
 
-- Vérification complète : `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
+- Vérification complète : `bash scripts/check.sh` (fmt, clippy Linux et Windows, tests), via `ovh-other auto` (voir plus haut)
 - Lancer : `cargo run -p emu-app`
 
 ## Répartition des agents (`.claude/agents/`)
@@ -84,23 +81,15 @@ Ordre type d'une fonctionnalité : `architecte` (interface + découpage) → age
 Un agent ne modifie jamais un crate hors de son périmètre : il décrit le besoin dans son résumé final.
 Les agents communiquent via des résumés courts : fichiers modifiés, API publique ajoutée, points ouverts.
 
-## Suivi pendant un développement
-
-Dès qu'un développement démarre (premier agent lancé ou première modification de code), la session principale crée
-**sans attendre qu'on le lui demande** un cron de session (`CronCreate`, toutes les 10 min, minutes hors :00/:30) qui
-exécute `scripts/status.sh` (+ `git status --short`) et affiche : tableau **Ressources** (CPU interprété, température /
-bridage thermique, mémoire dispo, disque libre, `target/`, processus cargo/rustc ; alerte si mémoire < 1 Go,
-disque > 95 %, CPU bridé ou ≥ 90 °C), tableau **Agents**
-(agent | modèle | tâche | ✅ / ⏳ / ❌, + CI de la PR ouverte via `gh pr checks`), **Étape du plan** sur une ligne, **Prochaine action**. Vérifier d'abord avec `CronList`
-qu'il n'existe pas déjà (les crons meurent avec la session).
+**Dès qu'un développement démarre** : créer le cron de suivi, voir `docs/agents/suivi.md`.
 
 ## Git
 
 - **Pas de pull request** : une branche par version ; quand `fmt`/`clippy`/`test` passent et que `qa-systems`/`reviewer`
   ont validé, la session principale fusionne elle-même dans `main` et pousse (la CI tourne sur `main`).
 - **Les tags (releases) sont validés par l'utilisateur** : jamais de tag sans son accord explicite.
-- **Accord permanent (2026-11-27)** : la session principale commite librement les docs de rétro (skill local
-  `retro` : mesures écrites, `docs/skills-mattpocock.md`, `docs/reprise.md`) ; le push suit la règle des lots.
+- **Accord permanent (2026-11-27)** : la session principale commite librement les docs de rétro (skill
+  `retro` de mattpocock : mesures écrites, `docs/skills-mattpocock.md`, `docs/reprise.md`) ; le push suit la règle des lots.
 - **Numéro de version vérifié à CHAQUE fusion d'une version dans `main`** : la version du workspace
   (`Cargo.toml`, affichée dans le pied de page) doit correspondre à la version fusionnée (ex. 7.3 → `7.3.0`) ;
   sinon, faire corriger par `platform-build` avant de pousser.
@@ -128,13 +117,19 @@ sous `cfg` ou sautés proprement. `qa-systems` et les agents de crate appliquent
   fichiers ; sonnet ailleurs.
 - Défaut trouvé à l'essai réel d'une version : on tague la version essayée, puis on corrige en **x.y.1**.
 
-### Boucle d'échec (orchestrée par la session principale)
+**Quand `qa-systems` rend `À CORRIGER` (ou qu'une commande échoue)** : suivre la boucle d'échec, voir `docs/agents/boucle-echec.md`.
 
-Un sous-agent ne peut pas en lancer un autre : c'est la session principale qui enchaîne les étapes.
+## Agent skills
 
-1. `qa-systems` rend `VERDICT : À CORRIGER` (ou une commande échoue) → lancer `triage` avec la sortie d'erreur.
-2. `triage` rend un rapport « → agent / → environnement » et un `ORDRE`.
-3. Lancer les agents désignés dans cet ordre (en parallèle seulement si `triage` dit « indépendants »),
-   en leur donnant uniquement leurs lignes du rapport.
-4. Relancer `qa-systems`. Maximum **3 cycles** sur le même échec, puis s'arrêter et demander à l'utilisateur.
-5. Les points « environnement / utilisateur » ne sont confiés à aucun agent : les remonter tels quels.
+### Issue tracker
+
+Tickets dans GitHub Issues (`jerhome/emu-rust`), sans pull request. Voir `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Étiquettes par défaut : `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. Voir `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Contexte unique : glossaire `docs/glossaire.md`, ADR `docs/adr/`. Voir `docs/agents/domain.md`.
+

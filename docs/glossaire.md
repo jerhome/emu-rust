@@ -55,6 +55,7 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Save state (état sauvegardé) | Une photo complète de la partie à un instant, faite par emu-rust, rechargeable. |
 | Input mode (mode d'entrée) | Comment tes touches ou ta manette sont données au core (Joystick, DualShock, clavier complet). |
 | Profil de touches | Les touches réglées pour un core et un style de manette. |
+| Noms des boutons du core | Les noms qu'un core donne aux boutons de sa manette (« Option 1 », « Pause »), montrés à côté du bouton dans l'écran des touches d'un système personnalisé (8.0.2). Sans nom annoncé, le bouton garde son nom générique (A, B, X, Y…). |
 | Dry run (essai à blanc) | Pour une machine ajoutée (8.0) : un lancement caché et court du jeu, avant le premier vrai lancement, pour vérifier que le core ne plante pas. |
 | Haute résolution (HD) | Le rendu PlayStation agrandi (×2 à ×8) par swanstation en rendu matériel (9.0). |
 | Mesurer 60 s | La mesure de fluidité du menu en jeu (9.0) : images par seconde et saccades, dans un rapport copiable. |

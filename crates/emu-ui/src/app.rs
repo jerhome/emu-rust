@@ -667,15 +667,17 @@ impl App {
             _ => PadStyle::detect(&core_id, options.content.first().unwrap_or(Path::new(""))),
         };
         let custom_system = system_info.is_some_and(|s| s.is_custom());
-        let pad_names = if style == PadStyle::Generic {
-            crate::input_descriptors::names_for(
-                emulator.input_descriptors(),
-                &options.dirs.cache_dir(),
-                &core_id,
-            )
-        } else {
-            Vec::new()
-        };
+        let (pad_names, names_line) = crate::input_descriptors::names_at_launch(
+            custom_system,
+            style,
+            emulator.input_descriptors(),
+            &options.dirs.cache_dir(),
+            &core_id,
+            &text::HiddenFolders::of(&options.dirs, &options.config),
+        );
+        if let Some(line) = names_line {
+            tracing::info!("{line}");
+        }
         let profile = system_info.map_or_else(
             || style.profile_key(&core_id),
             |system| profile_key_for(system, style, &core_id),
@@ -803,8 +805,9 @@ impl App {
                 .push(banner, OsdLevel::Warn, Duration::from_secs(12), now);
         }
         if let Some(notice) = emulator.prepared_media().and_then(|p| p.notice.as_ref()) {
+            let hidden = text::HiddenFolders::of(&options.dirs, &options.config);
             overlay.osd.push(
-                text::work_dir_notice(notice),
+                text::display_message(&text::work_dir_notice(notice), &hidden),
                 OsdLevel::Warn,
                 Duration::from_secs(10),
                 now,
@@ -1154,7 +1157,8 @@ impl App {
             Some(Err(e)) => {
                 tracing::warn!("disquette ajoutée non retirée : {e}");
                 self.overlay.end_disk_dialog();
-                self.overlay.set_notice(text::disk_error(&e));
+                self.overlay
+                    .set_notice(self.for_user(&text::disk_error(&e)));
             }
             None => self.overlay.set_notice(text::NO_DISK_CONTROL),
         }
@@ -1173,6 +1177,12 @@ impl App {
         }
     }
 
+    /// A message about to be shown in game: one clean line, no absolute path ([`text::display_message`]).
+    fn for_user(&self, message: &str) -> String {
+        let hidden = text::HiddenFolders::of(&self.options.dirs, &self.options.config);
+        text::display_message(message, &hidden)
+    }
+
     fn adopt_orphan(&mut self, name: &str) {
         let result = self.emulator.disks().map(|mut d| d.adopt_orphan(name));
         match result {
@@ -1182,7 +1192,8 @@ impl App {
             }
             Some(Err(e)) => {
                 tracing::warn!("copie {name} non reprise : {e}");
-                self.overlay.set_notice(text::disk_error(&e));
+                self.overlay
+                    .set_notice(self.for_user(&text::disk_error(&e)));
             }
             None => self.overlay.set_notice(text::NO_DISK_CONTROL),
         }
@@ -1203,7 +1214,8 @@ impl App {
             }
             Err(e) => {
                 tracing::warn!("nettoyage des copies : {e}");
-                self.overlay.set_notice(text::clean_failed(&e));
+                self.overlay
+                    .set_notice(self.for_user(&text::clean_failed(&e)));
             }
         }
         self.refresh_disks();
@@ -1250,7 +1262,8 @@ impl App {
                 }
             }
             Err(e) => {
-                self.overlay.osd.error(text::disk_failed(&e), now);
+                let shown = self.for_user(&text::disk_failed(&e));
+                self.overlay.osd.error(shown, now);
             }
         }
     }
@@ -1875,9 +1888,8 @@ impl App {
                     if let Some(mut d) = self.emulator.disks()
                         && let Err(e) = d.eject()
                     {
-                        self.overlay
-                            .osd
-                            .error(text::disk_failed(&e), Instant::now());
+                        let shown = self.for_user(&text::disk_failed(&e));
+                        self.overlay.osd.error(shown, Instant::now());
                     }
                     self.refresh_disks();
                 }
@@ -1892,7 +1904,9 @@ impl App {
                             self.content_files.push(path);
                             self.overlay.set_notice(text::disk_added(&name));
                         }
-                        Some(Err(e)) => self.overlay.set_notice(text::disk_error(&e)),
+                        Some(Err(e)) => self
+                            .overlay
+                            .set_notice(self.for_user(&text::disk_error(&e))),
                         None => self.overlay.set_notice(text::NO_DISK_CONTROL),
                     }
                     self.refresh_disks();

@@ -803,8 +803,9 @@ impl LibraryUi {
                 self.request_catalog_publication(then);
             }
             Err(e) => {
+                let shown = self.for_user(&text::edit_validation(&e.to_string()));
                 if let Some(edit) = &mut self.custom_systems.edit {
-                    edit.error = Some(text::edit_validation(&e.to_string()));
+                    edit.error = Some(shown);
                 }
             }
         }
@@ -959,6 +960,7 @@ impl LibraryUi {
                 } else {
                     message
                 };
+                let shown = self.for_user(&shown);
                 if let Some(edit) = &mut self.custom_systems.edit {
                     edit.error = Some(shown);
                 }

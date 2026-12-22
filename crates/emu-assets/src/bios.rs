@@ -544,6 +544,24 @@ pub enum BiosError {
     Changed,
 }
 
+impl BiosError {
+    /// The same error with every path shown relative to `root` (no absolute path in a message).
+    #[must_use]
+    pub fn relative_to(self, root: &Path) -> Self {
+        match self {
+            Self::UserFileExists(path) => {
+                Self::UserFileExists(crate::error::relative_to_root(path, root))
+            }
+            Self::Io { path, source } => Self::Io {
+                path: crate::error::relative_to_root(path, root),
+                source,
+            },
+            Self::Asset(e) => Self::Asset(e.relative_to(root)),
+            other => other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Manifest {
     #[serde(default)]
@@ -665,6 +683,18 @@ impl FreeBiosManager {
         progress: &mut dyn FnMut(Progress),
         cancel: &CancelToken,
     ) -> Result<PathBuf, BiosError> {
+        self.install_inner(bios, variant, policy, progress, cancel)
+            .map_err(|e| e.relative_to(&self.system_dir))
+    }
+
+    fn install_inner(
+        &self,
+        bios: &FreeBios,
+        variant: &str,
+        policy: ReplacePolicy,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelToken,
+    ) -> Result<PathBuf, BiosError> {
         let (variant, archive) = resolve(bios, variant)?;
         let _guard = self.lock();
         self.check_policy(bios, policy)?;
@@ -684,6 +714,17 @@ impl FreeBiosManager {
 
     /// Offline install from an archive the user downloaded himself; same checks as `install`.
     pub fn install_from_archive(
+        &self,
+        bios: &FreeBios,
+        variant: &str,
+        archive_path: &Path,
+        policy: ReplacePolicy,
+    ) -> Result<PathBuf, BiosError> {
+        self.install_from_archive_inner(bios, variant, archive_path, policy)
+            .map_err(|e| e.relative_to(&self.system_dir))
+    }
+
+    fn install_from_archive_inner(
         &self,
         bios: &FreeBios,
         variant: &str,
@@ -711,6 +752,11 @@ impl FreeBiosManager {
 
     /// Removes the file only when it is ours and unchanged (`Installed`); returns `false` otherwise.
     pub fn remove(&self, bios: &FreeBios) -> Result<bool, BiosError> {
+        self.remove_inner(bios)
+            .map_err(|e| e.relative_to(&self.system_dir))
+    }
+
+    fn remove_inner(&self, bios: &FreeBios) -> Result<bool, BiosError> {
         let _guard = self.lock();
         let state = self.state(bios);
         let path = self.system_dir.join(&bios.install_as);

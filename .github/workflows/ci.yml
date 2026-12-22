@@ -2,15 +2,18 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # wip-* : version branches get the CI before they are merged into main.
+    branches: [main, "wip-*"]
   pull_request:
 
 permissions:
   contents: read
 
+# One group per branch (or PR): a new push to a wip-* branch cancels its previous run; runs on main are never
+# cancelled, since a tag is only placed on a main commit whose CI concluded.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always

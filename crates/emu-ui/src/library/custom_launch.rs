@@ -350,7 +350,6 @@ impl LibraryUi {
         let failed = |request: LaunchRequest, reason: String| {
             Dialog::Custom(CustomDialog::Failed { request, reason })
         };
-        let root = self.dirs.root.clone();
         let Some((tried, sha)) = result else {
             let dialog = failed(request, text::custom_failed_crashed(None));
             self.open_dialog(dialog);
@@ -391,8 +390,7 @@ impl LibraryUi {
                 self.open_dialog(dialog);
             }
             Tried::Verdict(DryRunVerdict::LoadFailed(message)) => {
-                let reason =
-                    text::custom_failed_load(&crate::ui::text::display_message(&message, &root));
+                let reason = text::custom_failed_load(&self.for_user(&message));
                 let dialog = failed(request, reason);
                 self.open_dialog(dialog);
             }

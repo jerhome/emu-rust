@@ -4,19 +4,99 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-01 (PC du bureau)
+## État au 2026-12-21 22:12 (Mac)
 
-- **8.0.0 stable prête à taguer** (`v8.0.0` sur le commit de `main` qui porte version 8.0.0, CHANGELOG daté
-  2026-12-01, README et feuille de route). Essai réel PE1 de la rc.1 fait le 2026-12-01 : 9 étapes OK ; les cas
-  fabriqués à la main (définition abîmée, bascule) ont été retirés de l'essai, couverts par les tests automatiques.
-- **Défauts trouvés, non bloquants, à corriger en 8.0.1** (règle « taguer puis corriger ») : (1) Atari Lynx, core
-  `handy` : plantage au lancement d'un jeu depuis un `.zip` (Lemmings ; OK extrait) ; (2) noms de boutons annoncés
-  par le core (`SET_INPUT_DESCRIPTORS` dans `retro_load_game`) non affichés dans le menu des touches (l'écran montre
-  A, B, X, Y).
-- Ensuite : recaler `wip-8.1` sur `main` si l'utilisateur le demande, puis l'utilisateur lance `/emu-rust:implement`
-  (8.1 en flux mattpocock : aucun agent ni Claude n'y touche hors des skills).
-- Dettes 8.0.x : voir la section suivante (mineurs PU3 / PU4, écarts PQ2, chemins absolus dans des messages
-  d'erreur, tests non écrits) ; racines de bibliothèque supplémentaires non vérifiées avant « Oublier ses jeux ».
+- **v8.0.2 publiée** (stable, tag sur 9f6a277 ; archives Windows, Linux, macOS Intel + `SHA256SUMS.txt`) :
+  <https://github.com/jerhome/emu-rust/releases/tag/v8.0.2>. #7, #11, #12 fermés. Sans essai réel (D10).
+- **Prochaine étape : 8.1**, voir le ticket #14 (`needs-triage`) : recaler `wip-8.1` sur `main`, `architecte` vérifie
+  spec / ADR 0027 / design contre la 8.0.1 et la 8.0.2, puis to-spec et to-tickets ; R6 à trancher au tri.
+
+## État au 2026-12-21 21:30 (Mac)
+
+- **8.0.2 prête à fusionner** (branche `wip-8.0.2`, worktree `../emu-rust-wt802` sur le Mac) : `code-review`
+  (Standards + Spec) faite depuis `main`, corrections commitées : 79d0166 (ui : noms du core réservés aux systèmes
+  **personnalisés**, décision de l'utilisateur du 2026-12-21 ; Journal via `display_message`, borné ; nom vide après
+  nettoyage = pas de nom ; tests de rendu egui : textes, ordre, intertitre, gris), fbc0e53 (version 8.0.2, CHANGELOG,
+  ADR 0025 complété, provenance karri), puis lignes Markdown ≤ 120 et cette reprise.
+- **Reste, dans l'ordre** : `qa-systems` (vérification complète sur OVH) ; CI de `wip-8.0.2` ; fusion dans `main` avec
+  l'accord de l'utilisateur (ferme #11 et #12, puis fermer #7) ; README « Version stable » et feuille de route à la
+  livraison ; tag après accord.
+- **Pour une 8.0.x** : un nom du core très long contenant un chemin est coupé à 64 caractères avant le masquage des
+  dossiers (bout de chemin possible) ; un chemin quelconque envoyé par le core reste affiché (comme les autres
+  messages) ; `pub` → `pub(crate)` pour `KEYS_UNUSED_BY_CORE` / `core_button_names_line` ; odeurs notées : Feature Envy
+  de `input_descriptors`, type pour (bouton, nom), aides dupliquées de `tests/handy_real.rs`.
+- **Plugin** : `mattpocock-skills` doit être installé sur chaque poste (`/plugin install mattpocock-skills@mattpocock`),
+  la marketplace seule ne suffit pas. agents-home cloné sur le Mac (`../agents-home`). `ovh-other` absent du Mac :
+  vérifications par `ssh ovh-build` ; `~/src/emu-rust-wt802-ui` n'y est pas un dépôt git (recréé par `git archive`).
+
+## État au 2026-12-20 21:15 (PC du bureau)
+
+- **8.0.2 démarrée** en flux Matt : grill-with-docs (page <https://claude.ai/artifact/EKFGzp6JJdoP24sMVVKvME>,
+  db `reponses` : D1–D9 acceptées, D10 = **pas d'essai réel**, D11 = 3 issues de feuille de route) → spec **#7** →
+  tickets **#11** (ui, 05521d3) et **#12** (qa-systems, 4705514), commités « Closes #n » dans `wip-8.0.2` ;
+  amendement ADR 0025 + terme du glossaire (6544ec7). Issues de feuille de route : #8 (8.1–8.6), #9 (9.x), #10 (10).
+- **Diagnostic confirmé par #12** : le vrai handy envoie ses noms **sans** suffixe « (L) » : « L — Option 1 ».
+  Le défaut était l'affichage. Test `#[ignore]` `handy_real.rs`, ROM homebrew TreeJumper (GPL-3.0, épinglée).
+- Cron de suivi : toutes les 15 min (choix de l'utilisateur).
+
+## État au 2026-12-20 19:56 (PC du bureau)
+
+- **8.0.1 stable** : version 8.0.1 fusionnée dans `main` (d0850cc, poussée) **sans essai réel** (décision de l'utilisateur) ; inclut 470e3a1 (test instable `emulator_mock`). Tag `v8.0.1` après CI verte (agent platform-build).
+- **Rétro n° 5** faite (page de décisions <https://claude.ai/artifact/D7t8eHhyPvcA1pvnrC8kCA>, db `reponses`, ne pas y écrire) :
+  copies locales des skills mattpocock **supprimées**, skills d'origine (`/mattpocock-skills:<nom>`) ; R1 `scripts/check.sh` +
+  fiche ovh-other (`OVH_LOCAL_READY` : jeju seulement si libudev) ; R2 CI aussi sur `wip-*` ; R3 `CLAUDE.local.md` réduits
+  (archives à côté) ; R5 tdd laissé au skill de Matt ; R7 setup fait (`docs/agents/`, issues GitHub, étiquettes) ; R8 CLAUDE.md
+  allégé (`docs/agents/suivi.md`, `boucle-echec.md`). **À faire** : R4 = https://github.com/jerhome/emu-rust/issues/6 ; R6 = l'utilisateur lance
+  `/mattpocock-skills:improve-codebase-architecture` (chemins absolus dans les messages) avant la 8.1. `paths-ignore` docs de ci.yml toujours pas fait.
+- **Prochaine session** : 8.0.2 (noms des boutons du core, handy) en flux Matt : grill-with-docs → to-spec → to-tickets (issues) → implement par ticket ; puis 8.1 : to-tickets depuis `docs/specs/v8.1-7z-spec.md`.
+
+## État au 2026-12-02 21:11 (PC du bureau)
+
+- **v8.0.1-rc.1 taguée et publiée** (pré-release, tag sur la fusion 8fde131 dans `main` ; CI verte sur les trois OS ;
+  emu-rust.exe SHA-256 76EE5E6AA1123B20D153BE9F5F7EFC91EBB6A9FD918480F24C3D6264FE57223D). Relecture opus OK
+  (6 mineurs : 4 corrigés dans 96d28db, version 927261a) ; captures Xvfb faites sur OVH (filtre, messages ; Lynx `.zip`
+  impossible sans core `handy` ni ROM Lynx libre dans les données de test). Le dialogue « BIOS manquant » garde le
+  chemin du dossier `system/` (voulu depuis la 2.1).
+- **Essai réel 8.0.1-rc.1** à faire par l'utilisateur : fiche <https://claude.ai/artifact/FVdx2SiqzQHpczFC2LjM75>
+  (db, collection `essais`, docs e01 à e04 ; ne pas y écrire pendant l'essai). Ensuite : 8.0.1 stable.
+- **Test instable nommé et corrigé** : `emu-runtime/tests/emulator_mock.rs` comptait les dossiers du `/tmp` commun
+  (8 échecs sur 18 en parallèle ; 0 sur 30 après) → `TMPDIR` privé par test, `EnvGuard` restaure la valeur
+  d'avant (470e3a1 sur `wip-8.0.1`, relu, **pas encore dans `main`** : à fusionner avec la 8.0.1 stable ou 8.0.2).
+- Dettes 8.0.x ajoutées : un `.zip` est toujours extrait sur disque (dossier temporaire plein ou interdit sous
+  Windows → échec, repli possible sauf pour `handy`) ; pas de `--screen` pour le filtre après clic, le dialogue
+  « BIOS manquant » ni l'échec de chargement (captures faites par injection de clics, `xshot.py` du scratchpad).
+- Méthode du PC : agents qui éditent sur le poste et compilent sur OVH par un script `ovh-cargo.sh` (envoi des
+  fichiers suivis par `tar` sur ssh, pas de `rsync` dans le conteneur ; les suppressions ne sont pas propagées).
+
+## État au 2026-12-01 21:05 (Mac)
+
+- **v8.0.0 publiée** (stable, tag sur 7910308 ; archives Windows, Linux, macOS Intel + `SHA256SUMS.txt`). Essai PE1
+  de la rc.1 fait : 9 étapes OK ; cas fabriqués à la main retirés (règle d'agents-home « Essais réels, contenu »).
+- **8.0.1 en cours** : branche `wip-8.0.1` (**48a7068**, poussée) ; worktrees `../emu-rust-wt801` (Mac) et
+  `~/src/emu-rust-wt801` (OVH). Contenu : (1) plantage Lynx `handy` depuis un `.zip` ; (3) chemins complets retirés
+  des messages ; (4) filtre de plate-forme dès le clic. (2) noms de boutons du core → **8.0.2**.
+  **Vague de corrections des relectures faite** (2026-12-01, Mac + OVH) : balayage du dossier temporaire en
+  paramètre (`emu_runtime::sweep_stale_in`, test en tempdir), `display_message` masque aussi racines de ROMs et
+  dossier temporaire (`HiddenFolders`), messages en jeu filtrés, `message_for_user` supprimé, filtre testé par id,
+  `refilter` unique, erreurs BIOS relatives à `system/`, `MAX_EXTENSION_BYTES`, `handy_shape_mock.rs` nettoyé
+  (`tests/support/zip.rs`, `env_guard.rs`), CHANGELOG 8.0.1, version 8.0.1.
+  Vérification sur OVH à 48a7068 : fmt, clippy Linux et Windows, **2087 tests verts**.
+  **Prochaine action** : relecture courte (`reviewer`, opus : chemins / données de l'utilisateur), capture Xvfb par
+  `qa-systems` (non faite), CI, tag `v8.0.1-rc.1` (accord de l'utilisateur), fiche d'essai (3 points).
+  Reste : rétro n° 5 (règle « pas de chemin absolu » à deux endroits, 13 enveloppes `*_inner` : une seule frontière).
+  Méthode qui a marché : agents qui éditent sur le Mac et compilent sur OVH via un script `ovh-cargo.sh` (rsync
+  des sources vers `~/src/emu-rust-wt801` puis cargo ; `cargo fmt` y formate sans renvoyer : rustfmt en local).
+- **8.1** : `wip-8.1` recalée sur `main` (9adf632, poussée) ; **en attente** (décision de l'utilisateur), rien à faire.
+- **8.3 = « Confort au quotidien »** (manette Super Famicom, jaquettes libretro, avertissement disquettes pour un CD,
+  ligne « Infos », finitions) ; jgenesis sans version (« À envisager » de la feuille de route).
+- **Machine de build OVH** (`ovh.jerhome.fr`, utilisateur `claude-build`, clé du conteneur
+  `~/.ssh/id_ed25519_ovh_build`) : Rust 1.100, mingw-w64, Xvfb ; `. ~/.local/sysroot/env.sh` ; clone
+  `~/src/emu-rust` ; clippy Linux + Windows verts (8.0.0). Builds et stockage des gros dossiers de build ; macOS
+  reste sur la CI GitHub. **Ne jamais toucher `/home/jerome` ni `/home/ubuntu`.** Commandes longues détachées
+  (`setsid nohup … > ~/logs/…`). Clés : conteneur du PC bureau et Mac (`ssh ovh-build`, clé `~/.ssh/id_ed25519_ovh_build`, 2026-12-01) ;
+  la recréer sur tout autre poste.
+- Dettes 8.0.x restantes : mineurs PU3 / PU4, écarts PQ2, tests non écrits ; racines de bibliothèque
+  supplémentaires non vérifiées avant « Oublier ses jeux ».
 
 ## État au 2026-11-27 21:20 (PC du bureau)
 
@@ -97,7 +177,7 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 3. Après la livraison de la 8.0 : recaler `wip-8.1` sur `main`, prévenir l'utilisateur (`/emu-rust:implement`).
 4. Dettes notées à l'essai 7.6 :
    - manette « Super Famicom Controller » (Windows, GUID 030000001f08000001e4000000000000) : gauche / droite inopérants
-     avec le mappage par défaut → impossible d'atteindre la configuration de la manette (déjà vu avant) ;
+     avec le mappage par défaut ; non bloquant (nouveau mappage à la souris, précision de l'utilisateur le 2026-12-01) → 8.3 ;
    - filtre de plate-forme (colonne de gauche) appliqué seulement au clic sur « Tri : » ;
    - jaquettes libretro : nom complet demandé (« Dune (USA) (En,Fr,De,Es,It) ») alors que « Dune (USA) » existe → nom
      de secours ; la règle « 8 × 404 = source en panne » se trompe sur de vrais absents → panne seulement sur erreur

@@ -225,6 +225,7 @@ struct Fixture {
     hosted: bool,
     eightbit: EightBitView,
     pad_dualshock: Option<bool>,
+    pad_names: Vec<(JoypadButton, String)>,
 }
 
 impl Fixture {
@@ -254,6 +255,7 @@ impl Fixture {
             hosted: false,
             eightbit: EightBitView::default(),
             pad_dualshock: None,
+            pad_names: Vec::new(),
         }
     }
 
@@ -279,7 +281,39 @@ impl Fixture {
             events,
             ..RawInput::default()
         };
-        let data = UiData {
+        let data = self.data(slot);
+        let mut actions = Vec::new();
+        self.ctx
+            .run_pass(raw, |ctx| actions = show(ctx, overlay, &data))
+            .drop_without_applying_deltas();
+        actions
+    }
+
+    /// The texts painted by a few passes on a screen tall enough for every row to be on it (a label out of view is
+    /// not painted), with their position and whether they are drawn weak (grey).
+    fn painted(&self, overlay: &mut Overlay) -> Vec<Painted> {
+        let data = self.data(0);
+        let weak = self.ctx.global_style().visuals.weak_text_color();
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 2000.0))),
+                ..RawInput::default()
+            };
+            let mut out = self.ctx.run_pass(raw, |ctx| {
+                show(ctx, overlay, &data);
+            });
+            out.textures_delta.clear();
+            texts.clear();
+            for clipped in out.shapes {
+                collect_texts(&clipped.shape, weak, &mut texts);
+            }
+        }
+        texts
+    }
+
+    fn data(&self, slot: u8) -> UiData<'_> {
+        UiData {
             game: "jeu",
             core_id: "mock",
             style: PadStyle::Generic,
@@ -300,13 +334,8 @@ impl Fixture {
             soundfont_hint: false,
             eightbit: &self.eightbit,
             pad_dualshock: self.pad_dualshock,
-            pad_names: &[],
-        };
-        let mut actions = Vec::new();
-        self.ctx
-            .run_pass(raw, |ctx| actions = show(ctx, overlay, &data))
-            .drop_without_applying_deltas();
-        actions
+            pad_names: &self.pad_names,
+        }
     }
 
     /// Sends keys one per pass (focus moves at the end of a pass), returns every action.
@@ -317,6 +346,29 @@ impl Fixture {
             all.extend(self.pass(overlay, slot, &[]));
         }
         all
+    }
+}
+
+#[derive(Debug)]
+struct Painted {
+    text: String,
+    pos: Pos2,
+    weak: bool,
+}
+
+fn collect_texts(shape: &egui::Shape, weak: egui::Color32, out: &mut Vec<Painted>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(Painted {
+            text: t.galley.text().to_owned(),
+            pos: t.pos,
+            weak: t.galley.job.sections.iter().all(|s| s.format.color == weak),
+        }),
+        egui::Shape::Vec(shapes) => {
+            for s in shapes {
+                collect_texts(s, weak, out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -451,6 +503,127 @@ fn keys_screen_enter_starts_capture() {
     // Profile, player, then the first button row (Up).
     f.keys(&mut o, 0, &[Key::ArrowDown, Key::ArrowDown, Key::Enter]);
     assert_eq!(o.capture(), Some((Profile::Core, 0, JoypadButton::Up)));
+}
+
+/// The button whose binding row `n` (0: first row of the grid) captures: Down past the profile and player rows,
+/// then Enter.
+fn captured_by_row(f: &Fixture, n: usize) -> Option<JoypadButton> {
+    let mut o = opened(Screen::Keys, f);
+    let mut keys = vec![Key::ArrowDown; n + 2];
+    keys.push(Key::Enter);
+    f.keys(&mut o, 0, &keys);
+    o.capture().map(|(_, _, button)| button)
+}
+
+#[test]
+fn keys_screen_reaches_the_named_buttons_first_and_the_unused_ones_after() {
+    let mut f = Fixture::new();
+    f.pad_names = vec![
+        (JoypadButton::L, "Option 1 (L)".to_owned()),
+        (JoypadButton::A, "A".to_owned()),
+    ];
+    // The pad's own order among the named buttons (A before L), then the first unused one, still re-bindable.
+    assert_eq!(captured_by_row(&f, 0), Some(JoypadButton::A));
+    assert_eq!(captured_by_row(&f, 1), Some(JoypadButton::L));
+    assert_eq!(captured_by_row(&f, 2), Some(JoypadButton::Up));
+}
+
+fn handy_names() -> Vec<(JoypadButton, String)> {
+    [
+        (JoypadButton::Up, "D-Pad Up"),
+        (JoypadButton::Down, "D-Pad Down"),
+        (JoypadButton::Left, "D-Pad Left"),
+        (JoypadButton::Right, "D-Pad Right"),
+        (JoypadButton::B, "B"),
+        (JoypadButton::A, "A"),
+        (JoypadButton::L, "Option 1"),
+        (JoypadButton::R, "Option 2"),
+        (JoypadButton::Start, "Pause"),
+        (JoypadButton::Select, "Rotate screen"),
+    ]
+    .into_iter()
+    .map(|(b, n)| (b, n.to_owned()))
+    .collect()
+}
+
+/// The labels of the first column of the keys grid, top to bottom: from its first row (Up) to the hint under it,
+/// which is in the same column (the binding buttons are in the second one).
+fn key_labels(painted: &[Painted]) -> Vec<&Painted> {
+    let is_up = |p: &&Painted| p.text == "Haut" || p.text.starts_with("Haut —");
+    let column = painted
+        .iter()
+        .find(is_up)
+        .map(|p| p.pos.x)
+        .expect("first row of the grid painted");
+    let mut labels: Vec<&Painted> = painted
+        .iter()
+        .filter(|p| (p.pos.x - column).abs() < 1.0)
+        .collect();
+    labels.sort_by(|a, b| a.pos.y.total_cmp(&b.pos.y));
+    labels
+        .into_iter()
+        .skip_while(|p| !is_up(p))
+        .take_while(|p| p.text != text::KEYS_HINT)
+        .collect()
+}
+
+#[test]
+fn keys_screen_shows_the_names_of_handy_then_the_unused_buttons_in_grey() {
+    let mut f = Fixture::new();
+    f.pad_names = handy_names();
+    let mut o = opened(Screen::Keys, &f);
+    let painted = f.painted(&mut o);
+    let labels = key_labels(&painted);
+    let texts: Vec<&str> = labels.iter().map(|p| p.text.as_str()).collect();
+    let at = |text: &str| {
+        texts
+            .iter()
+            .position(|t| *t == text)
+            .unwrap_or_else(|| panic!("« {text} » in {texts:?}"))
+    };
+    let named = [
+        "Haut — D-Pad Up",
+        "A",
+        "B",
+        "L — Option 1",
+        "R — Option 2",
+        "Start — Pause",
+        "Select — Rotate screen",
+    ];
+    let header = at(text::KEYS_UNUSED_BY_CORE);
+    for label in named {
+        assert!(
+            at(label) < header,
+            "« {label} » above the header: {texts:?}"
+        );
+        assert!(!labels[at(label)].weak, "« {label} » not grey");
+    }
+    assert!(!texts.contains(&"A — A"), "{texts:?}");
+    assert!(!labels[header].weak, "the header is not grey");
+    let unused = ["X", "Y", "L2", "R2", "L3", "R3"];
+    assert_eq!(&texts[header + 1..], unused, "{texts:?}");
+    for label in unused {
+        assert!(labels[at(label)].weak, "« {label} » grey");
+    }
+}
+
+#[test]
+fn keys_screen_without_names_is_unchanged() {
+    let f = Fixture::new();
+    let mut o = opened(Screen::Keys, &f);
+    let painted = f.painted(&mut o);
+    let texts: Vec<&str> = key_labels(&painted)
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect();
+    let expected: Vec<&str> = PadStyle::Generic
+        .buttons()
+        .iter()
+        .map(|b| PadStyle::Generic.button_name(*b))
+        .collect();
+    assert_eq!(texts, expected);
+    assert!(painted.iter().all(|p| p.text != text::KEYS_UNUSED_BY_CORE));
+    assert!(key_labels(&painted).iter().all(|p| !p.weak));
 }
 
 #[test]

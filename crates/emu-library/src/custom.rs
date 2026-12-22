@@ -836,6 +836,14 @@ pub fn write_custom(
     draft: &CustomSystemDraft,
     catalog: &Catalog,
 ) -> Result<PathBuf, LibraryError> {
+    write_custom_inner(dir, draft, catalog).map_err(|e| e.relative_to(dir))
+}
+
+fn write_custom_inner(
+    dir: &Path,
+    draft: &CustomSystemDraft,
+    catalog: &Catalog,
+) -> Result<PathBuf, LibraryError> {
     let creating = catalog.custom(&draft.id).is_none();
     validate_custom(draft, catalog, creating).map_err(LibraryError::Definition)?;
     let raw = RawDefinition {
@@ -955,6 +963,15 @@ pub fn retire_custom(
     why: Retirement,
     unix: u64,
 ) -> Result<PathBuf, LibraryError> {
+    retire_custom_inner(dir, id, why, unix).map_err(|e| e.relative_to(dir))
+}
+
+fn retire_custom_inner(
+    dir: &Path,
+    id: &str,
+    why: Retirement,
+    unix: u64,
+) -> Result<PathBuf, LibraryError> {
     if !is_valid_id_syntax(id) {
         return Err(invalid(dir, "identifiant de système invalide"));
     }
@@ -1012,6 +1029,14 @@ pub fn restore_custom(
     retired: &Path,
     catalog: &Catalog,
 ) -> Result<PathBuf, LibraryError> {
+    restore_custom_inner(dir, retired, catalog).map_err(|e| e.relative_to(dir))
+}
+
+fn restore_custom_inner(
+    dir: &Path,
+    retired: &Path,
+    catalog: &Catalog,
+) -> Result<PathBuf, LibraryError> {
     let kept = retired_dir(dir);
     let name = retired.file_name().and_then(|n| n.to_str());
     let Some((id, _, _)) = name.and_then(parse_retired_name) else {
@@ -1061,6 +1086,7 @@ pub fn custom_games_on_disk(
     limit: usize,
 ) -> Result<Vec<PathBuf>, LibraryError> {
     custom_games_on_disk_bounded(roms_root, catalog, id, limit, MAX_DISK_ENTRIES)
+        .map_err(|e| e.relative_to(roms_root))
 }
 
 fn custom_games_on_disk_bounded(

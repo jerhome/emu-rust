@@ -535,11 +535,17 @@ impl LibraryUi {
             .and_then(|&i| self.games.get(i))
     }
 
+    /// A message about to be shown: one clean line, no absolute path ([`crate::ui::text::display_message`]).
+    fn for_user(&self, message: &str) -> String {
+        let hidden = crate::ui::text::HiddenFolders::of(&self.dirs, &self.config);
+        crate::ui::text::display_message(message, &hidden)
+    }
+
     fn set_status(&mut self, message: String, level: Level) {
         if level == Level::Error {
             tracing::warn!("{message}");
         }
-        self.status = Some((message, level));
+        self.status = Some((self.for_user(&message), level));
     }
 
     fn scan_roots(&self) -> Vec<PathBuf> {
@@ -1232,6 +1238,10 @@ impl LibraryUi {
     }
 
     fn open_dialog(&mut self, dialog: Dialog) {
+        let dialog = match dialog {
+            Dialog::Message(m) => Dialog::Message(self.for_user(&m)),
+            other => other,
+        };
         self.dialog = Some(dialog);
         self.focus_dialog = true;
     }

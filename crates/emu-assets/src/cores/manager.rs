@@ -221,6 +221,25 @@ pub enum CoreError {
     Manifest(String),
 }
 
+impl CoreError {
+    /// The same error with every path shown relative to `root` (no absolute path in a message).
+    #[must_use]
+    pub fn relative_to(self, root: &Path) -> Self {
+        match self {
+            Self::Tampered { id, path } => Self::Tampered {
+                id,
+                path: crate::error::relative_to_root(path, root),
+            },
+            Self::Io { path, source } => Self::Io {
+                path: crate::error::relative_to_root(path, root),
+                source,
+            },
+            Self::Asset(e) => Self::Asset(e.relative_to(root)),
+            other => other,
+        }
+    }
+}
+
 /// Size bounds of downloads (bodies are read up to the limit, `Content-Length` is not trusted).
 pub const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 pub const MAX_INFO_BUNDLE_BYTES: u64 = 16 * 1024 * 1024;
@@ -418,6 +437,15 @@ impl CoreManager {
         progress: &mut dyn FnMut(Progress),
         cancel: &CancelToken,
     ) -> Result<RemoteCatalog, CoreError> {
+        self.refresh_inner(progress, cancel)
+            .map_err(|e| e.relative_to(&self.dirs.cores))
+    }
+
+    fn refresh_inner(
+        &self,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelToken,
+    ) -> Result<RemoteCatalog, CoreError> {
         let _serial = self
             .refresh_lock
             .lock()
@@ -532,6 +560,16 @@ impl CoreManager {
     /// Refused with `InUse` for the core set by [`Self::set_in_use`], `Busy` if already running for `id`.
     /// Any failure or cancellation leaves the previous installation untouched and no temporary file.
     pub fn install(
+        &self,
+        id: &CoreId,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelToken,
+    ) -> Result<InstalledCore, CoreError> {
+        self.install_inner(id, progress, cancel)
+            .map_err(|e| e.relative_to(&self.dirs.cores))
+    }
+
+    fn install_inner(
         &self,
         id: &CoreId,
         progress: &mut dyn FnMut(Progress),
@@ -693,6 +731,11 @@ impl CoreManager {
 
     /// Deletes the core, its `.prev` and its manifest entry (`.info`, saves, states and options are kept).
     pub fn remove(&self, id: &CoreId) -> Result<(), CoreError> {
+        self.remove_inner(id)
+            .map_err(|e| e.relative_to(&self.dirs.cores))
+    }
+
+    fn remove_inner(&self, id: &CoreId) -> Result<(), CoreError> {
         let _dir = DirLock::acquire(&self.dirs.cores)?;
         let mut st = self.lock();
         check_free(&st, id)?;
@@ -718,6 +761,11 @@ impl CoreManager {
     /// of both files are then unreliable and a rollback would not repair anything. The UI should offer to
     /// reinstall (or remove) the core instead. Hashes the current file: call it from a job or accept a short wait.
     pub fn rollback(&self, id: &CoreId) -> Result<InstalledCore, CoreError> {
+        self.rollback_inner(id)
+            .map_err(|e| e.relative_to(&self.dirs.cores))
+    }
+
+    fn rollback_inner(&self, id: &CoreId) -> Result<InstalledCore, CoreError> {
         let _dir = DirLock::acquire(&self.dirs.cores)?;
         let record = {
             let mut st = self.lock();
@@ -811,6 +859,11 @@ impl CoreManager {
     }
 
     pub fn set_pinned(&self, id: &CoreId, pinned: bool) -> Result<(), CoreError> {
+        self.set_pinned_inner(id, pinned)
+            .map_err(|e| e.relative_to(&self.dirs.cores))
+    }
+
+    fn set_pinned_inner(&self, id: &CoreId, pinned: bool) -> Result<(), CoreError> {
         let _dir = DirLock::acquire(&self.dirs.cores)?;
         let mut st = self.lock();
         self.reload_manifest(&mut st);
@@ -841,6 +894,11 @@ impl CoreManager {
     /// Call [`Self::set_in_use`] first: the file can then no longer be replaced by this manager (another process
     /// sharing the directory still can: nothing prevents it between this check and the load).
     pub fn verified_path(&self, id: &CoreId) -> Result<PathBuf, CoreError> {
+        self.verified_path_inner(id)
+            .map_err(|e| e.relative_to(&self.dirs.cores))
+    }
+
+    fn verified_path_inner(&self, id: &CoreId) -> Result<PathBuf, CoreError> {
         match self.verify(id) {
             // Another process may be between its renames and its manifest write: check again once it is done.
             Err(CoreError::Tampered { .. }) => {
