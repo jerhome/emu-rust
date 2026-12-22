@@ -107,6 +107,7 @@ Faits vérifiés le 2026-11-20 :
 | Contenu | Transmis au core | Où vont les modifications |
 |---|---|---|
 | `.zip`, `.dosz` | tel quel (`media_direct`) | `<saves>/dosbox_pure/<nom>.pure.zip` (core) |
+| `.7z` (8.1, ADR 0027) | tel quel si le core liste `7z` et que le jeu n'a pas encore de `.pure.zip` à son nom ; sinon **converti en entier** en `.zip` stocké `<data>/cache/<core>/from-7z/<jeu>.zip` | idem |
 | `.iso`, `.cue` (+ `.bin`), `.chd`, `.ins` | tel quel | idem |
 | **dossier** (jeu décompressé) | **instantané zip** `<data>/cache/dosbox_pure/<jeu>.zip` (§2.1) | idem |
 | `.exe`, `.com`, `.bat` (CLI, ou choisi dans un dossier) | instantané du **dossier parent** + `#PROG.EXE` | idem |
@@ -120,6 +121,10 @@ Faits vérifiés le 2026-11-20 :
   `<jeu>.zip.manifest` (SHA-256 de la liste triée chemin relatif / taille / date). Réutilisé tant que le dossier
   n'a pas changé, reconstruit sinon : la progression est dans le `.pure.zip`, indépendant de l'instantané (le cache
   peut être vidé sans perte).
+- **Copie tirée d'un `.7z`** (amendement du 2026-12-22, ADR 0027) : même forme et mêmes limites, dans le sous-dossier
+  `from-7z/`, avec son propre manifeste (taille, date et CRC32 de l'archive). Elle compte dans `[library]
+  archive_cache_mb` et peut être retirée automatiquement ; l'instantané d'un dossier ne l'est **jamais**. « Vider le
+  cache DOS » supprime les deux, sauf une copie en cours d'usage dans une autre instance.
 - Limites : 4 Gio, 65 535 fichiers, profondeur 16 ; liens symboliques non suivis ; noms non représentables
   (`..`, absolus, caractères de contrôle) ⇒ refus explicite. Construit dans un thread de travail avec progression et
   annulation **avant** `Emulator::load_content` (jamais sur le thread UI pour un gros dossier).

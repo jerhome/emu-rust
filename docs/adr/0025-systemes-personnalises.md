@@ -56,7 +56,7 @@ Décisions de l'utilisateur du 2026-11-26 (18:01) et recalage de la conception s
   | Version | Contenu | Ancien numéro |
   |---|---|---|
   | 8.0 | systèmes personnalisés : cartouches / fichier unique | 8.0 |
-  | 8.1 | archives `.7z` (ADR 0027, proposée) | 7.7 |
+  | 8.1 | archives `.7z` (ADR 0027, acceptée) | 7.7 |
   | 8.2 | interface en anglais | 7.8 |
   | 8.3 | core jgenesis | 8.1 |
   | 8.4 | systèmes personnalisés : CD (Redump, rappel de Q15) | 8.2 |

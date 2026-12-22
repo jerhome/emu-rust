@@ -65,6 +65,8 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Terme | Sens |
 | --- | --- |
 | Copie de travail | La copie qu'emu-rust extrait d'une archive (`.zip`, `.7z`) au lancement et garde d'une partie à l'autre : le core y écrit (disquettes, sauvegardes) sans jamais toucher à l'archive. |
-| Cache d'extraction | La place disque réservée aux copies de travail (2 Go par défaut, réglable) ; les plus anciennes sans écritures sont retirées quand il faut de la place. |
+| Copie DOS d'un `.7z` | Le `.zip` complet qu'emu-rust fabrique à partir d'un jeu DOS en `.7z`, quand le core ne lit pas ce format. Il peut être supprimé sans perte : la progression est enregistrée à part. |
+| Cache d'extraction | La place disque réservée aux copies de travail et aux copies DOS tirées d'un `.7z` (2 Go par défaut, réglable). Quand il faut de la place, les moins récemment utilisées sont retirées, seulement si elles viennent d'un `.7z` et, pour les disquettes, si le jeu n'y a rien écrit. |
+| Préparation | L'extraction ou la conversion d'un `.7z` avant de démarrer l'émulateur, avec une barre de progression et « Annuler ». |
 | Archive solide | Une archive `.7z` compressée d'un seul bloc : pour en sortir un fichier il faut décoder tout ce qui le précède, d'où une extraction lente la première fois. |
 | CD archivé | Un CD (`.cue` et ses pistes, `.iso`) rangé dans un `.zip` ou un `.7z` ; refusé au lancement jusqu'à la 8.1.1, qui proposera de l'extraire. |

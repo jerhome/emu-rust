@@ -4,6 +4,21 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-22 (Mac) — branche `wip-8.1`
+
+- **8.1 prête à développer** : `wip-8.1` recalée sur `main` (8.0.2), worktree `../emu-rust-wt81` sur le Mac. Conception
+  vérifiée contre le code, grill tour 2 (T2-1 à T2-11), relue par `reviewer` opus (sous conditions, reportées).
+- **Spec = ticket #14.** Tickets à la suite, chacun bloqué par le précédent : **#15** reconnaître les cartouches, **#16**
+  les lancer, **#17** disquettes et DOS, **#18** plafond et rangement, **#19** livraison 8.1.0. #6 attend #19.
+- **Prochaine étape** : `/mattpocock-skills:implement #15` en session neuve, puis `/clear` entre chaque ticket. Agents
+  simultanés et usage d'OVH : écrits dans chaque ticket.
+- **#15 commence par** : ajouter `sevenz-rust2 =0.29.0` et calibrer la limite d'en-tête (design §2.1), mesures et fuzz à
+  refaire. Avant #18 : vérifier si les sauvegardes d'état de puae et hatari retiennent le chemin des disquettes.
+- **OVH** : 7-Zip 26.06 installé pour le compte `claude-build` (`~/.local/bin/7z`, shell de connexion) ; petites
+  archives réelles 24.08 et 26.06 dans `~/7z-essai-81/out`, à garder jusqu'à la livraison. Celle à 256 Mio de
+  dictionnaire est à refaire (fichier de plus de 256 Mio, `-mx=9`).
+- R6 (`improve-codebase-architecture` avant la 8.1) : pas lancé, conseil donné à l'utilisateur, sans objection.
+
 ## État au 2026-12-21 22:12 (Mac)
 
 - **v8.0.2 publiée** (stable, tag sur 9f6a277 ; archives Windows, Linux, macOS Intel + `SHA256SUMS.txt`) :

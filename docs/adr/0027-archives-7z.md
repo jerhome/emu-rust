@@ -1,9 +1,11 @@
 # 0027 — Archives `.7z`
 
-Statut : **acceptée** le 2026-11-27 après trois tours de relecture. Version **8.1**, branche `wip-8.1` (partie de `main`, recalée
-sur `main` après la livraison de la 8.0). Détail : `docs/design/v8.1-archives-7z.md`. Décisions de l'utilisateur :
-`docs/specs/v8.1-7z-grill.md` ; spec : `docs/specs/v8.1-7z-spec.md`, alignée le 2026-11-27 sur les
-amendements après relecture (design §0.1) ; ces deux documents priment en cas d'écart.
+Statut : **acceptée** le 2026-11-27 après trois tours de relecture, **amendée le 2026-12-22** (grill tour 2 :
+préparation avant l'émulateur, DOS converti, 256 Mio, bzip2 ; puis relecture `reviewer` opus, validée sous
+conditions reportées ici). Version **8.1**, branche `wip-8.1`, recalée sur `main`
+(8.0.2) le 2026-12-22. Détail : `docs/design/v8.1-archives-7z.md`. Décisions de l'utilisateur :
+`docs/specs/v8.1-7z-grill.md`, qui prime en cas d'écart. La spec `docs/specs/v8.1-7z-spec.md` date d'avant le tour 2 :
+elle est refaite dans le ticket parent GitHub.
 
 Historique : ex-ADR 0023 de la branche `feat/7.5-7z`, renumérotée 0027 le 2026-11-25 à la fusion Mac + PC
 (décision D11) ; prévue en 7.5, puis 7.7 (D1), **renumérotée 8.1 le 2026-11-26** (part après la 8.0) ; **recalée le
@@ -14,11 +16,11 @@ session principale ; détail au design §0.1).
 
 ## Contexte
 
-Les `.zip` sont identifiés au scan et extraits au lancement (cartouches : en mémoire ou dossier temporaire ;
-disquettes : copie de travail persistante) ; les `.7z` ne le sont pas (ADR 0017 et 0019 : transmis tels quels,
-écritures perdues). Demande de l'utilisateur du 2026-11-24. La 8.0 a préparé le terrain : `ARCHIVE_EXTENSIONS`
-(`emu-library/src/custom.rs`) contient déjà `7z`, jamais une extension de définition de système personnalisé ;
-tant que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
+Les `.zip` sont identifiés au scan et extraits au lancement (cartouches : dossier temporaire privé, toujours, depuis
+la 8.0.1 ; disquettes : copie de travail persistante) ; les `.7z` ne le sont pas (ADR 0017 et 0019 : transmis tels
+quels, écritures perdues). Demande de l'utilisateur du 2026-11-24. La 8.0 a préparé le terrain : `ARCHIVE_EXTENSIONS`
+(`emu-library/src/custom.rs`) contient déjà `7z`, jamais une extension de définition de système personnalisé ; tant
+que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
 
 ## Décision
 
@@ -28,73 +30,105 @@ tant que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
   revanche **rangé** (voir « Recalage sur la 8.0 », point 3). Son extraction proposée au lancement est la
   **8.1.1** (voir « 8.1.1 » ci-dessous). **Volumes** `.7z.001`, `.7z.002`… : non pris en charge, ignorés au scan
   (leur extension n'est pas `7z`).
-- **Dépendance** : `sevenz-rust2 = "=0.27.0"`, `default-features = false`, `features = ["ppmd", "deflate"]`
-  (Apache-2.0, pur Rust, sans code C ; dépendances `lzma-rust2` Apache-2.0, `ppmd-rust` CC0-1.0 OR MIT-0,
-  `crc32fast` ; MSRV 1.93 compatible ; avis `reviewer` du 2026-11-27 : **go sous conditions**). À **vérifier au lot
-  T1** par `cargo tree` / `cargo metadata` : arbre réel et licences, backend de la feature `deflate` (`flate2` +
-  `zlib-rs` déjà présents par `zip`, ou autre), MSRV et `resolver = "3"` du workspace. Chiffrement exclu (pas de
-  feature `aes256`) : une archive chiffrée est **refusée** avec un message clair, jamais de mot de passe. La
-  feature de compression n'est qu'en dépendance de développement (archives de test générées). Version épinglée ;
-  montée de version seulement par un lot dédié (fuzz minimal refait).
-- **Mémoire et bornes d'entrée** : avant toute ouverture par `sevenz-rust2`, la **taille du fichier d'archive** est
-  bornée (constante, design §2) et la taille de l'en-tête suivant annoncée par l'en-tête de départ aussi ; toute
-  lecture passe ensuite par `read_with_memory_limit`, borne **64 Mo**. Le lot T1 vérifie dans le code de
-  `sevenz-rust2` ce que cette borne couvre (en-tête compressé, nombre de fichiers annoncé, mémoire PPMd,
-  dictionnaire LZMA / LZMA2) ; ce qu'elle ne couvre pas est contrôlé par emu-rust sur les propriétés des codeurs
-  **avant** décodage. Ces cas entrent au fuzz minimal.
+- **Dépendance** : `sevenz-rust2 = "=0.29.0"`, `default-features = false`, `features = ["ppmd", "deflate", "bzip2"]`
+  (Apache-2.0, MSRV 1.93, pur Rust, sans code C). La 0.27.0 retenue en novembre est visée par deux avis de sécurité
+  corrigés en 0.28.0 (GHSA-gfwj-6cjc-4xrc, GHSA-v6j8-q85q-v55h) ; la 0.29.0 rend public le graphe des codeurs, dont
+  dépend un contrôle ci-dessous.
+  - bzip2 (T2-9) : **go de `reviewer` sous conditions** : `libbz2-rs-sys` ≥ 0.2.8 au `Cargo.lock`, `"bzip2-1.0.6"` dans
+    `about.toml`, `bzip2-sys` absent des trois cibles, bzip2 dans le corpus de fuzz.
+  - Méthodes absentes (zstd, lz4, brotli…) : archive non reconnue au scan, raison au rapport de scan ;
+    `UnsupportedMethod` au lancement.
+  - Chiffrement exclu (pas de feature `aes256`) : une archive chiffrée est **refusée** avec un message clair, jamais de
+    mot de passe.
+  - La feature de compression n'est qu'en dépendance de développement (archives de test générées). Version épinglée ;
+    montée de version seulement par un lot dédié (mesures et fuzz minimal refaits).
+- **Mémoire et bornes d'entrée** (valeurs T2-8 ; détail au design §2.1) :
+  - fichier d'archive ≤ **1 Gio** (comme le `.zip`), contrôlé sur le descripteur ouvert ;
+  - nombre d'entrées ≤ **4 096** comme le `.zip`, 65 535 pour la conversion DOS ;
+  - listing par `Archive::read_with_memory_limit`, qui borne depuis la 0.28.0 l'en-tête et les structures lues : valeur
+    **à calibrer au premier ticket**, une archive de 4 096 entrées à noms longs devant être acceptée ;
+  - décodage par `BlockDecoder::new_with_memory_limit`, un fil. emu-rust contrôle **avant** tout décodage la **somme**
+    des dictionnaires et modèles du dossier : **256 Mio** plus 8 Mio de marge (tampons LZMA2, petits flux de BCJ2) ;
+    quatre codeurs au plus, méthodes de la liste blanche seulement, et **jamais un compresseur alimenté par un autre
+    compresseur** ;
+  - une panique de la dépendance est rattrapée, archive par archive ;
+  - **une seule archive décodée à la fois** dans l'application, scan et lancement confondus.
 - **`unsafe` de `lzma-rust2`** (assembleur du décodeur, non désactivable) : **fuzz minimal** du listing et de la
   décompression (corpus d'archives corrompues générées en test ordinaire, aucune panique ; courte campagne par
   `qa-systems` si l'outil est disponible), relecture de la dépendance par `reviewer`.
-- **Scan** (`emu-library`) : identification par CRC32 + taille lus dans l'en-tête, sans décompression ; SHA1
-  seulement en repli (DAT sans CRC, entrée sans CRC), par décompression bornée d'une entrée ; bloc solide ≤ 512 Mio
+- **Scan** (`emu-library`) : identification par CRC32 + taille lus dans l'en-tête, sans décompression. Un jeu sans
+  SHA1 est **pleinement reconnu** (nom, jaquette, rangement « Sûre »), aussi après l'import d'un DAT (T2-2).
+  Décompression bornée d'une entrée seulement si nécessaire (NES / SNES à en-tête, sonde `.bin`, CRC absent, DAT sans
+  CRC) ; bloc solide ≤ 512 Mio
   décodés (même constante que la borne CRC Mega CD). Le scan ne remplit jamais le cache. Un lecteur d'archive
-  commun zip / `.7z` remplace l'analyse propre au zip, sans dupliquer ses règles. Une entrée chiffrée (codeur AES
-  du dossier, champ `encrypted` du listing) ou un en-tête chiffré ⇒ archive non identifiée. Liens (Unix
+  commun zip / `.7z` remplace l'analyse propre au zip, sans dupliquer ses règles. Une entrée de jeu
+  chiffrée, de méthode non prise en charge ou trop gourmande en mémoire (champ `access` du listing), ou un en-tête
+  chiffré ⇒ archive non identifiée, raison au rapport de scan. Liens (Unix
   `S_IFLNK` dans les 16 bits hauts des attributs, point de réparation Windows `0x400`), dossiers et anti-items
   ignorés.
-- **Lancement** (`emu-runtime`) : même chemin que le zip (cartouche en mémoire ou dossier temporaire selon
-  `need_fullpath`, disquettes en copie de travail) ; solide décodé en une passe pour toutes les entrées voulues ;
+- **Règle générale** (T2-3) : toute règle du `.zip` vaut pour le `.7z`, avec un test par règle, sauf exceptions écrites
+  ici : DOS, `block_extract`, nettoyage du cache.
+- **Préparation avant l'émulateur** (T2-1) : un `.7z` est extrait **avant** `App::build`, dans un thread de travail,
+  avec une fenêtre de progression et « Annuler » (modèle : la préparation d'un dossier DOS). L'API de préparation
+  (`emu-runtime`) ne dépend pas du format ; le chemin du `.zip` reste inchangé en 8.1.
+- **Lancement** (`emu-runtime`) : cartouche **toujours écrite** dans le dossier temporaire privé (T2-6), disquettes en
+  copie de travail ; solide décodé en une passe pour toutes les entrées voulues ;
   **bornes absolues seulement** (aucun ratio de compression) : taille déclarée par entrée, total
   `MAX_COPY_BYTES`, arrêt dès que les octets décodés d'une entrée dépassent sa taille déclarée, taille du fichier
   d'archive bornée avant ouverture ; CRC revérifié ; écriture par l'écriture atomique existante
   (`write_atomic_with`, temporaire `.<nom>.tmp-<pid>` renommé à la fin, supprimé en cas d'erreur ou
   d'annulation) ; progression et annulation coopérative. **Pas de vérification préalable de la place libre** :
-  un disque plein pendant l'écriture donne une erreur claire (`DiskFull`), temporaire nettoyé.
+  un disque plein pendant l'écriture donne une erreur claire (`DiskFull`), temporaire nettoyé, cartouche comprise.
 - **Transmis tel quel** : un `.7z` n'est passé tel quel au core que si celui-ci liste `7z` dans
   `valid_extensions` ; `block_extract` ne vaut **pas** pour le `.7z` (il ne vaut que pour le zip, règle
   inchangée). Sinon : extrait comme une cartouche ou des disquettes en zip. Disquettes : un `.7z` qui contient des
   images acceptées est toujours extrait (ordre du design 3.0 §3.5.1, ADR 0017 / 0019).
-- **DOS** (décision de l'utilisateur du 2026-11-27) : un `.7z` de jeu DOS est passé **tel quel** à `dosbox_pure`
-  si le core installé liste `7z` dans `valid_extensions` ; sinon le lancement est **refusé** avec « convertissez
-  en `.zip` ». **Jamais d'extraction partielle** d'un jeu DOS. Au scan et au rangement, règle du zip DOS
-  inchangée.
-- **Cache d'extraction** : plafond commun aux copies de travail, `[library] archive_cache_mb` (**défaut 2000,
-  minimum 1000**, absente = défaut ; décisions du 2026-11-24 et du 2026-11-26). **Éviction LRU** (décision de
-  l'utilisateur du 2026-11-27) **seulement** des dossiers de copies créés par la 8.1 **depuis un `.7z`** (origine
-  marquée dans un manifeste **v2**, écrit seulement pour un dossier dont toutes les entrées viennent d'un `.7z` ;
-  tout autre dossier garde le manifeste v1 **octet pour octet**, lisible par la 7.6 et la 8.0) et **intacts**
-  (taille et CRC32 de chaque entrée égaux à l'en-tête, aucun fichier en plus que le manifeste et `<jeu>.m3u`).
-  Un **verrou par jeu** `<saves>/<core>/.<jeu>.disks.lock`, hors du dossier de copies et jamais supprimé, est
-  pris en partagé par le lanceur avant toute inspection et pendant toute la session (deux instances du même jeu
-  restent possibles, comme aujourd'hui), en exclusif par l'évinceur pendant vérification et suppression
-  (critère et détails au design §3.1) ; l'évinceur tire le verrou du nom de jeu écrit dans le manifeste v2, jamais
-  du nom du dossier (v2 sans ce nom, ou verrou impossible à ouvrir : dossier gardé) ; un lanceur sans verrou ne
-  lance que depuis un dossier v1, sinon il extrait dans le dossier temporaire privé. Plafond commun à tous les
-  cores. Les copies des versions 7.x et 8.0 et toute
-  copie tirée d'un `.zip` ne sont **jamais supprimées** : le contrat de `media.rs` (« les anciennes copies et la
-  progression qu'elles portent ne sont jamais modifiées ni supprimées ») reste vrai pour elles. Plafond
-  impossible à tenir avec les seules copies évinçables : l'extraction a lieu quand même, avertissement au Journal.
-  Critère et suppression : relecture `reviewer` **opus** (données de l'utilisateur).
+- **DOS** (T2-5, **remplace** la décision du 2026-11-27 « tel quel ou refusé ») : si le core installé liste `7z`, il
+  reçoit l'archive telle quelle, **sauf** si le jeu a déjà une progression `<save_name>.pure.zip` : il reste alors
+  converti (T2-10) ; sinon emu-rust **convertit l'archive entière** en `.zip` stocké dans le cache DOS au
+  premier lancement, sur le modèle de l'instantané d'un dossier (ADR 0018 §2.1). Jamais d'extraction partielle.
+  - Emplacement `<data>/cache/<core>/from-7z/<save_name>.zip` : le sous-dossier et un manifeste propre séparent ces
+    copies des instantanés de dossiers, qui ne sont **jamais** nettoyés.
+  - Copie valable tant que la taille et la date de l'archive source n'ont pas changé, ou à défaut sa taille et son
+    CRC32, et tant que le `.zip` a la taille notée ; sinon reconstruite, après suppression du manifeste puis de l'ancien
+    `.zip`. La progression, dans le `.pure.zip`, n'est jamais touchée.
+  - Comptée dans `archive_cache_mb` et évinçable ; plus grosse que le plafond entier : refus « augmentez le cache
+    dans les Réglages ». Au scan et au rangement, règle du zip DOS inchangée.
+- **Cache d'extraction** : plafond commun aux copies de travail et aux copies DOS tirées d'un `.7z`, `[library]
+  archive_cache_mb` (**défaut 2000, minimum 1000**, absente = défaut ; décisions du 2026-11-24 et du 2026-11-26).
+  **Éviction LRU** (décision de l'utilisateur du 2026-11-27) **seulement** des copies DOS ci-dessus et des dossiers de
+  disquettes créés par la 8.1 **depuis un `.7z`** (origine marquée dans un manifeste **v2**, écrit seulement pour un
+  dossier dont toutes les entrées viennent d'un `.7z`, sans disque ajouté du menu ; tout autre dossier garde le
+  manifeste v1 **octet pour octet**, lisible par la 7.6 et la 8.0) et **intacts** (taille et CRC32 de chaque entrée
+  égaux à l'en-tête, aucun fichier en plus que le manifeste et `<jeu>.m3u`). Un **verrou par jeu**
+  `<saves>/<core>/.<jeu>.disks.lock`, hors du dossier de copies et jamais supprimé, est pris par le lanceur avant
+  toute inspection : en exclusif pour créer ou compléter le dossier, puis en partagé pendant toute la session (deux
+  instances du même jeu restent possibles, comme aujourd'hui), en exclusif par l'évinceur pendant vérification et
+  suppression (critère et détails au design §3.2) ; l'évinceur tire le verrou du nom de jeu écrit dans le manifeste
+  v2, jamais du nom du dossier (v2 sans ce nom, ou verrou impossible à ouvrir : dossier gardé) ; un lanceur sans
+  verrou ne lance que depuis un dossier v1 ; sinon il **demande confirmation** (« Jouer quand même » / « Annuler » :
+  ce que le jeu écrit sera perdu en quittant) puis extrait dans un dossier temporaire privé (T2-7). Tout dossier
+  temporaire de contenu porte un fichier verrouillé pendant la partie : le nettoyage des 24 h le saute. Ranger un jeu,
+  ou annuler, garde la date de dernière utilisation (T2-4). Plafond commun à tous les cores. Les copies des versions
+  7.x et 8.0 et toute copie tirée d'un `.zip` ne sont **jamais supprimées** : le contrat de `media.rs` (« les
+  anciennes copies et la progression qu'elles portent ne sont jamais modifiées ni supprimées ») reste vrai pour elles.
+  Si les copies non évinçables et la taille à extraire dépassent à elles seules le plafond, **rien n'est évincé** :
+  l'extraction a lieu quand même et le Journal conseille d'augmenter le cache (T2-11). Critère et suppression :
+  relecture `reviewer` **opus** (données de l'utilisateur).
+- **Un dossier `.disks` n'est jamais visible sans son manifeste** (relecture du 2026-12-22, bloquant B1) : sans lui, le
+  code le prend pour un dossier ancien et ne voit plus les `(n).disks` suivants ni leur progression. Création, sous
+  verrou exclusif : dossier caché, copies, manifeste, puis renommage. Suppression : renommage en dossier caché, puis
+  effacement ; renommage impossible ⇒ rien n'est touché. Vaut pour tous les formats : le défaut existe déjà pour le
+  `.zip`. Toute session en copie de travail prend le verrou par jeu (design §3.2).
 - **puae / VICE** (Amiga, C64 ; aussi CPC, Atari ST) : **emu-rust extrait** un `.7z` qui contient des images
-  acceptées (décision du 2026-11-24) ; les tables des ADR 0017 (l.314 « `.7z` et CD hors bibliothèque »), 0018
-  (DOS) et 0019 (l.82, extraction de VICE dans `TEMP`) sont mises à jour (lignes `.7z`, renvoi vers cette ADR)
-  par le lot T1.
+  acceptées (décision du 2026-11-24) ; les tables des ADR 0017, 0018 (DOS)
+  et 0019 sont mises à jour (2026-12-22, renvoi vers cette ADR).
 - **Systèmes personnalisés (8.0)** (grill T1-2) : un `.7z` sous `roms/<id>/` est identifié et lancé comme un
   `.zip` de ce système, sans réglage par système (règle d'ADR 0025 §9 « Archives » étendue au `.7z`), avec la
   règle « transmis tel quel » ci-dessus.
-- **Garde-fous de la 8.0** (ADR 0025 §5) : le **témoin de lancement** est créé **après** l'extraction (une
-  extraction longue ou annulée n'est jamais prise pour un plantage du core) ; le comportement de l'enfant
-  `--dry-run-child` face à un `.7z` est fixé par le lot T1 (design §3.2).
+- **Garde-fous de la 8.0** (ADR 0025 §5) : contrat **inchangé**. Le témoin de lancement est posé dans
+  `App::build`, donc après la préparation : une extraction longue ou annulée n'est jamais prise pour un plantage du
+  core. Pas d'essai à blanc pour une archive, comme pour un `.zip` : l'enfant `--dry-run-child` n'ouvre jamais de `.7z`.
 - **Rangement** : voir « Recalage sur la 8.0 », point 3.
 - Les téléchargements (cores, BIOS libres) restent en zip : pas de `.7z` côté réseau.
 - **Graphe des crates inchangé** : lecture d'en-tête dans `emu-library`, extraction dans `emu-runtime` (sa propre
@@ -104,9 +138,8 @@ tant que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
 
 Contrats de référence : ADR 0025 (systèmes personnalisés, catalogue), ADR 0023 (rangement, **amendement du
 2026-11-27**), `docs/design/v8.0-systemes-personnalises.md` (fichiers et lots PB0 à PB4). Ce paragraphe remplace
-« Effet de la fusion (2026-11-25) » des versions précédentes de cette ADR. Base de code relue : `wip-8.0`
-`e3c1de0` (PB2 non relu, PB3 et PB4 à faire) ; fichiers et symboles **revérifiés par le lot T1** sur `main` après
-la livraison de la 8.0.
+« Effet de la fusion (2026-11-25) » des versions précédentes de cette ADR. Fichiers et symboles **revérifiés le
+2026-12-22** sur `main` (8.0.2).
 
 1. **Catalogue dynamique** (ADR 0025 §1, lot PB1) : le scan et le plan de rangement lisent l'instantané du catalogue
    pris à leur départ (`&'static Catalog`) ; le lecteur d'archive ne consulte jamais le catalogue global en cours
@@ -116,24 +149,26 @@ la livraison de la 8.0.
    par la 8.0, **mais** un scan fait par la 8.0 ne voit pas les `.7z` et retire leurs lignes (favoris et jaquettes
    compris) : limite écrite dans le CHANGELOG et le guide d'essai 8.1.
 3. **Rangement (ADR 0023 §4, amendée le 2026-11-27)** : un `.7z` est une unité **« fichier seul »** comme un `.zip`,
-   déplacée telle quelle, jamais décompressée ; son système vient de la liste d'extensions de l'en-tête (même
-   fonction que le scan). Un `.7z` chiffré (en-tête ou données) ou illisible : unité **inconnue**, laissée en
-   place. **CD dans une archive** (grill Z1, T1-1 ; `.zip` et `.7z`, confirmé par l'utilisateur le 2026-11-27) :
-   « Sûre » seulement si les CRC32 + tailles des pistes `.bin` (le `.cue` est ignoré), lus dans l'en-tête,
-   désignent un jeu du DAT (Redump) d'un seul système, ou si le nom exact de l'archive est celui d'un jeu du DAT
-   d'un seul système ; sinon « ambiguë » (l'utilisateur choisit) ; jamais « Sûre » par extension seule. Cette
-   règle **amende ADR 0023 §4.3** (étape 3, « une image CD dans un zip reste refusée ») et ajoute l'exception
-   « nom exact ⇒ Sûre » pour un CD archivé : amendement écrit par le **lot T1**, pas avant. Collisions : taille et
-   CRC32 du fichier entier. **Journal inchangé** : le rangement ordinaire écrit toujours la version 1, la bascule
-   la version 2 (ADR 0023, amendement du 2026-11-27), sans ligne nouvelle dans l'une ou l'autre (revérifié par le
-   lot T1 sur le code livré) ; les copies extraites suivent par `relocate_identities` (aller et annulation) ;
-   l'éviction LRU n'est jamais écrite au journal. Extraction et rangement sont exclusifs (même verrou de tâche de
-   fond).
-4. **Ordre de démarrage** (ADR 0025 §13) : **inchangé**. Pas d'étape de nettoyage global : l'écriture atomique
-   existante ne laisse un temporaire `.<nom>.tmp-<pid>` qu'après un arrêt brutal ; il est remplacé à la prochaine
-   écriture du même nom par un processus de même pid, et rend son dossier non intact (jamais évincé).
+   déplacée telle quelle, jamais décompressée ; son système vient de la liste d'extensions de l'en-tête (même fonction
+   que le scan). Un `.7z` chiffré (en-tête ou données), de méthode non prise en charge ou illisible : unité
+   **inconnue**, laissée en place. **CD dans une archive** (grill Z1, T1-1 ; `.zip` et `.7z`, confirmé par
+   l'utilisateur le 2026-11-27) : « Sûre » seulement si les CRC32 + tailles des pistes `.bin` (le `.cue` est ignoré),
+   lus dans l'en-tête, désignent un jeu du DAT (Redump) d'un seul système, ou si le nom exact de l'archive est celui
+   d'un jeu du DAT d'un seul système ; sinon « ambiguë » (l'utilisateur choisit) ; jamais « Sûre » par extension
+   seule. Cette règle **amende ADR 0023 §4.3** (étape 3, « une image CD dans un zip reste refusée ») et ajoute
+   l'exception « nom exact ⇒ Sûre » pour un CD archivé (amendement écrit le 2026-12-22). Collisions : taille et CRC32
+   du fichier entier. **Journal inchangé** : le rangement ordinaire écrit toujours la version 1, la bascule la version
+   2 (ADR 0023, amendement du 2026-11-27), sans ligne nouvelle dans l'une ou l'autre ; les copies extraites suivent
+   par `relocate_identities` (aller et annulation), qui doit garder le format du manifeste (v1 ou v2) et `last_used` ;
+   une copie DOS ne dépend pas du chemin source ; l'éviction LRU n'est jamais écrite au journal. Extraction et
+   rangement s'excluent dans les deux sens (champ nouveau de `Busy`).
+4. **Ordre de démarrage** (ADR 0025 §13) : **inchangé**. Le nettoyage des dossiers temporaires de plus de 24 h existe
+   depuis la 8.0.1 ; il saute désormais un dossier en cours d'usage. Pas d'autre étape de nettoyage : l'écriture
+   atomique existante ne laisse un temporaire `.<nom>.tmp-<pid>` qu'après un arrêt brutal ; il est remplacé à la
+   prochaine écriture du même nom par un processus de même pid, et rend son dossier non intact (jamais évincé).
 5. **Contrat 7.5** : `firmware_advice` inchangée ; erreurs d'extraction (`ArchiveError`, non exhaustif) rendues
-   par `theme::error_box` avec bouton « Copier » et écrites au Journal ; l'annulation n'est pas une erreur.
+   par `theme::error_box` avec bouton « Copier » et écrites au Journal, **sans chemin complet** (règle 8.0.1 : texte
+   copié = texte affiché) ; l'annulation n'est pas une erreur.
 6. **Thème 7.3** : barre de progression et bouton « Annuler » en `theme::`, aucun `Color32` brut.
 
 ## 8.1.1 — CD archivés (repoussé, grill T1-4)
@@ -154,7 +189,7 @@ Conception : design §9.3 (borne de taille d'archive à revoir pour les gros CD)
 | amiga | change : `.7z` extrait par emu-rust (plus transmis à puae) ; table de l'ADR 0017 mise à jour |
 | cpc | change : `.7z` extrait par emu-rust (cap32 ne lit pas d'archive) |
 | c64 | change : `.7z` extrait par emu-rust (plus par VICE dans `TEMP`) ; table de l'ADR 0019 mise à jour |
-| dos | change : un `.7z` de jeu DOS suit la règle du zip au scan et au rangement (« suggérée », contenu) ; au lancement, passé tel quel si `dosbox_pure` liste `7z`, sinon refusé (« convertissez en `.zip` ») ; jamais extrait ; table de l'ADR 0018 mise à jour |
+| dos | change : un `.7z` de jeu DOS suit la règle du zip au scan et au rangement (« suggérée », contenu) ; au lancement, passé tel quel si `dosbox_pure` liste `7z`, sinon converti en entier en `.zip` dans le cache DOS ; table de l'ADR 0018 mise à jour |
 | megacd | inchangé au lancement : CD archivé (zip ou `.7z`) **refusé** comme aujourd'hui, extraction en **8.1.1** ; change au rangement : CD dans une archive « Sûre » si pistes `.bin` ou nom reconnus par le DAT, sinon « ambiguë » |
 | psx | idem megacd (8.1.1 : gros CD, place annoncée) |
 | 3do | idem megacd |
@@ -167,8 +202,10 @@ Sans `.7z` dans la bibliothèque, rien ne change (sauf le rangement d'un CD dans
 `.7z` de cartouches et de disquettes jouables, sauvegardes persistantes pour les disquettes ; nouvelle dépendance
 épinglée à surveiller (`unsafe` de `lzma-rust2`, montées de version par lot dédié avec fuzz) ; coût CPU et disque
 des archives solides sur le Mac de test (2 cœurs, 8 Go, SSD presque plein : plafond du cache, éviction limitée aux
-copies `.7z` intactes) ; tables 0017 / 0018 / 0019 et ADR 0023 §4.3 amendées au lot T1 ; aucune migration
+copies `.7z` intactes et aux copies DOS) ; jusqu'à 264 Mio de mémoire pendant un décodage ; tables 0017 / 0018 / 0019
+et ADR 0023 §4.3 amendées ; aucune migration
 (schéma v8). Limites écrites dans le CHANGELOG et le guide d'essai 8.1 : CD archivé toujours refusé au lancement
-(extraction en 8.1.1) ; `.7z` DOS refusé si `dosbox_pure` ne le lit pas ; volumes `.7z.001` ignorés ; un scan par
+(extraction en 8.1.1) ; un `.7z` DOS occupe la place d'une copie décompressée ; `.7z` DOS non accepté dans un `.m3u` ;
+`.7z` en zstd, lz4 ou brotli non reconnus ; volumes `.7z.001` ignorés ; un scan par
 la 8.0 retire les lignes des `.7z` ; pas de vérification préalable de la place libre ; plafond du cache dépassable
 par les copies non évinçables.
