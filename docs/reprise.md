@@ -8,8 +8,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 
 - **8.1 prête à développer** : `wip-8.1` recalée sur `main` (8.0.2), worktree `../emu-rust-wt81` sur le Mac. Conception
   vérifiée contre le code, grill tour 2 (T2-1 à T2-11), relue par `reviewer` opus (sous conditions, reportées).
-- **Spec = ticket #14.** Tickets à la suite, chacun bloqué par le précédent : **#15** reconnaître les cartouches, **#16**
-  les lancer, **#17** disquettes et DOS, **#18** plafond et rangement, **#19** livraison 8.1.0. #6 attend #19.
+- **Spec = ticket #14.** Tickets à la suite, chacun bloqué par le précédent : **#15** reconnaître les cartouches,
+  **#16** les lancer, **#17** disquettes et DOS, **#18** plafond et rangement, **#19** livraison 8.1.0. #6 attend #19.
 - **Prochaine étape** : `/mattpocock-skills:implement #15` en session neuve, puis `/clear` entre chaque ticket. Agents
   simultanés et usage d'OVH : écrits dans chaque ticket.
 - **#15 commence par** : ajouter `sevenz-rust2 =0.29.0` et calibrer la limite d'en-tête (design §2.1), mesures et fuzz à
