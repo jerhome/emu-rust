@@ -2,6 +2,9 @@
 //! temporary folder; Python 3 is only needed for the big generated tree (`tests/tools/mktidy.py`).
 #![allow(dead_code)]
 
+#[path = "../../../../tests/support/test_dir.rs"]
+mod test_dir;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 use emu_library::{
     Game, GameId, Library, ScanOptions, TidyOptions, TidyPlan, TidyReport, TidyStatus, TidyUnit,
 };
+pub use test_dir::TestDir;
 
 pub fn never() -> AtomicBool {
     AtomicBool::new(false)
@@ -37,7 +41,7 @@ pub fn noise(len: usize, seed: u32) -> Vec<u8> {
 
 /// A temporary `roms/` root with a sibling journal folder.
 pub struct Fx {
-    pub tmp: tempfile::TempDir,
+    pub tmp: TestDir,
     pub roms: PathBuf,
     pub journals: PathBuf,
 }
@@ -46,11 +50,10 @@ impl Fx {
     pub fn new() -> Self {
         // Generate the shared python tree (the only fork) before this test can take any lock.
         let _ = template();
-        let tmp = tempfile::tempdir().unwrap();
-        // Canonical root: macOS temp dirs sit behind the /var -> /private/var link.
-        let roms = fs::canonicalize(tmp.path()).unwrap().join("roms");
+        let tmp = TestDir::new();
+        let roms = tmp.path().join("roms");
         fs::create_dir(&roms).unwrap();
-        let journals = tmp.path().join("rangement");
+        let journals = tmp.uncanonical_path().join("rangement");
         Fx {
             tmp,
             roms,
@@ -311,20 +314,20 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// A private copy of the generated tree in a new temporary folder (`<tmp>/gen`); `None` without python3.
-pub fn generated_copy() -> Option<(tempfile::TempDir, PathBuf)> {
+pub fn generated_copy() -> Option<(TestDir, PathBuf)> {
     let Some(template) = template() else {
         eprintln!("python3 not found: generated-tree test skipped");
         return None;
     };
-    let tmp = tempfile::tempdir().unwrap();
-    let out = fs::canonicalize(tmp.path()).unwrap().join("gen");
+    let tmp = TestDir::new();
+    let out = tmp.path().join("gen");
     copy_tree(template, &out);
     Some((tmp, out))
 }
 
 /// The big generated tree of `tests/tools/mktidy.py`; `None` (with a message) when python3 is missing.
 pub struct Generated {
-    pub _tmp: tempfile::TempDir,
+    pub _tmp: TestDir,
     pub out: PathBuf,
     pub roms: PathBuf,
     pub journals: PathBuf,
@@ -334,7 +337,7 @@ pub fn generate() -> Option<Generated> {
     let (tmp, out) = generated_copy()?;
     Some(Generated {
         roms: out.join("roms"),
-        journals: tmp.path().join("rangement"),
+        journals: tmp.uncanonical_path().join("rangement"),
         out,
         _tmp: tmp,
     })

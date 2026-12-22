@@ -8,6 +8,9 @@
 //! `cargo test -p emu-runtime --test handy_real -- --ignored --test-threads=1 --nocapture`.
 #![cfg(unix)]
 
+#[path = "../../../tests/support/test_dir.rs"]
+mod test_dir;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -16,6 +19,7 @@ use emu_runtime::{
     CollectSink, ContentSpec, DryRunOutcome, DryRunRequest, Emulator, EmulatorOptions, NullInput,
     dry_run, identity_request_for, resolve_game_identity,
 };
+use test_dir::TestDir;
 
 /// One libretro core per process at a time (ADR 0008).
 static LOCK: Mutex<()> = Mutex::new(());
@@ -115,9 +119,9 @@ fn assert_handy_names(names: &[(u32, String)]) {
 #[ignore = "needs scripts/fetch-test-assets.sh --with-8.0 (downloads the handy core)"]
 fn real_handy_announces_its_button_names_after_a_launch_like_the_app() {
     let _guard = lock();
-    let tmp = tempfile::tempdir().unwrap();
-    let data = tmp.path().canonicalize().unwrap();
-    let mut emu = launch(&data);
+    let tmp = TestDir::new();
+    let data = tmp.path();
+    let mut emu = launch(data);
     let before = announced(&emu);
     println!("handy descriptors at load: {before:?}");
     // Some cores declare them in `retro_run` instead: look again after a few frames.
@@ -136,8 +140,8 @@ fn real_handy_announces_its_button_names_after_a_launch_like_the_app() {
 #[ignore = "needs scripts/fetch-test-assets.sh --with-8.0 (downloads the handy core)"]
 fn real_handy_names_survive_a_dry_run_before_the_launch() {
     let _guard = lock();
-    let tmp = tempfile::tempdir().unwrap();
-    let data = tmp.path().canonicalize().unwrap();
+    let tmp = TestDir::new();
+    let data = tmp.path();
     let system = data.join("system");
     fs::create_dir_all(&system).unwrap();
     let report = dry_run(&DryRunRequest {
@@ -151,7 +155,7 @@ fn real_handy_names_survive_a_dry_run_before_the_launch() {
     });
     assert_eq!(report.outcome, DryRunOutcome::Ran, "{report:?}");
     println!("dry run descriptors: {:?}", report.descriptors);
-    let emu = launch(&data);
+    let emu = launch(data);
     let names = announced(&emu);
     println!("handy descriptors after the dry run: {names:?}");
     assert_handy_names(&names);
