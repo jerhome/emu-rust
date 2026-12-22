@@ -1,59 +1,28 @@
-//! Games known by CRC32 + size only (ADR 0027, 8.1). No scanned format stores such a row yet: the SHA1 of a real
-//! row is erased in the base, then everything goes through the public API.
+//! Games known by CRC32 + size only (ADR 0027, 8.1), as the header of a `.7z` gives them. Here the SHA1 of a plain
+//! file is erased in the base, so that every system and format can be tried; then all goes through the public API.
+//! Real `.7z` files: `sevenz_scan.rs`.
 
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::path::Path;
 
-use common::{noise, scan, write};
+use common::{Base, noise, set_mtime, write};
 use emu_library::{
-    CoverKind, CoverState, Dat, DatEntry, Game, GameId, HeaderRule, Identification, Library,
-    TidyReason, TidyStatus, hash_reader,
+    CoverKind, CoverState, Dat, DatEntry, GameId, HeaderRule, Identification, Library, TidyReason,
+    TidyStatus, hash_reader,
 };
 
-struct Base {
-    _tmp: tempfile::TempDir,
-    db: PathBuf,
-    roms: PathBuf,
-    lib: Library,
+trait NoSha1 {
+    fn erase_sha1(&self);
+    fn found(&self, name: &str) -> (String, Identification);
+    fn cover(&mut self, id: GameId);
+    fn has_cover(&self, id: GameId) -> bool;
 }
 
-impl Base {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        let (db, roms) = (root.join("library.sqlite"), root.join("roms"));
-        fs::create_dir(&roms).unwrap();
-        let (lib, _) = Library::open(&db).unwrap();
-        Base {
-            _tmp: tmp,
-            db,
-            roms,
-            lib,
-        }
-    }
-
-    fn scan(&mut self) {
-        scan(&mut self.lib, &self.roms);
-    }
-
-    fn sql(&self, sql: &str) {
-        let conn = rusqlite::Connection::open(&self.db).unwrap();
-        conn.execute_batch(sql).unwrap();
-    }
-
+impl NoSha1 for Base {
     fn erase_sha1(&self) {
         self.sql("UPDATE game SET sha1 = NULL, sha1_nh = NULL");
-    }
-
-    fn game(&self, name: &str) -> Game {
-        let games = self.lib.games().unwrap();
-        games
-            .into_iter()
-            .find(|g| g.path.file_name().unwrap() == name)
-            .unwrap_or_else(|| panic!("{name} not in library"))
     }
 
     fn found(&self, name: &str) -> (String, Identification) {
@@ -72,12 +41,6 @@ impl Base {
     fn has_cover(&self, id: GameId) -> bool {
         self.lib.cover(id, CoverKind::Boxart).unwrap().is_some()
     }
-}
-
-fn set_mtime(path: &Path, secs: u64) {
-    let f = fs::OpenOptions::new().write(true).open(path).unwrap();
-    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
-        .unwrap();
 }
 
 fn line(game: &str, data: &[u8], with_sha1: bool) -> DatEntry {
@@ -105,7 +68,7 @@ fn dat(entries: Vec<DatEntry>) -> Dat {
 
 #[test]
 fn a_dat_import_recognises_a_row_without_sha1_and_keeps_it() {
-    let mut b = Base::new();
+    let mut b = Base::on_disk();
     let data = noise(4096, 1);
     write(&b.roms.join("misc").join("late.gb"), &data);
     b.scan();
@@ -131,7 +94,7 @@ fn a_dat_import_recognises_a_row_without_sha1_and_keeps_it() {
 
 #[test]
 fn a_dat_import_recognises_the_headerless_hashes_without_sha1() {
-    let mut b = Base::new();
+    let mut b = Base::on_disk();
     let (nes_body, snes_body) = (noise(8192, 1), noise(2048, 2));
     let mut nes = b"NES\x1A".to_vec();
     nes.extend_from_slice(&[0; 12]);
@@ -159,7 +122,7 @@ fn a_dat_import_recognises_the_headerless_hashes_without_sha1() {
 
 #[test]
 fn a_dat_import_ignores_the_hashes_of_a_row_without_crc() {
-    let mut b = Base::new();
+    let mut b = Base::on_disk();
     let data = noise(4096, 1);
     write(&b.roms.join("gb").join("old.gb"), &data);
     write(&b.roms.join("gb").join("Named (World).gb"), &noise(64, 2));
@@ -179,7 +142,7 @@ fn a_dat_import_ignores_the_hashes_of_a_row_without_crc() {
 
 #[test]
 fn a_rescan_that_computes_the_missing_sha1_keeps_the_cover_of_the_same_content() {
-    let mut b = Base::new();
+    let mut b = Base::on_disk();
     let same = b.roms.join("gb").join("same.gb");
     let changed = b.roms.join("gb").join("changed.gb");
     write(&same, &noise(512, 1));
@@ -200,7 +163,7 @@ fn a_rescan_that_computes_the_missing_sha1_keeps_the_cover_of_the_same_content()
 
 #[test]
 fn a_moved_file_without_stored_sha1_keeps_its_favourite_and_cover() {
-    let mut b = Base::new();
+    let mut b = Base::on_disk();
     let old = b.roms.join("gb").join("old.gb");
     write(&old, &noise(512, 1));
     b.scan();
@@ -218,7 +181,7 @@ fn a_moved_file_without_stored_sha1_keeps_its_favourite_and_cover() {
 /// Never hashed: their cover stays whatever happens to the content, as before 8.1.
 #[test]
 fn discs_and_dos_games_keep_their_cover_when_their_content_changes() {
-    let mut b = Base::new();
+    let mut b = Base::on_disk();
     let iso = b.roms.join("megacd").join("Disc.iso");
     let exe = b.roms.join("dos").join("Quest").join("GAME.EXE");
     write(&iso, &noise(4096, 1));

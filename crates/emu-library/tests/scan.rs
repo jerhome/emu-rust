@@ -1,25 +1,17 @@
 //! Scanner on generated fixtures (tempdir): no real ROM, no network.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
+use common::{set_mtime, write};
 use emu_library::{
     CoverKind, CoverState, Dat, DatEntry, Identification, Library, LibraryError, ScanOptions,
     ScanReport, hash_reader,
 };
-
-fn write(path: &Path, data: &[u8]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, data).unwrap();
-}
-
-fn set_mtime(path: &Path, secs: u64) {
-    let f = fs::OpenOptions::new().write(true).open(path).unwrap();
-    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
-        .unwrap();
-}
 
 fn rom(seed: u8, len: usize) -> Vec<u8> {
     (0..len)

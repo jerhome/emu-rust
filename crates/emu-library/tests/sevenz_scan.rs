@@ -6,17 +6,15 @@ mod common;
 mod sevenz;
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use common::TestDir;
-use common::{noise, write};
+use common::{Base, noise, set_mtime, write, zip_bytes};
 use emu_library::archive::{MAX_7Z_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_SCAN_DECODE};
 use emu_library::{
-    CoverKind, CoverState, Dat, DatEntry, Game, Identification, Library, LibraryError, ScanOptions,
+    CoverKind, CoverState, Dat, DatEntry, Identification, Library, LibraryError, ScanOptions,
     ScanReport, TidyBlock, TidyReason, TidyStatus, hash_reader,
 };
 use sevenz::{Method, RawArchive};
@@ -42,42 +40,18 @@ impl Format {
     fn pack(self, files: &[(&str, &[u8])]) -> Vec<u8> {
         match self {
             Format::SevenZ => sevenz::write(Method::Lzma2, true, files, &["folder"]),
-            Format::Zip => {
-                let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-                for (name, data) in files {
-                    w.start_file(*name, zip::write::SimpleFileOptions::default())
-                        .unwrap();
-                    w.write_all(data).unwrap();
-                }
-                w.finish().unwrap().into_inner()
-            }
+            Format::Zip => zip_bytes(files),
         }
     }
 }
 
-struct Fx {
-    dir: TestDir,
-    roms: PathBuf,
-    lib: Library,
+trait Scans {
+    fn put(&self, name: &str, bytes: &[u8]) -> PathBuf;
+    fn options(&self) -> ScanOptions;
+    fn import(&mut self, system: &str, game: &str, data: &[u8]);
 }
 
-impl Fx {
-    fn new() -> Self {
-        let dir = TestDir::new();
-        let roms = dir.path().join("roms");
-        fs::create_dir(&roms).unwrap();
-        let lib = Library::open_in_memory().unwrap();
-        Fx { dir, roms, lib }
-    }
-
-    fn with_base_on_disk() -> Self {
-        let mut fx = Self::new();
-        fx.lib = Library::open(&fx.dir.path().join("library.sqlite"))
-            .unwrap()
-            .0;
-        fx
-    }
-
+impl Scans for Base {
     fn put(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.roms.join(name);
         write(&path, bytes);
@@ -89,25 +63,6 @@ impl Fx {
             roots: vec![self.roms.clone()],
             ..ScanOptions::default()
         }
-    }
-
-    fn scan(&mut self) -> ScanReport {
-        let options = self.options();
-        self.lib
-            .scan(&options, &AtomicBool::new(false), &mut |_| {})
-            .unwrap()
-    }
-
-    fn find(&self, name: &str) -> Option<Game> {
-        let games = self.lib.games().unwrap();
-        games
-            .into_iter()
-            .find(|g| g.path.file_name().unwrap() == name)
-    }
-
-    fn game(&self, name: &str) -> Game {
-        self.find(name)
-            .unwrap_or_else(|| panic!("{name} not in library"))
     }
 
     fn import(&mut self, system: &str, game: &str, data: &[u8]) {
@@ -129,23 +84,12 @@ impl Fx {
         };
         self.lib.import_dat(system, &dat, None).unwrap();
     }
-
-    fn sql(&self, sql: &str) {
-        let conn = rusqlite::Connection::open(self.dir.path().join("library.sqlite")).unwrap();
-        conn.execute_batch(sql).unwrap();
-    }
 }
 
 fn error_of(report: &ScanReport, name: &str) -> Option<String> {
     let of_file = |p: &Path| p.file_name().is_some_and(|n| n == name);
     let hit = report.errors.iter().find(|(p, _)| of_file(p));
     hit.map(|(_, message)| message.clone())
-}
-
-fn set_mtime(path: &Path, secs: u64) {
-    let f = fs::OpenOptions::new().write(true).open(path).unwrap();
-    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
-        .unwrap();
 }
 
 fn ines(body: &[u8]) -> Vec<u8> {
@@ -226,7 +170,7 @@ fn a_cartridge_of_every_system_is_recognised_dat_imported_before_or_after() {
         for c in cartridges() {
             for before in [true, false] {
                 let what = format!("{format:?} {} {} before={before}", c.system, c.entry);
-                let mut fx = Fx::new();
+                let mut fx = Base::in_memory();
                 let file = format!("mystery.{}", format.ext());
                 let files = [("readme.txt", &b"hello"[..]), (c.entry, &c.content)];
                 fx.put(&file, &format.pack(&files));
@@ -264,7 +208,7 @@ fn a_cartridge_of_every_system_is_recognised_dat_imported_before_or_after() {
 #[test]
 fn the_header_is_enough_unless_a_dump_header_may_have_to_be_removed() {
     for c in cartridges() {
-        let mut fx = Fx::new();
+        let mut fx = Base::in_memory();
         let mut bytes = Format::SevenZ.pack(&[(c.entry, &c.content)]);
         damage_data(&mut bytes);
         fx.put("a.7z", &bytes);
@@ -303,7 +247,7 @@ fn every_method_is_really_decoded() {
     let missing = sevenz::missing_crc("game.nes", &rom).build();
     archives.push(("no CRC".into(), missing, rom.clone()));
     for (what, bytes, content) in archives {
-        let mut fx = Fx::new();
+        let mut fx = Base::in_memory();
         fx.put("a.7z", &bytes);
         fx.import("nes", "Known (World)", &content);
         let report = fx.scan();
@@ -316,7 +260,7 @@ fn every_method_is_really_decoded() {
 
 #[test]
 fn a_missing_crc_is_computed() {
-    let mut fx = Fx::new();
+    let mut fx = Base::in_memory();
     let rom = noise(5000, 1);
     fx.put("a.7z", &sevenz::missing_crc("a.md", &rom).build());
     fx.import("megadrive", "Known (World)", &rom);
@@ -329,7 +273,7 @@ fn a_missing_crc_is_computed() {
 #[test]
 fn the_cover_follows_a_moved_file_and_goes_with_its_content() {
     for format in BOTH {
-        let mut fx = Fx::new();
+        let mut fx = Base::in_memory();
         let (old, new) = (format!("a.{}", format.ext()), format!("b.{}", format.ext()));
         let path = fx.put(&old, &format.pack(&[("a.md", &noise(4096, 1))]));
         set_mtime(&path, 1_000_000);
@@ -341,7 +285,7 @@ fn the_cover_follows_a_moved_file_and_goes_with_its_content() {
         };
         fx.lib.set_cover(id, CoverKind::Boxart, &state).unwrap();
         fx.lib.set_favorite(id, true).unwrap();
-        let has_cover = |fx: &Fx| fx.lib.cover(id, CoverKind::Boxart).unwrap().is_some();
+        let has_cover = |fx: &Base| fx.lib.cover(id, CoverKind::Boxart).unwrap().is_some();
 
         let moved = fx.roms.join("sub").join(&new);
         fs::create_dir(moved.parent().unwrap()).unwrap();
@@ -369,7 +313,7 @@ fn the_cover_follows_a_moved_file_and_goes_with_its_content() {
 #[test]
 fn an_8_0_base_recognises_its_archives_at_the_first_scan() {
     for with_row in [false, true] {
-        let mut fx = Fx::with_base_on_disk();
+        let mut fx = Base::on_disk();
         let rom = noise(4096, 1);
         fx.put("a.md", &noise(100, 9));
         fx.import("megadrive", "Known (World)", &rom);
@@ -384,7 +328,7 @@ fn an_8_0_base_recognises_its_archives_at_the_first_scan() {
                 fs::metadata(&path).unwrap().len()
             ));
         }
-        let conn = rusqlite::Connection::open(fx.dir.path().join("library.sqlite")).unwrap();
+        let conn = fx.sqlite();
         let version: u32 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
@@ -408,7 +352,7 @@ fn both_formats_follow_the_same_rules() {
     let inner_7z = Format::SevenZ.pack(&[("a.md", &rom)]);
     let mut messages: Vec<Vec<Option<String>>> = Vec::new();
     for format in BOTH {
-        let mut fx = Fx::new();
+        let mut fx = Base::in_memory();
         let ext = format.ext();
         let archives: Vec<(&str, Files<'_>)> = vec![
             ("nested", vec![("in.zip", &inner_zip), ("in.7z", &inner_7z)]),
@@ -462,7 +406,7 @@ fn both_formats_follow_the_same_rules() {
 
 #[test]
 fn volumes_are_ignored() {
-    let mut fx = Fx::new();
+    let mut fx = Base::in_memory();
     let bytes = Format::SevenZ.pack(&[("a.md", &noise(4096, 1))]);
     fx.put("a.7z.001", &bytes[..100]);
     fx.put("a.7z.002", &bytes[100..]);
@@ -571,7 +515,7 @@ fn refused_archives_say_why_and_their_neighbours_are_recognised() {
             "aucun jeu reconnu dans l'archive",
         ),
     ];
-    let mut fx = Fx::new();
+    let mut fx = Base::in_memory();
     for (name, bytes, _) in &cases {
         fx.put(&format!("{name}.7z"), bytes);
     }
@@ -628,7 +572,7 @@ fn accepted_oddities() {
             "a.md",
         ),
     ];
-    let mut fx = Fx::new();
+    let mut fx = Base::in_memory();
     for (name, archive, _) in &cases {
         fx.put(&format!("{name}.7z"), &archive.build());
     }
@@ -652,7 +596,7 @@ fn only_decoding_waits_for_the_gate() {
     let start = |entry: &'static str, bytes: Vec<u8>, cancel: Arc<AtomicBool>| {
         let gate = gate.clone();
         std::thread::spawn(move || {
-            let mut fx = Fx::new();
+            let mut fx = Base::in_memory();
             fx.put("a.7z", &Format::SevenZ.pack(&[(entry, &bytes)]));
             let options = ScanOptions {
                 decode_gate: Some(gate),

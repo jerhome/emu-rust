@@ -1,13 +1,15 @@
 //! DOS library rules (design v4.0 §3.4, §10 #7 / #8): game folders, loose executables, DOS zips, disc images
 //! shared with the Mega CD, `.m3u8`, DAT identification. Files from `tests/tools/mkdos.py` and hand-made bytes.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
+use common::{write, zip_of};
 use emu_library::{
     Dat, DatEntry, Game, Identification, Library, ScanOptions, ScanReport, hash_reader,
 };
@@ -36,11 +38,6 @@ fn scan(lib: &mut Library, root: &Path) -> ScanReport {
         .unwrap()
 }
 
-fn write(path: &Path, data: &[u8]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, data).unwrap();
-}
-
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for e in fs::read_dir(from).unwrap() {
@@ -52,18 +49,6 @@ fn copy_dir(from: &Path, to: &Path) {
             fs::copy(e.path(), target).unwrap();
         }
     }
-}
-
-fn zip_of(path: &Path, files: &[(&str, &[u8])]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, data) in files {
-        zip.start_file(*name, options).unwrap();
-        zip.write_all(data).unwrap();
-    }
-    zip.finish().unwrap();
 }
 
 /// `(system, path relative to root, is_dir)` of every game.

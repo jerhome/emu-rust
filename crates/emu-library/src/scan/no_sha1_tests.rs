@@ -1,4 +1,4 @@
-//! Rows stored from hashes without SHA1 (archive headers, ADR 0027), which no scanned format produces yet.
+//! Rows stored from hashes without SHA1, as the header of a `.7z` gives them (ADR 0027).
 
 use super::*;
 use crate::{CoverKind, CoverState, GameId, Hashes, Library};

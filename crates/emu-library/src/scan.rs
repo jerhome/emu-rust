@@ -1205,15 +1205,12 @@ fn analyze_archive(
     let to_hash =
         declared <= max && (from_header.is_none() || header.is_some_and(|h| h.may_apply(declared)));
     let mut hashes = from_header.filter(|_| declared <= max);
-    let gate = match decode {
-        Decode::Never if archive.is_7z() => None,
-        Decode::Never => Some(None),
-        Decode::Gated(gate) => Some(gate),
+    let (may_decode, gate) = match decode {
+        Decode::Gated(gate) => (true, gate),
+        Decode::Never => (!archive.is_7z(), None),
     };
-    let unprobed = is_bin && gate.is_none();
-    if let Some(gate) = gate
-        && (is_bin || to_hash)
-    {
+    let unprobed = is_bin && !may_decode;
+    if may_decode && (is_bin || to_hash) {
         let (kind, read) = archive.read_entry(index, gate, |entry| {
             let mut head = Vec::new();
             let kind = if is_bin {
