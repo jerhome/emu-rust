@@ -431,7 +431,7 @@ impl Walk<'_> {
         entries: &[fs::DirEntry],
     ) {
         let Some(key) = dir.to_str().map(str::to_owned) else {
-            tracing::warn!("non UTF-8 path ignored: {}", dir.display());
+            tracing::debug!("non UTF-8 path ignored: {}", dir.display());
             self.report
                 .errors
                 .push((dir.to_path_buf(), "chemin non UTF-8 ignoré".to_owned()));
@@ -561,7 +561,7 @@ impl Walk<'_> {
                     continue;
                 }
                 let Some(key) = path.to_str().map(str::to_owned) else {
-                    tracing::warn!("non UTF-8 path ignored: {}", path.display());
+                    tracing::debug!("non UTF-8 path ignored: {}", path.display());
                     self.report
                         .errors
                         .push((path, "chemin non UTF-8 ignoré".to_owned()));
@@ -680,7 +680,7 @@ fn resolve_media(
                 f.media = images;
             }
             Err(message) => {
-                tracing::warn!("cannot read playlist {}: {message}", f.path.display());
+                tracing::debug!("cannot read playlist {}: {message}", f.path.display());
                 report.errors.push((f.path.clone(), message));
                 hidden.insert(f.key.clone());
             }
@@ -833,7 +833,7 @@ fn hide_disc_tracks(
             // The `.cue` stays listed: the core reads it itself and decides.
             Err(e) => {
                 let message = hash_error_message(&e);
-                tracing::warn!("cannot read cue sheet {}: {message}", f.path.display());
+                tracing::debug!("cannot read cue sheet {}: {message}", f.path.display());
                 report.errors.push((f.path.clone(), message));
             }
         }
@@ -2816,7 +2816,7 @@ fn run_scan(
                     seen.remove(&f.key);
                 }
                 Err(Failure::Message(message)) => {
-                    tracing::warn!("cannot scan {}: {message}", f.path.display());
+                    tracing::debug!("cannot scan {}: {message}", f.path.display());
                     report.errors.push((f.path.clone(), message));
                 }
             }
