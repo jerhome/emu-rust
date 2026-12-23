@@ -734,9 +734,8 @@ pub fn pad_button_label(button: crate::gamepad::PadButton) -> &'static str {
     }
 }
 
-// ---- PC-DOS (design v4.0) ---------------------------------------------------------------------------------
+// ---- Extraction before a launch (design v8.1 §3.1) ------------------------------------------------------
 
-pub const DOS_FOLDER_HINT: &str = "P : lancer un autre programme de ce jeu";
 pub const PREPARE_TITLE: &str = "Préparation du jeu…";
 pub const PREPARE_READING: &str = "Lecture de l'archive…";
 pub const PREPARE_WAITS_SCAN: &str =
@@ -754,6 +753,9 @@ pub fn prepare_body(game: &str) -> String {
     format!("Extraction de « {} » avant le lancement.", clean(game))
 }
 
+// ---- PC-DOS (design v4.0) ---------------------------------------------------------------------------------
+
+pub const DOS_FOLDER_HINT: &str = "P : lancer un autre programme de ce jeu";
 pub const DOS_SNAPSHOT_TITLE: &str = "Préparation du jeu…";
 pub const DOS_SNAPSHOT_NOTE: &str = "Une copie du dossier est rangée dans le cache (vos fichiers ne sont jamais \
                                      modifiés) ; elle est refaite seulement si le dossier change.";
