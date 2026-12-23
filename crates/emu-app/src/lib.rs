@@ -201,6 +201,36 @@ fn build_options(cli: cli::Cli) -> Result<emu_ui::LaunchOptions, String> {
     })
 }
 
+/// Exit code after Ctrl+C before the game started (128 + SIGINT).
+const INTERRUPTED_CODE: u8 = 130;
+
+/// Extracts the game if it is in a `.7z` (percentage on stderr), then opens its window.
+fn run_game(flavor: Flavor, options: emu_ui::LaunchOptions) -> ExitCode {
+    let mut last = None;
+    let prepared = emu_ui::prepare_game(&options, &mut |done, total| {
+        // The size may be unknown (0).
+        let percent = done.saturating_mul(100).checked_div(total);
+        if percent.is_some() && last != percent {
+            last = percent;
+            eprint!("\rPréparation du jeu : {} %   ", percent.unwrap_or(0));
+        }
+    });
+    if last.is_some() {
+        eprintln!();
+    }
+    match prepared {
+        Ok(emu_ui::GamePreparation::NotNeeded) => report(flavor, emu_ui::run(options)),
+        Ok(emu_ui::GamePreparation::Ready(game)) => {
+            report(flavor, emu_ui::run_prepared(options, *game))
+        }
+        Ok(emu_ui::GamePreparation::Cancelled) => {
+            tracing::info!("préparation du jeu annulée");
+            ExitCode::from(INTERRUPTED_CODE)
+        }
+        Err(e) => fail(flavor, &e),
+    }
+}
+
 /// SIGINT / SIGTERM / SIGHUP (Ctrl+C, `kill`, closed terminal; console events on Windows): the window quits
 /// through its normal path, so the game is unloaded and its saves are written. A second signal forces the exit.
 /// Installed only for the window modes: the CLI subcommands keep the default behaviour.
@@ -236,6 +266,9 @@ fn report(flavor: Flavor, result: Result<(), emu_ui::UiError>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            if let Some(message) = emu_ui::extraction_error(&e) {
+                return fail(flavor, &message);
+            }
             let mut message = e.to_string();
             if matches!(e, emu_ui::UiError::Runtime(_)) {
                 message = format!("{message}\n{}", diagnostics::failure_hint(e.core_error()));
@@ -386,8 +419,9 @@ pub fn run(flavor: Flavor) -> ExitCode {
         },
         Ok(cli::Command::Run(c)) => match build_options(*c) {
             Ok(options) => {
+                // Before the extraction: Ctrl+C stops it cleanly too.
                 install_signal_handler();
-                report(flavor, emu_ui::run(options))
+                run_game(flavor, options)
             }
             Err(e) => fail(flavor, &e),
         },

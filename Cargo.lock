@@ -756,10 +756,12 @@ dependencies = [
 name = "emu-app"
 version = "8.0.2"
 dependencies = [
+ "crc32fast",
  "ctrlc",
  "directories",
  "emu-runtime",
  "emu-ui",
+ "sevenz-rust2",
  "tempfile",
  "tracing",
  "tracing-subscriber",
