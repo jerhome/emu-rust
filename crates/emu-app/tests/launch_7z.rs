@@ -7,6 +7,8 @@
 mod mock_core;
 #[path = "../../../tests/support/sevenz.rs"]
 mod sevenz;
+#[path = "../../../tests/support/test_dir.rs"]
+mod test_dir;
 
 use std::fs;
 use std::io::{BufReader, Read};
@@ -20,13 +22,13 @@ struct Run {
     data: PathBuf,
     /// Temporary folder of the process.
     temp: PathBuf,
-    _dir: tempfile::TempDir,
+    _dir: test_dir::TestDir,
     archive: PathBuf,
 }
 
 /// `Game.7z` with these bytes, and the `.info` of the mock core.
 fn setup(archive: &[u8]) -> Run {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_dir::TestDir::new();
     let data = dir.path().join("data");
     let temp = dir.path().join("temp");
     let roms = dir.path().join("collection");
@@ -195,7 +197,7 @@ fn a_kill_during_the_extraction_is_not_reported_as_a_crash() {
 
 #[test]
 #[ignore = "needs a display (xvfb-run -a), libXtst and python3"]
-fn a_cartridge_plays_from_its_7z_with_the_saves_of_the_zip() {
+fn a_cartridge_plays_from_its_7z_and_saves_under_the_name_of_the_archive() {
     let run = setup(&sevenz::write(
         sevenz::Method::Lzma2,
         true,
@@ -213,7 +215,12 @@ fn a_cartridge_plays_from_its_7z_with_the_saves_of_the_zip() {
     // The mock core writes to its SRAM while Start (Enter) is held.
     let injected = Command::new("python3")
         .arg("-I")
-        .arg(mock_core::workspace_root().join("tests/tools/xinject.py"))
+        .arg(
+            mock_core::workspace_root()
+                .join("tests")
+                .join("tools")
+                .join("xinject.py"),
+        )
         .arg(std::env::var("DISPLAY").expect("a display"))
         .args(["focus", "down", "Return", "sleep", "0.5", "up", "Return"])
         .status()

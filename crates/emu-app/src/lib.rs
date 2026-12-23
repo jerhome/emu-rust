@@ -155,23 +155,16 @@ fn build_options(cli: cli::Cli) -> Result<emu_ui::LaunchOptions, String> {
         [one] => match emu_ui::dos_cli_content(one, &core, &config) {
             Some(content) => {
                 let content = content?;
-                let mut last = None;
+                let mut percent = Percent::default();
                 let built = emu_ui::prepare_dos_snapshot(
                     &core,
                     &content,
                     &dirs,
                     &config,
-                    &mut |done, total| {
-                        let percent = done.saturating_mul(100).checked_div(total).unwrap_or(100);
-                        if last != Some(percent) {
-                            last = Some(percent);
-                            eprint!("\rPréparation du jeu : {percent} %   ");
-                        }
-                    },
-                )?;
-                if built {
-                    eprintln!();
-                }
+                    &mut |done, total| percent.show(done, total),
+                );
+                percent.end();
+                built?;
                 content
             }
             None => emu_ui::GameContent::Files(cli.roms),
@@ -201,23 +194,37 @@ fn build_options(cli: cli::Cli) -> Result<emu_ui::LaunchOptions, String> {
     })
 }
 
+/// Progress of the preparation of a game, on one line of stderr.
+#[derive(Default)]
+struct Percent(Option<u64>);
+
+impl Percent {
+    /// Nothing while `total` is unknown (0).
+    fn show(&mut self, done: u64, total: u64) {
+        let Some(percent) = done.saturating_mul(100).checked_div(total) else {
+            return;
+        };
+        if self.0.replace(percent) != Some(percent) {
+            eprint!("\rPréparation du jeu : {percent} %   ");
+        }
+    }
+
+    /// Ends the line, if there is one.
+    fn end(self) {
+        if self.0.is_some() {
+            eprintln!();
+        }
+    }
+}
+
 /// Exit code after Ctrl+C before the game started (128 + SIGINT).
 const INTERRUPTED_CODE: u8 = 130;
 
 /// Extracts the game if it is in a `.7z` (percentage on stderr), then opens its window.
 fn run_game(flavor: Flavor, options: emu_ui::LaunchOptions) -> ExitCode {
-    let mut last = None;
-    let prepared = emu_ui::prepare_game(&options, &mut |done, total| {
-        // The size may be unknown (0).
-        let percent = done.saturating_mul(100).checked_div(total);
-        if percent.is_some() && last != percent {
-            last = percent;
-            eprint!("\rPréparation du jeu : {} %   ", percent.unwrap_or(0));
-        }
-    });
-    if last.is_some() {
-        eprintln!();
-    }
+    let mut percent = Percent::default();
+    let prepared = emu_ui::prepare_game(&options, &mut |done, total| percent.show(done, total));
+    percent.end();
     match prepared {
         Ok(emu_ui::GamePreparation::NotNeeded) => report(flavor, emu_ui::run(options)),
         Ok(emu_ui::GamePreparation::Ready(game)) => {

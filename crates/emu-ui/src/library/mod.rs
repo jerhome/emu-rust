@@ -1043,7 +1043,7 @@ impl LibraryUi {
         crate::launch_prepare::is_7z_of_disks(files, &spec, args.computer)
             && manager
                 .info(id)
-                .map_or(unknown, |info| !info.extensions.iter().any(|e| e == "7z"))
+                .map_or(unknown, |info| !crate::launch_prepare::reads_7z(&info))
     }
 
     /// The single 3.0 check of `core` for this launch (design v3.0 §3.5.5, v6.0 §2.2), gated as in 2.1 (unknown
@@ -1352,7 +1352,7 @@ impl LibraryUi {
         self.cores.set_in_use(Some(request.core.clone()));
     }
 
-    /// A game past_gates keeps its core in use; only the configuration it edited comes back.
+    /// A game restarting keeps its core in use; only the configuration it edited comes back.
     pub(crate) fn config_from_game(&mut self, config: Config) {
         self.config = config;
     }

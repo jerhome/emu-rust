@@ -248,6 +248,11 @@ pub(crate) fn core_extensions(info: Option<&CoreInfo>, system: Option<&str>) -> 
         .collect()
 }
 
+/// Whether the core takes a `.7z` as it is, from its `.info`.
+pub(crate) fn reads_7z(info: &CoreInfo) -> bool {
+    info.extensions.iter().any(|e| e.eq_ignore_ascii_case("7z"))
+}
+
 /// TODO(#17): remove with `text::LAUNCH_7Z_DISKS` once floppies and DOS games are taken out of a `.7z`. Until then the
 /// runtime would hand the archive itself to the core.
 pub(crate) fn is_7z_of_disks(files: &[PathBuf], spec: &ContentSpec, computer: bool) -> bool {
@@ -327,7 +332,6 @@ fn prepare_with(
             .info(id)
     });
     // Without an `.info`, nothing says that the core reads the archive: refused, as in the library.
-    let reads_7z = |i: &CoreInfo| i.extensions.iter().any(|e| e == "7z");
     if !info.as_ref().is_some_and(reads_7z) {
         let spec = content_spec(&core_id, &options.content, &prefs);
         let computer = id.as_ref().is_some_and(|id| is_computer_core(&prefs, id));
