@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use emu_libretro::GameSource;
 
@@ -20,6 +20,8 @@ use crate::saves::{FileMode, write_atomic_with};
 use crate::sevenz::{self, SevenZ, is_cancelled, write_error};
 
 const GATE_POLL: Duration = Duration::from_millis(100);
+/// Longest wait for the gate on the interface thread, where nothing can cancel it (design v8.1 §3).
+const DIRECT_GATE_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone)]
 pub struct PrepareOptions {
@@ -148,12 +150,14 @@ pub fn prepare_launch(
         temp_root: &std::env::temp_dir(),
         extensions,
         gate: &options.decode_gate,
+        gate_wait: None,
         cancel,
     };
     prepare_in(&work, spec, progress).map(PreparedLaunch)
 }
 
-/// The preparation of a content that reaches the load without one.
+/// The preparation of a content that reaches the load without one. It runs on the interface thread: a busy gate is
+/// [`ArchiveError::Busy`] after [`DIRECT_GATE_WAIT`].
 pub(crate) fn extract_unprepared(
     spec: ContentSpec,
     extensions: &[String],
@@ -163,6 +167,7 @@ pub(crate) fn extract_unprepared(
         temp_root: &std::env::temp_dir(),
         extensions,
         gate,
+        gate_wait: Some(DIRECT_GATE_WAIT),
         cancel: &AtomicBool::new(false),
     };
     prepare_in(&work, spec, &mut |_| {})
@@ -172,6 +177,8 @@ struct Work<'a> {
     temp_root: &'a Path,
     extensions: &'a [String],
     gate: &'a Mutex<()>,
+    /// `None`: as long as it takes, until `cancel`.
+    gate_wait: Option<Duration>,
     cancel: &'a AtomicBool,
 }
 
@@ -209,7 +216,7 @@ fn extract(
     path: &Path,
     progress: &mut dyn FnMut(PrepareProgress<'_>),
 ) -> Result<(String, ContentDir), ArchiveError> {
-    let _held = wait_for(work.gate, work.cancel)?;
+    let _held = wait_for(work)?;
     let mut archive = SevenZ::open(path, work.cancel)?;
     let entry = archive
         .first_accepted(|name| accepts(work.extensions, name))
@@ -239,21 +246,29 @@ fn extract(
     }
 }
 
-fn wait_for<'g>(
-    gate: &'g Mutex<()>,
-    cancel: &AtomicBool,
-) -> Result<MutexGuard<'g, ()>, ArchiveError> {
+fn wait_for<'a>(work: &Work<'a>) -> Result<MutexGuard<'a, ()>, ArchiveError> {
+    let deadline = work.gate_wait.map(|wait| Instant::now() + wait);
     loop {
-        match gate.try_lock() {
+        match work.gate.try_lock() {
             Ok(guard) => return Ok(guard),
             // It guards no data: whoever panicked while holding it left nothing half done.
             Err(TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
             Err(TryLockError::WouldBlock) => {}
         }
-        if is_cancelled(cancel) {
+        if is_cancelled(work.cancel) {
             return Err(ArchiveError::Cancelled);
         }
-        std::thread::sleep(GATE_POLL);
+        let pause = match deadline {
+            Some(deadline) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(ArchiveError::Busy);
+                }
+                left.min(GATE_POLL)
+            }
+            None => GATE_POLL,
+        };
+        std::thread::sleep(pause);
     }
 }
 

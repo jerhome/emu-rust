@@ -20,6 +20,7 @@ struct Bench {
     root: TestDir,
     tmp: PathBuf,
     gate: Mutex<()>,
+    gate_wait: Option<Duration>,
     cancel: AtomicBool,
 }
 
@@ -30,6 +31,7 @@ impl Bench {
             tmp: root.private_tmp(),
             root,
             gate: Mutex::new(()),
+            gate_wait: None,
             cancel: AtomicBool::new(false),
         }
     }
@@ -50,6 +52,7 @@ impl Bench {
             temp_root: &self.tmp,
             extensions: &strings(&["bin", "exe"]),
             gate: &self.gate,
+            gate_wait: self.gate_wait,
             cancel: &self.cancel,
         };
         match prepare_in(&work, ContentSpec::File(path), progress) {
@@ -508,6 +511,26 @@ fn waiting_for_the_gate_can_be_cancelled() {
         let result = waiting.join().unwrap();
         assert!(matches!(result, Err(ArchiveError::Cancelled)));
     });
+}
+
+/// A load without preparation cannot be cancelled: it gives up instead of freezing the window.
+#[test]
+fn a_bounded_wait_for_the_gate_ends_with_busy() {
+    let mut bench = Bench::new();
+    bench.gate_wait = Some(Duration::from_millis(150));
+    let archive = solid().0;
+    let held = bench.gate.lock().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let bench = &bench;
+        let archive = &archive;
+        scope.spawn(move || sender.send(bench.read(archive).map(|_| ())));
+        let result = receiver.recv_timeout(Duration::from_secs(5));
+        // Lets a wait without end finish, so that the test fails instead of hanging.
+        drop(held);
+        assert!(matches!(result, Ok(Err(ArchiveError::Busy))), "{result:?}");
+    });
+    assert!(bench.read(&archive).is_ok());
 }
 
 /// `bench.prepare` checks after each one that a refusal leaves nothing, `bench.read` that a success is one file.

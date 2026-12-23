@@ -362,7 +362,8 @@ impl Emulator {
         Self::load_with_limits(core, content, options, Limits::DEFAULT, None)
     }
 
-    /// A cartridge in a `.7z` is extracted here, which may take long: see [`crate::prepare_launch`].
+    /// A cartridge in a `.7z` is extracted here, which may take long: see [`crate::prepare_launch`]. If another one is
+    /// still being decoded after 2 s, the load fails with [`crate::ArchiveError::Busy`].
     ///
     /// 2.1 entry point: same as [`Self::load_content`] with an identity the caller resolved beforehand
     /// ([`crate::resolve_game_identity`], needed earlier for per-game options). `save_name` keys SRAM, states and
