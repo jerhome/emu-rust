@@ -72,6 +72,7 @@ impl Env {
             fastforward_override: false,
             variable_state_size: false,
             port_devices: Vec::new(),
+            ..EmulatorOptions::default()
         }
     }
 
@@ -532,7 +533,11 @@ fn zip_matches_plain_file() {
             .collect();
         // In memory too: `info->path` must name a real file (path-only cores such as handy).
         assert_eq!(created.len(), 1, "{variant:?} {created:?}");
-        assert_eq!(dir_names(&created[0]), BTreeSet::from(["game.bin".into()]));
+        // `.in-use` is locked while the game is played.
+        assert_eq!(
+            dir_names(&created[0]),
+            BTreeSet::from([".in-use".into(), "game.bin".into()])
+        );
         assert_eq!(run(&mut emu, &mut NullInput, 20), reference, "{variant:?}");
         drop(emu);
         assert!(

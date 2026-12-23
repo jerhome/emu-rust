@@ -66,6 +66,7 @@ impl Env {
             port_devices: Vec::new(),
             cache_dir: data.join("cache"),
             provide_vfs: false,
+            ..EmulatorOptions::default()
         }
     }
 

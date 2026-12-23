@@ -124,6 +124,7 @@ fn picodrive_starts_the_32x_on_a_tagged_disc_with_the_stub_bios() {
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     };
     let cue = disc.join("Fake Trap (USA) (Sega CD 32X).cue");
     let mut emu = Emulator::load_content(&core, ContentSpec::File(cue), options)

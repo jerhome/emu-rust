@@ -1,6 +1,7 @@
 //! Launch texts and the white list of user `.m3u` lines for 8-bit computers (design v5.0 §3.2, §6).
 
 use super::*;
+use tempfile::TempDir;
 
 struct Fixture {
     tmp: TempDir,
