@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 use crate::identity::{GameIdentity, SaveScope, identity_request_for, resolve_game_identity};
 use crate::input::{AnalogStick, InputBackend, InputFrame, KeyboardState, MouseState};
 use crate::media::{ContentSpec, Disks, MediaRules, MultiDisc, PreparedMedia, prepare_media_with};
+use crate::prepare::PreparedLaunch;
 use crate::saves::{
     FileMode, STATE_SLOTS, StateFileError, StateHeader, StateOrigin, core_id_from_path,
     decode_state, encode_state, read_bounded, read_state_header, write_atomic,
@@ -303,6 +304,25 @@ impl Emulator {
         options: EmulatorOptions,
     ) -> Result<Self, RuntimeError> {
         Self::load_as(core, content, identity, options, Limits::DEFAULT, None)
+    }
+
+    /// Same as [`Self::load_content_as`] with a content made ready by [`crate::prepare_launch`]; `identity` is the one
+    /// given there. The session keeps the temporary folder and the locks of `prepared` until the core is unloaded; a
+    /// refused load releases them too, also after the core.
+    pub fn load_prepared(
+        core_path: &Path,
+        prepared: PreparedLaunch,
+        identity: GameIdentity,
+        options: EmulatorOptions,
+    ) -> Result<Self, RuntimeError> {
+        Self::load_as(
+            core_path,
+            prepared.into_spec(),
+            identity,
+            options,
+            Limits::DEFAULT,
+            None,
+        )
     }
 
     /// `copy_dir` replaces the default folder of private core copies (`<cache_dir>/core-copies`); only the dry

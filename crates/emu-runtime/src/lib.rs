@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 mod added;
+mod archive;
 mod audio;
 mod audio_out;
 #[cfg(any(feature = "audio-cpal", test))]
@@ -21,6 +22,7 @@ mod identity;
 mod input;
 mod media;
 mod pacing;
+mod prepare;
 mod resample;
 mod saves;
 mod snapshot;
@@ -36,6 +38,10 @@ pub use emu_libretro::{
 
 pub use crate::added::{AddedDisk, OrphanCopy, OrphanKind};
 pub use crate::added::{orphan_copies, remove_orphan_copies};
+pub use crate::archive::{
+    ArchiveError, MAX_7Z_CODERS, MAX_7Z_DECODER_KIB, MAX_7Z_ENTRIES, MAX_7Z_HEADER_KIB,
+    MAX_7Z_LIST_TIME, MAX_ARCHIVE_FILE_BYTES,
+};
 pub use crate::audio::{AudioSink, CollectSink, NullSink, write_wav};
 #[cfg(feature = "audio-cpal")]
 pub use crate::audio_out::CpalSink;
@@ -67,6 +73,10 @@ pub use crate::media::{
 };
 pub use crate::pacing::{
     AudioLevel, DEFAULT_FAST_FORWARD_RATIO, MAX_BURST, PaceDecision, Pacer, Speed, SyncMode,
+};
+pub use crate::prepare::{
+    PrepareOptions, PrepareProgress, PreparedLaunch, UnprotectedCopy, needs_preparation,
+    prepare_launch,
 };
 pub use crate::resample::{MAX_RATE_ADJUST, StereoResampler, rate_adjust};
 pub use crate::saves::StateOrigin;

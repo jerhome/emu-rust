@@ -64,4 +64,38 @@ pub enum RuntimeError {
     /// with `M3uLaunch::Program`, or a launch text for a core without `m3u_launch`.
     #[error("invalid launch command: {0}")]
     InvalidLaunch(String),
+    /// [`crate::prepare_launch`] failed or was cancelled ([`Self::is_cancelled`]); nothing is left behind.
+    /// `.zip` errors keep [`Self::Archive`], [`Self::NoContentInArchive`] and [`Self::ContentTooLarge`].
+    #[error("{archive} : {source}")]
+    Extraction {
+        /// File name of the archive, never its path. Untrusted text: clean it before display.
+        archive: String,
+        #[source]
+        source: crate::archive::ArchiveError,
+    },
+    /// The extensions of the loaded core differ from those given to [`crate::prepare_launch`]: it does not accept
+    /// the prepared file.
+    #[error("the core does not accept the prepared file {name}")]
+    PreparedFileRefused {
+        /// File name, never a path.
+        name: String,
+    },
+    /// The working copy cannot be locked and [`crate::UnprotectedCopy::Refuse`] was given: ask the user, then call
+    /// [`crate::prepare_launch`] again with [`crate::UnprotectedCopy::UseTemporary`].
+    #[error("the working copy of the game cannot be protected")]
+    UnprotectedCopy,
+}
+
+impl RuntimeError {
+    /// The user cancelled a preparation or a folder snapshot: not an error to show.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(
+            self,
+            Self::SnapshotCancelled
+                | Self::Extraction {
+                    source: crate::archive::ArchiveError::Cancelled,
+                    ..
+                }
+        )
+    }
 }
