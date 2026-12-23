@@ -69,8 +69,8 @@ impl PadStyle {
                 .iter()
                 .find_map(|n| Self::from_extension(n.rsplit_once('.')?.1))
         } else if ext.eq_ignore_ascii_case("7z") {
-            emu_library::archive::list_extensions(content)
-                .unwrap_or_default()
+            crate::sevenz_names::extensions(content)
+                .all
                 .iter()
                 .find_map(|e| Self::from_extension(e))
         } else {

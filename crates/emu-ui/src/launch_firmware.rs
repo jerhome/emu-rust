@@ -140,7 +140,7 @@ fn zip_entry_extensions(path: &Path) -> Vec<String> {
 fn archive_extensions(path: &Path, ext: &str) -> Vec<String> {
     match ext {
         "zip" => zip_entry_extensions(path),
-        "7z" => emu_library::archive::list_extensions(path).unwrap_or_default(),
+        "7z" => crate::sevenz_names::extensions(path).all.clone(),
         _ => Vec::new(),
     }
 }

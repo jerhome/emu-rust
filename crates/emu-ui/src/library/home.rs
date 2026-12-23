@@ -23,6 +23,7 @@ impl LibraryUi {
         let dialog_open = self.dialog.is_some()
             || self.cores.import.is_active()
             || self.snapshot_busy()
+            || self.preparing()
             || self.programs_open();
         let mut refilter = false;
         let search_id = Id::unique("library-search");

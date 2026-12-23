@@ -27,6 +27,7 @@ mod hotkeys;
 mod input_descriptors;
 mod keyboard;
 mod launch_firmware;
+mod launch_prepare;
 mod library;
 /// Log capture for the « Journal » page and `logs/emu-rust.log` (ADR 0023 §3).
 pub mod log;
@@ -36,6 +37,7 @@ mod ps1_bios;
 #[cfg(test)]
 #[path = "../../../tests/support/sevenz.rs"]
 mod sevenz;
+mod sevenz_names;
 mod shutdown;
 #[cfg(test)]
 mod test_archive;
@@ -92,6 +94,7 @@ pub use crate::gamepad::{
 pub use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 pub use crate::keyboard::{KeyMap, KeyboardInput, PadStyle, is_computer_profile, profile_key_for};
 pub use crate::launch_firmware::{FirmwareSetup, prepare_launch_firmware};
+pub use crate::launch_prepare::{GamePreparation, PreparedGame, prepare_game};
 /// Headless driver of the library screen for the tests of `tests/` (not part of the program).
 #[doc(hidden)]
 pub use crate::library::test_support;
@@ -358,7 +361,20 @@ pub fn run_library(options: LibraryOptions) -> Result<(), UiError> {
 /// Opens the window and runs the emulator until the window is closed, the quit shortcut is pressed, the core
 /// requests shutdown, or `exit_after_frames` is reached. Must be called on the main thread.
 pub fn run(options: LaunchOptions) -> Result<(), UiError> {
-    app::run(options)
+    app::run(options, None)
+}
+
+/// [`run`] with the game made ready by [`prepare_game`] from the same `options`.
+pub fn run_prepared(options: LaunchOptions, prepared: PreparedGame) -> Result<(), UiError> {
+    app::run(options, Some(prepared))
+}
+
+/// French message, ready to show, for an error about the file taken out of an archive; `None` for the other errors.
+pub fn extraction_error(e: &UiError) -> Option<String> {
+    match e {
+        UiError::Runtime(e) => ui::text::extraction_error(e),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -10,8 +10,7 @@ use emu_library::InputDefault;
 use emu_runtime::{
     AudioConfig, AudioOutput, ContentSpec, CoreOption, CoreOptionCategory, Emulator,
     EmulatorOptions, GlWindow, InputBackend, InputFrame, LogLevel, M3uLaunch, MAX_BURST,
-    MediaPolicy, PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode,
-    core_id_from_path,
+    PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode, core_id_from_path,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -33,14 +32,14 @@ use crate::computer::vkbd::{
 };
 use crate::config::{MAX_SCALE, MIN_SCALE};
 use crate::config_computer::KeyboardModeChoice;
-use crate::content::{content_spec, direct_rules, with_launch};
 use crate::egui_layer::EguiLayer;
-use crate::game_identity::{ResolvedGame, resolve_game_with, state_load_needs_confirmation};
+use crate::game_identity::state_load_needs_confirmation;
 use crate::game_options::{GameOptions, LoadedGameOptions, effective_core_options_with};
 use crate::gamepad::{GamepadNotice, GamepadSettings, NavKey, PadBackend, PadMap, UnrecognizedPad};
 use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
 use crate::launch_firmware::{GameFacts, firmware_setup_for};
+use crate::launch_prepare::{ContentInput, PreparedGame, ResolvedLaunch, resolve_launch};
 use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
 use crate::ui::{
@@ -361,9 +360,9 @@ fn launch_what(
     }
 }
 
-pub(crate) fn run(options: LaunchOptions) -> Result<(), UiError> {
+pub(crate) fn run(options: LaunchOptions, prepared: Option<PreparedGame>) -> Result<(), UiError> {
     let event_loop = EventLoop::new().map_err(|e| UiError::EventLoop(e.to_string()))?;
-    let mut app = App::build(options, false)?;
+    let mut app = App::build(options, prepared, false)?;
     let (pad, notice) = open_gamepad(app.options.gamepad, &app.options.config);
     app.set_gamepad(pad);
     if let Some(notice) = notice {
@@ -457,18 +456,33 @@ impl ApplicationHandler for Standalone {
 impl App {
     /// Loads the core and the game; no window yet (`resumed` creates one, or the library host lends its own
     /// through [`App::attach`]).
-    pub(crate) fn build(mut options: LaunchOptions, hosted: bool) -> Result<Self, UiError> {
+    ///
+    /// `prepared`: the content of `options` already extracted. The witness of the launch is written here, hence after
+    /// that extraction.
+    pub(crate) fn build(
+        mut options: LaunchOptions,
+        prepared: Option<PreparedGame>,
+        hosted: bool,
+    ) -> Result<Self, UiError> {
         let core_id = core_id_from_path(&options.core);
         let prefs = crate::cores_ui::preferences(&options.config.cores);
         let typed_id = CoreId::new(&core_id);
-        let spec = match (&options.spec, &typed_id) {
-            // Planned by the library (`plan_disc_launch`: the discs of a CD game).
-            (Some(spec), _) => spec.clone(),
-            (None, Some(id)) => {
-                dos::spec_for_content(&options.content, &prefs, id).map_err(UiError::Content)?
-            }
-            (None, None) => content_spec(&core_id, &options.content, &prefs),
+        let (prepared, resolved) = match prepared {
+            Some(game) => (Some(game.launch), game.resolved),
+            None => (None, resolve_launch(&ContentInput::from(&options))?),
         };
+        let ResolvedLaunch {
+            spec,
+            identity,
+            mut game_options,
+            options_path: game_options_path,
+            options_inherited,
+            resolution_failed,
+            working_copy,
+            launch_kind,
+            launch_warning,
+            save_scope,
+        } = resolved;
         // The game's system (library entry, else the content's extension and header for the CLI): firmware
         // table, « Réglages » section, default input mode and « CD » menu (design v6.0 §3.5).
         let game_database = options.game_system.clone().or_else(|| {
@@ -481,32 +495,6 @@ impl App {
             region: options.region,
         };
         let no_game = spec == ContentSpec::NoGame;
-        let working_copy = matches!(
-            &spec,
-            ContentSpec::Media { rules, .. } if rules.policy == MediaPolicy::WorkingCopy
-        );
-        let save_scope = crate::content::save_scope(&prefs, &core_id);
-        let ResolvedGame {
-            spec,
-            identity,
-            options_path: game_options_path,
-            options_inherited,
-            resolution_failed,
-        } = resolve_game_with(&core_id, spec, &options.dirs, save_scope);
-        let mut game_options = GameOptions::load(&game_options_path);
-        let spec = with_default_start(spec, game_options.options.dos.start.as_deref());
-        let launch_kind = typed_id
-            .as_ref()
-            .map_or(M3uLaunch::None, |id| crate::content::m3u_launch(&prefs, id));
-        let (launch, launch_warning) = launch_text(
-            options.launch.as_deref(),
-            &game_options.options,
-            launch_kind,
-        )
-        .map_err(UiError::Content)?;
-        let spec = with_launch(spec, launch.as_deref(), launch_kind, || {
-            direct_rules(&prefs, &core_id)
-        });
         let frontend_options = typed_id
             .as_ref()
             .map(|id| prefs.frontend_options(id))
@@ -576,34 +564,33 @@ impl App {
             &options.dirs.cache_dir(),
             &launch_what(&options, &core_id, system_info),
         );
-        let mut emulator = Emulator::load_content_as(
-            &options.core,
-            spec,
-            identity,
-            EmulatorOptions {
-                system_dir: options.dirs.system.clone(),
-                save_dir: options.dirs.saves.clone(),
-                state_dir: options.dirs.states.clone(),
-                assets_dir: options.dirs.assets.clone(),
-                core_variables,
-                cache_dir: options.dirs.cache_dir(),
-                provide_vfs: typed_id.as_ref().is_some_and(|id| prefs.provides_vfs(id)),
-                restore_added_disks: true,
-                core_save_scope: save_scope,
-                fastforward_override: options.auto_fast_load
-                    && options.config.computer.auto_fast_load
-                    && typed_id
-                        .as_ref()
-                        .is_some_and(|id| prefs.fastforward_override(id)),
-                variable_state_size: typed_id
+        let emulator_options = EmulatorOptions {
+            system_dir: options.dirs.system.clone(),
+            save_dir: options.dirs.saves.clone(),
+            state_dir: options.dirs.states.clone(),
+            assets_dir: options.dirs.assets.clone(),
+            core_variables,
+            cache_dir: options.dirs.cache_dir(),
+            provide_vfs: typed_id.as_ref().is_some_and(|id| prefs.provides_vfs(id)),
+            restore_added_disks: true,
+            core_save_scope: save_scope,
+            fastforward_override: options.auto_fast_load
+                && options.config.computer.auto_fast_load
+                && typed_id
                     .as_ref()
-                    .is_some_and(|id| prefs.variable_state_size(id)),
-                // Pad mode of the game (design v7.0 §2.4); empty = JOYPAD on every port, as in 6.0.
-                port_devices: launch_pad
-                    .map(|(_, id)| crate::pad_mode::port_devices(id))
-                    .unwrap_or_default(),
-            },
-        )?;
+                    .is_some_and(|id| prefs.fastforward_override(id)),
+            variable_state_size: typed_id
+                .as_ref()
+                .is_some_and(|id| prefs.variable_state_size(id)),
+            // Pad mode of the game (design v7.0 §2.4); empty = JOYPAD on every port, as in 6.0.
+            port_devices: launch_pad
+                .map(|(_, id)| crate::pad_mode::port_devices(id))
+                .unwrap_or_default(),
+        };
+        let mut emulator = match prepared {
+            Some(game) => Emulator::load_prepared(&options.core, game, identity, emulator_options)?,
+            None => Emulator::load_content_as(&options.core, spec, identity, emulator_options)?,
+        };
         let dos_core = typed_id
             .as_ref()
             .is_some_and(|id| prefs.folder_policy(id).is_some());
@@ -2733,7 +2720,7 @@ fn joyport_value(variables: &[(String, String)]) -> u8 {
 
 /// Launch text of this session (design v5.0 §4): `--launch` (refused when invalid: the message is the error),
 /// else `[media] launch` of the game (an invalid one is ignored with a warning, the game still starts).
-fn launch_text(
+pub(crate) fn launch_text(
     cli: Option<&str>,
     game: &GameOptions,
     kind: M3uLaunch,
@@ -2765,7 +2752,7 @@ fn emulator_layout_value(variables: &[(String, String)], key: &str) -> Option<St
 
 /// `[dos] start` of the game's options for a folder launched without an explicit program (« pour cette fois »
 /// wins). A remembered program that left the folder is ignored (the core's menu then shows).
-fn with_default_start(spec: ContentSpec, start: Option<&str>) -> ContentSpec {
+pub(crate) fn with_default_start(spec: ContentSpec, start: Option<&str>) -> ContentSpec {
     match spec {
         ContentSpec::Folder {
             dir,

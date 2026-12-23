@@ -1,0 +1,608 @@
+//! The gate that extracts a `.7z` before its launch (design v8.1 §3.1), driven without a screen. A fake preparation
+//! stands for the one of `emu-runtime`, which has its own tests.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use emu_runtime::{ArchiveError, ContentSpec, PrepareProgress, PreparedLaunch, RuntimeError};
+
+use super::*;
+use crate::gamepad::NavKey;
+use crate::launch_prepare::{PrepareInput, Preparer};
+use crate::library::host::egui_key;
+
+const SNES: &str = "Nintendo - Super Nintendo Entertainment System";
+const ROM: &[u8] = b"not a real game";
+
+/// What the fake preparation does, one order at a time.
+enum Order {
+    Report(u64, u64, &'static str),
+    /// Ends well, even after a cancellation (which then came too late).
+    Finish,
+    Fail(fn() -> ArchiveError),
+}
+
+/// Core, content and extensions of a preparation.
+type Started = (String, ContentSpec, Vec<String>);
+
+struct Rig {
+    h: Harness,
+    orders: mpsc::Sender<Order>,
+    /// Each preparation started.
+    started: Arc<Mutex<Vec<Started>>>,
+    /// Preparations that are over.
+    ended: Arc<AtomicUsize>,
+}
+
+/// A prepared launch of `emu-runtime`, whose content needs nothing.
+fn passed_through(input: &PrepareInput) -> PreparedLaunch {
+    emu_runtime::prepare_launch(
+        &input.core_id,
+        ContentSpec::File("plain.sfc".into()),
+        &input.identity,
+        &input.extensions,
+        &input.options,
+        &mut |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+}
+
+fn is_7z(spec: &ContentSpec, extensions: &[String]) -> bool {
+    matches!(spec, ContentSpec::File(p) if crate::content::has_7z_ext(p))
+        && !extensions.iter().any(|e| e == "7z")
+}
+
+/// The library with the `.info` of two cores and the fake preparation.
+fn rig() -> Rig {
+    let mut h = harness(false);
+    let info = h.ui.dirs.cores.join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    for (core, extensions) in [("snes9x", "smc|sfc"), ("puae", "adf|zip|7z")] {
+        std::fs::write(
+            info.join(format!("{core}_libretro.info")),
+            format!("display_name = \"{core}\"\nsupported_extensions = \"{extensions}\"\n"),
+        )
+        .unwrap();
+    }
+    h.ui = LibraryUi::open(h.ui.dirs.clone(), h.ui.config.clone(), false);
+    let (orders, rx) = mpsc::channel();
+    let rx = Mutex::new(rx);
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let ended = Arc::new(AtomicUsize::new(0));
+    let (seen, over) = (Arc::clone(&started), Arc::clone(&ended));
+    h.ui.preparer = Preparer {
+        needs: is_7z,
+        run: Arc::new(move |input, progress, cancel| {
+            seen.lock().unwrap().push((
+                input.core_id.clone(),
+                input.spec.clone(),
+                input.extensions.clone(),
+            ));
+            let failed = |source| {
+                Err(RuntimeError::Extraction {
+                    archive: "Zelda.7z".to_owned(),
+                    source,
+                })
+            };
+            let rx = rx.lock().unwrap();
+            let result = loop {
+                match rx.recv_timeout(Duration::from_millis(5)) {
+                    Ok(Order::Report(done, total, entry)) => {
+                        progress(PrepareProgress { done, total, entry });
+                    }
+                    Ok(Order::Finish) => break Ok(passed_through(&input)),
+                    Ok(Order::Fail(why)) => break failed(why()),
+                    Err(_) if cancel.load(Ordering::Relaxed) => {
+                        break failed(ArchiveError::Cancelled);
+                    }
+                    Err(_) => {}
+                }
+            };
+            over.fetch_add(1, Ordering::SeqCst);
+            result
+        }),
+    };
+    h.frame(Vec::new());
+    Rig {
+        h,
+        orders,
+        started,
+        ended,
+    }
+}
+
+impl Rig {
+    fn archive(&self, name: &str, entry: &str) -> PathBuf {
+        let dir = self.h.ui.dirs.root.join("roms").join("snes");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        crate::test_archive::write_7z(&path, &[(entry, ROM)]);
+        path
+    }
+
+    fn request(&self, core: &str, file: &Path) -> LaunchRequest {
+        LaunchRequest {
+            game: None,
+            title: "Zelda".to_owned(),
+            core: CoreId::new(core).unwrap(),
+            core_path: PathBuf::from(format!("{core}_libretro.so")),
+            content: GameContent::Files(vec![file.to_owned()]),
+            computer: false,
+            warnings: Vec::new(),
+            system: Some(SNES.to_owned()),
+            region: None,
+            spec: None,
+        }
+    }
+
+    /// Launches as a dialog does: the core is marked in use.
+    fn launch(&mut self, request: LaunchRequest) -> Vec<LibraryEvent> {
+        let manager = self.h.ui.cores.manager().unwrap();
+        manager.set_in_use(Some(request.core.clone()));
+        self.h
+            .ui
+            .events
+            .push(LibraryEvent::Launch(Box::new(request)));
+        self.h.frame(Vec::new())
+    }
+
+    /// Frames until `done`; the events seen meanwhile.
+    fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) -> Vec<LibraryEvent> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut events = Vec::new();
+        while !done(self) {
+            assert!(Instant::now() < deadline, "never happened: {what}");
+            events.extend(self.h.frame(Vec::new()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        events
+    }
+
+    fn started(&self) -> usize {
+        self.started.lock().unwrap().len()
+    }
+
+    /// Launches `Zelda.7z` and waits for its extraction to start, window drawn.
+    fn extracting(&mut self) {
+        let path = self.archive("Zelda.7z", "Zelda.sfc");
+        let request = self.request("snes9x", &path);
+        assert!(self.launch(request).is_empty(), "held back");
+        let before = self.started();
+        self.until("the extraction starts", |r| r.started() > before);
+        self.h.frame(Vec::new());
+    }
+
+    /// A core in use cannot be removed (it is not installed here: nothing is removed either way).
+    fn core_in_use(&self) -> bool {
+        let manager = self.h.ui.cores.manager().unwrap();
+        matches!(
+            manager.remove(&CoreId::new("snes9x").unwrap()),
+            Err(emu_assets::cores::CoreError::InUse(_))
+        )
+    }
+
+    fn message(&self) -> Option<&str> {
+        match &self.h.ui.dialog {
+            Some(Dialog::Message(m)) => Some(m),
+            _ => None,
+        }
+    }
+
+    fn status(&self) -> Option<(&str, Level)> {
+        self.h.ui.status.as_ref().map(|(m, l)| (m.as_str(), *l))
+    }
+
+    fn assert_cancelled(&self) {
+        assert_eq!(self.message(), None, "a cancellation is not an error");
+        assert!(self.h.ui.dialog.is_none());
+        assert_eq!(self.status(), Some((text::PREPARE_CANCELLED, Level::Info)));
+        assert!(!self.core_in_use(), "core released");
+        assert_eq!(self.h.ui.page, Page::Home);
+    }
+
+    /// Texts on screen (a new window is only measured by its first frame).
+    fn drawn(&mut self) -> String {
+        self.h.frame(Vec::new());
+        fn collect(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let raw = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            focused: true,
+            ..RawInput::default()
+        };
+        let ui = &mut self.h.ui;
+        let mut run = self.h.ctx.run_ui(raw, |root| {
+            ui.show(root);
+        });
+        run.textures_delta.clear();
+        let mut out = String::new();
+        for clipped in &run.shapes {
+            collect(&clipped.shape, &mut out);
+        }
+        out
+    }
+}
+
+#[test]
+fn a_7z_is_extracted_with_its_progress_then_launched() {
+    let mut r = rig();
+    r.extracting();
+    {
+        let started = r.started.lock().unwrap();
+        let (core, spec, extensions) = &started[0];
+        assert_eq!(core, "snes9x");
+        assert!(matches!(spec, ContentSpec::File(p) if p.ends_with("Zelda.7z")));
+        assert_eq!(extensions, &["smc", "sfc"], "from the .info");
+    }
+    let waiting = r.drawn();
+    assert!(waiting.contains(text::PREPARE_READING), "{waiting}");
+    assert!(!waiting.contains("Mio"), "no figure yet: {waiting}");
+
+    r.orders
+        .send(Order::Report(1 << 20, 4 << 20, "Zel\u{202E}da\n.sfc"))
+        .unwrap();
+    let mut seen = String::new();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !seen.contains("1.0 Mio / 4.0 Mio") {
+        assert!(Instant::now() < deadline, "no progress drawn: {seen}");
+        std::thread::sleep(Duration::from_millis(5));
+        seen = r.drawn();
+    }
+    assert!(seen.contains("Zel da .sfc"), "cleaned name: {seen}");
+
+    r.orders.send(Order::Finish).unwrap();
+    let events = r.until("the launch", |r| !r.h.ui.preparing());
+    let events: Vec<_> = events.into_iter().chain(r.h.frame(Vec::new())).collect();
+    assert!(
+        matches!(events.as_slice(), [LibraryEvent::LaunchPrepared(q, _)] if q.title == "Zelda"),
+        "{events:?}"
+    );
+    assert!(r.core_in_use(), "still in use");
+}
+
+#[test]
+fn an_extraction_is_cancelled_with_the_keyboard_the_pad_or_the_mouse() {
+    let mut r = rig();
+    let keys = [
+        Key::Escape,
+        // « Annuler » has the focus.
+        Key::Enter,
+        egui_key(NavKey::Back),
+        egui_key(NavKey::Activate),
+    ];
+    for (i, key) in keys.into_iter().enumerate() {
+        r.extracting();
+        let mut events = r.h.key(key);
+        events.extend(r.until("the end", |r| !r.h.ui.preparing()));
+        assert!(events.is_empty(), "{key:?}: {events:?}");
+        assert_eq!(r.ended.load(Ordering::SeqCst), i + 1);
+        r.assert_cancelled();
+    }
+    r.extracting();
+    let cancel = button_center(&mut r, text::LAUNCH_CANCEL);
+    click_at(&mut r.h, cancel);
+    let events = r.until("the end", |r| !r.h.ui.preparing());
+    assert!(events.is_empty(), "{events:?}");
+    r.assert_cancelled();
+}
+
+/// Centre of the button showing `label`.
+fn button_center(r: &mut Rig, label: &str) -> egui::Pos2 {
+    fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                Some(t.visual_bounding_rect().center())
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, label)),
+            _ => None,
+        }
+    }
+    let raw = RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 720.0),
+        )),
+        focused: true,
+        ..RawInput::default()
+    };
+    let ui = &mut r.h.ui;
+    let mut run = r.h.ctx.run_ui(raw, |root| {
+        ui.show(root);
+    });
+    run.textures_delta.clear();
+    run.shapes
+        .iter()
+        .find_map(|c| find(&c.shape, label))
+        .expect("button drawn")
+}
+
+#[test]
+fn a_cancellation_that_comes_too_late_still_launches_nothing() {
+    let mut r = rig();
+    r.extracting();
+    // The task is over, the screen does not know yet.
+    r.orders.send(Order::Finish).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while r.ended.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    r.h.ui.cancel_preparation();
+    let events = r.until("the end", |r| !r.h.ui.preparing());
+    assert!(events.is_empty(), "{events:?}");
+    r.assert_cancelled();
+}
+
+#[test]
+fn a_refused_archive_is_explained_without_a_path() {
+    let mut r = rig();
+    r.extracting();
+    r.orders
+        .send(Order::Fail(|| {
+            ArchiveError::Io(std::io::Error::other(format!(
+                "denied in {}",
+                std::env::temp_dir().join("secret").display()
+            )))
+        }))
+        .unwrap();
+    let events = r.until("the end", |r| !r.h.ui.preparing());
+    assert!(events.is_empty(), "{events:?}");
+    let message = r.message().expect("an error").to_owned();
+    assert!(message.contains("« Zelda » : Zelda.7z : "), "{message}");
+    assert!(!message.contains(text::LAUNCH_FIX), "{message}");
+    let temp = std::env::temp_dir().display().to_string();
+    assert!(!message.contains(&temp), "{message}");
+    assert!(!r.core_in_use(), "core released");
+    let shown = r.drawn();
+    assert!(shown.contains(crate::ui::text::COPY), "{shown}");
+
+    // « OK », then another launch works.
+    r.h.key(Key::Escape);
+    r.extracting();
+    r.orders
+        .send(Order::Fail(|| ArchiveError::DiskFull))
+        .unwrap();
+    r.until("the end", |r| !r.h.ui.preparing());
+    let message = r.message().expect("an error");
+    assert!(
+        message.contains("disque plein pendant l'extraction"),
+        "{message}"
+    );
+}
+
+/// The witness of a launch is written by `App::build`, after the extraction: a process killed before leaves none.
+#[test]
+fn a_stop_during_an_extraction_is_not_a_crash_of_the_game() {
+    let mut r = rig();
+    r.extracting();
+    let cache = r.h.ui.dirs.cache_dir();
+    let witnesses = || {
+        std::fs::read_dir(&cache)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("launch-"))
+            .count()
+    };
+    assert_eq!(witnesses(), 0);
+    r.orders.send(Order::Finish).unwrap();
+    r.until("the launch", |r| !r.h.ui.preparing());
+    assert_eq!(witnesses(), 0, "nor before the game itself is loaded");
+}
+
+#[test]
+fn closing_the_window_waits_for_the_extraction_to_clean_up() {
+    let mut r = rig();
+    r.extracting();
+    assert_eq!(r.ended.load(Ordering::SeqCst), 0);
+    r.h.ui.finish_preparation_before_exit();
+    assert_eq!(r.ended.load(Ordering::SeqCst), 1);
+    assert!(!r.h.ui.preparing());
+}
+
+#[test]
+fn a_second_launch_does_not_disturb_the_one_being_prepared() {
+    let mut r = rig();
+    r.extracting();
+    let other = r.archive("Other.7z", "Other.sfc");
+    let again = r.request("snes9x", &other);
+    assert!(r.launch(again).is_empty());
+    assert_eq!(r.status(), Some((text::PREPARE_BUSY, Level::Warn)));
+    r.h.ui.launch_game(game(98, "snes", "Plain.sfc", None));
+    assert!(r.h.ui.dialog.is_none());
+    assert!(r.core_in_use());
+    r.orders.send(Order::Finish).unwrap();
+    r.until("the launch", |r| !r.h.ui.preparing());
+    assert_eq!(r.started(), 1);
+}
+
+#[test]
+fn a_zip_a_plain_file_and_an_archive_the_core_reads_go_straight_through() {
+    let mut r = rig();
+    let dir = r.h.ui.dirs.root.clone();
+    let archive = r.archive("Game.7z", "Game.adf");
+    for (core, file) in [
+        ("snes9x", dir.join("Zelda.zip")),
+        ("snes9x", dir.join("Zelda.sfc")),
+        ("puae", archive.clone()),
+    ] {
+        // The archive is listed first, whatever the core.
+        let request = r.request(core, &file);
+        let mut events = r.launch(request);
+        events.extend(r.until("the launch", |r| !r.h.ui.preparing()));
+        events.extend(r.h.frame(Vec::new()));
+        assert!(
+            matches!(events.as_slice(), [LibraryEvent::Launch(q)] if q.core.as_str() == core),
+            "{events:?}"
+        );
+        assert_eq!(r.started(), 0, "{core}");
+    }
+}
+
+/// Without an `.info`, the extensions of the system of the game: the extraction still has its window.
+#[test]
+fn a_core_without_info_uses_the_extensions_of_the_system() {
+    let mut r = rig();
+    let path = r.archive("Zelda.7z", "Zelda.sfc");
+    let request = r.request("mystery", &path);
+    assert!(r.launch(request).is_empty());
+    r.until("the extraction starts", |r| r.started() == 1);
+    {
+        let started = r.started.lock().unwrap();
+        assert!(started[0].2.iter().any(|e| e == "sfc"), "{started:?}");
+        assert!(!started[0].2.iter().any(|e| e == "7z" || e == "zip"));
+    }
+    r.orders.send(Order::Finish).unwrap();
+    r.until("the launch", |r| !r.h.ui.preparing());
+}
+
+/// « Lancer quand même » of a BIOS dialog, and a game started again by the host.
+#[test]
+fn the_other_ways_to_launch_go_through_the_extraction() {
+    let mut r = rig();
+    let path = r.archive("Zelda.7z", "Zelda.sfc");
+    let request = r.request("snes9x", &path);
+    r.h.ui.open_dialog(Dialog::Firmware {
+        request: request.clone(),
+        missing: vec!["bios.bin".to_owned()],
+    });
+    r.h.frame(Vec::new());
+    r.h.frame(Vec::new());
+    let anyway = button_center(&mut r, text::LAUNCH_ANYWAY);
+    click_at(&mut r.h, anyway);
+    r.until("the extraction starts", |r| r.started() == 1);
+    r.orders.send(Order::Finish).unwrap();
+    r.until("the launch", |r| !r.h.ui.preparing());
+
+    assert!(r.h.ui.must_prepare_again(&request));
+    let zip = r.request("snes9x", Path::new("Zelda.zip"));
+    assert!(!r.h.ui.must_prepare_again(&zip));
+    r.h.ui.restart(request);
+    assert!(r.h.frame(Vec::new()).is_empty());
+    r.until("the extraction starts again", |r| r.started() == 2);
+    // Cancelled: the core of the game that was running is released.
+    r.h.key(Key::Escape);
+    r.until("the end", |r| !r.h.ui.preparing());
+    r.assert_cancelled();
+}
+
+/// A game of the grid: its archive is listed off the interface thread before anything is decided.
+#[test]
+fn the_archive_is_listed_before_the_core_is_chosen() {
+    let mut r = rig();
+    let path = r.archive("Zelda.7z", "Zelda.sfc");
+    let entry = game(99, "snes", path.to_str().unwrap(), Some("Zelda.sfc"));
+    r.h.ui.launch_game(entry.clone());
+    assert!(r.h.ui.preparing());
+    assert!(r.h.ui.dialog.is_none(), "nothing decided yet");
+    r.until("the decision", |r| !r.h.ui.preparing());
+    assert!(
+        matches!(r.h.ui.dialog, Some(Dialog::Install { .. })),
+        "no refusal of a cartridge: its core is to be installed"
+    );
+    // Listed once.
+    r.h.ui.dialog = None;
+    r.h.ui.launch_game(entry);
+    assert!(!r.h.ui.preparing());
+    assert!(matches!(r.h.ui.dialog, Some(Dialog::Install { .. })));
+}
+
+/// TODO(#17): floppies and DOS games are not extracted yet.
+#[test]
+fn disks_and_dos_games_in_a_7z_are_refused_unless_the_core_reads_it() {
+    let mut r = rig();
+    let info = r.h.ui.dirs.cores.join("info");
+    for (core, extensions) in [("hatari", "st|msa|zip"), ("dosbox_pure", "zip|dosz|exe")] {
+        std::fs::write(
+            info.join(format!("{core}_libretro.info")),
+            format!("display_name = \"{core}\"\nsupported_extensions = \"{extensions}\"\n"),
+        )
+        .unwrap();
+    }
+    r.h.ui = LibraryUi::open(r.h.ui.dirs.clone(), r.h.ui.config.clone(), true);
+    r.h.frame(Vec::new());
+    let mut refused = |system: &str, path: &str, entry: &str| {
+        r.h.ui.dialog = None;
+        r.h.ui.launch_game(game(99, system, path, Some(entry)));
+        match &r.h.ui.dialog {
+            Some(Dialog::Message(m)) => m.contains(crate::ui::text::LAUNCH_7Z_DISKS),
+            Some(Dialog::Install { .. }) => false,
+            _ => panic!("message or install expected"),
+        }
+    };
+    assert!(refused("atarist", "Nova.7Z", "Nova.st"));
+    assert!(refused("dos", "Keen.7z", "KEEN.EXE"));
+    assert!(
+        !refused("amiga", "Turrican.7z", "Turrican.adf"),
+        "read by puae"
+    );
+    assert!(!refused("atarist", "Nova.zip", "Nova.st"));
+    assert!(!refused("snes", "Zelda.7z", "Zelda.sfc"));
+}
+
+/// The launch that follows the installation of its core.
+#[test]
+fn a_game_launched_after_an_install_is_extracted() {
+    let mut r = rig();
+    let core =
+        r.h.ui
+            .dirs
+            .cores
+            .join(format!("snes9x_libretro{}", std::env::consts::DLL_SUFFIX));
+    std::fs::write(core, b"not loaded").unwrap();
+    let path = r.archive("Zelda.7z", "Zelda.sfc");
+    let entry = game(99, "snes", path.to_str().unwrap(), Some("Zelda.sfc"));
+    r.h.ui.games.push(entry);
+    let id = CoreId::new("snes9x").unwrap();
+    r.h.ui.awaiting_core = Some((id.clone(), GameId(99)));
+    r.h.ui.cores.push_completed(id, true);
+    r.until("the extraction starts", |r| r.started() == 1);
+    assert!(r.core_in_use());
+    r.h.ui.finish_preparation_before_exit();
+}
+
+/// Only this test records in the Journal: a cancellation is no error there either.
+#[test]
+fn the_journal_keeps_the_errors_not_the_cancellations() {
+    use crate::log::{LogBuffer, LogLevel, capture_layer};
+    use tracing_subscriber::layer::SubscriberExt as _;
+    let errors = || {
+        LogBuffer::global()
+            .snapshot(0)
+            .into_iter()
+            .filter(|l| l.level != LogLevel::Info && l.message.contains("Zelda"))
+            .map(|l| (l.level, l.message))
+            .collect::<Vec<_>>()
+    };
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(capture_layer()), || {
+        let mut r = rig();
+        r.extracting();
+        r.h.key(Key::Escape);
+        r.until("the end", |r| !r.h.ui.preparing());
+        assert_eq!(errors(), []);
+
+        r.extracting();
+        r.orders
+            .send(Order::Fail(|| ArchiveError::Corrupt))
+            .unwrap();
+        r.until("the end", |r| !r.h.ui.preparing());
+        let errors = errors();
+        let [(LogLevel::Error, line)] = errors.as_slice() else {
+            panic!("one error expected: {errors:?}");
+        };
+        assert!(line.contains("Zelda.7z : archive abîmée"), "{line}");
+    });
+}

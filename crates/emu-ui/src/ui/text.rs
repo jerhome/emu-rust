@@ -314,6 +314,17 @@ impl HiddenFolders {
         Self::new(&dirs.root, &config.library.roots)
     }
 
+    /// [`Self::of`], plus the folders of files named on the command line.
+    pub(crate) fn for_files(
+        dirs: &crate::DataDirs,
+        config: &crate::config::Config,
+        files: &[std::path::PathBuf],
+    ) -> Self {
+        let mut roots = config.library.roots.clone();
+        roots.extend(files.iter().filter_map(|f| f.parent()).map(Into::into));
+        Self::new(&dirs.root, &roots)
+    }
+
     fn with_temp(
         data: &std::path::Path,
         rom_roots: &[std::path::PathBuf],
@@ -782,11 +793,66 @@ pub fn core_copy_failed(path: &std::path::Path, e: &dyn std::fmt::Display) -> St
     )
 }
 
+/// Floppies or a DOS game in a `.7z`, for a core that does not read this format. TODO(#17): remove.
+pub const LAUNCH_7Z_DISKS: &str = "ce jeu est dans une archive .7z, dont emu-rust ne sait pas encore sortir les \
+                                   disquettes ni les jeux DOS. Décompressez-la ou refaites-la en .zip (puis rescannez \
+                                   la bibliothèque).";
+
+/// « Jeu.7z : why », for a refusal of the command line (no title there).
+pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String {
+    let name = files
+        .iter()
+        .find(|f| crate::content::has_7z_ext(f))
+        .and_then(|f| f.file_name())
+        .map(|n| sanitize_core_line(&n.to_string_lossy()))
+        .unwrap_or_default();
+    format!("{name} : {why}")
+}
+
+/// The errors about a file taken out of an archive; `None` for the others.
+pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> {
+    use emu_runtime::RuntimeError as E;
+    match e {
+        E::Extraction { archive, source } => {
+            Some(format!("{} : {source}", sanitize_core_line(archive)))
+        }
+        E::PreparedFileRefused { name } => Some(format!(
+            "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
+             (écran Cores).",
+            sanitize_core_line(name)
+        )),
+        E::UnprotectedCopy => Some(
+            "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit pourrait être perdu."
+                .to_owned(),
+        ),
+        _ => None,
+    }
+}
+
+/// Why a game could not be extracted, without the folder of the file.
+pub(crate) fn preparation_error(e: &emu_runtime::RuntimeError) -> String {
+    use emu_runtime::RuntimeError as E;
+    let name = |path: &std::path::Path| {
+        path.file_name()
+            .map(|n| sanitize_core_line(&n.to_string_lossy()))
+            .unwrap_or_default()
+    };
+    match e {
+        E::Io { path, source } => format!("{} : {source}", name(path)),
+        E::DiskFull { path } => format!(
+            "disque plein pendant l'écriture de {} : libérez de la place puis relancez.",
+            name(path)
+        ),
+        other => extraction_error(other).unwrap_or_else(|| other.to_string()),
+    }
+}
+
 pub fn launch_error(e: &crate::UiError) -> String {
     if let Some(core_error) = e.core_error() {
         return core_rejected(core_error);
     }
     match e {
+        crate::UiError::Runtime(e) if extraction_error(e).is_some() => preparation_error(e),
         crate::UiError::Runtime(emu_runtime::RuntimeError::DiskFull { path }) => format!(
             "Disque plein : la copie de travail ({}) n'a pas pu être écrite. Libérez de la place puis relancez.",
             path.display()

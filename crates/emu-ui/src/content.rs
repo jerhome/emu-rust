@@ -34,7 +34,7 @@ impl GameContent {
 }
 
 /// `.m3u` or `.m3u8` (same format, UTF-8: design v4.0 §10 n° 14).
-fn is_m3u(path: &Path) -> bool {
+pub(crate) fn is_m3u(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("m3u") || e.eq_ignore_ascii_case("m3u8"))
 }
@@ -51,10 +51,15 @@ fn stem(path: &Path) -> String {
 fn is_console_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(emu_library::systems_for_extension)
-        .is_some_and(|s| {
-            !s.is_empty() && s.iter().all(|i| i.kind == emu_library::SystemKind::Console)
-        })
+        .is_some_and(is_console_ext)
+}
+
+fn is_console_ext(ext: &str) -> bool {
+    let systems = emu_library::systems_for_extension(ext);
+    !systems.is_empty()
+        && systems
+            .iter()
+            .all(|i| i.kind == emu_library::SystemKind::Console)
 }
 
 fn has_zip_ext(path: &Path) -> bool {
@@ -70,18 +75,15 @@ pub(crate) fn has_7z_ext(path: &Path) -> bool {
 /// §2.4 (design v2.1-identite-disques): a `.zip` or `.7z` whose retained entries (non-empty files) all have a
 /// console extension is a console ROM archive. Only the header is read; an unreadable or empty archive is not.
 fn is_console_archive(path: &Path) -> bool {
-    let names = if has_zip_ext(path) {
-        emu_runtime::archive_entry_names(path).unwrap_or_default()
-    } else if has_7z_ext(path) {
-        emu_library::archive::list_entries(path)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| e.is_file && e.size > 0)
-            .map(|e| e.name)
-            .collect()
-    } else {
+    if has_7z_ext(path) {
+        let extensions = crate::sevenz_names::extensions(path);
+        return !extensions.with_data.is_empty()
+            && extensions.with_data.iter().all(|e| is_console_ext(e));
+    }
+    if !has_zip_ext(path) {
         return false;
-    };
+    }
+    let names = emu_runtime::archive_entry_names(path).unwrap_or_default();
     !names.is_empty() && names.iter().all(|n| is_console_file(Path::new(n)))
 }
 

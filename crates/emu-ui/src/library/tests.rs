@@ -878,36 +878,6 @@ fn zipped_cd_is_refused_before_loading() {
     assert!(h.frame(Vec::new()).is_empty());
 }
 
-/// Until a launch extracts them (ticket #16), the archive itself would be handed to a core that cannot read it.
-#[test]
-fn a_7z_is_refused_unless_the_core_reads_it() {
-    let mut h = harness(true);
-    let info = h.ui.dirs.cores.join("info");
-    std::fs::create_dir_all(&info).unwrap();
-    for (core, extensions) in [("snes9x", "smc|sfc"), ("puae", "adf|zip|7z")] {
-        std::fs::write(
-            info.join(format!("{core}_libretro.info")),
-            format!("display_name = \"{core}\"\nsupported_extensions = \"{extensions}\"\n"),
-        )
-        .unwrap();
-    }
-    h.ui = LibraryUi::open(h.ui.dirs.clone(), h.ui.config.clone(), true);
-    h.frame(Vec::new());
-    let mut launch = |system: &str, path: &str, entry: &str| {
-        h.ui.dialog = None;
-        h.ui.launch_game(game(99, system, path, Some(entry)));
-        match &h.ui.dialog {
-            Some(Dialog::Message(m)) => Some(m.clone()),
-            Some(Dialog::Install { .. }) => None,
-            _ => panic!("message or install expected"),
-        }
-    };
-    let refused = launch("snes", "/r/Zelda.7Z", "Zelda.sfc").expect("refused");
-    assert!(refused.contains(text::LAUNCH_7Z), "{refused}");
-    assert_eq!(launch("snes", "/r/Zelda.zip", "Zelda.sfc"), None);
-    assert_eq!(launch("amiga", "/r/Turrican.7z", "Turrican.adf"), None);
-}
-
 #[test]
 fn dat_download_fetches_megacd_from_redump() {
     use std::time::Duration;
@@ -2305,3 +2275,5 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
         "{shown}"
     );
 }
+
+mod prepare;

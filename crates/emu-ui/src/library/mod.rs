@@ -14,6 +14,7 @@ mod grid;
 mod home;
 mod host;
 mod pad_settings;
+mod prepare;
 mod settings;
 #[doc(hidden)]
 pub mod test_support;
@@ -37,6 +38,7 @@ use emu_runtime::ContentSpec;
 
 use self::covers::{CoverProvider, Covers, Placeholder};
 pub(crate) use self::host::run;
+pub(crate) use self::worker::decode_gate;
 use self::worker::{DatDownloadTask, DatProgress, DatTask, Notify, ScanTask};
 use crate::GameContent;
 use crate::config::{Config, DataDirs};
@@ -46,6 +48,7 @@ use crate::launch_firmware::{
     FirmwareDecision, GameFacts, LaunchFirmware, check_launch_firmware, decide_launch,
     fallback_option,
 };
+use crate::launch_prepare::{PreparedGame, Preparer};
 use crate::platform::{FolderOutcome, FolderPlan, plan_open_folder, spawn_open_folder};
 
 const WARNING: Color32 = crate::theme::WARN;
@@ -97,6 +100,8 @@ pub(crate) struct LaunchRequest {
 #[derive(Debug)]
 pub(crate) enum LibraryEvent {
     Launch(Box<LaunchRequest>),
+    /// The same, its content already extracted (`prepare`): no gate looks at it again.
+    LaunchPrepared(Box<LaunchRequest>, Box<PreparedGame>),
     Quit,
 }
 
@@ -316,6 +321,13 @@ pub(crate) struct LibraryUi {
     snapshot: Option<dos::SnapshotTask>,
     /// « Lancer un autre programme… » of a DOS folder game.
     programs: Option<dos::ProgramsDialog>,
+    /// `.7z` being listed or extracted before a launch.
+    preparation: Option<prepare::Preparation>,
+    /// Launch asked during this frame, whose `.7z` has to be listed first.
+    to_list: Option<prepare::Next>,
+    /// Game to start again, handed over by the host.
+    restarting: Option<LaunchRequest>,
+    preparer: Preparer,
     dos_cache: dos::DosCache,
     /// « Fichier d'origine » banner of the selected game (`firmware_banner`).
     advice: Option<(GameId, Option<firmware_banner::Banner>)>,
@@ -357,6 +369,8 @@ fn notify(ctx: &egui::Context) -> Notify {
 
 impl LibraryUi {
     pub(crate) fn open(dirs: DataDirs, config: Config, capture: bool) -> Self {
+        // The library lives on the interface thread: listing a `.7z` there would freeze the window.
+        crate::sevenz_names::never_list_on_this_thread();
         let (db, db_banner) = match Library::open(&dirs.library_db) {
             Ok((db, OpenOutcome::Recovered { quarantined })) => {
                 (Some(db), Some(text::recovered(&quarantined)))
@@ -425,6 +439,10 @@ impl LibraryUi {
             scan_errors: ScanErrors::default(),
             snapshot: None,
             programs: None,
+            preparation: None,
+            to_list: None,
+            restarting: None,
+            preparer: Preparer::default(),
             dos_cache: dos::DosCache::default(),
             advice: None,
             wizard: None,
@@ -500,6 +518,7 @@ impl LibraryUi {
         let busy = self.dialog.is_some()
             || self.cores.import.is_active()
             || self.snapshot_busy()
+            || self.preparing()
             || self.programs_open()
             || ui.ctx().text_edit_focused();
         if self.page != Page::Help && !busy && crate::help::open_requested(ui) {
@@ -862,6 +881,17 @@ impl LibraryUi {
     }
 
     fn launch(&mut self, args: LaunchArgs) {
+        if self.preparing() {
+            self.set_status(text::PREPARE_BUSY.to_owned(), Level::Warn);
+            return;
+        }
+        if !self.list_before_launch(&args) {
+            self.launch_listed(args);
+        }
+    }
+
+    /// [`Self::launch`] once the `.7z` of the game is listed.
+    fn launch_listed(&mut self, args: LaunchArgs) {
         let Some(manager) = self.cores.manager().cloned() else {
             self.open_dialog(Dialog::Message(text::NO_MANAGER.to_owned()));
             return;
@@ -915,9 +945,9 @@ impl LibraryUi {
             },
             _ => None,
         };
-        if self.is_7z_the_core_cannot_read(&manager, &check, &args.content) {
+        if self.is_7z_not_extracted_yet(&manager, &prefs, &check, &args) {
             cores_ui::release(&manager);
-            let msg = text::game_failed(&args.title, text::LAUNCH_7Z);
+            let msg = text::game_failed(&args.title, crate::ui::text::LAUNCH_7Z_DISKS);
             self.open_dialog(Dialog::Message(msg));
             return;
         }
@@ -990,18 +1020,17 @@ impl LibraryUi {
         }
     }
 
-    /// TODO(#16): remove with `text::LAUNCH_7Z` once a `.7z` is extracted before the launch.
-    ///
-    /// emu-runtime does not extract a `.7z` yet: it would hand the archive itself to the core, as if it
-    /// were the game. Refused unless the core lists `7z`. A core to install whose `.info` is not known yet is
-    /// installed first: the launch comes back here.
-    fn is_7z_the_core_cannot_read(
+    /// TODO(#17): remove with `LAUNCH_7Z_DISKS`. Floppies and DOS games in a `.7z` are not extracted yet: refused unless
+    /// the core lists `7z`. A core to install whose `.info` is not known yet is installed first: the launch comes back
+    /// here.
+    fn is_7z_not_extracted_yet(
         &self,
         manager: &emu_assets::cores::CoreManager,
+        prefs: &emu_assets::cores::CorePreferences,
         check: &LaunchCheck,
-        content: &GameContent,
+        args: &LaunchArgs,
     ) -> bool {
-        let GameContent::Files(files) = content else {
+        let GameContent::Files(files) = &args.content else {
             return false;
         };
         if !files.iter().any(|f| crate::content::has_7z_ext(f)) {
@@ -1013,9 +1042,11 @@ impl LibraryUi {
             // Not launched anyway, with a message of its own.
             _ => return false,
         };
-        manager
-            .info(id)
-            .map_or(unknown, |info| !info.extensions.iter().any(|e| e == "7z"))
+        let spec = crate::content::content_spec(id.as_str(), &args.content, prefs);
+        crate::launch_prepare::is_7z_of_disks(files, &spec, args.computer)
+            && manager
+                .info(id)
+                .map_or(unknown, |info| !info.extensions.iter().any(|e| e == "7z"))
     }
 
     /// The single 3.0 check of `core` for this launch (design v3.0 §3.5.5, v6.0 §2.2), gated as in 2.1 (unknown
@@ -1272,7 +1303,7 @@ impl LibraryUi {
                 continue;
             }
             self.awaiting_core = None;
-            if !ok || self.dialog.is_some() {
+            if !ok || self.dialog.is_some() || self.preparing() {
                 continue;
             }
             if let Some(game) = self.games.iter().find(|g| g.id == game_id).cloned() {
@@ -1455,6 +1486,8 @@ impl LibraryUi {
             }
         } else if self.snapshot_busy() {
             self.snapshot_dialog(&ctx);
+        } else if self.preparing() {
+            self.prepare_dialog(&ctx);
         } else if self.custom_trying() {
             self.try_dialog(&ctx);
         } else if self.programs_open() {
@@ -1464,6 +1497,7 @@ impl LibraryUi {
         }
         self.gate_dos_launches(&ctx);
         self.gate_custom_launches();
+        self.gate_prepared_launches(&ctx);
         std::mem::take(&mut self.events)
     }
 

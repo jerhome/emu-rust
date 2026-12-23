@@ -481,10 +481,6 @@ pub fn scan_errors_more(n: usize) -> String {
     format!("… et {n} autre(s) : voir le Journal, filtre « Tout »")
 }
 
-/// A `.7z` recognised by the scan, for a core that does not read this format.
-pub const LAUNCH_7Z: &str = "ce jeu est dans une archive .7z, qu'emu-rust ne sait pas encore lancer. \
-                             Décompressez-la ou refaites-la en .zip, puis rescannez.";
-
 /// One unclassified file and the folders it may go to (`roms/<id>/` of every system accepting its extension).
 pub fn unclassified_line(path: &Path) -> String {
     let ext = path
@@ -741,6 +737,23 @@ pub fn pad_button_label(button: crate::gamepad::PadButton) -> &'static str {
 // ---- PC-DOS (design v4.0) ---------------------------------------------------------------------------------
 
 pub const DOS_FOLDER_HINT: &str = "P : lancer un autre programme de ce jeu";
+pub const PREPARE_TITLE: &str = "Préparation du jeu…";
+pub const PREPARE_READING: &str = "Lecture de l'archive…";
+pub const PREPARE_WAITS_SCAN: &str =
+    "Un scan est en cours : l'extraction commence dès qu'il laisse la place.";
+pub const PREPARE_CANCELLING: &str = "Annulation en cours…";
+pub const PREPARE_NOTE: &str =
+    "L'archive n'est jamais modifiée ; les sauvegardes sont gardées comme pour un .zip.";
+pub const PREPARE_CANCELLED: &str = "Préparation du jeu annulée.";
+pub const PREPARE_BUSY: &str = "Un jeu est déjà en préparation.";
+pub const PREPARE_STOPPED: &str = "la préparation s'est arrêtée sans résultat (voir le Journal).";
+pub const PREPARE_EXIT_UNFINISHED: &str = "extraction encore en cours à la fermeture : ses fichiers temporaires seront \
+                                           supprimés à un prochain démarrage";
+
+pub fn prepare_body(game: &str) -> String {
+    format!("Extraction de « {} » avant le lancement.", clean(game))
+}
+
 pub const DOS_SNAPSHOT_TITLE: &str = "Préparation du jeu…";
 pub const DOS_SNAPSHOT_NOTE: &str = "Une copie du dossier est rangée dans le cache (vos fichiers ne sont jamais \
                                      modifiés) ; elle est refaite seulement si le dossier change.";

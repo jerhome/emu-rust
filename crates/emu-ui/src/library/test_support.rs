@@ -134,11 +134,13 @@ impl LibraryHarness {
         }
         out.into_iter()
             .filter_map(|event| match event {
-                LibraryEvent::Launch(request) => Some(Launched {
-                    title: request.title.clone(),
-                    core: request.core.to_string(),
-                    warnings: request.warnings.clone(),
-                }),
+                LibraryEvent::Launch(request) | LibraryEvent::LaunchPrepared(request, _) => {
+                    Some(Launched {
+                        title: request.title.clone(),
+                        core: request.core.to_string(),
+                        warnings: request.warnings.clone(),
+                    })
+                }
                 LibraryEvent::Quit => None,
             })
             .collect()
