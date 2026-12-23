@@ -9,6 +9,7 @@ mod audio_out;
 mod audio_reopen;
 mod audio_ring;
 mod content;
+mod content_dir;
 mod dialog;
 mod diskorder;
 mod dry_run;
@@ -25,6 +26,7 @@ mod pacing;
 mod prepare;
 mod resample;
 mod saves;
+mod sevenz;
 mod snapshot;
 mod timing;
 mod workcopy;
@@ -49,7 +51,8 @@ pub use crate::audio_out::{AudioOutput, AudioStatus};
 pub use crate::audio_ring::{
     AudioConfig, AudioError, AudioStats, OutputSample, RingReader, RingSink, audio_ring,
 };
-pub use crate::content::{archive_entry_names, sweep_stale_in, sweep_stale_temp_dirs};
+pub use crate::content::archive_entry_names;
+pub use crate::content_dir::{sweep_stale_in, sweep_stale_temp_dirs};
 pub use crate::dialog::fatal_dialog;
 pub use crate::dry_run::{
     DryRunOutcome, DryRunReport, DryRunRequest, dry_run, suppress_crash_dialogs,

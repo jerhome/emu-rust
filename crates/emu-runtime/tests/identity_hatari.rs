@@ -76,6 +76,7 @@ fn options(dir: &Path, restore_added_disks: bool) -> EmulatorOptions {
         port_devices: Vec::new(),
         cache_dir: dir.join("cache"),
         provide_vfs: false,
+        ..EmulatorOptions::default()
     }
 }
 

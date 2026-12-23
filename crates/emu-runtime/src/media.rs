@@ -14,10 +14,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use emu_libretro::{DiskControl, DiskControlKind};
-use tempfile::TempDir;
 use zip::ZipArchive;
 
 use crate::content::{self, ArchiveEntry, Limits, io_error};
+use crate::content_dir::ContentDir;
 use crate::emulator::Emulator;
 use crate::error::RuntimeError;
 use crate::fsname::sanitize_component;
@@ -172,7 +172,7 @@ pub struct PreparedMedia {
     pub dropped_lines: u32,
     /// `Direct` only: private directory holding extracted zip entries and the generated playlist. Removed when
     /// the last clone is dropped, so keep this value alive as long as the core may read the files.
-    pub(crate) temp_dir: Option<Arc<TempDir>>,
+    pub(crate) temp_dir: Option<Arc<ContentDir>>,
 }
 
 /// Why new working copies were started in a suffixed folder ([`PreparedMedia::notice`]). The older copies, and
@@ -201,7 +201,7 @@ impl Eq for PreparedMedia {}
 impl PreparedMedia {
     /// Private temporary directory of a `Direct` set, if one was needed.
     pub fn temp_dir(&self) -> Option<&Path> {
-        self.temp_dir.as_deref().map(TempDir::path)
+        self.temp_dir.as_deref().map(ContentDir::path)
     }
 }
 
@@ -733,7 +733,7 @@ struct Stage<'a> {
     written: u64,
     limits: Limits,
     work_dir: PathBuf,
-    temp_dir: Option<Arc<TempDir>>,
+    temp_dir: Option<Arc<ContentDir>>,
     images: Vec<PathBuf>,
     /// Lower-cased names already given in the destination folder (case-insensitive filesystems).
     used: HashSet<String>,
@@ -772,7 +772,9 @@ impl<'a> Stage<'a> {
             MediaPolicy::WorkingCopy => Ok(self.work_dir.clone()),
             MediaPolicy::Direct => {
                 if self.temp_dir.is_none() {
-                    self.temp_dir = Some(Arc::new(content::private_temp_dir()?));
+                    self.temp_dir = Some(Arc::new(
+                        ContentDir::new().map_err(|e| io_error(&std::env::temp_dir(), e))?,
+                    ));
                 }
                 Ok(self
                     .temp_dir
@@ -1932,6 +1934,7 @@ mod launch_tests;
 mod tests {
     use super::*;
     use crate::content::tests::build_zip;
+    use tempfile::TempDir;
 
     fn exts() -> Vec<String> {
         ["st", "msa", "m3u"]

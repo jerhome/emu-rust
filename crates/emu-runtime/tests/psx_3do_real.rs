@@ -88,6 +88,7 @@ fn options(
         fastforward_override: false,
         variable_state_size: false,
         port_devices,
+        ..EmulatorOptions::default()
     }
 }
 

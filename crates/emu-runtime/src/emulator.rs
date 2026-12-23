@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use emu_libretro::{
@@ -16,10 +17,11 @@ use crate::error::RuntimeError;
 use crate::frame::{FrameRgba, convert_frame};
 use std::collections::VecDeque;
 
+use crate::content_dir::ContentDir;
 use crate::identity::{GameIdentity, SaveScope, identity_request_for, resolve_game_identity};
 use crate::input::{AnalogStick, InputBackend, InputFrame, KeyboardState, MouseState};
 use crate::media::{ContentSpec, Disks, MediaRules, MultiDisc, PreparedMedia, prepare_media_with};
-use crate::prepare::PreparedLaunch;
+use crate::prepare::{self, PreparedLaunch, Ready};
 use crate::saves::{
     FileMode, STATE_SLOTS, StateFileError, StateHeader, StateOrigin, core_id_from_path,
     decode_state, encode_state, read_bounded, read_state_header, write_atomic,
@@ -31,7 +33,11 @@ use crate::snapshot::{
 /// Largest content accepted from an archive (declared or actually decompressed size): 512 MiB.
 pub const MAX_CONTENT_SIZE: u64 = 512 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Default of `[library] archive_cache_mb` (ADR 0027).
+const DEFAULT_ARCHIVE_CACHE_BYTES: u64 = 2_000_000_000;
+
+/// Build it with `..EmulatorOptions::default()`: the default paths are empty and must all be given.
+#[derive(Debug, Clone)]
 pub struct EmulatorOptions {
     pub system_dir: PathBuf,
     /// Saves root: SRAM goes to `<save_dir>/<core_id>/<game>.srm`, and the core gets `<save_dir>/<core_id>/`
@@ -59,7 +65,71 @@ pub struct EmulatorOptions {
     /// `(port, device id)` set after `load_game` (design v7.0 §3.2), e.g. the DualShock id of the core. An id the
     /// core refuses (`LibretroError::UnknownControllerDevice`) is logged and `RETRO_DEVICE_JOYPAD` is kept.
     pub port_devices: Vec<(u32, u32)>,
+    /// `[library] archive_cache_mb` x 1_000_000, for an archive the emulator prepares itself.
+    pub archive_cache_bytes: u64,
+    /// The gate of the application ([`crate::PrepareOptions::decode_gate`]), for an archive the emulator prepares itself.
+    pub decode_gate: Arc<Mutex<()>>,
 }
+
+impl Default for EmulatorOptions {
+    fn default() -> Self {
+        Self {
+            system_dir: PathBuf::new(),
+            save_dir: PathBuf::new(),
+            state_dir: PathBuf::new(),
+            assets_dir: PathBuf::new(),
+            core_variables: Vec::new(),
+            cache_dir: PathBuf::new(),
+            provide_vfs: false,
+            restore_added_disks: false,
+            core_save_scope: SaveScope::Core,
+            fastforward_override: false,
+            variable_state_size: false,
+            port_devices: Vec::new(),
+            archive_cache_bytes: DEFAULT_ARCHIVE_CACHE_BYTES,
+            decode_gate: Arc::default(),
+        }
+    }
+}
+
+/// The same gate is the same mutex.
+impl PartialEq for EmulatorOptions {
+    fn eq(&self, other: &Self) -> bool {
+        // Destructured so that a field added later cannot be forgotten.
+        let Self {
+            system_dir,
+            save_dir,
+            state_dir,
+            assets_dir,
+            core_variables,
+            cache_dir,
+            provide_vfs,
+            restore_added_disks,
+            core_save_scope,
+            fastforward_override,
+            variable_state_size,
+            port_devices,
+            archive_cache_bytes,
+            decode_gate,
+        } = self;
+        *system_dir == other.system_dir
+            && *save_dir == other.save_dir
+            && *state_dir == other.state_dir
+            && *assets_dir == other.assets_dir
+            && *core_variables == other.core_variables
+            && *cache_dir == other.cache_dir
+            && *provide_vfs == other.provide_vfs
+            && *restore_added_disks == other.restore_added_disks
+            && *core_save_scope == other.core_save_scope
+            && *fastforward_override == other.fastforward_override
+            && *variable_state_size == other.variable_state_size
+            && *port_devices == other.port_devices
+            && *archive_cache_bytes == other.archive_cache_bytes
+            && Arc::ptr_eq(decode_gate, &other.decode_gate)
+    }
+}
+
+impl Eq for EmulatorOptions {}
 
 /// Outcome of one emulated frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -93,11 +163,11 @@ pub struct Emulator {
     state_root: PathBuf,
     /// SRAM as last restored or written; `flush_sram` writes only when the core's copy differs.
     sram_snapshot: Vec<u8>,
-    /// Backs `GameSource::Path` for archives extracted for a `need_fullpath` core. Removed in `Drop` after the
-    /// game is unloaded (Windows cannot delete a file the core still holds open).
-    content_dir: Option<tempfile::TempDir>,
-    /// `ContentSpec::Media` sessions; holds the private temp directory of a `Direct` set (dropped after the
-    /// game is unloaded, see `Drop`).
+    /// Holds the file extracted from an archive. Never read: its drop removes the folder. Declared after `core`, so
+    /// dropped after it, once the library is closed (Windows cannot delete a file the core still holds open).
+    _content_dir: Option<ContentDir>,
+    /// `ContentSpec::Media` sessions; holds the private temp directory of a `Direct` set (dropped after
+    /// `core`, as `_content_dir`).
     pub(crate) prepared: Option<PreparedMedia>,
     /// `None` for `File` / `NoGame`: disks added from the menu then get working copies.
     /// Rules of a `ContentSpec::Media` session (disks added from the menu follow them too).
@@ -292,6 +362,9 @@ impl Emulator {
         Self::load_with_limits(core, content, options, Limits::DEFAULT, None)
     }
 
+    /// A cartridge in a `.7z` is extracted here, which may take long: see [`crate::prepare_launch`]. If another one is
+    /// still being decoded after 2 s, the load fails with [`crate::ArchiveError::Busy`].
+    ///
     /// 2.1 entry point: same as [`Self::load_content`] with an identity the caller resolved beforehand
     /// ([`crate::resolve_game_identity`], needed earlier for per-game options). `save_name` keys SRAM, states and
     /// the working-copy folder (`set.name` of a `ContentSpec::Media` is replaced by it); the core gets
@@ -303,7 +376,14 @@ impl Emulator {
         identity: GameIdentity,
         options: EmulatorOptions,
     ) -> Result<Self, RuntimeError> {
-        Self::load_as(core, content, identity, options, Limits::DEFAULT, None)
+        Self::load_as(
+            core,
+            Ready::Spec(content),
+            identity,
+            options,
+            Limits::DEFAULT,
+            None,
+        )
     }
 
     /// Same as [`Self::load_content_as`] with a content made ready by [`crate::prepare_launch`]; `identity` is the one
@@ -317,7 +397,7 @@ impl Emulator {
     ) -> Result<Self, RuntimeError> {
         Self::load_as(
             core_path,
-            prepared.into_spec(),
+            prepared.into_ready(),
             identity,
             options,
             Limits::DEFAULT,
@@ -343,12 +423,19 @@ impl Emulator {
             tracing::warn!("game identity not resolved ({e}): 2.0 name used");
             request.fallback_identity()
         });
-        Self::load_as(core_path, spec, identity, options, limits, copy_dir)
+        Self::load_as(
+            core_path,
+            Ready::Spec(spec),
+            identity,
+            options,
+            limits,
+            copy_dir,
+        )
     }
 
     fn load_as(
         core_path: &Path,
-        spec: ContentSpec,
+        ready: Ready,
         identity: GameIdentity,
         options: EmulatorOptions,
         limits: Limits,
@@ -374,18 +461,39 @@ impl Emulator {
             fastforward_override: options.fastforward_override,
             variable_state_size: options.variable_state_size,
         };
-        let mut core = Core::load(core_path, config)?;
+        // Declared before `core`: on any error below, the core goes first, then the files it may hold open.
         let mut content_dir = None;
         let mut prepared = None;
+        let mut core = Core::load(core_path, config)?;
         let mut media_rules = None;
         let mut folder_content_name = None;
-        let source = match spec {
-            ContentSpec::File(rom) => {
+        let ready = match ready {
+            // Not prepared by the caller: done here, without progress nor cancellation.
+            Ready::Spec(spec) => prepare::extract_unprepared(
+                spec,
+                &core.system_info().valid_extensions,
+                &options.decode_gate,
+            )?,
+            extracted => extracted,
+        };
+        let source = match ready {
+            Ready::Extracted(extracted) => {
+                // Only the `.info` was known when it was prepared.
+                if !content::accepts(&core.system_info().valid_extensions, &extracted.name) {
+                    return Err(RuntimeError::PreparedFileRefused {
+                        name: extracted.name,
+                    });
+                }
+                let source = extracted.source(core.system_info().need_fullpath)?;
+                content_dir = Some(extracted.dir);
+                Some(source)
+            }
+            Ready::Spec(ContentSpec::File(rom)) => {
                 let content = content::prepare(&rom, core.system_info(), limits)?;
                 content_dir = content.temp_dir;
                 Some(content.source)
             }
-            ContentSpec::Media { mut set, rules } => {
+            Ready::Spec(ContentSpec::Media { mut set, rules }) => {
                 set.name.clone_from(&game_name);
                 let exts = &core.system_info().valid_extensions;
                 // Working copies stay flat under `<saves>/<core_id>/` (`<save_name>.disks`), whatever the save
@@ -396,8 +504,8 @@ impl Emulator {
                 media_rules = Some(rules);
                 Some(source)
             }
-            ContentSpec::NoGame => None,
-            ContentSpec::Folder { dir, start, .. } => {
+            Ready::Spec(ContentSpec::NoGame) => None,
+            Ready::Spec(ContentSpec::Folder { dir, start, .. }) => {
                 let snapshot = snapshot_path(&options.cache_dir.join(&core_id), &game_name);
                 let path = prepare_folder(&dir, &snapshot, start.as_deref())?;
                 folder_content_name = snapshot
@@ -442,10 +550,6 @@ impl Emulator {
                 // Unload the core before the temporary content goes away. No `Emulator` exists yet, so no
                 // SRAM flush can overwrite a save file that failed to load.
                 drop(core);
-                if let Some(dir) = content_dir {
-                    content::remove_temp_dir(dir);
-                }
-                drop(prepared);
                 return Err(e);
             }
         };
@@ -479,7 +583,7 @@ impl Emulator {
             save_root: options.save_dir,
             state_root: options.state_dir,
             sram_snapshot,
-            content_dir,
+            _content_dir: content_dir,
             prepared,
             media_rules,
             limits,
@@ -918,12 +1022,8 @@ impl Drop for Emulator {
         if let Err(e) = self.flush_sram() {
             tracing::error!("SRAM not saved: {e}");
         }
-        // Before any temporary content (`content_dir`, `prepared`) goes away: Windows cannot delete a file the
-        // core still holds open.
+        // The fields then drop in order: `core` first, then the temporary content it may still hold open.
         self.core.unload_game();
-        if let Some(dir) = self.content_dir.take() {
-            content::remove_temp_dir(dir);
-        }
     }
 }
 

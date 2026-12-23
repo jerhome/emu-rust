@@ -25,6 +25,9 @@ pub enum ArchiveError {
     /// Not an error for the user: see [`crate::RuntimeError::is_cancelled`].
     #[error("extraction annulée")]
     Cancelled,
+    /// Another `.7z` was still being decoded after a short wait, where the wait cannot be cancelled.
+    #[error("analyse d'une autre archive en cours, réessayez dans un instant")]
+    Busy,
     #[error("archive chiffrée : emu-rust n'ouvre pas les archives à mot de passe")]
     Encrypted,
     /// Name of the method.

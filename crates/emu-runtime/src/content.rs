@@ -7,9 +7,9 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use emu_libretro::{GameSource, SystemInfo};
-use tempfile::TempDir;
 use zip::ZipArchive;
 
+use crate::content_dir::ContentDir;
 use crate::emulator::MAX_CONTENT_SIZE;
 use crate::error::RuntimeError;
 use crate::fsname::sanitize_component;
@@ -24,7 +24,7 @@ const MAX_INITIAL_CAPACITY: u64 = 16 * 1024 * 1024;
 /// What to load, plus the temporary directory backing it (must outlive the loaded game).
 pub(crate) struct PreparedContent {
     pub source: GameSource,
-    pub temp_dir: Option<TempDir>,
+    pub temp_dir: Option<ContentDir>,
 }
 
 /// Limits applied to an archive; a parameter so tests can exercise them without 512 MiB files.
@@ -221,26 +221,17 @@ pub(crate) fn copy_entry(
     Ok(total)
 }
 
-/// Owner-only (`0700` on Unix from creation) temporary directory: the shared temp dir is world-writable.
-pub(crate) fn private_temp_dir() -> Result<TempDir, RuntimeError> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("emu-rust-content-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    builder
-        .tempdir()
-        .map_err(|e| io_error(&std::env::temp_dir(), e))
-}
-
 fn extract(rom: &Path, info: &SystemInfo, limits: Limits) -> Result<PreparedContent, RuntimeError> {
     let mut archive = open_archive(rom, limits)?;
-    let chosen = accepted_entries(&mut archive, rom, |name| accepts(info, name), 1)?
-        .into_iter()
-        .next()
-        .map(|e| (e.index, e.name, e.declared));
+    let chosen = accepted_entries(
+        &mut archive,
+        rom,
+        |name| accepts(&info.valid_extensions, name),
+        1,
+    )?
+    .into_iter()
+    .next()
+    .map(|e| (e.index, e.name, e.declared));
     let Some((index, name, declared)) = chosen else {
         return Err(RuntimeError::NoContentInArchive(rom.to_path_buf()));
     };
@@ -263,7 +254,7 @@ fn extract(rom: &Path, info: &SystemInfo, limits: Limits) -> Result<PreparedCont
 
     // The entry always lands in a private temporary file: a core that ignores `retro_game_info.data` (handy) reads
     // `info->path`, which therefore has to name a real file even when the data is also passed in memory.
-    let dir = private_temp_dir()?;
+    let dir = ContentDir::new().map_err(|e| io_error(&std::env::temp_dir(), e))?;
     let path = dir.path().join(&name);
     if info.need_fullpath {
         let mut out = create_private(&path).map_err(|e| io_error(&path, e))?;
@@ -413,70 +404,12 @@ fn shorten_keeping_extension(name: &str, max: usize) -> String {
     format!("{stem}{ext}")
 }
 
-/// Age after which an `emu-rust-content-*` folder is taken for the leftover of a dead process.
-const STALE_CONTENT_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
-
-/// Removes the `emu-rust-content-*` folders of the system temporary directory older than 24 h: a crash or a
-/// killed process never ran the `Drop` that removes them. The age spares a live instance (known limit: a game
-/// kept open more than 24 h may lose its file to a second instance; harmless unless the core reopens
-/// `info->path`, and Windows refuses to remove an open file). Best effort; returns how many folders were removed.
-pub fn sweep_stale_temp_dirs(now: std::time::SystemTime) -> usize {
-    sweep_stale_in(&std::env::temp_dir(), now)
-}
-
-/// Same as [`sweep_stale_temp_dirs`] but scans `dir` instead of the system temporary directory.
-pub fn sweep_stale_in(dir: &Path, now: std::time::SystemTime) -> usize {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        if !entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with("emu-rust-content-")
-        {
-            continue;
-        }
-        // `DirEntry::file_type` does not follow symlinks: a link is never entered.
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        let stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| now.duration_since(t).ok())
-            .is_some_and(|age| age >= STALE_CONTENT_AGE);
-        if !stale {
-            continue;
-        }
-        match std::fs::remove_dir_all(entry.path()) {
-            Ok(()) => removed += 1,
-            Err(e) => tracing::warn!(
-                "cannot remove a stale temporary content folder: {}",
-                e.kind()
-            ),
-        }
-    }
-    removed
-}
-
-pub(crate) fn accepts(info: &SystemInfo, name: &str) -> bool {
+/// Whether `name` ends with one of `extensions` (without the dot).
+pub(crate) fn accepts(extensions: &[String], name: &str) -> bool {
     let Some((_, ext)) = name.rsplit_once('.') else {
         return false;
     };
-    info.valid_extensions
-        .iter()
-        .any(|e| e.eq_ignore_ascii_case(ext))
-}
-
-/// Removes the temporary directory now, logging instead of failing (called from `Drop`).
-pub(crate) fn remove_temp_dir(dir: TempDir) {
-    let path = dir.path().to_path_buf();
-    if let Err(e) = dir.close() {
-        tracing::warn!("cannot remove temporary content {}: {e}", path.display());
-    }
+    extensions.iter().any(|e| e.eq_ignore_ascii_case(ext))
 }
 
 #[cfg(test)]
@@ -649,7 +582,7 @@ pub(crate) mod tests {
             assert_eq!(mode(dir.path()), 0o700);
         }
         let dir_path = dir.path().to_path_buf();
-        remove_temp_dir(dir);
+        drop(dir);
         assert!(!dir_path.exists());
     }
 
@@ -674,23 +607,6 @@ pub(crate) mod tests {
         let name = shorten_keeping_extension(&over, MAX_ENTRY_NAME_BYTES);
         assert_eq!(name.len(), MAX_ENTRY_NAME_BYTES);
         assert!(!name.contains('.'));
-    }
-
-    #[test]
-    fn sweep_removes_only_old_content_folders() {
-        let tmp = tempfile::tempdir().unwrap();
-        let old = tmp.path().join("emu-rust-content-abc");
-        let other = tmp.path().join("something-else");
-        let file = tmp.path().join("emu-rust-content-file");
-        fs::create_dir(&old).unwrap();
-        fs::create_dir(&other).unwrap();
-        fs::write(old.join("g.lnx"), b"x").unwrap();
-        fs::write(&file, b"x").unwrap();
-        let now = std::time::SystemTime::now();
-        assert_eq!(sweep_stale_in(tmp.path(), now), 0, "fresh folder kept");
-        let later = now + std::time::Duration::from_secs(25 * 3600);
-        assert_eq!(sweep_stale_in(tmp.path(), later), 1);
-        assert!(!old.exists() && other.exists() && file.exists());
     }
 
     #[test]
