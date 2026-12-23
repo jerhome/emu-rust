@@ -84,6 +84,9 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
   (`write_atomic_with`, temporaire `.<nom>.tmp-<pid>` renommé à la fin, supprimé en cas d'erreur ou
   d'annulation) ; progression et annulation coopérative. **Pas de vérification préalable de la place libre** :
   un disque plein pendant l'écriture donne une erreur claire (`DiskFull`), temporaire nettoyé, cartouche comprise.
+- **Sauvegardes, `.zip` puis `.7z`** (décision de l'utilisateur du 2026-12-23, #16) : la règle d'homonymie de la 2.1
+  (ADR 0011) est inchangée. `Jeu.7z` lancé après `Jeu.zip` avec le même core est un autre fichier : il reçoit
+  « Jeu (2) » et démarre sans les sauvegardes du `.zip`, qui restent intactes.
 - **Transmis tel quel** : un `.7z` n'est passé tel quel au core que si celui-ci liste `7z` dans
   `valid_extensions` ; `block_extract` ne vaut **pas** pour le `.7z` (il ne vaut que pour le zip, règle
   inchangée). Sinon : extrait comme une cartouche ou des disquettes en zip. Disquettes : un `.7z` qui contient des
@@ -213,4 +216,4 @@ et ADR 0023 §4.3 amendées ; aucune migration
 (extraction en 8.1.1) ; un `.7z` DOS occupe la place d'une copie décompressée ; `.7z` DOS non accepté dans un `.m3u` ;
 `.7z` en zstd, lz4 ou brotli non reconnus ; volumes `.7z.001` ignorés ; un scan par
 la 8.0 retire les lignes des `.7z` ; pas de vérification préalable de la place libre ; plafond du cache dépassable
-par les copies non évinçables.
+par les copies non évinçables ; un jeu déjà joué en `.zip` puis lancé en `.7z` ne reprend pas ses sauvegardes.
