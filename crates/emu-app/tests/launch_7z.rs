@@ -193,7 +193,7 @@ fn a_kill_during_the_extraction_is_not_reported_as_a_crash() {
 }
 
 #[test]
-#[ignore = "needs Xvfb"]
+#[ignore = "needs a display: xvfb-run -a"]
 fn a_cartridge_plays_from_its_7z_with_the_saves_of_the_zip() {
     let run = setup(&sevenz::write(
         sevenz::Method::Lzma2,
