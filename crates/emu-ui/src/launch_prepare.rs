@@ -16,7 +16,9 @@ use emu_runtime::{
 
 use crate::app::{launch_text, with_default_start};
 use crate::computer::dos;
-use crate::content::{content_spec, direct_rules, has_7z_ext, is_m3u, with_launch};
+use crate::content::{
+    content_spec, direct_rules, has_7z_ext, is_m3u, playlist_lists_7z, with_launch,
+};
 use crate::game_identity::{ResolvedGame, resolve_game_with};
 use crate::game_options::{GameOptions, LoadedGameOptions};
 use crate::ui::text;
@@ -69,18 +71,26 @@ pub(crate) struct ResolvedLaunch {
     pub save_scope: SaveScope,
 }
 
+/// The content rules of a launch, before its identity and its launch text.
+fn plain_spec(input: &ContentInput<'_>) -> Result<ContentSpec, UiError> {
+    let core_id = core_id_from_path(input.core);
+    let prefs = crate::cores_ui::preferences(&input.config.cores);
+    match (input.spec, CoreId::new(&core_id)) {
+        // Planned by the library (`plan_disc_launch`: the discs of a CD game).
+        (Some(spec), _) => Ok(spec.clone()),
+        (None, Some(id)) => {
+            dos::spec_for_content(input.content, &prefs, &id).map_err(UiError::Content)
+        }
+        (None, None) => Ok(content_spec(&core_id, input.content, &prefs)),
+    }
+}
+
+/// Only once per launch: the notices about a homonym or inherited options come from the first resolution.
 pub(crate) fn resolve_launch(input: &ContentInput<'_>) -> Result<ResolvedLaunch, UiError> {
     let core_id = core_id_from_path(input.core);
     let prefs = crate::cores_ui::preferences(&input.config.cores);
     let typed_id = CoreId::new(&core_id);
-    let spec = match (input.spec, &typed_id) {
-        // Planned by the library (`plan_disc_launch`: the discs of a CD game).
-        (Some(spec), _) => spec.clone(),
-        (None, Some(id)) => {
-            dos::spec_for_content(input.content, &prefs, id).map_err(UiError::Content)?
-        }
-        (None, None) => content_spec(&core_id, input.content, &prefs),
-    };
+    let spec = plain_spec(input)?;
     let working_copy = matches!(
         &spec,
         ContentSpec::Media { rules, .. } if rules.policy == MediaPolicy::WorkingCopy
@@ -181,20 +191,28 @@ pub(crate) fn may_need_preparation(content: &GameContent) -> bool {
     matches!(content, GameContent::Files(files) if files.iter().any(|f| has_7z_ext(f) || is_m3u(f)))
 }
 
-/// `None`: launch as is. `extensions`: see [`core_extensions`]; empty, the runtime prepares the content when it loads
-/// the core, whose binary then says what it accepts.
+/// Whether [`plan`] gives a plan; resolves nothing. `extensions`: see [`core_extensions`]; empty, the runtime prepares
+/// the content when it loads the core, whose binary then says what it accepts.
+pub(crate) fn needs_plan(
+    preparer: &Preparer,
+    input: &ContentInput<'_>,
+    extensions: &[String],
+) -> Result<bool, UiError> {
+    Ok(may_need_preparation(input.content)
+        && !extensions.is_empty()
+        && (preparer.needs)(&plain_spec(input)?, extensions))
+}
+
+/// `None`: launch as is; the content is then not resolved, `App::build` does it.
 pub(crate) fn plan(
     preparer: &Preparer,
     input: &ContentInput<'_>,
     extensions: Vec<String>,
 ) -> Result<Option<Plan>, UiError> {
-    if !may_need_preparation(input.content) || extensions.is_empty() {
+    if !needs_plan(preparer, input, &extensions)? {
         return Ok(None);
     }
     let resolved = resolve_launch(input)?;
-    if !(preparer.needs)(&resolved.spec, &extensions) {
-        return Ok(None);
-    }
     Ok(Some(Plan {
         input: PrepareInput {
             core_id: core_id_from_path(input.core),
@@ -233,7 +251,8 @@ pub(crate) fn core_extensions(info: Option<&CoreInfo>, system: Option<&str>) -> 
 /// TODO(#17): remove with `text::LAUNCH_7Z_DISKS` once floppies and DOS games are taken out of a `.7z`. Until then the
 /// runtime would hand the archive itself to the core.
 pub(crate) fn is_7z_of_disks(files: &[PathBuf], spec: &ContentSpec, computer: bool) -> bool {
-    files.iter().any(|f| has_7z_ext(f)) && (computer || matches!(spec, ContentSpec::Media { .. }))
+    let archives = files.iter().any(|f| has_7z_ext(f) || playlist_lists_7z(f));
+    archives && (computer || matches!(spec, ContentSpec::Media { .. }))
 }
 
 /// Whether `core` runs a computer (`cores.toml`).
@@ -307,10 +326,9 @@ fn prepare_with(
             .ok()?
             .info(id)
     });
-    // Without an `.info`, the archive is given to the core as before: only its binary knows whether it reads it.
-    if let Some(info) = &info
-        && !info.extensions.iter().any(|e| e == "7z")
-    {
+    // Without an `.info`, nothing says that the core reads the archive: refused, as in the library.
+    let reads_7z = |i: &CoreInfo| i.extensions.iter().any(|e| e == "7z");
+    if !info.as_ref().is_some_and(reads_7z) {
         let spec = content_spec(&core_id, &options.content, &prefs);
         let computer = id.as_ref().is_some_and(|id| is_computer_core(&prefs, id));
         if is_7z_of_disks(files, &spec, computer) {

@@ -534,6 +534,8 @@ fn disks_and_dos_games_in_a_7z_are_refused_unless_the_core_reads_it() {
     }
     r.h.ui = LibraryUi::open(r.h.ui.dirs.clone(), r.h.ui.config.clone(), true);
     r.h.frame(Vec::new());
+    let playlist = r.h.ui.dirs.root.join("Nova.m3u");
+    std::fs::write(&playlist, "Nova.7z\n").unwrap();
     let mut refused = |system: &str, path: &str, entry: &str| {
         r.h.ui.dialog = None;
         r.h.ui.launch_game(game(99, system, path, Some(entry)));
@@ -545,6 +547,7 @@ fn disks_and_dos_games_in_a_7z_are_refused_unless_the_core_reads_it() {
     };
     assert!(refused("atarist", "Nova.7Z", "Nova.st"));
     assert!(refused("dos", "Keen.7z", "KEEN.EXE"));
+    assert!(refused("atarist", playlist.to_str().unwrap(), "Nova.st"));
     assert!(
         !refused("amiga", "Turrican.7z", "Turrican.adf"),
         "read by puae"
@@ -605,4 +608,81 @@ fn the_journal_keeps_the_errors_not_the_cancellations() {
         };
         assert!(line.contains("Zelda.7z : archive abîmée"), "{line}");
     });
+}
+
+/// One `.7z` decoded at a time, scan included: with the gate taken, neither the scan nor the real extraction goes on,
+/// and the window says what it waits for.
+#[test]
+fn the_scan_and_the_extraction_share_one_gate() {
+    let mut r = rig();
+    r.h.ui.preparer = Preparer::default();
+    let path = r.archive("Zelda.7z", "Zelda.sfc");
+    // The header of a NES dump has to be removed: the scan decodes this one.
+    let mut rom = b"NES\x1a\x01\x01".to_vec();
+    rom.resize(16 + 24 * 1024, 7);
+    crate::test_archive::write_7z(&path.with_file_name("Other.7z"), &[("Other.nes", &rom)]);
+
+    let gate = crate::library::decode_gate();
+    let held = gate
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ctx = r.h.ctx.clone();
+    r.h.ui.start_scan(&ctx);
+    let request = r.request("snes9x", &path);
+    assert!(r.launch(request).is_empty());
+    let end = Instant::now() + Duration::from_millis(700);
+    let mut seen = String::new();
+    while Instant::now() < end {
+        seen = r.drawn();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(r.h.ui.scan.is_some(), "the scan decoded without the gate");
+    assert!(r.h.ui.preparing(), "extracted without the gate");
+    assert!(seen.contains(text::PREPARE_WAITS_SCAN), "{seen}");
+
+    drop(held);
+    let events = r.until("both end", |r| !r.h.ui.preparing() && r.h.ui.scan.is_none());
+    assert!(r.message().is_none(), "{:?}", r.message());
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, LibraryEvent::LaunchPrepared(..))),
+        "{events:?}"
+    );
+}
+
+/// Enter launched the game and is still down: its repetition is not a press on « Annuler ».
+#[test]
+fn a_key_held_since_the_launch_does_not_cancel() {
+    for key in [Key::Enter, Key::Space] {
+        let mut r = rig();
+        let event = |pressed, repeat| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: Modifiers::NONE,
+        };
+        let path = r.archive("Zelda.7z", "Zelda.sfc");
+        let request = r.request("snes9x", &path);
+        // The press itself acts on the grid; only what it repeats matters here.
+        r.h.frame(vec![event(true, false)]);
+        r.h.ui.dialog = None;
+        r.launch(request);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut after = 0;
+        // Listing, then a good while of the extraction.
+        while after < 10 {
+            assert!(Instant::now() < deadline, "the extraction never started");
+            r.h.frame(vec![event(true, true)]);
+            assert!(r.h.ui.preparing(), "{key:?}: cancelled");
+            after += r.started();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(r.ended.load(Ordering::SeqCst), 0, "{key:?}: cancelled");
+        r.h.frame(vec![event(false, false)]);
+        r.h.key(key);
+        r.until("the end", |r| !r.h.ui.preparing());
+        r.assert_cancelled();
+    }
 }

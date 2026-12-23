@@ -325,8 +325,8 @@ pub(crate) struct LibraryUi {
     preparation: Option<prepare::Preparation>,
     /// Launch asked during this frame, whose `.7z` has to be listed first.
     to_list: Option<prepare::Next>,
-    /// Game to start again, handed over by the host.
-    restarting: Option<LaunchRequest>,
+    /// Launch past every other gate: a game to start again (from the host), or one whose `.7z` is now listed.
+    past_gates: Option<LaunchRequest>,
     preparer: Preparer,
     dos_cache: dos::DosCache,
     /// « Fichier d'origine » banner of the selected game (`firmware_banner`).
@@ -441,7 +441,7 @@ impl LibraryUi {
             programs: None,
             preparation: None,
             to_list: None,
-            restarting: None,
+            past_gates: None,
             preparer: Preparer::default(),
             dos_cache: dos::DosCache::default(),
             advice: None,
@@ -1033,9 +1033,6 @@ impl LibraryUi {
         let GameContent::Files(files) = &args.content else {
             return false;
         };
-        if !files.iter().any(|f| crate::content::has_7z_ext(f)) {
-            return false;
-        }
         let (id, unknown) = match check {
             LaunchCheck::NeedsInstall(id) => (id, false),
             LaunchCheck::Ready { id, .. } | LaunchCheck::FirmwareMissing { id, .. } => (id, true),
@@ -1355,7 +1352,7 @@ impl LibraryUi {
         self.cores.set_in_use(Some(request.core.clone()));
     }
 
-    /// A game restarting keeps its core in use; only the configuration it edited comes back.
+    /// A game past_gates keeps its core in use; only the configuration it edited comes back.
     pub(crate) fn config_from_game(&mut self, config: Config) {
         self.config = config;
     }

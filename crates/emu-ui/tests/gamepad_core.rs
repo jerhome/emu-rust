@@ -79,6 +79,7 @@ fn run(input: &mut dyn InputBackend) -> Vec<u64> {
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     };
     let mut emu = Emulator::load(&mock_core::build(Variant::Default), &rom, options).unwrap();
     let mut audio = CollectSink::default();

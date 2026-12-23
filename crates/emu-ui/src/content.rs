@@ -72,13 +72,44 @@ pub(crate) fn has_7z_ext(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("7z"))
 }
 
-/// §2.4 (design v2.1-identite-disques): a `.zip` or `.7z` whose retained entries (non-empty files) all have a
-/// console extension is a console ROM archive. Only the header is read; an unreadable or empty archive is not.
+/// Extension of a floppy, a hard disk, a CD or a program of a computer. `.bin` alone is a cartridge.
+fn is_disk_ext(ext: &str) -> bool {
+    (ext != "bin" && emu_library::DISC_EXTENSIONS_8_0.contains(&ext))
+        || emu_library::systems_for_extension(ext)
+            .iter()
+            .any(|s| s.disc || s.kind == emu_library::SystemKind::Computer)
+}
+
+/// Largest `.m3u` read, as in emu-runtime (which refuses a larger one).
+const MAX_PLAYLIST_BYTES: u64 = 64 * 1024;
+
+/// Whether the `.m3u` at `path` lists a `.7z`. Only the end of each entry matters here: the runtime checks the paths.
+pub(crate) fn playlist_lists_7z(path: &Path) -> bool {
+    use std::io::Read as _;
+    if !is_m3u(path) || !path.is_file() {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    let read =
+        std::fs::File::open(path).and_then(|f| f.take(MAX_PLAYLIST_BYTES).read_to_end(&mut bytes));
+    read.is_ok()
+        && String::from_utf8_lossy(&bytes).lines().any(|line| {
+            let line = line.trim_start_matches('\u{feff}').trim();
+            let entry = line.split('|').next().unwrap_or_default().trim();
+            !line.starts_with('#') && entry.to_ascii_lowercase().ends_with(".7z")
+        })
+}
+
+/// §2.4 (design v2.1-identite-disques): a `.zip` whose retained entries (non-empty files) all have a console extension
+/// is a console ROM archive. Only the header is read; an unreadable or empty archive is not.
+///
+/// A `.7z` is a cartridge unless it holds a disk: its file is extracted to a temporary folder, so an unknown extension
+/// (a system absent from the catalog) costs nothing to the user's file, and the runtime says why an archive is
+/// unreadable.
 fn is_console_archive(path: &Path) -> bool {
     if has_7z_ext(path) {
         let extensions = crate::sevenz_names::extensions(path);
-        return !extensions.with_data.is_empty()
-            && extensions.with_data.iter().all(|e| is_console_ext(e));
+        return !extensions.with_data.iter().any(|e| is_disk_ext(e));
     }
     if !has_zip_ext(path) {
         return false;
@@ -596,13 +627,32 @@ mod tests {
             "mixed.7z",
             &[("Game.sfc", b"rom"), ("disk1.st", b"disk")]
         ));
-        assert!(!direct("empty.7z", &[("Game.sfc", b"")]));
+        // A system absent from the catalog: still a cartridge, extracted like the others.
+        assert!(direct("lynx.7z", &[("California Games.lnx", b"rom")]));
+        assert!(!direct("cd.7z", &[("a.cue", b"cue"), ("a.bin", b"track")]));
+        // Neither is a disk: the extraction says what is wrong.
+        assert!(direct("empty.7z", &[("Game.sfc", b"")]));
         let broken = dir.path().join("broken.7z");
         std::fs::write(&broken, b"not a 7z").unwrap();
         assert!(matches!(
             content_spec("mystery", &GameContent::Files(vec![broken]), &prefs),
-            ContentSpec::Media { .. }
+            ContentSpec::File(_)
         ));
+    }
+
+    #[test]
+    fn a_playlist_that_lists_a_7z_is_seen() {
+        let dir = crate::test_dir::TestDir::new();
+        let lists = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            playlist_lists_7z(&path)
+        };
+        assert!(lists("a.m3u", "a.st\n sub\\b.7Z |Disk 2\r\n"));
+        assert!(lists("bom.m3u8", "\u{feff}a.7z"));
+        assert!(!lists("b.m3u", "# a.7z\na.zip|b.7z\n"));
+        assert!(!lists("c.txt", "a.7z"));
+        assert!(!playlist_lists_7z(&dir.path().join("missing.m3u")));
     }
 
     /// Essai CPC 5.0: a zip of floppies for cap32 is a media set (the runtime extracts the images); hatarib,

@@ -11,18 +11,18 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use egui::{Key, Label, ProgressBar, RichText};
+use egui::{Event, Key, Label, ProgressBar, RichText};
 use emu_runtime::{PreparedLaunch, RuntimeError};
 
 use super::worker::Task;
 use super::{Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, notify, text};
+use crate::GameContent;
 use crate::cores_ui;
 use crate::launch_prepare::{
-    ContentInput, Plan, PreparedGame, ResolvedLaunch, core_extensions, may_need_preparation, plan,
-    throttled,
+    ContentInput, Plan, PreparedGame, ResolvedLaunch, core_extensions, may_need_preparation,
+    needs_plan, plan, throttled,
 };
 use crate::sevenz_names;
-use crate::{GameContent, UiError};
 
 /// Longest wait for a cancelled extraction when the window closes; what it leaves is then swept after 24 h.
 const EXIT_WAIT: Duration = Duration::from_secs(15);
@@ -74,6 +74,8 @@ enum Stage {
 pub(super) struct Preparation {
     stage: Stage,
     focus: bool,
+    /// Enter and Space are ignored until released: held since the launch, their repetition would press « Annuler ».
+    keys_held: bool,
 }
 
 fn files_of(content: &GameContent) -> &[PathBuf] {
@@ -100,12 +102,14 @@ impl LibraryUi {
     /// Whether starting `request` again needs this gate (the extracted game went away with the core).
     pub(super) fn must_prepare_again(&self, request: &LaunchRequest) -> bool {
         !sevenz_names::to_list(files_of(&request.content)).is_empty()
-            || self.plan_of(request).is_ok_and(|plan| plan.is_some())
+            || self.with_input(request, |input, extensions| {
+                needs_plan(&self.preparer, input, &extensions).unwrap_or(false)
+            })
     }
 
     /// The host closed the game to start it again: this gate, and no other dialog.
     pub(super) fn restart(&mut self, request: LaunchRequest) {
-        self.restarting = Some(request);
+        self.past_gates = Some(request);
     }
 
     /// Launch events that need an extraction are held back; the others pass as they are.
@@ -113,7 +117,7 @@ impl LibraryUi {
         if let Some(next) = self.to_list.take() {
             self.start_listing(next, ctx);
         }
-        let mut requests: Vec<LaunchRequest> = self.restarting.take().into_iter().collect();
+        let mut requests: Vec<LaunchRequest> = self.past_gates.take().into_iter().collect();
         let mut events = Vec::new();
         for event in std::mem::take(&mut self.events) {
             match event {
@@ -129,13 +133,14 @@ impl LibraryUi {
         self.events = events;
     }
 
-    fn plan_of(&self, request: &LaunchRequest) -> Result<Option<Plan>, UiError> {
-        if !may_need_preparation(&request.content) {
-            return Ok(None);
-        }
+    /// Calls `f` with what the preparation of `request` looks at, and the extensions of its core.
+    fn with_input<T>(
+        &self,
+        request: &LaunchRequest,
+        f: impl FnOnce(&ContentInput<'_>, Vec<String>) -> T,
+    ) -> T {
         let info = self.cores.manager().and_then(|m| m.info(&request.core));
-        plan(
-            &self.preparer,
+        f(
             &ContentInput {
                 core: &request.core_path,
                 content: &request.content,
@@ -166,15 +171,16 @@ impl LibraryUi {
             self.start_listing(Next::Prepare(Box::new(request)), ctx);
             return None;
         }
-        let Plan { input, resolved } = match self.plan_of(&request) {
-            Ok(Some(plan)) => plan,
-            Ok(None) => return Some(request),
-            Err(e) => {
-                let why = crate::ui::text::launch_error(&e);
-                self.abort_preparation(text::launch_failed(&request.title, &why));
-                return None;
-            }
-        };
+        let Plan { input, resolved } =
+            match self.with_input(&request, |input, ext| plan(&self.preparer, input, ext)) {
+                Ok(Some(plan)) => plan,
+                Ok(None) => return Some(request),
+                Err(e) => {
+                    let why = crate::ui::text::launch_error(&e);
+                    self.abort_preparation(text::launch_failed(&request.title, &why));
+                    return None;
+                }
+            };
         let run = Arc::clone(&self.preparer.run);
         let task = Task::spawn("prepare", notify(ctx), move |cancel, progress| {
             let mut report = throttled(|p| {
@@ -212,7 +218,11 @@ impl LibraryUi {
     }
 
     fn start_stage(&mut self, stage: Stage, ctx: &egui::Context) {
-        self.preparation = Some(Preparation { stage, focus: true });
+        self.preparation = Some(Preparation {
+            stage,
+            focus: true,
+            keys_held: true,
+        });
         // The window is drawn by the next frame, whatever the task does.
         ctx.request_repaint();
     }
@@ -244,7 +254,8 @@ impl LibraryUi {
             {
                 match next {
                     Next::Decide(args) => self.launch_listed(*args),
-                    Next::Prepare(request) => self.events.push(LibraryEvent::Launch(request)),
+                    // Not an event: the other gates have already let it through.
+                    Next::Prepare(request) => self.past_gates = Some(*request),
                 }
             }
             return;
@@ -257,9 +268,22 @@ impl LibraryUi {
     /// `true`: « Annuler » (button, Échap, or the same keys sent by a pad).
     fn draw_preparation(&mut self, ctx: &egui::Context) -> bool {
         let scanning = self.scan.is_some();
-        let Some(Preparation { stage, focus }) = &mut self.preparation else {
+        let Some(Preparation {
+            stage,
+            focus,
+            keys_held,
+        }) = &mut self.preparation
+        else {
             return false;
         };
+        if *keys_held {
+            let press = [Key::Enter, Key::Space];
+            *keys_held = ctx.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e, Event::Key { key, .. } if press.contains(key)));
+                press.iter().any(|k| i.key_down(*k))
+            });
+        }
         let (title, progress, cancelling) = match stage {
             Stage::Listing { next, .. } => (next.title(), None, false),
             Stage::Extracting {
@@ -389,7 +413,7 @@ impl LibraryUi {
     /// Window closed during an extraction: cancelled, and the process waits for it to remove what it wrote.
     pub(crate) fn finish_preparation_before_exit(&mut self) {
         self.to_list = None;
-        self.restarting = None;
+        self.past_gates = None;
         if let Some(Preparation {
             stage: Stage::Extracting { mut task, .. },
             ..

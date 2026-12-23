@@ -4,9 +4,11 @@
 //! games that cannot be tried, official systems untouched. The child of the dry run is a shell script (Unix);
 //! everything else runs everywhere. Every test shares the one published catalog and has its own data folder.
 
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-#[cfg(unix)]
 use std::time::Duration;
 
 use emu_ui::library_db::{
@@ -272,4 +274,27 @@ fn an_official_system_passes_the_gate_untouched() {
     });
     assert_eq!(launched.len(), 1);
     assert_eq!(h.dialog(), DialogKind::None);
+}
+
+/// The list of the archive and its extraction come after the warning, which is not shown again for them.
+#[test]
+fn a_game_in_a_7z_is_warned_about_once_then_extracted() {
+    let _guard = lock();
+    let f = fixture();
+    let mut h = LibraryHarness::open(f.dirs.clone(), config(true, false));
+    let archive = f.game.with_file_name("Game.7z");
+    let bytes = sevenz::write(sevenz::Method::Copy, false, &[("Game.fic", b"rom")], &[]);
+    std::fs::write(&archive, bytes).unwrap();
+    assert!(h.launch(&to_launch(&f, "Packed", &archive)).is_empty());
+    assert_eq!(h.dialog(), DialogKind::Untested { can_try: false });
+    let mut launched = h.answer(Answer::Primary);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while launched.is_empty() {
+        assert_eq!(h.dialog(), DialogKind::None, "asked again");
+        assert!(std::time::Instant::now() < deadline, "never launched");
+        std::thread::sleep(Duration::from_millis(5));
+        launched = h.frame();
+    }
+    assert_eq!(launched.len(), 1, "{launched:?}");
+    assert_eq!(launched[0].title, "Packed");
 }

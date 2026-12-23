@@ -30,14 +30,15 @@ fn setup(archive: &[u8]) -> Run {
     let data = dir.path().join("data");
     let temp = dir.path().join("temp");
     let roms = dir.path().join("collection");
-    let info = data.join("cores").join("info");
+    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let info = data.join("cores").join(platform).join("info");
     for d in [&temp, &roms, &info] {
         fs::create_dir_all(d).unwrap();
     }
     let core = mock_core::build(Variant::Default);
     let stem = core.file_stem().unwrap().to_str().unwrap();
     fs::write(
-        info.join(format!("{stem}.info")),
+        info.join(format!("{stem}_libretro.info")),
         "display_name = \"Mock\"\nsupported_extensions = \"bin|md|mock\"\n",
     )
     .unwrap();
@@ -193,7 +194,7 @@ fn a_kill_during_the_extraction_is_not_reported_as_a_crash() {
 }
 
 #[test]
-#[ignore = "needs a display: xvfb-run -a"]
+#[ignore = "needs a display (xvfb-run -a), libXtst and python3"]
 fn a_cartridge_plays_from_its_7z_with_the_saves_of_the_zip() {
     let run = setup(&sevenz::write(
         sevenz::Method::Lzma2,
@@ -201,13 +202,25 @@ fn a_cartridge_plays_from_its_7z_with_the_saves_of_the_zip() {
         &[("Game.md", b"mock cartridge")],
         &[],
     ));
-    let out = run
+    let child = run
         .command(&run.archive)
         .env_remove("WAYLAND_DISPLAY")
         .env("LIBGL_ALWAYS_SOFTWARE", "1")
-        .args(["--frames", "30"])
-        .output()
+        .spawn()
         .expect("emu-rust");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(run.extracted().len(), 1, "extracted while it plays");
+    // The mock core writes to its SRAM while Start (Enter) is held.
+    let injected = Command::new("python3")
+        .arg("-I")
+        .arg(mock_core::workspace_root().join("tests/tools/xinject.py"))
+        .arg(std::env::var("DISPLAY").expect("a display"))
+        .args(["focus", "down", "Return", "sleep", "0.5", "up", "Return"])
+        .status()
+        .expect("python3");
+    assert!(injected.success(), "xinject failed");
+    signal(&child, "TERM");
+    let out = child.wait_with_output().expect("emu-rust");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     let saves: Vec<_> = files(&run.data.join("saves"))

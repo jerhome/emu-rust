@@ -794,7 +794,7 @@ pub fn core_copy_failed(path: &std::path::Path, e: &dyn std::fmt::Display) -> St
 }
 
 /// Floppies or a DOS game in a `.7z`, for a core that does not read this format. TODO(#17): remove.
-pub const LAUNCH_7Z_DISKS: &str = "ce jeu est dans une archive .7z, dont emu-rust ne sait pas encore sortir les \
+pub const LAUNCH_7Z_DISKS: &str = "ce jeu utilise une archive .7z, dont emu-rust ne sait pas encore sortir les \
                                    disquettes ni les jeux DOS. Décompressez-la ou refaites-la en .zip (puis rescannez \
                                    la bibliothèque).";
 
@@ -803,6 +803,7 @@ pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String
     let name = files
         .iter()
         .find(|f| crate::content::has_7z_ext(f))
+        .or(files.first())
         .and_then(|f| f.file_name())
         .map(|n| sanitize_core_line(&n.to_string_lossy()))
         .unwrap_or_default();

@@ -586,6 +586,9 @@ impl App {
             port_devices: launch_pad
                 .map(|(_, id)| crate::pad_mode::port_devices(id))
                 .unwrap_or_default(),
+            // Both for a `.7z` the emulator extracts itself. Written out: a default gate would be another one.
+            archive_cache_bytes: crate::launch_prepare::ARCHIVE_CACHE_BYTES,
+            decode_gate: crate::library::decode_gate(),
         };
         let mut emulator = match prepared {
             Some(game) => Emulator::load_prepared(&options.core, game, identity, emulator_options)?,

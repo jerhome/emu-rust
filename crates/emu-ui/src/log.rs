@@ -508,8 +508,8 @@ where
     }
 }
 
-/// Crates decoding the `.7z` archives, only called by emu-library, which catches their panics and reports the archive
-/// as damaged (ADR 0027). Not `libbz2-rs-sys`: a panic there stops the process.
+/// Crates decoding the `.7z` archives, only called by emu-library (scan) and emu-runtime (launch), which catch their
+/// panics and report the archive as damaged (ADR 0027). Not `libbz2-rs-sys`: a panic there stops the process.
 const CAUGHT_CRATES: [&str; 3] = ["sevenz-rust2-", "lzma-rust2-", "ppmd-rust-"];
 
 /// `<crate>-<version>/…` of a source file of [`CAUGHT_CRATES`] in the registry of Cargo.

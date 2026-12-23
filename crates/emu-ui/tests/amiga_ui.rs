@@ -83,6 +83,7 @@ impl Env {
             port_devices: Vec::new(),
             cache_dir: self.dirs.root.join("cache"),
             provide_vfs: false,
+            ..EmulatorOptions::default()
         }
     }
 }

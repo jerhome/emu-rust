@@ -1,6 +1,11 @@
 //! Extensions of the files inside a `.7z`, for the launch (pad style, BIOS table, cartridge or floppies). Listing a
 //! `.7z` can take [`emu_library::archive::MAX_7Z_LIST_TIME`]: a worker thread does it before the launch is decided, and
 //! the interface thread only reads what is remembered here. The stored names never leave this module.
+//!
+//! The runtime lists the archive again when it extracts it, but its answer comes too late (and never for a core that
+//! reads `.7z` itself): the content rules of a core absent from `cores.toml` are needed before the preparation, and the
+//! pad style by every launch. Only the header is decoded (bounded), so the gate of the decoders is not taken, as in the
+//! scan.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};

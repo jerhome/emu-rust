@@ -111,6 +111,7 @@ fn emu_options(dirs: &DataDirs, core_variables: Vec<(String, String)>) -> Emulat
         port_devices: Vec::new(),
         cache_dir: dirs.cache_dir(),
         provide_vfs: false,
+        ..EmulatorOptions::default()
     }
 }
 

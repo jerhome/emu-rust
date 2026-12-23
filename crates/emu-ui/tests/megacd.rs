@@ -130,6 +130,7 @@ fn emu_options(data: &Path, variables: Vec<(String, String)>) -> EmulatorOptions
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     }
 }
 
