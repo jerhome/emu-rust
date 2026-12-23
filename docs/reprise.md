@@ -4,26 +4,40 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-23 (Mac) — branche `wip-8.1`
+## État au 2026-12-23 au soir — branche `wip-8.1`
 
-- **#15 fait** (cartouches `.7z` reconnues au scan). Worktree `../emu-rust-wt81`. **Suite** : `/clear`, puis
-  `/mattpocock-skills:implement #16` ; ensuite #17, #18, #19 (spec : #14). #6 attend #19.
-- Bornes finales au design §2.1 (en-tête 24 576 Kio, listing 10 s) ; bzip2 gardé, risque accepté (ADR 0027).
-- **À reprendre en #16** :
-  - retirer le refus provisoire (`TODO(#16)`, `is_7z_the_core_cannot_read`, `text::LAUNCH_7Z`) ; la ligne de commande
-    donne encore un `.7z` brut au core ;
-  - mêmes bornes et même contrat dans `emu-runtime`, test d'égalité dans `emu-ui` (`MAX_7Z_LIST_TIME` compris) ;
-    verrou commun : `library::worker::decode_gate()` ;
-  - filtrer les noms (`list_entries` rend le nom brut) ; ne pas lister un `.7z` sur le fil de l'interface (10 s) ;
-  - rattraper les paniques du décodeur : le Journal les classe déjà en Info (`log.rs`, `CAUGHT_CRATES`) ;
-  - odeurs reportées : quatre lecteurs de répertoire zip à côté d'`emu_library::archive`, type pour le verrou, outils
-    d'E/S mêlés à `archive.rs`, `MAX_7Z_ENTRIES` qui borne aussi le `.zip`.
-- **À voir en #18** : une archive sans jeu avec un `README.md` est cochée au rangement (`.md` = Mega Drive, `.zip`
-  aussi) ; sauvegardes d'état de puae et hatari : retiennent-elles le chemin des disquettes ?
+- **#15 et #16 faits** (cartouches `.7z` reconnues, puis lancées). Worktree `../emu-rust-wt81`. **Suite** : `/clear`, puis
+  `/mattpocock-skills:implement #17` (lancer Claude **dans** le worktree : les agents de `.claude/agents` y
+  sont alors chargés) ; ensuite #18, #19 (spec : #14). #6 attend #19.
+- **En place depuis #16** : `emu-runtime` (`prepare.rs`, `sevenz.rs`, `content_dir.rs`), portail
+  `emu-ui/src/library/prepare.rs`, logique commune avec la ligne de commande `launch_prepare.rs`, listing hors du fil de
+  l'interface `sevenz_names.rs`. Règles de codeurs et de mémoire **copiées** entre `emu-library` et `emu-runtime` : toute
+  correction se fait dans les deux (le test d'égalité ne voit que les constantes).
+- **Décision du 2026-12-23** : un `.7z` lancé après le `.zip` du même nom devient « Jeu (2) » (ADR 0027), à écrire au
+  CHANGELOG et au guide d'essai en #19.
+- **À reprendre en #17** :
+  - retirer le refus provisoire des disquettes et du DOS (`TODO(#17)`, `text::LAUNCH_7Z_DISKS`), `.m3u` citant un `.7z`
+    compris, en bibliothèque et en ligne de commande. **Ne pas livrer sans #17** : VICE, dont le `.info` omet `7z`,
+    recevait l'archive en 8.0 ;
+  - trancher les cartouches d'ordinateur en `.7z` (C64 `.crt`, MSX), refusées avec les disquettes ;
+  - `cap32` en `ContentSpec::File` ne recevrait que la première disquette ;
+  - disque ajouté du menu : attente du verrou de 2 s, `ArchiveError::Busy` déjà là.
+- **À voir en #18** : `archive_cache_bytes` est une constante de 2 Go (`TODO(#18)`) ; une archive sans jeu avec un
+  `README.md` est cochée au rangement (`.md` = Mega Drive, `.zip` aussi) ; sauvegardes d'état de puae et hatari :
+  retiennent-elles le chemin des disquettes ?
 - **Avant #19** : `cargo about generate --locked --fail`, manuel (`.7z`, « Voir les fichiers non lus »), CHANGELOG.
-- Trois avertissements de `scan.rs` gardent un chemin complet au Journal (piste illisible, jaquette, marqueur de scan).
+- **Dettes** :
+  - premier fichier de jeu vide (0 octet) dans une archive : lancé alors que le scan le saute (`.zip` aussi) ;
+  - fenêtre de préparation DOS : Entrée gardée enfoncée l'annule (corrigé pour le `.7z` seulement) ;
+  - `list_entries` ne s'annule pas (10 s au plus, sans rien écrire) ;
+  - câblage de `library/host.rs` (redémarrage, fermeture pendant une extraction) sans test ;
+  - odeurs reportées de #15 : quatre lecteurs de répertoire zip à côté d'`emu_library::archive`, type pour le verrou,
+    outils d'E/S mêlés à `archive.rs`, `MAX_7Z_ENTRIES` qui borne aussi le `.zip` ;
+  - trois avertissements de `scan.rs` gardent un chemin complet au Journal (piste illisible, jaquette, marqueur de scan).
 - **OVH** : 7-Zip dans `~/.local/bin/7z` ; vraies archives dans `~/7z-essai-81/out` (test ignoré, `EMU_7Z_DIR`), à garder
-  jusqu'à la livraison ; captures de l'application : bibliothèques X11 dans `~/cap/lib`.
+  jusqu'à la livraison. Tests avec fenêtre (`--ignored` : `launch_7z`, `launch_witness`, `shutdown`), non lancés par
+  `check.sh` : `LD_LIBRARY_PATH=$HOME/cap/lib/usr/lib/x86_64-linux-gnu xvfb-run -a cargo test …` (`libxkbcommon-x11`
+  n'est pas installée sur le système).
 
 ## État au 2026-12-21 22:12 (Mac)
 

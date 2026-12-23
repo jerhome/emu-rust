@@ -74,8 +74,8 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
 - **Règle générale** (T2-3) : toute règle du `.zip` vaut pour le `.7z`, avec un test par règle, sauf exceptions écrites
   ici : DOS, `block_extract`, nettoyage du cache.
 - **Préparation avant l'émulateur** (T2-1) : un `.7z` est extrait **avant** `App::build`, dans un thread de travail,
-  avec une fenêtre de progression et « Annuler » (modèle : la préparation d'un dossier DOS). L'API de préparation
-  (`emu-runtime`) ne dépend pas du format ; le chemin du `.zip` reste inchangé en 8.1.
+  avec une fenêtre de progression et « Annuler » (modèle : la préparation d'un dossier DOS). Seul repli sur
+  le fil de l'interface : le chargement direct (design §3.1). L'API de préparation (`emu-runtime`) ne dépend pas du format ; le chemin du `.zip` reste inchangé en 8.1.
 - **Lancement** (`emu-runtime`) : cartouche **toujours écrite** dans le dossier temporaire privé (T2-6), disquettes en
   copie de travail ; solide décodé en une passe pour toutes les entrées voulues ;
   **bornes absolues seulement** (aucun ratio de compression) : taille déclarée par entrée, total
@@ -175,7 +175,7 @@ Contrats de référence : ADR 0025 (systèmes personnalisés, catalogue), ADR 00
    atomique existante ne laisse un temporaire `.<nom>.tmp-<pid>` qu'après un arrêt brutal ; il est remplacé à la
    prochaine écriture du même nom par un processus de même pid, et rend son dossier non intact (jamais évincé).
 5. **Contrat 7.5** : `firmware_advice` inchangée ; erreurs d'extraction (`ArchiveError`, non exhaustif) rendues
-   par `theme::error_box` avec bouton « Copier » et écrites au Journal, **sans chemin complet** (règle 8.0.1 : texte
+   par `Dialog::Message` avec bouton « Copier » et écrites au Journal, **sans chemin complet** (règle 8.0.1 : texte
    copié = texte affiché) ; l'annulation n'est pas une erreur.
 6. **Thème 7.3** : barre de progression et bouton « Annuler » en `theme::`, aucun `Color32` brut.
 
