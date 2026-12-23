@@ -144,6 +144,7 @@ pub fn sweep_stale_in(dir: &Path, now: SystemTime) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prepare::tests::test_dir::TestDir;
 
     fn tomorrow() -> SystemTime {
         SystemTime::now() + Duration::from_secs(25 * 3600)
@@ -151,7 +152,7 @@ mod tests {
 
     #[test]
     fn sweep_removes_only_old_content_folders() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new();
         let old = tmp.path().join("emu-rust-content-abc");
         let other = tmp.path().join("something-else");
         let file = tmp.path().join("emu-rust-content-file");
@@ -167,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_folder_in_use_is_kept_and_an_abandoned_one_is_removed() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new();
         let used = ContentDir::new_in(tmp.path()).unwrap();
         fs::write(used.path().join("g.lnx"), b"x").unwrap();
         // As left by a dead process: the lock file is there, nobody holds it.
@@ -188,7 +189,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_does_not_pass_for_a_lock() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new();
         let used = ContentDir::new_in(tmp.path()).unwrap();
         let forged = tmp.path().join("emu-rust-content-abc");
         fs::create_dir(&forged).unwrap();

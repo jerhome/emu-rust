@@ -286,4 +286,4 @@ fn archive_name(spec: &ContentSpec) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -242,20 +242,27 @@ fn a_7z_is_played_and_named_exactly_like_a_zip() {
     }
 }
 
+fn sram(emu: &Emulator) -> Vec<u8> {
+    emu.memory(MemoryKind::SaveRam).unwrap().to_vec()
+}
+
+/// The mock writes the number of the frame in its SRAM when Start is pressed.
+fn write_sram(emu: &mut Emulator, frame: u64) {
+    let mut start = ScriptedInput::new().press(0, JoypadButton::Start, frame..frame + 1);
+    for _ in 0..5 {
+        emu.run_frame(&mut start, &mut CollectSink::default())
+            .unwrap();
+    }
+}
+
 #[test]
 fn saves_and_states_are_found_at_the_next_launch() {
     let bench = Bench::new(&[]);
     let archive = bench.archive();
     let core = mock_core::build(Variant::Default);
-    let sram = |emu: &Emulator| emu.memory(MemoryKind::SaveRam).unwrap().to_vec();
     let mut emu = bench.launch(&core, &archive).unwrap();
     let blank = sram(&emu);
-    // The mock writes its SRAM when Start is pressed.
-    let mut start = ScriptedInput::new().press(0, JoypadButton::Start, 2..3);
-    for _ in 0..5 {
-        emu.run_frame(&mut start, &mut CollectSink::default())
-            .unwrap();
-    }
+    write_sram(&mut emu, 2);
     emu.save_state(3).unwrap();
     let (state, saved) = (emu.serialize_state().unwrap(), sram(&emu));
     assert_ne!(saved, blank);
@@ -266,6 +273,52 @@ fn saves_and_states_are_found_at_the_next_launch() {
         assert_eq!(sram(&emu), saved);
         emu.load_state(3).unwrap();
         assert_eq!(emu.serialize_state().unwrap(), state);
+    }
+}
+
+/// Decision of 2026-12-23 (ADR 0027): another file of the same name is another game, whatever it holds. Its saves start
+/// blank under `(2)` and those of the `.zip` are left alone, whether the `.zip` is still there or not.
+#[test]
+fn a_7z_launched_after_the_zip_of_the_same_name_is_its_homonym() {
+    for zip_removed in [false, true] {
+        let bench = Bench::new(&[]);
+        let core = mock_core::build(Variant::Default);
+        let zip = put_zip(&bench);
+        let mut emu = bench.launch(&core, &zip).unwrap();
+        let blank = sram(&emu);
+        write_sram(&mut emu, 2);
+        let state = emu.save_state(3).unwrap();
+        let (srm, saved) = (emu.sram_path(), sram(&emu));
+        assert_ne!(saved, blank);
+        drop(emu);
+        let state_bytes = fs::read(&state).unwrap();
+        if zip_removed {
+            fs::remove_file(&zip).unwrap();
+        }
+
+        let archive = bench.archive();
+        let mut emu = bench.launch(&core, &archive).unwrap();
+        assert_eq!(emu.game_name(), "Game (World) (2)", "{zip_removed}");
+        assert_eq!(sram(&emu), blank);
+        assert!(emu.load_state(3).is_err());
+        write_sram(&mut emu, 4);
+        emu.save_state(3).unwrap();
+        let own = sram(&emu);
+        assert_ne!(own, saved);
+        drop(emu);
+        assert_eq!(fs::read(&srm).unwrap(), saved);
+        assert_eq!(fs::read(&state).unwrap(), state_bytes);
+
+        // Each one finds its own again.
+        let emu = bench.launch(&core, &archive).unwrap();
+        assert_eq!(emu.game_name(), "Game (World) (2)");
+        assert_eq!(sram(&emu), own);
+        drop(emu);
+        if !zip_removed {
+            let emu = bench.launch(&core, &zip).unwrap();
+            assert_eq!(emu.game_name(), "Game (World)");
+            assert_eq!(sram(&emu), saved);
+        }
     }
 }
 

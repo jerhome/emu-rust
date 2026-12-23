@@ -7,7 +7,7 @@ use crate::sevenz::test_point;
 #[path = "../../../../tests/support/sevenz.rs"]
 mod support;
 #[path = "../../../../tests/support/test_dir.rs"]
-mod test_dir;
+pub(crate) mod test_dir;
 
 use std::sync::atomic::Ordering;
 
