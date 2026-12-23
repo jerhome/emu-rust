@@ -35,9 +35,9 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
     outils d'E/S mêlés à `archive.rs`, `MAX_7Z_ENTRIES` qui borne aussi le `.zip` ;
   - trois avertissements de `scan.rs` gardent un chemin complet au Journal (piste illisible, jaquette, marqueur de scan).
 - **OVH** : 7-Zip dans `~/.local/bin/7z` ; vraies archives dans `~/7z-essai-81/out` (test ignoré, `EMU_7Z_DIR`), à garder
-  jusqu'à la livraison. Tests avec fenêtre (`--ignored` : `launch_7z`, `launch_witness`, `shutdown`), non lancés par
-  `check.sh` : `LD_LIBRARY_PATH=$HOME/cap/lib/usr/lib/x86_64-linux-gnu xvfb-run -a cargo test …` (`libxkbcommon-x11`
-  n'est pas installée sur le système).
+  jusqu'à la livraison. Tests avec fenêtre (`--ignored` : `launch_7z`, `launch_witness`, `shutdown`) : `check.sh` les
+  lance (étape `window`) dès que `libxkbcommon-x11` est là, et annonce le saut sinon. Elle n'est pas installée sur le
+  système ; repli : `LD_LIBRARY_PATH=$HOME/cap/lib/usr/lib/x86_64-linux-gnu bash scripts/check.sh window`.
 
 ## État au 2026-12-21 22:12 (Mac)
 
