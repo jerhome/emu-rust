@@ -150,6 +150,7 @@ fn cartridges() -> Vec<Cartridge> {
         plain("mastersystem", "f.sms", 6),
         plain("gba", "g.gba", 7),
         plain("32x", "h.32x", 8),
+        plain("c64", "m.crt", 9),
         decoded("nes", "i.nes", ines(&noise(8192, 20)), 16),
         decoded("snes", "j.smc", copier, 512),
         decoded(
@@ -402,6 +403,242 @@ fn both_formats_follow_the_same_rules() {
         assert_eq!(fx.scan().unchanged, 3, "{format:?}");
     }
     assert_eq!(messages[0], messages[1]);
+}
+
+/// `(file stem, system, entry, title, media)` of every game, by path.
+fn listed(lib: &Library) -> Vec<(String, String, String, String, Vec<PathBuf>)> {
+    let mut games = lib.games().unwrap();
+    games.sort_by(|a, b| a.path.cmp(&b.path));
+    games
+        .into_iter()
+        .map(|g| {
+            let stem = g.path.file_stem().unwrap().to_str().unwrap().to_owned();
+            let entry = g.entry.unwrap_or_default();
+            (stem, g.system, entry, g.title, g.media)
+        })
+        .collect()
+}
+
+/// The first disk in disk order is the entry, the one the DAT is asked about, wherever it is stored.
+#[test]
+fn several_floppies_in_one_archive_are_ordered_and_grouped_in_both_formats() {
+    // (archive, names in stored order, system, first disk, title).
+    let cases: [(&str, &[&str], &str, &str, &str); 9] = [
+        (
+            "amiga marked",
+            &[
+                "H (Disk 2 of 3).adf",
+                "H (Disk 3 of 3).adf",
+                "H (Disk 1 of 3).adf",
+            ],
+            "amiga",
+            "H (Disk 1 of 3).adf",
+            "amiga marked",
+        ),
+        (
+            // By number, not by name.
+            "amiga numbers",
+            &["N (Disk 10 of 11).adf", "N (Disk 2 of 11).adf"],
+            "amiga",
+            "N (Disk 2 of 11).adf",
+            "amiga numbers",
+        ),
+        (
+            "amiga plain",
+            &["Zeta.adf", "alpha.adf"],
+            "amiga",
+            "alpha.adf",
+            "amiga plain",
+        ),
+        (
+            "c64 marked",
+            &["a (Disk 2).g64", "a (Disk 1).d64"],
+            "c64",
+            "a (Disk 1).d64",
+            "c64 marked",
+        ),
+        (
+            // A program next to the disks: not a set, the first stored entry is the game.
+            "c64 program",
+            &["B (Disk 2).d64", "B (Disk 1).d64", "loader.prg"],
+            "c64",
+            "B (Disk 2).d64",
+            "c64 program",
+        ),
+        (
+            "c64 sides",
+            &["dir/Q (Side B).d64", "dir/Q (Side A).d64"],
+            "c64",
+            "Q (Side A).d64",
+            "c64 sides",
+        ),
+        (
+            "st dat",
+            &["G (Disk 2).st", "G (Disk 1).st"],
+            "atarist",
+            "G (Disk 1).st",
+            "Known",
+        ),
+        (
+            "st mixed formats",
+            &["M (Disk 2).msa", "M (Disk 1).st"],
+            "atarist",
+            "M (Disk 1).st",
+            "st mixed formats",
+        ),
+        (
+            "st plain",
+            &["second.st", "First.st"],
+            "atarist",
+            "First.st",
+            "st plain",
+        ),
+    ];
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let mut expected = Vec::new();
+        for (seed, (name, stored, system, first, title)) in (0u32..).zip(cases) {
+            let disks: Vec<Vec<u8>> = (0..stored.len())
+                .map(|i| noise(2000, seed * 8 + i as u32))
+                .collect();
+            let files: Files<'_> = stored
+                .iter()
+                .zip(&disks)
+                .map(|(n, d)| (*n, &d[..]))
+                .collect();
+            let path = fx.put(&format!("{name}.{}", format.ext()), &format.pack(&files));
+            if name == "st dat" {
+                let first_disk = &disks[stored.iter().position(|n| *n == first).unwrap()];
+                fx.import(system, "Known (Disk 1 of 2)", first_disk);
+            }
+            let media = if name == "c64 program" {
+                Vec::new()
+            } else {
+                vec![path]
+            };
+            let [name, system, first, title] = [name, system, first, title].map(str::to_owned);
+            expected.push((name, system, first, title, media));
+        }
+        let report = fx.scan();
+        assert!(report.errors.is_empty(), "{format:?}: {report:?}");
+        assert_eq!(listed(&fx.lib), expected, "{format:?}");
+        assert_eq!(fx.scan().unchanged, cases.len() as u64, "{format:?}");
+    }
+}
+
+#[test]
+fn a_dos_archive_is_recognised_in_both_formats() {
+    let program = b"MZ-game-exe-bytes".as_slice();
+    let level = noise(3000, 1);
+    let disc = noise(4096, 2);
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let ext = format.ext();
+        fs::create_dir(fx.roms.join("dos")).unwrap();
+        fs::create_dir(fx.roms.join("games")).unwrap();
+        let archives: [(&str, &str, Files<'_>); 5] = [
+            // Under `dos/`, whatever the archive holds.
+            ("dos", "data", vec![("other.dat", &disc)]),
+            ("dos", "disc", vec![("game.iso", &disc)]),
+            (
+                "dos",
+                "floppies",
+                vec![("G (Disk 2).st", &level), ("G (Disk 1).st", &disc)],
+            ),
+            // Elsewhere, a program makes it one.
+            (
+                "games",
+                "packed",
+                vec![("sub/GAME.EXE", program), ("sub/LEVEL.DAT", &level)],
+            ),
+            (
+                "games",
+                "with cd",
+                vec![("RUN.BAT", b"@echo"), ("d.cue", b"FILE")],
+            ),
+        ];
+        for (folder, name, files) in &archives {
+            let path = fx.roms.join(folder).join(format!("{name}.{ext}"));
+            write(&path, &format.pack(files));
+        }
+        let line = |rom: &str, data: &[u8]| DatEntry {
+            game: "Alpha (1992)".to_owned(),
+            rom_name: rom.to_owned(),
+            size: data.len() as u64,
+            crc32: crc32fast::hash(data),
+            sha1: None,
+            serial: None,
+            region: None,
+        };
+        let dat = Dat {
+            name: "DOS".into(),
+            version: None,
+            entries: vec![line("GAME.EXE", program), line("LEVEL.DAT", &level)],
+        };
+        fx.lib.import_dat("dos", &dat, None).unwrap();
+        let report = fx.scan();
+        assert!(report.errors.is_empty(), "{format:?}: {report:?}");
+        let game = |name: &str, title: &str| {
+            (
+                name.to_owned(),
+                "dos".to_owned(),
+                String::new(),
+                title.to_owned(),
+                Vec::new(),
+            )
+        };
+        assert_eq!(
+            listed(&fx.lib),
+            [
+                game("data", "data"),
+                game("disc", "disc"),
+                game("floppies", "floppies"),
+                game("packed", "Alpha (1992)"),
+                game("with cd", "with cd"),
+            ],
+            "{format:?}"
+        );
+        assert_eq!(fx.scan().unchanged, 5, "{format:?}");
+    }
+}
+
+/// A `.m3u` is the game and hides the archives it lists, which it follows its folder for.
+#[test]
+fn a_playlist_of_archives_is_the_same_game_in_both_formats() {
+    let disks = [noise(2000, 1), noise(2000, 2)];
+    for format in BOTH {
+        for (folder, system) in [("amiga", "amiga"), ("atarist", "atarist"), ("c64", "c64")] {
+            let what = format!("{format:?} {system}");
+            let mut fx = Base::in_memory();
+            let dir = fx.roms.join(folder);
+            fs::create_dir(&dir).unwrap();
+            let names = ["one", "two"].map(|n| format!("{n}.{}", format.ext()));
+            let ext = match system {
+                "amiga" => "adf",
+                "atarist" => "st",
+                _ => "d64",
+            };
+            for (name, disk) in names.iter().zip(&disks) {
+                let inner = format!("disk.{ext}");
+                write(&dir.join(name), &format.pack(&[(&inner, disk)]));
+            }
+            assert_eq!(fx.scan().added, 2, "{what}");
+            // Playlist order, not name order.
+            let list = format!("{}\n{}\n", names[1], names[0]);
+            write(&dir.join("Game.m3u"), list.as_bytes());
+            let report = fx.scan();
+            assert!(report.errors.is_empty(), "{what}: {report:?}");
+            let expected = (
+                "Game".to_owned(),
+                system.to_owned(),
+                String::new(),
+                "Game".to_owned(),
+                vec![dir.join(&names[1]), dir.join(&names[0])],
+            );
+            assert_eq!(listed(&fx.lib), [expected], "{what}");
+            assert_eq!(fx.scan().unchanged, 1, "{what}");
+        }
+    }
 }
 
 #[test]
