@@ -578,7 +578,9 @@ proposé par défaut **sans acceptation explicite de l'utilisateur, demandée un
   suppression ordinaire est donc refusée. Le dialogue propose « Oublier ses jeux et supprimer » ou « Annuler »
   (défaut) ; la première est **refusée tant qu'un fichier de jeu de ce système reste sous `roms/<id>/`** (liste
   montrée, « Ouvrir le dossier » ; l'utilisateur les déplace ailleurs). Contrôle sur le disque, pas sur les lignes :
-  fichiers que la définition revendique (ses extensions, `.zip` à entrée reconnue), `custom_games_on_disk`. Elle oublie alors les **lignes des jeux
+  fichiers que la définition revendique (ses extensions, `.zip` ou `.7z` à entrée reconnue), `custom_games_on_disk`.
+  Amendement du 2026-12-24 (8.1, #19) : une archive dont on ne peut pas lire tous les noms (abîmée, chiffrée,
+  verrouillée, trop d'entrées) compte comme un jeu présent, pour ne jamais oublier à tort. Elle oublie alors les **lignes des jeux
   seulement** (`forget_system(id, ForgetDats::Keep, ForgetScope::ClaimedBy(catalogue))` : les DAT de cet id sont
   aussi ceux de l'officiel), puis retire la définition. **Portée** (amendement du 2026-11-27 soir, lot PB3) : seules
   les lignes que la définition revendique (extension du chemin, entrées d'un `.zip`) **et** que l'officiel masqué

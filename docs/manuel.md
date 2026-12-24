@@ -176,7 +176,8 @@ Limites :
 - Un jeu DOS converti prend la place du jeu décompressé.
 - Si un core DOS ne lit pas les `.7z`, il n'en accepte ni dans un `.m3u`, ni ajouté depuis le menu **Disquettes**.
 - **Retour à la version 8.0** : n'y revenez pas avec la même bibliothèque. Son scan ne voit pas les `.7z` et retire
-  leurs jeux de la liste (favoris, jaquettes et réglages par jeu perdus). Les sauvegardes restent sur le disque.
+  leurs jeux de la liste (favoris, historique et jaquettes perdus). Les sauvegardes et les réglages par jeu
+  restent sur le disque.
 
 ### Jeux Sega CD 32X
 

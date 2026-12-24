@@ -58,7 +58,7 @@ leurs favoris, leur historique de jeu et leurs jaquettes ; les fichiers et les s
 - **CD archivés** (`.zip` et `.7z`) : toujours refusés au lancement (extraction prévue en 8.1.1) ; en attendant,
   extrayez-les ou convertissez-les en `.chd`.
 - Refusés ou non reconnus : archives chiffrées (aucun mot de passe n'est demandé), compressions zstd, lz4 ou brotli,
-  archives de plus de 1 Gio ou de 4 096 fichiers (65 535 pour un jeu DOS converti), archives demandant plus de 256 Mio
+  archives de plus de 1 Gio ou de 4 096 fichiers (jeux DOS compris), archives demandant plus de 256 Mio
   de mémoire, et celles dont la liste des fichiers prend plus de 10 s à lire. Les volumes `.7z.001`, les `.rar` et les
   archives dans une archive ne sont pas lus.
 - Un jeu déjà joué en `.zip` puis lancé en `.7z` devient « Jeu (2) » et démarre sans les sauvegardes du `.zip`, qui
