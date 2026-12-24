@@ -566,6 +566,11 @@ impl Overlay {
         self.notice = Some(notice);
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
     pub fn set_notice(&mut self, notice: impl Into<String>) {
         self.notice = Some(notice.into());
     }

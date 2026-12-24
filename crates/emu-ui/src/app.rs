@@ -77,6 +77,25 @@ impl App {
     pub(crate) fn emulator(&mut self) -> &mut Emulator {
         &mut self.emulator
     }
+
+    pub(crate) fn add_disk_from_menu(&mut self, path: PathBuf) -> Option<&str> {
+        self.add_disk(path);
+        self.overlay.notice()
+    }
+
+    pub(crate) fn has_temporary_copies(&self) -> bool {
+        self.temporary_copies()
+    }
+}
+
+/// A file of an `emu-rust-content-*` folder of the system temporary directory (design v8.1 §3.2).
+fn in_temporary_folder(file: &Path) -> bool {
+    file.parent().is_some_and(|dir| {
+        dir.starts_with(std::env::temp_dir())
+            && dir
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("emu-rust-content-"))
+    })
 }
 
 /// Why a hosted game ends to be started again by the library.
@@ -87,9 +106,8 @@ pub(crate) enum Restart {
     /// « Réinitialiser les disquettes »: delete `<saves_core_dir>/<game>.disks` first.
     ResetDisks {
         saves_core_dir: PathBuf,
-        game: String,
-        /// Folder actually used by this session (`<game> (n).disks` for a same-name game); `None` without
-        /// working copies.
+        /// Folder actually used by this session (`<game> (n).disks` for a same-name game). `None` (nothing copied,
+        /// or a temporary copy): no folder of disks is touched, none is guessed from the name of the game.
         work_dir: Option<PathBuf>,
         /// Save files the core wrote for this game (`game_saves`, design v3.0 §3.5.3); `None` when the core
         /// declares none or the game has no content name.
@@ -137,15 +155,14 @@ impl Restart {
             Restart::Plain => Ok(false),
             Restart::ResetDisks {
                 saves_core_dir,
-                game,
                 work_dir,
                 core_files,
             } => {
                 // First: a refusal (another window) must leave everything in place.
                 let copies = match work_dir {
-                    Some(dir) => emu_runtime::reset_work_dir(saves_core_dir, dir),
-                    None => emu_runtime::reset_working_copies(saves_core_dir, game),
-                }?;
+                    Some(dir) => emu_runtime::reset_work_dir(saves_core_dir, dir)?,
+                    None => false,
+                };
                 let files = match core_files {
                     Some(f) => {
                         emu_runtime::reset_core_game_files(&f.dir, &f.content_name, &f.patterns)
@@ -1078,6 +1095,44 @@ impl App {
         }
     }
 
+    /// Whether the floppies of this session are on a temporary copy (« Jouer quand même »). The only place that
+    /// says so, read from what the runtime gives: the images are in one of its private temporary folders.
+    /// TODO(#17): ask the runtime once it says it itself.
+    fn temporary_copies(&self) -> bool {
+        self.working_copy
+            && self.emulator.prepared_media().is_some_and(|media| {
+                media.work_dir.is_none() && media.images.iter().any(|i| in_temporary_folder(i))
+            })
+    }
+
+    /// Disk menu: « ajouter une image ».
+    fn add_disk(&mut self, path: PathBuf) {
+        if crate::launch_prepare::refuses_added_disk(
+            &self.options.dirs,
+            &self.options.config,
+            &self.core_id,
+            &path,
+        ) {
+            self.overlay.set_notice(text::DOS_7Z_ADDED);
+        } else {
+            match self.emulator.disks().map(|mut d| d.add(&path)) {
+                Some(Ok(_)) => {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.content_files.push(path);
+                    self.overlay.set_notice(text::disk_added(&name));
+                }
+                Some(Err(e)) => self
+                    .overlay
+                    .set_notice(self.for_user(&text::disk_error(&e))),
+                None => self.overlay.set_notice(text::NO_DISK_CONTROL),
+            }
+        }
+        self.refresh_disks();
+    }
+
     /// Writes `game-options/<core>/<game>.toml` if something changed; an invalid file is never overwritten.
     fn save_game_options(&mut self) {
         if !std::mem::take(&mut self.game_options_dirty) {
@@ -1110,7 +1165,8 @@ impl App {
             .iter()
             .map(|e| e.to_ascii_lowercase())
             .collect();
-        let can_reset = self.hosted && self.working_copy;
+        // The disks saved for the game are not those of a temporary session: nothing of them to reset there.
+        let can_reset = self.hosted && self.working_copy && !self.temporary_copies();
         let saves_core_dir = self.options.dirs.saves.join(&self.core_id);
         let work_dir = self.emulator.work_dir();
         let orphans = work_dir.as_ref().filter(|d| d.is_dir()).map(|dir| {
@@ -1452,7 +1508,6 @@ impl App {
         self.restart = Some(if reset_disks {
             Restart::ResetDisks {
                 saves_core_dir: self.options.dirs.saves.join(&self.core_id),
-                game: self.emulator.game_name().to_owned(),
                 work_dir: self.emulator.work_dir(),
                 core_files: self.core_files.clone(),
             }
@@ -1912,35 +1967,7 @@ impl App {
                     }
                     self.refresh_disks();
                 }
-                UiAction::AddDisk(path)
-                    if crate::launch_prepare::refuses_added_disk(
-                        &self.options.dirs,
-                        &self.options.config,
-                        &self.core_id,
-                        &path,
-                    ) =>
-                {
-                    self.overlay.set_notice(text::DOS_7Z_ADDED);
-                    self.refresh_disks();
-                }
-                UiAction::AddDisk(path) => {
-                    let result = self.emulator.disks().map(|mut d| d.add(&path));
-                    match result {
-                        Some(Ok(_)) => {
-                            let name = path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_default();
-                            self.content_files.push(path);
-                            self.overlay.set_notice(text::disk_added(&name));
-                        }
-                        Some(Err(e)) => self
-                            .overlay
-                            .set_notice(self.for_user(&text::disk_error(&e))),
-                        None => self.overlay.set_notice(text::NO_DISK_CONTROL),
-                    }
-                    self.refresh_disks();
-                }
+                UiAction::AddDisk(path) => self.add_disk(path),
                 UiAction::ForgetDisk { copy, delete } => self.forget_disk(&copy, delete),
                 UiAction::AdoptOrphan(name) => self.adopt_orphan(&name),
                 UiAction::CleanCopies(names) => self.clean_copies(&names),
@@ -2962,7 +2989,6 @@ mod tests {
         std::fs::write(core.join("other.save0.adf"), b"s").unwrap();
         let restart = Restart::ResetDisks {
             saves_core_dir: core.clone(),
-            game: "Jeu".to_owned(),
             work_dir: Some(own.clone()),
             core_files: Some(CoreGameFiles {
                 dir: core.clone(),
@@ -2979,6 +3005,23 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Without a folder of its own (temporary copy, or nothing copied), no folder is looked for by the game name.
+    #[test]
+    fn a_reset_never_guesses_the_folder_from_the_game_name() {
+        let root = tempfile::tempdir().unwrap();
+        let core = root.path().join("core");
+        let kept = core.join("Jeu.disks");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("a.st"), b"x").unwrap();
+        let restart = Restart::ResetDisks {
+            saves_core_dir: core.clone(),
+            work_dir: None,
+            core_files: None,
+        };
+        assert!(!restart.apply().unwrap());
+        assert!(kept.join("a.st").is_file());
+    }
+
     #[test]
     fn a_refused_reset_deletes_nothing() {
         let root = tempfile::tempdir().unwrap();
@@ -2989,7 +3032,6 @@ mod tests {
         let marker = core.join("Jeu.no-adopt");
         let restart = Restart::ResetDisks {
             saves_core_dir: core.clone(),
-            game: "Jeu".to_owned(),
             // Refused by the runtime: not a folder of this core.
             work_dir: Some(root.path().join("elsewhere.disks")),
             core_files: Some(CoreGameFiles {

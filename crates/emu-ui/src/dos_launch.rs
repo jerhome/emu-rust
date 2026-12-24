@@ -135,8 +135,10 @@ mod tests {
         std::fs::create_dir_all(&copies).unwrap();
         std::fs::write(copies.join("Keen.zip"), b"copy").unwrap();
         std::fs::write(core.join("Jeu.zip"), b"snapshot").unwrap();
-        // The runtime may refuse as long as it cannot lock the copies.
-        let _ = dos::clear_cache(&core);
+        // Another window plays « Keen ».
+        let lock = std::fs::File::create(copies.join(".Keen.lock")).unwrap();
+        lock.lock_shared().unwrap();
+        assert_eq!(dos::clear_cache(&core).unwrap(), 1);
         assert!(!core.join("Jeu.zip").exists());
         assert!(copies.join("Keen.zip").is_file());
     }

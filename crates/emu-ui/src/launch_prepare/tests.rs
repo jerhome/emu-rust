@@ -401,3 +401,23 @@ fn a_dos_playlist_of_7z_is_refused_unless_the_core_reads_them() {
     write_info(&options, "dosbox_pure", "zip|7z");
     assert!(!added("dosbox_pure", "Disk2.7z"));
 }
+
+/// The real conversion, in a cache too small for the game.
+#[test]
+fn the_command_line_explains_a_cache_too_small() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let options = options(&dir, "dosbox_pure", file);
+    let real = Preparer::default();
+    let small = Preparer {
+        needs: real.needs,
+        run: Arc::new(move |mut input, progress, cancel| {
+            input.options.archive_cache_bytes = 1;
+            (real.run)(input, progress, cancel)
+        }),
+    };
+    let error =
+        prepare_with(&small, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    assert!(error.starts_with("Keen.7z : "), "{error}");
+    assert!(error.contains("augmentez le cache"), "{error}");
+}
