@@ -177,7 +177,9 @@ Contrats de référence : ADR 0025 (systèmes personnalisés, catalogue), ADR 00
    seul système et qu'aucune autre piste n'en désigne un autre ; les pistes inconnues sont admises, car les DAT de
    libretro ne décrivent que la première. Nom exact de l'archive dans le DAT d'un seul système : « Sûre » si une piste
    reconnue correspond à ce jeu, « **Suggérée** » (décochée) si aucune piste n'est reconnue, car un même titre existe
-   sur plusieurs consoles. Sinon « ambiguë » (l'utilisateur choisit) ; jamais « Sûre » par extension
+   sur plusieurs consoles. Un nom présent dans les DAT de deux systèmes vaut si la piste n'en désigne qu'un ; une piste
+   reconnue sous le nom exact d'un **autre** jeu rend l'unité « ambiguë » : les deux preuves se contredisent. Sinon
+   « ambiguë » (l'utilisateur choisit) ; jamais « Sûre » par extension
    seule. Cette règle **amende ADR 0023 §4.3** (étape 3, « une image CD dans un zip reste refusée ») et ajoute
    l'exception du nom exact pour un CD archivé (amendement écrit le 2026-12-22, revu le 2026-12-24).
    Collisions : taille et CRC32 du fichier entier. **Journal inchangé** : le rangement ordinaire écrit toujours la version 1, la bascule la version
