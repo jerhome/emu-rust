@@ -18,7 +18,8 @@ use crate::error::RuntimeError;
 use crate::prepare::{Means, PrepareProgress, extraction_error};
 use crate::saves::{FileMode, read_bounded, sync_dir, write_atomic, write_atomic_with};
 use crate::sevenz::{
-    Bounds, Listed, ListedKind, SevenZ, is_cancelled, open_regular, read_error, write_error,
+    Bounds, Listed, ListedKind, SevenZ, is_cancelled, open_regular, read_error, test_point,
+    write_error,
 };
 use crate::snapshot::{SnapshotLimits, entry_component};
 use crate::stored_zip::StoredZip;
@@ -113,6 +114,11 @@ impl OldCopy {
     /// Under the exclusive lock: nobody played it, nor made it again, since it was listed.
     pub fn is_unused_since(&self) -> bool {
         self.files.last_used() == Some(self.last_used)
+    }
+
+    /// Now.
+    pub fn occupied(&self) -> u64 {
+        self.files.size()
     }
 
     /// Under the exclusive lock.
@@ -715,6 +721,7 @@ pub(crate) fn crc_of(mut file: File, cancel: &AtomicBool) -> Result<u32, Archive
     let mut hasher = crc32fast::Hasher::new();
     let mut buf = vec![0; 1 << 20];
     loop {
+        test_point::reached(cancel);
         if is_cancelled(cancel) {
             return Err(ArchiveError::Cancelled);
         }

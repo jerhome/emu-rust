@@ -612,6 +612,24 @@ fn a_refused_reset_keeps_the_states_good() {
     assert_ne!(WorkNote::of(&folder), WorkNote::of(&folder));
 }
 
+/// Putting nothing back in its place would make the states of before the first reset good again.
+#[test]
+fn a_mark_that_cannot_be_read_is_not_taken_for_none() {
+    let bench = Bench::new();
+    let game = bench.archive(Kind::Zip, "game", GAME);
+    let folder = bench.folder("Game.disks");
+    bench.launch(&game).unwrap();
+    let first = WorkNote::of(&folder);
+    assert!(reset_work_dir(&bench.saves(), &folder).unwrap());
+    bench.launch(&game).unwrap();
+    let mark = bench.folder(&work_lock::reset_mark_name("Game.disks"));
+    fs::write(&mark, [b'x'; 1000]).unwrap();
+    REFUSED_RENAMES.set(1);
+    assert!(reset_work_dir(&bench.saves(), &folder).is_err());
+    assert!(mark.is_file());
+    assert_ne!(WorkNote::of(&folder), first);
+}
+
 #[test]
 fn cancelling_leaves_what_was_there() {
     for missing in [false, true] {

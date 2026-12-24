@@ -109,8 +109,8 @@ fn unique() -> String {
 /// The mark of a folder about to be deleted at the request of the player.
 pub(crate) struct ResetMark {
     path: PathBuf,
-    /// `None`: there was none, or it could not be read.
-    before: Option<Vec<u8>>,
+    /// `Ok(None)`: there was none.
+    before: io::Result<Option<Vec<u8>>>,
 }
 
 impl ResetMark {
@@ -118,17 +118,19 @@ impl ResetMark {
     /// refused.
     pub fn renew(saves_core_dir: &Path, folder: &str) -> Result<Self, RuntimeError> {
         let path = saves_core_dir.join(reset_mark_name(folder));
-        let before = read_mark(&path).ok().flatten();
+        let before = read_mark(&path);
         let mark = format!("emu-rust reset 1\n{}\n", unique());
         write_atomic(&path, mark.as_bytes(), FileMode::Default).map_err(|e| io_error(&path, e))?;
         Ok(Self { path, before })
     }
 
-    /// The folder could not be deleted: its states are good again. If this fails, they stay refused.
+    /// The folder could not be deleted: its states are good again. If this fails, or if the mark of before is not known,
+    /// they stay refused: without any mark, those from before an earlier reset would be accepted.
     pub fn put_back(self) {
         let done = match &self.before {
-            Some(mark) => write_atomic(&self.path, mark, FileMode::Default),
-            None => fs::remove_file(&self.path),
+            Ok(Some(mark)) => write_atomic(&self.path, mark, FileMode::Default),
+            Ok(None) => fs::remove_file(&self.path),
+            Err(e) => Err(e.kind().into()),
         };
         if let Err(e) = done {
             tracing::warn!("mark of the working copies not put back: {}", e.kind());

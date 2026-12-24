@@ -2,8 +2,10 @@
 //! before new ones are made, the least recently used are deleted, whatever their core.
 //!
 //! This is the only code that deletes copies without being asked to. A folder of floppies goes only when it can be made
-//! again exactly as it was, all of it checked under its exclusive lock, which is kept until it is gone: every copy still
-//! as extracted (size and CRC32), nothing else in the folder, no savestate that may hold its path. In doubt, it stays.
+//! again exactly as it was, all of it checked under the exclusive lock it is deleted under: every copy still as extracted
+//! (size and CRC32), nothing else in the folder, no savestate that may hold its path, the name of the game in the
+//! registry. In doubt, it stays.
+//!
 //! Nothing is deleted before enough has been found: when everything that may go would not do, all stays, and the new
 //! copies are made all the same.
 
@@ -13,9 +15,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use crate::archive::ArchiveError;
+use crate::crash;
+use crate::identity::is_registered;
 use crate::media::{is_disk_file_name, remove_folder, sweep};
 use crate::saves::{STATE_SLOTS, read_state_header};
-use crate::sevenz::{is_cancelled, open_regular};
+use crate::sevenz::{is_cancelled, open_regular, test_point};
 use crate::work_lock::{self, Attempt, GameLocks, Mode};
 use crate::work_note::designates;
 use crate::workcopy::{self, DirState, MANIFEST_NAME, SevenZipEntry, SevenZipFolder};
@@ -31,10 +35,11 @@ pub(crate) struct Room<'a> {
 }
 
 impl Room<'_> {
-    /// Called just before `needed` bytes are written, by the holder of the lock of the copies being made. `replaced`:
-    /// bytes in place that the caller is about to delete itself; `own`: the folder it completes.
+    /// Called when `needed` bytes are about to be written, under the lock of the copies they are for. `replaced`: bytes
+    /// in place that the caller deletes next; `own`: the folder it completes.
     ///
-    /// Only a cancellation is an error, and nothing is deleted then: without enough room, the game is played all the same.
+    /// Only a cancellation is an error: without enough room, the game is played all the same. Nothing is deleted before
+    /// all has been chosen; from then on, a cancellation stops the work where it is, which costs no progress.
     pub fn make(
         &self,
         needed: u64,
@@ -53,10 +58,12 @@ impl Room<'_> {
             .iter()
             .fold(0u64, |s, c| s.saturating_add(c.size));
         let mut candidates = candidates.into_iter();
-        let mut locks = Locks::default();
-        // Again only after a refused deletion, whose size still counts.
+        let mut unreadable = Vec::new();
+        // Again only when some of the chosen ones could not go after all: their size still counts.
         while total > self.bytes {
-            let mut chosen = Vec::new();
+            let mut locks = Locks::default();
+            let mut held = Vec::new();
+            let mut let_go = Vec::new();
             let mut freed = 0;
             while total - freed > self.bytes {
                 let kept = total.saturating_sub(freed + left);
@@ -71,116 +78,134 @@ impl Room<'_> {
                 if is_cancelled(cancel) {
                     return Err(ArchiveError::Cancelled);
                 }
-                if self.may_go(&candidate, &mut locks, cancel)? {
-                    freed += candidate.size;
-                    chosen.push(candidate);
+                let lock = match locks.take(&candidate) {
+                    Taken::Already => None,
+                    Taken::New(lock) => Some(lock),
+                    Taken::Refused => continue,
+                };
+                if !self.may_go(&candidate, &mut unreadable, cancel)? {
+                    continue;
+                }
+                freed += candidate.size;
+                match lock {
+                    Some(_) if locks.0.len() == MAX_LOCKS => let_go.push(candidate),
+                    lock => {
+                        locks.0.extend(lock.map(|l| (candidate.lock_file(), l)));
+                        held.push(candidate);
+                    }
                 }
             }
+            test_point::reached(cancel);
+            crash::between_locks();
             if is_cancelled(cancel) {
                 return Err(ArchiveError::Cancelled);
             }
-            for candidate in chosen {
-                if candidate.delete() {
-                    total -= candidate.size;
+            for candidate in held {
+                total = total.saturating_sub(candidate.delete());
+            }
+            drop(locks);
+            // Another window may have played these since: all is checked again.
+            for candidate in let_go {
+                if let Taken::New(_lock) = Locks::default().take(&candidate)
+                    && self.may_go(&candidate, &mut unreadable, cancel)?
+                {
+                    total = total.saturating_sub(candidate.delete());
                 }
             }
         }
         Ok(())
     }
 
-    /// Everything is checked under the exclusive lock, which joins `locks` when the answer is yes.
+    /// Under the exclusive lock of the candidate. `unreadable`: core folders whose states cannot be read, found on the way.
     fn may_go(
         &self,
         candidate: &Candidate,
-        locks: &mut Locks,
+        unreadable: &mut Vec<PathBuf>,
         cancel: &AtomicBool,
     ) -> Result<bool, ArchiveError> {
-        let lock = match locks.take(candidate) {
-            Taken::Already => None,
-            Taken::New(lock) => Some(lock),
-            Taken::Refused => return Ok(false),
-        };
-        let may_go = match &candidate.copy {
-            Copies::Dos(copy) => copy.is_unused_since(),
+        let (core_dir, name, folder) = match &candidate.copy {
+            Copies::Dos(copy) => return Ok(copy.is_unused_since()),
             Copies::Floppies {
                 core_dir,
                 name,
                 folder,
-            } => {
-                let dir = core_dir.join(name);
-                !self.may_have_state(core_dir, &folder.game, &dir)
-                    && is_untouched(&dir, folder, cancel)?
-            }
+            } => (core_dir, name, folder),
         };
-        if let (true, Some(lock)) = (may_go, lock) {
-            locks.0.push((candidate.lock_file(), lock));
+        if unreadable.contains(core_dir) || !is_registered(core_dir, &folder.game) {
+            return Ok(false);
         }
-        Ok(may_go)
+        let dir = core_dir.join(name);
+        match self.may_have_state(core_dir, &folder.game, &dir) {
+            Ok(false) => is_untouched(&dir, folder, cancel),
+            Ok(true) => Ok(false),
+            Err(what) => {
+                tracing::warn!("working copies kept, their savestates cannot be checked: {what}");
+                unreadable.push(core_dir.clone());
+                Ok(false)
+            }
+        }
     }
 
     /// Whether a savestate may hold the path of the copies in `dir`, made for `game`. A session keeps its lock for as
-    /// long as it can save one.
-    fn may_have_state(&self, core_dir: &Path, game: &str, dir: &Path) -> bool {
-        let Some(core_id) = core_dir.file_name() else {
-            return true;
+    /// long as it can save one. Read again for each folder: a session that was there when the states were last read may
+    /// have saved one and ended since, which leaves no trace in its copies.
+    ///
+    /// An error leaves the question open, for all the copies of the core; without any path.
+    fn may_have_state(&self, core_dir: &Path, game: &str, dir: &Path) -> Result<bool, String> {
+        // Empty: where the states are is not known.
+        let Some(core_id) = core_dir
+            .file_name()
+            .filter(|_| !self.state_dir.as_os_str().is_empty())
+        else {
+            return Err("no folder of states".into());
         };
-        // Not given: where the states are is not known.
-        if self.state_dir.as_os_str().is_empty() {
-            return true;
-        }
         let states = self.state_dir.join(core_id);
-        find_state(self.state_dir, &states, game, dir).unwrap_or_else(|e| {
-            tracing::warn!(
-                "savestates of {} not readable ({}): copies kept",
-                core_id.to_string_lossy(),
-                e.kind()
-            );
-            true
-        })
+        let of_folder =
+            |e: io::Error| format!("folder {}, {}", core_id.to_string_lossy(), e.kind());
+        // Asked by name first: the file system may spell the names it lists otherwise (Unicode forms).
+        for slot in 0..STATE_SLOTS {
+            match fs::symlink_metadata(states.join(format!("{game}.state{slot}"))) {
+                Ok(_) => return Ok(true),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(of_folder(e)),
+            }
+        }
+        let items = match fs::read_dir(&states) {
+            Ok(items) => items,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // No state was ever made, unless this is a link to a volume that is not there.
+                let is_there = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir());
+                return if is_there(&states) || is_there(self.state_dir) {
+                    Err(of_folder(e))
+                } else {
+                    Ok(false)
+                };
+            }
+            Err(e) => return Err(of_folder(e)),
+        };
+        let of_game = format!("{game}.state").to_lowercase();
+        for item in items {
+            let item = item.map_err(of_folder)?;
+            let file_name = item.file_name();
+            let file_name = file_name.to_string_lossy();
+            let name = file_name.to_lowercase();
+            if name.starts_with(&of_game) {
+                return Ok(true);
+            }
+            let slot = name.rsplit_once(".state").map(|(_, slot)| slot);
+            if !slot.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+                continue;
+            }
+            let file = open_regular(&item.path())
+                .map_err(|e| format!("file {file_name}, {}", e.kind()))?;
+            let header = read_state_header(io::BufReader::new(file))
+                .map_err(|_| format!("file {file_name}, not a readable state"))?;
+            if header.work_dir.is_some_and(|note| designates(&note, dir)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
-}
-
-/// An error leaves the question open.
-fn find_state(state_dir: &Path, states: &Path, game: &str, dir: &Path) -> io::Result<bool> {
-    // Asked by name first: the file system may spell the names it lists otherwise (Unicode forms).
-    for slot in 0..STATE_SLOTS {
-        match fs::symlink_metadata(states.join(format!("{game}.state{slot}"))) {
-            Ok(_) => return Ok(true),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-    }
-    let items = match fs::read_dir(states) {
-        Ok(items) => items,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            // No state was ever made, unless this is a link to a volume that is not there.
-            let is_there = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir());
-            return if is_there(states) || is_there(state_dir) {
-                Err(e)
-            } else {
-                Ok(false)
-            };
-        }
-        Err(e) => return Err(e),
-    };
-    let of_game = format!("{game}.state").to_lowercase();
-    for item in items {
-        let item = item?;
-        let name = item.file_name().to_string_lossy().to_lowercase();
-        if name.starts_with(&of_game) {
-            return Ok(true);
-        }
-        let slot = name.rsplit_once(".state").map(|(_, slot)| slot);
-        if !slot.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
-            continue;
-        }
-        let file = open_regular(&item.path())?;
-        let header = read_state_header(io::BufReader::new(file)).map_err(io::Error::other)?;
-        if header.work_dir.is_some_and(|note| designates(&note, dir)) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// Whether the folder still holds what was extracted, and only that. Whatever cannot be read says no.
@@ -275,26 +300,41 @@ impl Candidate {
         }
     }
 
-    /// `false`: all or part of it is still there; what is left of a DOS copy is never taken for a good one.
-    fn delete(&self) -> bool {
+    /// Bytes given back: a hidden folder whose files cannot be removed still takes its place.
+    fn delete(&self) -> u64 {
+        let before = self.occupied();
         let deleted = match &self.copy {
             Copies::Floppies { core_dir, name, .. } => {
-                remove_folder(core_dir, &core_dir.join(name), name).map_err(|e| e.without_path())
+                remove_folder(core_dir, &core_dir.join(name), name)
+                    .map(drop)
+                    .map_err(|e| e.without_path())
             }
-            Copies::Dos(copy) => copy
-                .delete()
-                .map(|()| true)
-                .map_err(|e| e.kind().to_string()),
+            Copies::Dos(copy) => copy.delete().map_err(|e| e.kind().to_string()),
         };
-        match deleted {
-            Ok(_) => true,
-            Err(e) => {
-                tracing::warn!("older copies kept, they cannot be deleted: {e}");
-                false
+        if let Err(e) = deleted {
+            tracing::warn!("older copies kept, they cannot be deleted: {e}");
+        }
+        before.saturating_sub(self.occupied())
+    }
+
+    /// Now, with what is left of the same folder once hidden.
+    fn occupied(&self) -> u64 {
+        match &self.copy {
+            Copies::Floppies { core_dir, name, .. } => {
+                let hidden = format!(".{name}.evicted-");
+                subfolders(core_dir)
+                    .into_iter()
+                    .filter(|(_, n)| n == name || n.starts_with(&hidden))
+                    .fold(0, |sum, (dir, _)| sum.saturating_add(size_of(dir)))
             }
+            Copies::Dos(copy) => copy.occupied(),
         }
     }
 }
+
+/// Each is an open file, and macOS gives a program 256 of them. Beyond, the copies are checked, let go, then checked
+/// again just before they are deleted.
+const MAX_LOCKS: usize = 64;
 
 /// Exclusive locks of the copies about to go; two folders of one game share theirs.
 #[derive(Default)]
@@ -408,25 +448,20 @@ fn subfolders(dir: &Path) -> Vec<(PathBuf, String)> {
 
 /// A folder being made is one of a dead process only if its game can be locked.
 fn sweep_leftovers(core_dir: &Path) {
+    sweep(core_dir, work_lock::is_evicted_dir);
     let mut games: Vec<String> = subfolders(core_dir)
         .iter()
         .filter_map(|(_, name)| work_lock::game_of_new_dir(name).map(str::to_owned))
         .collect();
     games.dedup();
-    let mut locks = Vec::new();
-    games.retain(|game| {
-        match GameLocks::try_acquire(core_dir, std::slice::from_ref(game), Mode::Exclusive) {
-            Attempt::Held(lock) => {
-                locks.push(lock);
-                true
-            }
-            Attempt::Busy | Attempt::Impossible(_) => false,
+    for game in games {
+        let made_for = |name: &str| work_lock::game_of_new_dir(name) == Some(&game);
+        if let Attempt::Held(_lock) =
+            GameLocks::try_acquire(core_dir, std::slice::from_ref(&game), Mode::Exclusive)
+        {
+            sweep(core_dir, made_for);
         }
-    });
-    sweep(core_dir, |name| {
-        work_lock::is_evicted_dir(name)
-            || work_lock::game_of_new_dir(name).is_some_and(|g| games.iter().any(|h| h == g))
-    });
+    }
 }
 
 fn size_of(dir: PathBuf) -> u64 {
