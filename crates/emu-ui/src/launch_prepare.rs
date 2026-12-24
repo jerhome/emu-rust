@@ -23,9 +23,6 @@ use crate::game_options::{GameOptions, LoadedGameOptions};
 use crate::ui::text;
 use crate::{Config, DataDirs, GameContent, LaunchOptions, UiError};
 
-/// Room for the working copies. TODO(#18): `[library] archive_cache_mb`.
-pub(crate) const ARCHIVE_CACHE_BYTES: u64 = 2_000_000_000;
-
 /// Shortest time between two progress reports: the runtime reports every chunk.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -237,7 +234,7 @@ pub(crate) fn plan(
             options: PrepareOptions {
                 save_dir: input.dirs.saves.clone(),
                 cache_dir: input.dirs.cache_dir(),
-                archive_cache_bytes: ARCHIVE_CACHE_BYTES,
+                archive_cache_bytes: input.config.library.archive_cache_bytes(),
                 // The library asks, then prepares again with `UseTemporary`; the command line only refuses.
                 unprotected: UnprotectedCopy::Refuse,
                 decode_gate: crate::library::decode_gate(),

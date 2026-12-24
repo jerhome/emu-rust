@@ -422,6 +422,28 @@ fn the_command_line_explains_a_cache_too_small() {
     assert!(error.contains("augmentez le cache"), "{error}");
 }
 
+/// `[library] archive_cache_mb` reaches the runtime from the command line.
+#[test]
+fn the_command_line_uses_the_room_of_the_settings() {
+    static SEEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let mut options = options(&dir, "dosbox_pure", file);
+    let seeing = Preparer {
+        needs: Preparer::default().needs,
+        run: Arc::new(|input, _, _| {
+            SEEN.lock().unwrap().push(input.options.archive_cache_bytes);
+            Err(extraction(ArchiveError::Cancelled))
+        }),
+    };
+    for text in ["", "[library]\narchive_cache_mb = 3500\n"] {
+        std::fs::write(&options.dirs.config_file, text).unwrap();
+        options.config = Config::load(&options.dirs.config_file).unwrap();
+        prepare_with(&seeing, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    }
+    assert_eq!(*SEEN.lock().unwrap(), [2_000_000_000, 3_500_000_000]);
+}
+
 #[test]
 fn the_command_line_says_a_read_that_failed_for_now() {
     let dir = TestDir::new();

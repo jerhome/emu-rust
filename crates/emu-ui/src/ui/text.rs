@@ -868,8 +868,8 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> 
             "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
              Réglages.",
             sanitize_core_line(archive),
-            format_size(*needed),
-            format_size(*limit)
+            in_mo(*needed),
+            in_mo(*limit)
         )),
         E::PreparedFileRefused { name } => Some(format!(
             "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
@@ -1103,6 +1103,11 @@ pub const DISKS_CLEAN_NONE: &str = "Aucune copie inutilisée.";
 pub const DISKS_ADOPT: &str = "Reprendre";
 pub const DISKS_CLEAN_YES: &str = "Oui, supprimer";
 pub const STALE_PLAYLIST: &str = "ancienne liste .m3u";
+
+/// Millions of bytes, rounded up: the unit of the setting `[library] archive_cache_mb`.
+fn in_mo(bytes: u64) -> String {
+    format!("{} Mo", bytes.div_ceil(1_000_000))
+}
 
 /// `1,4 Mo`, `720 Ko`, `12 octets`.
 pub fn format_size(bytes: u64) -> String {
@@ -1527,13 +1532,18 @@ mod tests {
     fn a_cache_too_small_is_explained_in_french_and_clean() {
         let e = emu_runtime::RuntimeError::CacheTooSmall {
             archive: "Ke\u{202E}en\n.7z".to_owned(),
-            needed: 3 << 30,
-            limit: 2 << 30,
+            needed: 3_221_225_473,
+            limit: 2_000_000_000,
         };
         let shown = preparation_error(&e);
         assert!(shown.starts_with("Ke en .7z : "), "{shown}");
         assert!(
             shown.contains("augmentez le cache dans les Réglages"),
+            "{shown}"
+        );
+        // The figure of the settings, which are in Mo too.
+        assert!(
+            shown.contains("occupe 3222 Mo, plus que le cache (2000 Mo)"),
             "{shown}"
         );
         assert_eq!(extraction_error(&e), Some(shown));

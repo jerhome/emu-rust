@@ -745,6 +745,8 @@ pub const PREPARE_NOTE: &str =
     "L'archive n'est jamais modifiée ; les sauvegardes sont gardées comme pour un .zip.";
 pub const PREPARE_CANCELLED: &str = "Préparation du jeu annulée.";
 pub const PREPARE_BUSY: &str = "Un jeu est déjà en préparation.";
+pub const PREPARE_DURING_TIDY: &str = "tâche en cours : les ROMs sont en train d'être rangées. Relancez ce jeu à la \
+                                       fin du rangement.";
 pub const PREPARE_STOPPED: &str = "la préparation s'est arrêtée sans résultat (voir le Journal).";
 pub const PREPARE_EXIT_UNFINISHED: &str = "extraction encore en cours à la fermeture : ses fichiers temporaires seront \
                                            supprimés à un prochain démarrage";
@@ -795,6 +797,16 @@ pub const DOS_AUTOBOOT_WINS: &str = "Un programme a été choisi dans le menu DO
                                      Utilisez « Changer de programme de démarrage » dans le menu du jeu.";
 pub const DOS_CLEAR_DEFAULT: &str = "Revenir au menu DOS";
 pub const DOS_DEFAULT_CLEARED: &str = "Programme par défaut retiré : le menu DOS choisira.";
+pub const ARCHIVE_CACHE_SECTION: &str = "Archives .7z";
+pub const ARCHIVE_CACHE_LABEL: &str = "Place maximale des copies tirées des archives .7z :";
+pub const ARCHIVE_CACHE_NOTE: &str = "Au-delà, les copies les plus anciennes sont supprimées puis refaites au besoin. \
+                                      Les copies qui portent une progression ne sont jamais supprimées. Minimum : \
+                                      1000 Mo.";
+
+pub fn archive_cache_size(mb: u64) -> String {
+    format!("{mb} Mo")
+}
+
 pub const DOS_CACHE_SECTION: &str = "Jeux DOS";
 pub const DOS_CACHE_NOTE: &str = "Copies des jeux en dossier (refaites au besoin). Vos sauvegardes ne sont pas \
                                   touchées.";
@@ -981,8 +993,7 @@ pub const EDIT_DEFINITION_GONE: &str =
     "Ce système a été supprimé entre-temps : rien n'est enregistré. Fermez le formulaire.";
 pub const CUSTOM_WAITING_PUBLICATION: &str =
     "Le changement s'appliquera à la fin du scan ou du rangement en cours.";
-pub const CUSTOM_BUSY_TASK: &str =
-    "Impossible pendant un scan, un rangement ou une mise à jour des DAT : réessayez à la fin.";
+pub const CUSTOM_BUSY_TASK: &str = "Impossible pendant un scan, un rangement, la préparation d'un jeu ou une mise à jour des DAT : réessayez à la fin.";
 pub const CUSTOM_NO_LIBRARY: &str =
     "La bibliothèque est indisponible : réessayez après un redémarrage.";
 

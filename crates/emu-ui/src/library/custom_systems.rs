@@ -542,10 +542,11 @@ impl LibraryUi {
         }
     }
 
-    /// Scan, tidying or a DAT task is writing the base: forgetting games waits for its end.
+    /// Scan, tidying or a DAT task is writing the base, or an archive is being read: forgetting games waits for its end.
     fn library_busy(&mut self) -> bool {
         let busy = self.scan.is_some()
             || self.tidy.busy()
+            || self.preparing()
             || self.dat.is_some()
             || self.dat_download.is_some();
         if busy {

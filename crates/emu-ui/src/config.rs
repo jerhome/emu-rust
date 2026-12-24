@@ -13,7 +13,9 @@ use crate::computer::host::DEFAULT_HOST_KEY;
 use crate::config_app::{AppConfig, UiConfig};
 use crate::config_computer::ComputerConfig;
 use crate::config_gamepad::GamepadConfig;
-use crate::config_library::{CoresConfig, CoversConfig, CredentialsConfig, LibraryConfig};
+use crate::config_library::{
+    CoresConfig, CoversConfig, CredentialsConfig, LibraryConfig, MIN_ARCHIVE_CACHE_MB,
+};
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile};
 
 /// Profile used when a core has no profile of its own.
@@ -463,6 +465,11 @@ impl Config {
                 self.audio.latency_ms
             );
             self.audio.latency_ms = latency;
+        }
+        let mb = self.library.archive_cache_mb;
+        if mb < MIN_ARCHIVE_CACHE_MB {
+            tracing::warn!("library.archive_cache_mb trop bas : {MIN_ARCHIVE_CACHE_MB}");
+            self.library.archive_cache_mb = MIN_ARCHIVE_CACHE_MB;
         }
         let r = self.speed.fast_forward_ratio;
         let ratio = if r.is_finite() && r > 0.0 {
@@ -1077,5 +1084,105 @@ button = "a"
         c.apply_legacy_aliases();
         assert!(!c.app.show_terminal);
         assert!(!c.extra.contains_key("interface"));
+    }
+
+    /// Every value of `old` is still in `new` (which may hold more).
+    fn assert_kept(old: &toml::Table, new: &toml::Table, at: &str) {
+        for (key, value) in old {
+            let at = format!("{at}.{key}");
+            match (value, new.get(key)) {
+                (toml::Value::Table(old), Some(toml::Value::Table(new))) => {
+                    assert_kept(old, new, &at);
+                }
+                (old, new) => assert_eq!(Some(old), new, "{at}"),
+            }
+        }
+    }
+
+    /// Settings of the 7.5, the 7.6 and the 8.0: read, saved by this version, nothing lost, and the room of the
+    /// copies taken out of a `.7z` at its default.
+    #[test]
+    fn configs_from_7_5_7_6_and_8_0_round_trip() {
+        const COMMON: &str = r#"
+[app]
+show_terminal = true
+
+[video]
+scale = 2
+vsync = false
+
+[audio]
+latency_ms = 80
+
+[library]
+roots = ["/collection"]
+scan_on_start = false
+covers_missing_reset = 2
+cd32x = ["night trap (disc 1).chd"]
+later = "kept"
+
+[covers]
+download = true
+sources = ["igdb"]
+retry_days = 7
+
+[credentials.screenscraper]
+dev_id = "dev"
+dev_password = "one"
+user = "me"
+password = "two"
+
+[cores.preferred]
+megacd = "picodrive"
+
+[ui]
+wizard_done = true
+
+[core_options.snes9x]
+snes9x_region = "pal"
+"#;
+        let v7_5 = format!(
+            "{COMMON}\n[interface]\nfirmware_hints_seen = [\"swanstation/scph5501.bin\"]\n"
+        );
+        let v7_6 = format!("{COMMON}\n[computer]\nauto_fast_load = false\n");
+        let v8_0 = format!(
+            "{COMMON}\n[custom_systems]\ncontent_accepted = [\"handy\"]\nworks_for_me = [\"handy@lynx\"]\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        for (version, text) in [("7.5", v7_5), ("7.6", v7_6), ("8.0", v8_0)] {
+            let path = dir.path().join(format!("{version}.toml"));
+            std::fs::write(&path, &text).unwrap();
+            let config = Config::load(&path).unwrap();
+            assert_eq!(config.library.archive_cache_mb, 2000, "{version}");
+            config.save(&path).unwrap();
+            assert_eq!(Config::load(&path).unwrap(), config, "{version}");
+            let written = std::fs::read_to_string(&path).unwrap();
+            assert_kept(&text.parse().unwrap(), &written.parse().unwrap(), version);
+        }
+    }
+
+    #[test]
+    fn the_room_of_the_archive_copies_has_a_minimum_and_never_overflows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for (written, mb, bytes) in [
+            ("5000", 5000, 5_000_000_000),
+            ("1000", 1000, 1_000_000_000),
+            ("999", 1000, 1_000_000_000),
+            ("0", 1000, 1_000_000_000),
+            ("-1", 1000, 1_000_000_000),
+            ("9223372036854775807", i64::MAX.unsigned_abs(), u64::MAX),
+        ] {
+            std::fs::write(&path, format!("[library]\narchive_cache_mb = {written}\n")).unwrap();
+            let config = Config::load(&path).unwrap();
+            assert_eq!(config.library.archive_cache_mb, mb, "{written}");
+            assert_eq!(config.library.archive_cache_bytes(), bytes, "{written}");
+            config.save(&path).unwrap();
+            assert_eq!(Config::load(&path).unwrap(), config);
+        }
+        // Not read from a file.
+        let mut config = Config::default();
+        config.library.archive_cache_mb = 1;
+        assert_eq!(config.library.archive_cache_bytes(), 1_000_000_000);
     }
 }

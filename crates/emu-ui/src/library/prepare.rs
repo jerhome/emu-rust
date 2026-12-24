@@ -150,7 +150,12 @@ impl LibraryUi {
     /// Launch events that need an extraction are held back; the others pass as they are.
     pub(super) fn gate_prepared_launches(&mut self, ctx: &egui::Context) {
         if let Some(next) = self.to_list.take() {
-            self.start_listing(next, ctx);
+            // Listed for an extraction, and an archive that is open cannot be moved on Windows.
+            if self.tidy.busy() {
+                self.refuse_during_tidy(next.title());
+            } else {
+                self.start_listing(next, ctx);
+            }
         }
         let mut requests: Vec<LaunchRequest> = self.past_gates.take().into_iter().collect();
         let mut events = Vec::new();
@@ -202,6 +207,10 @@ impl LibraryUi {
             self.set_status(text::PREPARE_BUSY.to_owned(), Level::Warn);
             return None;
         }
+        if self.tidy.busy() && self.must_prepare_again(&request) {
+            self.refuse_during_tidy(&request.title);
+            return None;
+        }
         if !sevenz_names::to_list(files_of(&request.content)).is_empty() {
             self.start_listing(Next::Prepare(Box::new(request)), ctx);
             return None;
@@ -219,6 +228,14 @@ impl LibraryUi {
             };
         self.start_extraction(Box::new(request), Box::new(resolved), Box::new(input), ctx);
         None
+    }
+
+    /// The archive may be the next one to move (ADR 0027 « Rangement »).
+    fn refuse_during_tidy(&mut self, title: &str) {
+        let message = self.for_user(&text::game_failed(title, text::PREPARE_DURING_TIDY));
+        tracing::info!("{message}");
+        self.cores.set_in_use(None);
+        self.abort_launch(message);
     }
 
     fn start_extraction(
