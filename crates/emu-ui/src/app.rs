@@ -1415,9 +1415,8 @@ impl App {
         }
         let next = toggle_joyport(if joy.port == 1 { "1" } else { "2" });
         if let Err(e) = self.emulator.set_option(JOYPORT_OPTION, next) {
-            self.overlay
-                .osd
-                .error(text::option_failed(&e), Instant::now());
+            let shown = self.for_user(&text::option_failed(&e));
+            self.overlay.osd.error(shown, Instant::now());
             return;
         }
         joy.port = if next == "1" { 1 } else { 2 };
@@ -1802,9 +1801,8 @@ impl App {
             }
             Err(emu_runtime::RuntimeError::UnprotectedSession) => self.refuse_states(),
             Err(e) => {
-                self.overlay
-                    .osd
-                    .error(text::state_save_failed(self.slot, &e), now);
+                let shown = self.for_user(&text::state_save_failed(self.slot, &e));
+                self.overlay.osd.error(shown, now);
             }
         }
         if self.overlay.is_open() {
@@ -1868,9 +1866,8 @@ impl App {
                 true
             }
             Err(e) => {
-                self.overlay
-                    .osd
-                    .error(text::state_load_failed(self.slot, &e), now);
+                let shown = self.for_user(&text::state_load_failed(self.slot, &e));
+                self.overlay.osd.error(shown, now);
                 false
             }
         }
@@ -1900,9 +1897,8 @@ impl App {
 
     fn set_option(&mut self, key: &str, value: &str) {
         if let Err(e) = self.emulator.set_option(key, value) {
-            self.overlay
-                .osd
-                .error(text::option_failed(&e), Instant::now());
+            let shown = self.for_user(&text::option_failed(&e));
+            self.overlay.osd.error(shown, Instant::now());
             return;
         }
         if self.game_scope {

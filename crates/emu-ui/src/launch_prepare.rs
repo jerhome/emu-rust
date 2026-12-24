@@ -283,7 +283,6 @@ pub(crate) fn preparation_failure(
     spec: &ContentSpec,
     e: &RuntimeError,
 ) -> String {
-    use emu_runtime::ArchiveError as A;
     if let ContentSpec::ZipCopy { archive } = spec {
         let name = archive.file_name().unwrap_or_default().to_string_lossy();
         if let Some(why) = text::dos_archive_failed(&name, e) {
@@ -291,8 +290,7 @@ pub(crate) fn preparation_failure(
         }
     }
     let why = text::preparation_error(e);
-    let unreadable = matches!(e, RuntimeError::Extraction { source, .. }
-        if !matches!(source, A::Cancelled | A::Busy | A::ListTooLong | A::Io(_) | A::Changed | A::DiskFull));
+    let unreadable = matches!(e, RuntimeError::Extraction { source, .. } if !source.is_transient());
     let extracted = dirs
         .saves
         .join(core_id)

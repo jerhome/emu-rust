@@ -10,7 +10,7 @@ use emu_assets::cores::{CoreId, CorePreferences};
 use emu_library::Game;
 use emu_runtime::{
     ContentSpec, GameIdentity, SnapshotStatus, clear_zip_copies, snapshot_path, snapshot_status,
-    zip_copy_path,
+    zip_copies_dir,
 };
 
 use crate::content::{GameContent, content_spec};
@@ -278,8 +278,7 @@ pub(crate) fn clear_cache(dir: &Path) -> io::Result<u64> {
         Ok(m) if !m.is_dir() => return std::fs::remove_dir_all(dir).map(|()| 0),
         Ok(_) => {}
     }
-    let copies = zip_copy_path(dir, "any");
-    let copies = copies.parent().unwrap_or(dir);
+    let copies = zip_copies_dir(dir);
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         if copies

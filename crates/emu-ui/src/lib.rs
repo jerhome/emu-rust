@@ -369,6 +369,21 @@ pub fn run_prepared(options: LaunchOptions, prepared: PreparedGame) -> Result<()
     app::run(options, Some(prepared))
 }
 
+/// `message` without the data, ROM, temporary and content folders, for what the command line shows.
+pub fn user_message(
+    dirs: &DataDirs,
+    config: &config::Config,
+    content: &GameContent,
+    message: &str,
+) -> String {
+    let files = match content {
+        GameContent::Files(files) => files.as_slice(),
+        _ => &[],
+    };
+    let hidden = ui::text::HiddenFolders::for_files(dirs, config, files);
+    ui::text::display_message(message, &hidden)
+}
+
 /// French message, ready to show, for an error about the file taken out of an archive; `None` for the other errors.
 pub fn extraction_error(e: &UiError) -> Option<String> {
     match e {

@@ -202,15 +202,12 @@ impl Host {
                 // The core's own explanation when it gave one (design v6.0 §2.1), else the error itself.
                 let why = crate::ui::text::launch_error(&e);
                 let msg = if crate::extraction_error(&e).is_some() {
-                    let msg = self
-                        .library
-                        .for_user(&text::game_failed(&request.title, &why));
-                    tracing::error!("lancement impossible : {msg}");
-                    msg
+                    text::game_failed(&request.title, &why)
                 } else {
-                    tracing::warn!("lancement impossible : {e}");
                     text::launch_failed(&request.title, &why)
                 };
+                let msg = self.library.for_user(&msg);
+                tracing::warn!("{msg}");
                 self.library.game_over(None, Some(msg));
                 self.request_redraw();
             }
@@ -320,7 +317,8 @@ impl Host {
         let error = back
             .error
             .map(|e| crate::ui::text::launch_error(&e))
-            .or_else(|| reset_failed.map(|m| self.library.for_user(&m)));
+            .or(reset_failed)
+            .map(|m| self.library.for_user(&m));
         self.library.game_over(Some(back.config), error);
         if let Some(event_loop) = event_loop {
             event_loop.set_control_flow(ControlFlow::Wait);

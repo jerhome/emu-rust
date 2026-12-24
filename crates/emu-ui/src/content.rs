@@ -100,16 +100,13 @@ pub(crate) fn playlist_lists_7z(path: &Path) -> bool {
         })
 }
 
-/// Cartridges of computers (C64, CPC, MSX): read only, like those of consoles.
-const COMPUTER_CARTRIDGES: &[&str] = &["crt", "cpr", "rom", "mx1", "mx2"];
-
 /// A `.7z` holding a computer cartridge and no floppy, tape nor program: handled like a console cartridge (ADR 0027).
 fn is_computer_cartridge_archive(path: &Path) -> bool {
     if !has_7z_ext(path) {
         return false;
     }
     let extensions = crate::sevenz_names::extensions(path);
-    let cartridge = |e: &String| COMPUTER_CARTRIDGES.contains(&e.as_str());
+    let cartridge = |e: &String| emu_runtime::CARTRIDGE_EXTENSIONS.contains(&e.as_str());
     extensions.with_data.iter().any(cartridge)
         && !extensions
             .with_data

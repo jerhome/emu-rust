@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use emu_runtime::{Emulator, zip_copy_path};
+use emu_runtime::{Emulator, zip_copies_dir, zip_copy_path};
 
 use super::*;
 use crate::app::{App, CoreGameFiles, Restart};
@@ -379,10 +379,7 @@ fn keen(bench: &Bench, name: &str) -> PathBuf {
 
 /// `<cache>/<core>/from-7z/`.
 fn copies(dirs: &DataDirs) -> PathBuf {
-    zip_copy_path(&dirs.cache_dir().join("dosbox_pure"), "any")
-        .parent()
-        .unwrap()
-        .to_owned()
+    zip_copies_dir(&dirs.cache_dir().join("dosbox_pure"))
 }
 
 /// Names in `dir`, without the lock files.
@@ -832,5 +829,21 @@ fn a_dos_archive_that_cannot_be_converted_is_explained_in_the_library() {
             let error = prepare_game(&options, &mut |_, _| {}).unwrap_err();
             assert_eq!(error, expected);
         }
+    }
+}
+
+/// A state that cannot be written or read is told without the folders of the player.
+#[test]
+fn a_state_error_shows_no_folder() {
+    if in_child("a_state_error_shows_no_folder", "st|m3u") {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        // A file where the states folder should be.
+        let _ = std::fs::remove_dir_all(&bench.dirs.states);
+        std::fs::write(&bench.dirs.states, b"x").unwrap();
+        let said = app.try_states();
+        let root = bench.dirs.root.to_string_lossy().into_owned();
+        assert!(said.iter().any(|m| m.contains("impossible")), "{said:?}");
+        assert!(!said.iter().any(|m| m.contains(&root)), "{said:?}");
     }
 }

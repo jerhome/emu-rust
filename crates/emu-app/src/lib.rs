@@ -225,10 +225,13 @@ fn run_game(flavor: Flavor, options: emu_ui::LaunchOptions) -> ExitCode {
     let mut percent = Percent::default();
     let prepared = emu_ui::prepare_game(&options, &mut |done, total| percent.show(done, total));
     percent.end();
+    let shown = options.clone();
+    let clean =
+        |message: &str| emu_ui::user_message(&shown.dirs, &shown.config, &shown.content, message);
     match prepared {
-        Ok(emu_ui::GamePreparation::NotNeeded) => report(flavor, emu_ui::run(options)),
+        Ok(emu_ui::GamePreparation::NotNeeded) => report(flavor, emu_ui::run(options), clean),
         Ok(emu_ui::GamePreparation::Ready(game)) => {
-            report(flavor, emu_ui::run_prepared(options, *game))
+            report(flavor, emu_ui::run_prepared(options, *game), clean)
         }
         Ok(emu_ui::GamePreparation::Cancelled) => {
             tracing::info!("préparation du jeu annulée");
@@ -269,7 +272,11 @@ fn fail(flavor: Flavor, message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn report(flavor: Flavor, result: Result<(), emu_ui::UiError>) -> ExitCode {
+fn report(
+    flavor: Flavor,
+    result: Result<(), emu_ui::UiError>,
+    clean: impl Fn(&str) -> String,
+) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -280,7 +287,7 @@ fn report(flavor: Flavor, result: Result<(), emu_ui::UiError>) -> ExitCode {
             if matches!(e, emu_ui::UiError::Runtime(_)) {
                 message = format!("{message}\n{}", diagnostics::failure_hint(e.core_error()));
             }
-            fail(flavor, &message)
+            fail(flavor, &clean(&message))
         }
     }
 }
@@ -409,6 +416,11 @@ pub fn run(flavor: Flavor) -> ExitCode {
                 start_up(&dirs, l.dump_window.is_none());
                 let config = reread_config(&dirs, config);
                 install_signal_handler();
+                let shown = (dirs.clone(), config.clone());
+                let clean = |message: &str| {
+                    let nothing = emu_ui::GameContent::NoGame;
+                    emu_ui::user_message(&shown.0, &shown.1, &nothing, message)
+                };
                 report(
                     flavor,
                     emu_ui::run_library(emu_ui::LibraryOptions {
@@ -420,6 +432,7 @@ pub fn run(flavor: Flavor) -> ExitCode {
                         dump_window: l.dump_window,
                         wizard: l.wizard,
                     }),
+                    clean,
                 )
             }
             Err(e) => fail(flavor, &e),

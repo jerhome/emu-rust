@@ -212,7 +212,8 @@ impl LibraryUi {
                 Ok(None) => return Some(request),
                 Err(e) => {
                     let why = crate::ui::text::launch_error(&e);
-                    self.abort_preparation(text::launch_failed(&request.title, &why));
+                    let message = self.for_user(&text::launch_failed(&request.title, &why));
+                    self.abort_preparation(message);
                     return None;
                 }
             };
