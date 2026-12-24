@@ -172,6 +172,8 @@ pub struct Emulator {
     pub(crate) prepared: Option<PreparedMedia>,
     /// On the working copies the core uses; released after `core` too.
     pub(crate) copy_locks: GameLocks,
+    /// Lock of the copy a DOS core reads in place of a `.7z`.
+    _zip_lock: GameLocks,
     pub(crate) decode_gate: Arc<Mutex<()>>,
     /// `None` for `File` / `NoGame`: disks added from the menu then get working copies.
     /// Rules of a `ContentSpec::Media` session (disks added from the menu follow them too).
@@ -469,6 +471,7 @@ impl Emulator {
         let mut content_dir = None;
         let mut prepared = None;
         let mut copy_locks = GameLocks::default();
+        let mut zip_lock = GameLocks::default();
         let mut core = Core::load(core_path, config)?;
         let mut media_rules = None;
         let mut folder_content_name = None;
@@ -479,6 +482,10 @@ impl Emulator {
                 &core.system_info().valid_extensions,
                 &game_name,
                 &saves_core_dir,
+                prepare::Cache {
+                    core_dir: &options.cache_dir.join(&core_id),
+                    bytes: options.archive_cache_bytes,
+                },
                 limits,
                 &options.decode_gate,
             )?,
@@ -518,8 +525,22 @@ impl Emulator {
                 return Err(RuntimeError::InvalidMediaSet("set not prepared".into()));
             }
             Ready::Spec(ContentSpec::NoGame) => None,
+            Ready::Copy(copy) => {
+                zip_lock = copy.lock;
+                if !content::accepts(&core.system_info().valid_extensions, "copy.zip") {
+                    return Err(RuntimeError::PreparedFileRefused {
+                        name: copy
+                            .path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    });
+                }
+                Some(GameSource::Path(copy.path))
+            }
+            // `prepare_unprepared` converts it.
             Ready::Spec(ContentSpec::ZipCopy { .. }) => {
-                return Err(crate::zip_copy::not_supported_yet());
+                return Err(RuntimeError::InvalidMediaSet("archive not prepared".into()));
             }
             Ready::Spec(ContentSpec::Folder { dir, start, .. }) => {
                 let snapshot = snapshot_path(&options.cache_dir.join(&core_id), &game_name);
@@ -602,6 +623,7 @@ impl Emulator {
             _content_dir: content_dir,
             prepared,
             copy_locks,
+            _zip_lock: zip_lock,
             decode_gate: options.decode_gate,
             media_rules,
             limits,

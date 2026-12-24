@@ -13,19 +13,18 @@
 //!   `File::open` only, folders are listed with `read_dir` only.
 
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
 use sha2::{Digest, Sha256};
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::content::io_error;
 use crate::error::RuntimeError;
 use crate::fsname::sanitize_component;
 use crate::saves::{FileMode, read_bounded, write_atomic, write_atomic_with};
+use crate::stored_zip::StoredZip;
 
 /// Bounds of one snapshot, enforced during the walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,7 +267,7 @@ fn walk(dir: &Path, limits: &SnapshotLimits) -> Result<Vec<Item>, RuntimeError> 
 
 /// A file name usable as one component of a zip entry name: UTF-8, not empty, no control character, no `/` nor
 /// `\` (zip readers, dosbox_pure included, may take a backslash for a separator).
-fn entry_component(name: &std::ffi::OsStr) -> Option<&str> {
+pub(crate) fn entry_component(name: &std::ffi::OsStr) -> Option<&str> {
     let name = name.to_str()?;
     let bad = name.is_empty()
         || name == "."
@@ -323,27 +322,21 @@ fn write_zip(
         path: snapshot.to_path_buf(),
         message,
     };
-    let mut zip = ZipWriter::new(BufWriter::with_capacity(CHUNK, file));
+    let mut zip = StoredZip::new(file);
     let mut buf = vec![0u8; CHUNK];
     let mut done = 0u64;
     for item in items {
         if cancel.load(Ordering::Relaxed) {
             return Err(RuntimeError::SnapshotCancelled);
         }
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Stored)
-            .last_modified_time(dos_time(item.mtime));
         if item.dir {
-            zip.add_directory(item.name.as_str(), options)
+            zip.folder(&item.name)
                 .map_err(|e| archive_error(e.to_string()))?;
             continue;
         }
         let mut input = File::open(&item.path).map_err(|e| io_error(&item.path, e))?;
-        zip.start_file(
-            item.name.as_str(),
-            options.large_file(item.size >= u64::from(u32::MAX)),
-        )
-        .map_err(|e| archive_error(e.to_string()))?;
+        zip.file(&item.name, item.size, item.mtime)
+            .map_err(|e| archive_error(e.to_string()))?;
         // Exactly the size listed by the walk (what the manifest records): a file that shrank meanwhile is an
         // error, bytes appended meanwhile are left out (the next status is then `Stale`).
         let mut left = item.size;
@@ -373,52 +366,9 @@ fn write_zip(
             progress(done, total);
         }
     }
-    let mut out = zip.finish().map_err(|e| archive_error(e.to_string()))?;
-    out.flush().map_err(|e| archive_error(e.to_string()))?;
+    zip.finish().map_err(|e| archive_error(e.to_string()))?;
     progress(total, total);
     Ok(())
-}
-
-/// MS-DOS date of a modification time (UTC; DOS has no time zone). Clamped to the zip range 1980-2107; unknown
-/// or folder ⇒ 1980-01-01 00:00.
-fn dos_time(mtime_ns: Option<u128>) -> DateTime {
-    let Some(ns) = mtime_ns else {
-        return DateTime::default();
-    };
-    let secs = i64::try_from(ns / 1_000_000_000).unwrap_or(i64::MAX);
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    if year > 2107 {
-        return DateTime::from_date_and_time(2107, 12, 31, 23, 59, 58).unwrap_or_default();
-    }
-    let Some(year) = u16::try_from(year).ok().filter(|&y| y >= 1980) else {
-        return DateTime::default();
-    };
-    // Bounded by construction: hour < 24, minute < 60, second < 60.
-    DateTime::from_date_and_time(
-        year,
-        month,
-        day,
-        (rem / 3600) as u8,
-        (rem % 3600 / 60) as u8,
-        (rem % 60) as u8,
-    )
-    .unwrap_or_default()
-}
-
-/// Proleptic Gregorian (year, month, day) of a day count since 1970-01-01 (H. Hinnant's algorithm).
-fn civil_from_days(days: i64) -> (i64, u8, u8) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day)
 }
 
 /// Validates `start` (design v4.0 §3.2) and returns the name to append after `#`: the 8.3 name in upper case.

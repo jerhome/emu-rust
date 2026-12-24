@@ -61,6 +61,10 @@ impl Bench {
             extensions: &extensions,
             save_name: "Game",
             saves_core_dir: &self.root.path().join("saves"),
+            cache: Cache {
+                core_dir: &self.root.path().join("cache"),
+                bytes: u64::MAX,
+            },
             limits: Limits::DEFAULT,
         };
         match prepare_in(&work, ContentSpec::File(path)) {
@@ -589,6 +593,10 @@ fn prepare_spec(
         extensions: &extensions,
         save_name: "Game",
         saves_core_dir: &saves,
+        cache: Cache {
+            core_dir: &bench.root.path().join("cache"),
+            bytes: u64::MAX,
+        },
         limits: Limits::DEFAULT,
     };
     prepare_in(&work, spec)
@@ -756,9 +764,17 @@ fn a_dos_playlist_takes_no_7z() {
     put(&bench, "Game.7z", &[("a.iso", DATA)]);
     let playlist = bench.root.path().join("List.m3u");
     fs::write(&playlist, "Game.7z\n").unwrap();
-    let spec = media_spec(&[playlist], MediaPolicy::Direct);
-    let result = prepare_spec(&bench, spec, &["zip", "exe", "bat", "iso", "m3u"]);
+    let spec = media_spec(std::slice::from_ref(&playlist), MediaPolicy::Direct);
+    let result = prepare_spec(&bench, spec.clone(), &["zip", "exe", "bat", "iso", "m3u"]);
     assert!(matches!(result, Err(RuntimeError::InvalidMediaSet(_))));
+    // The core reads it: handed over as it is, in the playlist of the user.
+    let extensions = ["zip", "7z", "exe", "bat", "iso", "m3u"];
+    match prepare_spec(&bench, spec, &extensions).unwrap() {
+        Ready::Media(ready) => assert_eq!(ready.media.content, playlist),
+        Ready::Spec(ContentSpec::Media { set, .. }) => assert_eq!(set.images, [playlist]),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(names(&bench.tmp), [""; 0], "nothing extracted");
 }
 
 /// The playlist of the user cannot be given as it is: the core would be handed the archive.
