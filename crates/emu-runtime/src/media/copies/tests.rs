@@ -1237,7 +1237,9 @@ impl tracing::Subscriber for Log {
 
 #[test]
 fn no_full_path_in_the_log() {
-    let bench = Bench::new();
+    let mut bench = Bench::new();
+    // A core that reads archives gets the damaged ones whole.
+    bench.exts.push("zip".into());
     let log = std::sync::Arc::new(Log(Mutex::default()));
     tracing::subscriber::with_default(std::sync::Arc::clone(&log), || {
         // What cannot be removed: leftovers holding a folder.
@@ -1254,6 +1256,8 @@ fn no_full_path_in_the_log() {
         bench.add(&folder, &extra).unwrap();
         fs::create_dir_all(folder.join("folder").join("full")).unwrap();
         reset_work_dir(&bench.saves(), &folder).unwrap();
+        let damaged = bench.rom("3", "Game.zip", b"not a zip");
+        bench.launch(&damaged).unwrap();
     });
     let lines = log.0.lock().unwrap();
     assert!(lines.len() >= 4, "{lines:?}");
