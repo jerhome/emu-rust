@@ -4,6 +4,35 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
+
+- **Tout le #19 est fait sauf l'essai réel**, prévu le 2026-12-25 par l'utilisateur : fiche
+  <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc> (base `essais`, docs e01 à e11 ; ne pas y écrire). Build essayé
+  : 819071c, paquets du run `release.yml` 51654104619 (`dry_run`, gardés 14 jours), copie dans
+  `~/Downloads/emu-rust-8.1.0-essai` sur le Mac. Les commits suivants ne touchent que des tests et des docs.
+- **Décidé le 2026-12-24** : pas de rc, #19 et #14 ouverts jusqu'à l'essai. **Suite**, si l'essai est bon et avec
+  l'accord de l'utilisateur : date du CHANGELOG à la place de « Non publié », fusion dans `main`, tag `v8.1.0`, README
+  « Version stable » et feuille de route, fermer #19 et #14. Un défaut gênant se corrige avant de publier.
+- **Contrôles** : `check.sh` vert sur OVH (2504 tests, fenêtre comprise) ; 31 vraies archives 7-Zip 24.08 et 26.06
+  (256 Mio et BCJ2 compris) extraites à l'identique ; 147 899 archives corrompues en 15 min, aucune panique, campagne
+  de nuit jugée inutile ; relecture d'ensemble opus sans bloquant ni majeur ; `code-review` fait.
+- **Changé en #19** : une archive illisible (`.zip` ou `.7z`) compte comme un jeu présent et refuse « Oublier ses jeux
+  et supprimer » (ADR 0025 §9 amendée, gardé par l'utilisateur) ; textes « dans une archive ».
+- **Dettes ajoutées** :
+  - `delete_uncertain` ouvre toutes les archives de `roms/<id>/` sur le fil de l'interface (10 s au plus par `.7z`)
+    ;
+  - l'avis « copies de travail séparées » (ou « Image source modifiée ») revient après une éviction (`copies.rs`, `n
+    > 1`) ;
+  - chemins complets au Journal hors de `scan.rs` : `added.rs`, `media.rs`, `identity.rs` (emu-runtime), `app.rs`
+    (emu-ui), `clear_dos_cache` en ligne de commande (à vérifier) ;
+  - `remove_orphan_copies` sans verrou : copie ajoutée au même instant par une autre fenêtre (plausible, antérieur)
+    ;
+  - image Docker sans `THIRD-PARTY-LICENSES.html` ; titres « en développement » périmés dans `packaging/README.txt`.
+- **OVH** : `cargo-about` 0.9.3 dans `~/.local/bin` ; `~/7z-essai-81` (2,1 Go : archives dans `out`, sources et
+  journaux dans `verif-19`) à garder jusqu'à la livraison. Test : `EMU_7Z_DIR=~/7z-essai-81/out
+  EMU_7Z_DATA=~/7z-essai-81/verif-19/data cargo test --release -p emu-library -p emu-runtime --test real_7z --
+  --ignored --nocapture`.
+
 ## État au 2026-12-24 au soir (Mac) — #18 fait sur `wip-8.1`
 
 - **#18 fait** (plafond des copies, états et disquettes, rangement des `.7z`) : relu (`reviewer` opus, deux tours ;
