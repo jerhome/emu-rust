@@ -66,3 +66,53 @@ pub enum ArchiveError {
     #[error("{0}")]
     Io(#[source] io::Error),
 }
+
+impl ArchiveError {
+    /// Says nothing lasting about the archive, which the next try may read: nothing else must be done with it meanwhile,
+    /// such as handing it over whole to the core or asking the user to replace it.
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            Self::Cancelled
+                | Self::Busy
+                | Self::ListTooLong
+                | Self::Changed
+                | Self::DiskFull
+                | Self::Io(_)
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_may_pass_is_transient() {
+        use ArchiveError as E;
+        let io = E::Io(io::ErrorKind::TimedOut.into());
+        for e in [
+            E::Cancelled,
+            E::Busy,
+            E::ListTooLong,
+            E::Changed,
+            E::DiskFull,
+            io,
+        ] {
+            assert!(e.is_transient(), "{e}");
+        }
+        for e in [
+            E::Encrypted,
+            E::UnsupportedMethod("x".into()),
+            E::TooMuchMemory,
+            E::FileTooLarge,
+            E::ContentTooLarge,
+            E::TooManyEntries,
+            E::HeaderTooLarge,
+            E::Corrupt,
+            E::NoContent,
+        ] {
+            assert!(!e.is_transient(), "{e}");
+        }
+    }
+}

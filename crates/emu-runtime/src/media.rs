@@ -458,8 +458,8 @@ fn unlocked(media: PreparedMedia) -> (PreparedMedia, GameLocks) {
     (media, GameLocks::default())
 }
 
-/// Cartridges of the computers (C64, MSX, Amstrad Plus), never disks.
-const CARTRIDGE_EXTENSIONS: [&str; 5] = ["crt", "cpr", "mx1", "mx2", "rom"];
+/// Cartridges of the computers (C64, MSX, Amstrad Plus), never disks. In lower case. `rom` is also used by consoles.
+pub const CARTRIDGE_EXTENSIONS: [&str; 5] = ["crt", "cpr", "mx1", "mx2", "rom"];
 
 pub(crate) fn is_computer_cartridge(name: &str) -> bool {
     CARTRIDGE_EXTENSIONS
