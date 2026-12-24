@@ -420,14 +420,15 @@ impl LibraryUi {
             return;
         }
         let prefs = cores_ui::preferences(&self.config.cores);
-        let mut result = Ok(());
+        let mut result = Ok(0);
         for dir in dos::clearable_cache_dirs(&prefs, &self.dirs.cache_dir()) {
-            if let Err(e) = dos::clear_cache(&dir) {
-                result = Err(e);
+            match dos::clear_cache(&dir) {
+                Ok(kept) => result = result.map(|total| total + kept),
+                Err(e) => result = Err(e),
             }
         }
         self.dos_cache.message = Some(match result {
-            Ok(()) => text::DOS_CACHE_CLEARED.to_owned(),
+            Ok(in_use) => text::dos_cache_cleared(in_use),
             Err(e) => text::dos_cache_failed(&e.to_string()),
         });
         self.refresh_dos_cache();

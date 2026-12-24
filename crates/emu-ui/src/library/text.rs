@@ -757,8 +757,16 @@ pub const UNPROTECTED_SAVED_KEPT: &str =
 
 pub fn unprotected_body(game: &str) -> String {
     format!(
-        "emu-rust ne peut pas protéger la copie de travail de « {} ». Tu peux jouer quand même, mais ce que le jeu \
+        "emu-rust ne peut pas protéger la copie de travail de « {} ». Vous pouvez jouer quand même, mais ce que le jeu \
          écrira sur ses disquettes sera perdu en quittant.",
+        clean(game)
+    )
+}
+
+/// A DOS game in a `.7z`: converted once, then reused.
+pub fn prepare_dos_body(game: &str) -> String {
+    format!(
+        "Préparation de « {} » : l'archive est convertie au premier lancement, puis réutilisée.",
         clean(game)
     )
 }
@@ -802,6 +810,15 @@ pub fn dos_cache_button(size: Option<u64>) -> String {
     match size {
         Some(s) => format!("Vider le cache DOS ({})", crate::ui::text::format_size(s)),
         None => "Vider le cache DOS (calcul…)".to_owned(),
+    }
+}
+
+/// `in_use`: copies kept because another window plays their game.
+pub fn dos_cache_cleared(in_use: u64) -> String {
+    match in_use {
+        0 => DOS_CACHE_CLEARED.to_owned(),
+        1 => format!("{DOS_CACHE_CLEARED} 1 copie gardée : utilisée par une autre fenêtre."),
+        n => format!("{DOS_CACHE_CLEARED} {n} copies gardées : utilisées par une autre fenêtre."),
     }
 }
 

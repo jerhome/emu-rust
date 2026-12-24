@@ -58,8 +58,17 @@ fn passed_through(input: &PrepareInput) -> PreparedLaunch {
 }
 
 fn is_7z(spec: &ContentSpec, extensions: &[String]) -> bool {
-    matches!(spec, ContentSpec::File(p) if crate::content::has_7z_ext(p))
-        && !extensions.iter().any(|e| e == "7z")
+    match spec {
+        ContentSpec::ZipCopy { .. } => true,
+        ContentSpec::Media { set, .. } => {
+            set.images.iter().any(|f| crate::content::has_7z_ext(f))
+                && !extensions.iter().any(|e| e == "7z")
+        }
+        ContentSpec::File(p) => {
+            crate::content::has_7z_ext(p) && !extensions.iter().any(|e| e == "7z")
+        }
+        _ => false,
+    }
 }
 
 /// The library with the `.info` of two cores and the fake preparation.
@@ -536,40 +545,78 @@ fn the_archive_is_listed_before_the_core_is_chosen() {
     assert!(matches!(r.h.ui.dialog, Some(Dialog::Install { .. })));
 }
 
-/// TODO(#17): floppies and DOS games are not extracted yet.
-#[test]
-fn disks_and_dos_games_in_a_7z_are_refused_unless_the_core_reads_it() {
-    let mut r = rig();
+fn write_core_info(r: &mut Rig, core: &str, extensions: &str) {
     let info = r.h.ui.dirs.cores.join("info");
-    for (core, extensions) in [("hatari", "st|msa|zip"), ("dosbox_pure", "zip|dosz|exe")] {
-        std::fs::write(
-            info.join(format!("{core}_libretro.info")),
-            format!("display_name = \"{core}\"\nsupported_extensions = \"{extensions}\"\n"),
-        )
-        .unwrap();
-    }
+    std::fs::write(
+        info.join(format!("{core}_libretro.info")),
+        format!("display_name = \"{core}\"\nsupported_extensions = \"{extensions}\"\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_dos_game_is_converted_behind_the_same_window() {
+    let mut r = rig();
+    write_core_info(&mut r, "dosbox_pure", "zip|dosz|exe|bat");
+    let path = r.archive("Keen.7z", "KEEN.EXE");
+    let mut request = r.request("dosbox_pure", &path);
+    request.title = "Keen".to_owned();
+    assert!(r.launch(request).is_empty(), "held back");
+    r.until("the conversion starts", |r| r.started() == 1);
+    assert_eq!(
+        r.started.lock().unwrap()[0].1,
+        ContentSpec::ZipCopy {
+            archive: path.clone()
+        }
+    );
+    r.h.frame(Vec::new());
+    let seen = r.drawn();
+    assert!(seen.contains(&text::prepare_dos_body("Keen")), "{seen}");
+    r.h.key(Key::Escape);
+    let events = r.until("the end", |r| !r.h.ui.preparing());
+    assert!(events.is_empty(), "{events:?}");
+    r.assert_cancelled();
+}
+
+#[test]
+fn disks_in_a_7z_are_prepared_not_refused() {
+    let mut r = rig();
+    write_core_info(&mut r, "hatari", "st|msa|zip");
+    let path = r.archive("Nova.7z", "Nova.st");
+    let request = r.request("hatari", &path);
+    assert!(r.launch(request).is_empty());
+    r.until("the extraction starts", |r| r.started() == 1);
+    assert!(matches!(
+        r.started.lock().unwrap()[0].1,
+        ContentSpec::Media { .. }
+    ));
+    r.orders.send(Order::Finish).unwrap();
+    r.until("the launch", |r| !r.h.ui.preparing());
+    assert_eq!(r.message(), None);
+}
+
+/// A game of the grid, its core not installed yet: the install is offered, not a refusal.
+#[test]
+fn a_game_of_disks_or_dos_in_a_7z_is_not_refused_from_the_grid() {
+    let mut r = rig();
+    write_core_info(&mut r, "hatari", "st|msa|zip");
+    write_core_info(&mut r, "dosbox_pure", "zip|dosz|exe|bat");
     r.h.ui = LibraryUi::open(r.h.ui.dirs.clone(), r.h.ui.config.clone(), true);
     r.h.frame(Vec::new());
     let playlist = r.h.ui.dirs.root.join("Nova.m3u");
     std::fs::write(&playlist, "Nova.7z\n").unwrap();
-    let mut refused = |system: &str, path: &str, entry: &str| {
+    for (system, path, entry) in [
+        ("atarist", "Nova.7Z", "Nova.st"),
+        ("atarist", playlist.to_str().unwrap(), "Nova.st"),
+        ("dos", "Keen.7z", "KEEN.EXE"),
+    ] {
         r.h.ui.dialog = None;
         r.h.ui.launch_game(game(99, system, path, Some(entry)));
-        match &r.h.ui.dialog {
-            Some(Dialog::Message(m)) => m.contains(crate::ui::text::LAUNCH_7Z_DISKS),
-            Some(Dialog::Install { .. }) => false,
-            _ => panic!("message or install expected"),
-        }
-    };
-    assert!(refused("atarist", "Nova.7Z", "Nova.st"));
-    assert!(refused("dos", "Keen.7z", "KEEN.EXE"));
-    assert!(refused("atarist", playlist.to_str().unwrap(), "Nova.st"));
-    assert!(
-        !refused("amiga", "Turrican.7z", "Turrican.adf"),
-        "read by puae"
-    );
-    assert!(!refused("atarist", "Nova.zip", "Nova.st"));
-    assert!(!refused("snes", "Zelda.7z", "Zelda.sfc"));
+        assert!(
+            matches!(r.h.ui.dialog, Some(Dialog::Install { .. })),
+            "{system} {path}"
+        );
+    }
 }
 
 /// The launch that follows the installation of its core.

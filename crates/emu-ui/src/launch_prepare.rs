@@ -7,8 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
-use emu_library::SystemKind;
+use emu_assets::cores::{CoreId, CoreInfo};
 use emu_runtime::{
     ContentSpec, GameIdentity, M3uLaunch, MediaPolicy, PrepareOptions, PrepareProgress,
     PreparedLaunch, RuntimeError, SaveScope, UnprotectedCopy, core_id_from_path,
@@ -79,6 +78,13 @@ fn plain_spec(input: &ContentInput<'_>) -> Result<ContentSpec, UiError> {
         // Planned by the library (`plan_disc_launch`: the discs of a CD game).
         (Some(spec), _) => Ok(spec.clone()),
         (None, Some(id)) => {
+            // DOS: an archive in a list of disks is not converted (design v8.1 §3.3).
+            if prefs.folder_policy(&id).is_some()
+                && lists_7z_among_disks(input.content)
+                && !core_reads_7z(input.dirs, input.config, &core_id)
+            {
+                return Err(UiError::Content(text::DOS_7Z_IN_LIST.to_owned()));
+            }
             dos::spec_for_content(input.content, &prefs, &id).map_err(UiError::Content)
         }
         (None, None) => Ok(content_spec(&core_id, input.content, &prefs)),
@@ -103,6 +109,9 @@ pub(crate) fn resolve_launch(input: &ContentInput<'_>) -> Result<ResolvedLaunch,
         options_inherited,
         resolution_failed,
     } = resolve_game_with(&core_id, spec, input.dirs, save_scope);
+    let spec = dos::zip_copy_plan(spec, &identity, || {
+        core_reads_7z(input.dirs, input.config, &core_id)
+    });
     let game_options = GameOptions::load(&options_path);
     let spec = with_default_start(spec, game_options.options.dos.start.as_deref());
     let launch_kind = typed_id
@@ -198,9 +207,15 @@ pub(crate) fn needs_plan(
     input: &ContentInput<'_>,
     extensions: &[String],
 ) -> Result<bool, UiError> {
-    Ok(may_need_preparation(input.content)
-        && !extensions.is_empty()
-        && (preparer.needs)(&plain_spec(input)?, extensions))
+    if !may_need_preparation(input.content) {
+        return Ok(false);
+    }
+    let spec = plain_spec(input)?;
+    // A DOS archive is converted whatever the extensions of its core.
+    Ok(
+        (!extensions.is_empty() || matches!(spec, ContentSpec::ZipCopy { .. }))
+            && (preparer.needs)(&spec, extensions),
+    )
 }
 
 /// `None`: launch as is; the content is then not resolved, `App::build` does it.
@@ -248,26 +263,33 @@ pub(crate) fn core_extensions(info: Option<&CoreInfo>, system: Option<&str>) -> 
         .collect()
 }
 
-/// Whether the core takes a `.7z` as it is, from its `.info`.
-pub(crate) fn reads_7z(info: &CoreInfo) -> bool {
-    info.extensions.iter().any(|e| e.eq_ignore_ascii_case("7z"))
+/// Whether the core takes a `.7z` as it is, from its `.info`; without one, it is not known to.
+fn core_reads_7z(dirs: &DataDirs, config: &Config, core_id: &str) -> bool {
+    let info = CoreId::new(core_id).and_then(|id| {
+        crate::cores_ui::open_core_manager(dirs, config)
+            .ok()?
+            .info(&id)
+    });
+    info.is_some_and(|i| i.extensions.iter().any(|e| e.eq_ignore_ascii_case("7z")))
 }
 
-/// TODO(#17): remove with `text::LAUNCH_7Z_DISKS` once floppies and DOS games are taken out of a `.7z`. Until then the
-/// runtime would hand the archive itself to the core.
-pub(crate) fn is_7z_of_disks(files: &[PathBuf], spec: &ContentSpec, computer: bool) -> bool {
-    let archives = files.iter().any(|f| has_7z_ext(f) || playlist_lists_7z(f));
-    archives && (computer || matches!(spec, ContentSpec::Media { .. }))
+/// A `.7z` among several files, or listed by a `.m3u`.
+fn lists_7z_among_disks(content: &GameContent) -> bool {
+    matches!(content, GameContent::Files(files)
+        if files.iter().any(|f| playlist_lists_7z(f) || (files.len() > 1 && has_7z_ext(f))))
 }
 
-/// Whether `core` runs a computer (`cores.toml`).
-fn is_computer_core(prefs: &CorePreferences, core: &CoreId) -> bool {
-    prefs.systems().any(|(db, cores)| {
-        cores.contains(core)
-            && emu_library::systems()
-                .iter()
-                .any(|s| s.core_key() == db && s.kind == SystemKind::Computer)
-    })
+/// A `.7z` added from the menu to a DOS game, for a core that does not read it.
+pub(crate) fn refuses_added_disk(
+    dirs: &DataDirs,
+    config: &Config,
+    core_id: &str,
+    disk: &Path,
+) -> bool {
+    let prefs = crate::cores_ui::preferences(&config.cores);
+    has_7z_ext(disk)
+        && CoreId::new(core_id).is_some_and(|id| prefs.folder_policy(&id).is_some())
+        && !core_reads_7z(dirs, config, core_id)
 }
 
 /// `report`, at most every [`PROGRESS_INTERVAL`]; the first and the last one always pass.
@@ -331,14 +353,6 @@ fn prepare_with(
             .ok()?
             .info(id)
     });
-    // Without an `.info`, nothing says that the core reads the archive: refused, as in the library.
-    if !info.as_ref().is_some_and(reads_7z) {
-        let spec = content_spec(&core_id, &options.content, &prefs);
-        let computer = id.as_ref().is_some_and(|id| is_computer_core(&prefs, id));
-        if is_7z_of_disks(files, &spec, computer) {
-            return Err(say(&text::archive_refused(files, text::LAUNCH_7Z_DISKS)));
-        }
-    }
     let system = options.game_system.clone().or_else(|| {
         crate::launch_firmware::content_database(&prefs, id.as_ref()?, options.content.first())
     });

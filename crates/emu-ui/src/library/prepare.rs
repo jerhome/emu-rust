@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use egui::{Event, Key, Label, ProgressBar, RichText};
-use emu_runtime::{PreparedLaunch, RuntimeError, UnprotectedCopy};
+use emu_runtime::{ContentSpec, PreparedLaunch, RuntimeError, UnprotectedCopy};
 
 use super::worker::Task;
 use super::{Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, notify, text};
@@ -332,15 +332,20 @@ impl LibraryUi {
             return false;
         };
         swallow_held_keys(ctx, keys_held);
-        let (title, progress, cancelling) = match stage {
-            Stage::Listing { next, .. } => (next.title(), None, false),
+        let (body, progress, cancelling) = match stage {
+            Stage::Listing { next, .. } => (text::prepare_body(next.title()), None, false),
             Stage::Extracting {
                 request,
+                input,
                 task,
                 progress,
                 ..
             } => (
-                request.title.as_str(),
+                if matches!(input.spec, ContentSpec::ZipCopy { .. }) {
+                    text::prepare_dos_body(&request.title)
+                } else {
+                    text::prepare_body(&request.title)
+                },
                 progress.as_ref(),
                 task.is_cancelled(),
             ),
@@ -351,7 +356,7 @@ impl LibraryUi {
         egui::Modal::new(egui::Id::unique("library-prepare")).show(ctx, |ui| {
             ui.set_max_width(520.0);
             ui.heading(text::PREPARE_TITLE);
-            ui.label(text::prepare_body(title));
+            ui.label(body);
             match progress.filter(|p| p.total > 0 && !cancelling) {
                 #[allow(clippy::cast_precision_loss)] // display only
                 Some(p) => {

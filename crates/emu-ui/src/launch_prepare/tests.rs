@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
@@ -141,34 +142,6 @@ fn a_zip_is_never_prepared() {
     ));
 }
 
-/// TODO(#17).
-#[test]
-fn the_command_line_refuses_disks_in_a_7z_for_a_core_known_not_to_read_it() {
-    let dir = TestDir::new();
-    let file = archive(&dir, "Nova.7z", "Nova.st");
-    let options = options(&dir, "hatari", file);
-    let run = || {
-        prepare_with(
-            &Preparer {
-                needs: |_, _| false,
-                ..Preparer::default()
-            },
-            &options,
-            &mut |_, _| {},
-            &AtomicBool::new(false),
-        )
-    };
-    // No `.info`: refused like in the library.
-    let error = run().unwrap_err();
-    assert!(error.contains(text::LAUNCH_7Z_DISKS), "{error}");
-    write_info(&options, "hatari", "st|msa|zip");
-    let error = run().unwrap_err();
-    assert!(error.starts_with("Nova.7z : "), "{error}");
-    assert!(error.contains(text::LAUNCH_7Z_DISKS), "{error}");
-    write_info(&options, "hatari", "st|msa|zip|7z");
-    assert!(matches!(run(), Ok(GamePreparation::NotNeeded)));
-}
-
 #[test]
 fn the_errors_after_the_extraction_are_in_french_and_clean() {
     let refused = RuntimeError::PreparedFileRefused {
@@ -244,35 +217,6 @@ fn a_cartridge_is_really_extracted_and_a_damaged_one_explained() {
     assert!(steps > 0, "progress reported");
 }
 
-/// TODO(#17). The archives would be copied as they are to the working copies of the game.
-#[test]
-fn a_playlist_of_7z_is_refused_before_anything_is_written() {
-    let dir = TestDir::new();
-    let file = archive(&dir, "Nova.7z", "Nova.st").with_extension("m3u");
-    std::fs::write(&file, "Nova.7z\n").unwrap();
-    let options = options(&dir, "hatari", file.clone());
-    let run = || {
-        prepare_with(
-            &Preparer::default(),
-            &options,
-            &mut |_, _| {},
-            &AtomicBool::new(false),
-        )
-    };
-    for info in [None, Some("st|msa|zip|m3u")] {
-        if let Some(info) = info {
-            write_info(&options, "hatari", info);
-        }
-        let error = run().unwrap_err();
-        assert!(error.starts_with("Nova.m3u : "), "{error}");
-        assert!(error.contains(text::LAUNCH_7Z_DISKS), "{error}");
-    }
-    let saves = std::fs::read_dir(&options.dirs.saves).unwrap().count();
-    assert_eq!(saves, 0, "nothing written");
-    std::fs::write(&file, "Nova.st\n").unwrap();
-    assert!(matches!(run(), Ok(GamePreparation::NotNeeded)));
-}
-
 /// `--core handy --rom California.7z`: neither the core nor the system is in the catalog.
 #[test]
 fn a_cartridge_for_a_core_absent_from_the_catalog_is_extracted() {
@@ -346,4 +290,114 @@ fn the_command_line_refuses_an_unprotected_copy_and_points_to_the_library() {
         .unwrap_err();
         assert_eq!(error, format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED));
     }
+}
+
+/// A preparation that only records the content it is given.
+fn recording() -> (Preparer, Arc<Mutex<Vec<ContentSpec>>>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&seen);
+    let preparer = Preparer {
+        needs: |spec, extensions| {
+            matches!(spec, ContentSpec::Media { .. })
+                || emu_runtime::needs_preparation(spec, extensions)
+        },
+        run: Arc::new(move |input, _, _| {
+            into.lock().unwrap().push(input.spec);
+            Err(extraction(ArchiveError::Cancelled))
+        }),
+    };
+    (preparer, seen)
+}
+
+fn prepared_spec(options: &LaunchOptions) -> Result<Option<ContentSpec>, String> {
+    let (preparer, seen) = recording();
+    prepare_with(&preparer, options, &mut |_, _| {}, &AtomicBool::new(false))?;
+    let spec = seen.lock().unwrap().pop();
+    Ok(spec)
+}
+
+#[test]
+fn disks_in_a_7z_are_prepared_on_the_command_line() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Nova.7z", "Nova.st");
+    let options = options(&dir, "hatari", file.clone());
+    // No `.info`: the extensions of the system.
+    let mut options = options;
+    options.game_system = Some("Atari - ST".to_owned());
+    let spec = prepared_spec(&options).unwrap();
+    assert!(
+        matches!(&spec, Some(ContentSpec::Media { set, .. }) if set.images == [file.clone()]),
+        "{spec:?}"
+    );
+}
+
+/// Design §3.3: converted, unless the core reads `.7z` and no save was made with a conversion.
+#[test]
+fn a_dos_game_in_a_7z_is_converted_or_passed_as_it_is() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let options = options(&dir, "dosbox_pure", file.clone());
+    let converted = Some(ContentSpec::ZipCopy {
+        archive: file.clone(),
+    });
+    assert_eq!(prepared_spec(&options).unwrap(), converted, "no `.info`");
+    write_info(&options, "dosbox_pure", "zip|dosz|exe|bat");
+    assert_eq!(prepared_spec(&options).unwrap(), converted);
+
+    write_info(&options, "dosbox_pure", "zip|dosz|exe|bat|7z");
+    let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
+    assert_eq!(resolved.spec, ContentSpec::File(file.clone()));
+    let save = resolved
+        .identity
+        .core_save_dir
+        .join(format!("{}.pure.zip", resolved.identity.save_name));
+    std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+    std::fs::write(&save, b"progress").unwrap();
+    assert_eq!(prepared_spec(&options).unwrap(), converted);
+}
+
+/// No start program for an archive: the menu of the core.
+#[test]
+fn a_dos_7z_has_no_start_program() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let options = options(&dir, "dosbox_pure", file.clone());
+    let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
+    std::fs::create_dir_all(resolved.options_path.parent().unwrap()).unwrap();
+    std::fs::write(&resolved.options_path, "[dos]\nstart = \"KEEN.EXE\"\n").unwrap();
+    let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
+    assert_eq!(resolved.spec, ContentSpec::ZipCopy { archive: file });
+}
+
+#[test]
+fn a_dos_playlist_of_7z_is_refused_unless_the_core_reads_them() {
+    let dir = TestDir::new();
+    let list = archive(&dir, "Keen.7z", "KEEN.EXE").with_extension("m3u");
+    std::fs::write(&list, "Keen.7z\n").unwrap();
+    let options = options(&dir, "dosbox_pure", list.clone());
+    let refused = |options: &LaunchOptions| {
+        resolve_launch(&ContentInput::from(options))
+            .err()
+            .is_some_and(|e| e.to_string().contains(text::DOS_7Z_IN_LIST))
+    };
+    for extensions in ["zip|m3u|bat", "zip|m3u|bat|7z"] {
+        write_info(&options, "dosbox_pure", extensions);
+        assert_eq!(
+            refused(&options),
+            !extensions.ends_with("7z"),
+            "{extensions}"
+        );
+    }
+    write_info(&options, "dosbox_pure", "zip|m3u|bat");
+    let error = prepared_spec(&options).unwrap_err();
+    assert!(error.contains(text::DOS_7Z_IN_LIST), "{error}");
+    // From the menu, during the game.
+    let added = |name: &str, path: &str| {
+        refuses_added_disk(&options.dirs, &options.config, name, Path::new(path))
+    };
+    assert!(added("dosbox_pure", "Disk2.7Z"));
+    assert!(!added("dosbox_pure", "Disk2.img"));
+    assert!(!added("hatari", "Disk2.7z"));
+    write_info(&options, "dosbox_pure", "zip|7z");
+    assert!(!added("dosbox_pure", "Disk2.7z"));
 }

@@ -793,15 +793,17 @@ pub fn core_copy_failed(path: &std::path::Path, e: &dyn std::fmt::Display) -> St
     )
 }
 
-/// Floppies or a DOS game in a `.7z`, for a core that does not read this format. TODO(#17): remove.
-pub const LAUNCH_7Z_DISKS: &str = "ce jeu utilise une archive .7z, dont emu-rust ne sait pas encore sortir les \
-                                   disquettes ni les jeux DOS. Décompressez-la ou refaites-la en .zip (puis rescannez \
-                                   la bibliothèque).";
-
 /// A working copy that cannot be locked, on the command line: the confirmation only exists in the library.
 pub const LAUNCH_UNPROTECTED: &str = "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit serait \
                                       perdu en quittant. Lancez ce jeu depuis la bibliothèque, qui propose de jouer \
                                       quand même.";
+
+pub const DOS_7Z_IN_LIST: &str = "ce jeu DOS cite une archive .7z dans une liste de disques, ce que son core ne sait \
+                                  pas lire : lancez l'archive seule, ou décompressez-la.";
+pub const DOS_7Z_ADDED: &str =
+    "Ce core DOS ne lit pas les .7z : décompressez l'archive avant de l'ajouter.";
+pub const DOS_CACHE_LINK: &str =
+    "le dossier from-7z du cache est un lien ou un fichier : rien n'y a été supprimé";
 
 /// « Jeu.7z : why », for a refusal of the command line (no title there).
 pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String {
@@ -822,6 +824,17 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> 
         E::Extraction { archive, source } => {
             Some(format!("{} : {source}", sanitize_core_line(archive)))
         }
+        E::CacheTooSmall {
+            archive,
+            needed,
+            limit,
+        } => Some(format!(
+            "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
+             Réglages.",
+            sanitize_core_line(archive),
+            format_size(*needed),
+            format_size(*limit)
+        )),
         E::PreparedFileRefused { name } => Some(format!(
             "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
              (écran Cores).",
@@ -1394,6 +1407,22 @@ mod tests {
         assert_eq!(key_label(KeyCode::F2), "F2");
         assert_eq!(key_label(KeyCode::Numpad4), "4 (pavé num.)");
         assert_eq!(key_label(KeyCode::ArrowUp), "Flèche haut");
+    }
+
+    #[test]
+    fn a_cache_too_small_is_explained_in_french_and_clean() {
+        let e = emu_runtime::RuntimeError::CacheTooSmall {
+            archive: "Ke\u{202E}en\n.7z".to_owned(),
+            needed: 3 << 30,
+            limit: 2 << 30,
+        };
+        let shown = preparation_error(&e);
+        assert!(shown.starts_with("Ke en .7z : "), "{shown}");
+        assert!(
+            shown.contains("augmentez le cache dans les Réglages"),
+            "{shown}"
+        );
+        assert_eq!(extraction_error(&e), Some(shown));
     }
 
     #[test]

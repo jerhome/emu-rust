@@ -57,17 +57,26 @@ pub fn prepare_dos_snapshot(
     }
 }
 
-/// « Vider le cache DOS » (`--clear-dos-cache`): deletes the snapshots of the DOS cores; bytes freed. The game must
+/// Result of [`clear_dos_cache`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DosCacheCleared {
+    /// Bytes.
+    pub freed: u64,
+    /// Copies of `.7z` games kept: another window plays them.
+    pub in_use: u64,
+}
+
+/// « Vider le cache DOS » (`--clear-dos-cache`): deletes the snapshots and the copies of the DOS cores. The game must
 /// not be running (Windows cannot delete an open snapshot).
-pub fn clear_dos_cache(dirs: &DataDirs, config: &Config) -> Result<u64, String> {
+pub fn clear_dos_cache(dirs: &DataDirs, config: &Config) -> Result<DosCacheCleared, String> {
     let prefs = crate::cores_ui::preferences(&config.cores);
-    let mut freed = 0;
+    let mut cleared = DosCacheCleared::default();
     for dir in dos::clearable_cache_dirs(&prefs, &dirs.cache_dir()) {
         let size = dos::cache_size(&dir);
-        dos::clear_cache(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
-        freed += size;
+        cleared.in_use += dos::clear_cache(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+        cleared.freed += size.saturating_sub(dos::cache_size(&dir));
     }
-    Ok(freed)
+    Ok(cleared)
 }
 
 /// Union of the `system_caches` of the cores of `cores.toml` (`DOSBoxPureMidiCache.txt`): files a core writes in
@@ -117,6 +126,39 @@ mod tests {
         invalidate_core_caches(&dir.path().join("absent"));
     }
 
+    /// Only the runtime deletes in `from-7z/`, under the lock of each copy.
+    #[test]
+    fn the_copies_of_archives_are_not_deleted_with_the_snapshots() {
+        let root = tempfile::tempdir().unwrap();
+        let core = root.path().join("dosbox_pure");
+        let copies = core.join("from-7z");
+        std::fs::create_dir_all(&copies).unwrap();
+        std::fs::write(copies.join("Keen.zip"), b"copy").unwrap();
+        std::fs::write(core.join("Jeu.zip"), b"snapshot").unwrap();
+        // The runtime may refuse as long as it cannot lock the copies.
+        let _ = dos::clear_cache(&core);
+        assert!(!core.join("Jeu.zip").exists());
+        assert!(copies.join("Keen.zip").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_copies_is_never_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("elsewhere");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("Keen.zip"), b"copy").unwrap();
+        let core = root.path().join("dosbox_pure");
+        std::fs::create_dir(&core).unwrap();
+        std::os::unix::fs::symlink(&target, core.join("from-7z")).unwrap();
+        std::fs::write(core.join("Jeu.zip"), b"snapshot").unwrap();
+        let error = dos::clear_cache(&core).unwrap_err();
+        assert_eq!(error.to_string(), crate::ui::text::DOS_CACHE_LINK);
+        assert!(target.join("Keen.zip").is_file());
+        assert!(core.join("from-7z").symlink_metadata().is_ok());
+        assert!(!core.join("Jeu.zip").exists());
+    }
+
     #[test]
     fn cli_folder_snapshot_and_cache() {
         let root = tempfile::tempdir().unwrap();
@@ -145,19 +187,19 @@ mod tests {
         let copies = dirs.cache_dir().join("core-copies");
         std::fs::create_dir_all(&copies).unwrap();
         std::fs::write(copies.join("x.so"), b"core").unwrap();
-        assert!(clear_dos_cache(&dirs, &config).unwrap() > 0);
+        assert!(clear_dos_cache(&dirs, &config).unwrap().freed > 0);
         assert!(
             copies.join("x.so").is_file(),
             "core copies are not the DOS cache"
         );
-        assert_eq!(clear_dos_cache(&dirs, &config).unwrap(), 0);
+        assert_eq!(clear_dos_cache(&dirs, &config).unwrap().freed, 0);
         // A user preference naming `core-copies` never reaches the private copies.
         let mut hostile = Config::default();
         hostile
             .cores
             .preferred
             .insert("DOS".into(), "core-copies".into());
-        assert_eq!(clear_dos_cache(&dirs, &hostile).unwrap(), 0);
+        assert_eq!(clear_dos_cache(&dirs, &hostile).unwrap().freed, 0);
         assert!(copies.join("x.so").is_file());
         // The source folder is never written.
         assert_eq!(std::fs::read_dir(&game).unwrap().count(), 1);

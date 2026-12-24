@@ -1883,6 +1883,17 @@ impl App {
                     }
                     self.refresh_disks();
                 }
+                UiAction::AddDisk(path)
+                    if crate::launch_prepare::refuses_added_disk(
+                        &self.options.dirs,
+                        &self.options.config,
+                        &self.core_id,
+                        &path,
+                    ) =>
+                {
+                    self.overlay.set_notice(text::DOS_7Z_ADDED);
+                    self.refresh_disks();
+                }
                 UiAction::AddDisk(path) => {
                     let result = self.emulator.disks().map(|mut d| d.add(&path));
                     match result {
