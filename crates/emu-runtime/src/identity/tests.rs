@@ -1477,3 +1477,28 @@ fn working_copies_in_use_are_left_by_the_tidying() {
     assert_eq!(report.manifests, 1);
     assert_eq!(manifest_sources(&work), vec![dest]);
 }
+
+/// A folder made from a `.7z` may be deleted by another window at any time: not rewritten without its lock.
+#[test]
+fn working_copies_that_cannot_be_locked_are_said_as_such() {
+    let fx = Fx::new();
+    let zip = fx.rom("a.7z", b"7z");
+    let roms = fs::canonicalize(fx.tmp.path().join("roms")).unwrap();
+    let src = path_key(&roms.join("a.7z"));
+    let work = fx.saves().join("Set.disks");
+    fs::create_dir_all(&work).unwrap();
+    let mut text =
+        b"emu-rust working copies 2\nfolder\tSet\t12\nset\ta.st\ta.st\t2\t-\t00000001\t".to_vec();
+    escape(&src, &mut text);
+    text.extend_from_slice(b"\t1\t00000001\n");
+    fs::write(work.join(workcopy::MANIFEST_NAME), &text).unwrap();
+    // A folder in place of the lock.
+    fs::create_dir(fx.saves().join(".Set.disks.lock")).unwrap();
+    let to = move_rom(&fx, &zip, "st/a.7z");
+    let report = relocate_identities(&top_saves(&fx), &[(zip, to)]).unwrap();
+    assert_eq!(report.manifests, 0);
+    assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
+    let why = &report.skipped[0].1;
+    assert!(why.contains("verrou") && !why.contains("fenêtre"), "{why}");
+    assert_eq!(fs::read(work.join(workcopy::MANIFEST_NAME)).unwrap(), text);
+}
