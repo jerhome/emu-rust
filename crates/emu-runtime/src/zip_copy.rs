@@ -4,7 +4,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Instant, UNIX_EPOCH};
@@ -222,24 +222,29 @@ impl Conversion<'_> {
             };
             match attempt {
                 // Looked at again under the shared lock: another process may come between the two.
-                Attempt::Held(_lock) if builds < MAX_BUILDS => {
+                Attempt::Held(_) if builds == MAX_BUILDS => {
+                    return Err(self.error(ArchiveError::Changed));
+                }
+                Attempt::Held(lock) => {
                     // Another window may just have made it.
                     if !self.is_current(&files, &mut source)? {
-                        self.build(&files, &mut source)?;
+                        self.build(&files)?;
                         builds += 1;
                         deadline = Instant::now() + self.means.copies_wait;
                     }
+                    drop(lock);
+                    crash::between_locks();
                     continue;
                 }
-                Attempt::Held(_) | Attempt::Busy => {}
+                Attempt::Busy => {}
                 Attempt::Impossible(e) => {
                     // Nothing would be lost: no question to the user.
                     tracing::warn!("copy of a .7z used without a lock: {}", e.kind());
                     while !self.is_current(&files, &mut source)? {
                         if builds == MAX_BUILDS {
-                            return Err(self.in_use());
+                            return Err(self.error(ArchiveError::Changed));
                         }
-                        self.build(&files, &mut source)?;
+                        self.build(&files)?;
                         builds += 1;
                     }
                     return Ok(ReadyCopy {
@@ -287,14 +292,16 @@ impl Conversion<'_> {
         if !whole {
             return Ok(false);
         }
-        let stat = source.stat().map_err(|e| self.error(read_error(e)))?;
+        let mut stat = source.stat().map_err(|e| self.error(read_error(e)))?;
         if stat.size != noted.source.size {
             return Ok(false);
         }
-        if (stat.mtime.is_none() || stat.mtime != noted.source.mtime)
-            && source.crc(stat).map_err(|e| self.error(e))? != noted.crc
-        {
-            return Ok(false);
+        if stat.mtime.is_none() || stat.mtime != noted.source.mtime {
+            let (read, crc) = source.stat_and_crc().map_err(|e| self.error(e))?;
+            if (read.size, crc) != (noted.source.size, noted.crc) {
+                return Ok(false);
+            }
+            stat = read;
         }
         let used = Manifest {
             source: stat,
@@ -308,7 +315,7 @@ impl Conversion<'_> {
     }
 
     /// Under the exclusive lock, unless there is none. Everything that can be refused is, before the old copy goes.
-    fn build(&self, files: &CopyFiles, source: &mut Source<'_>) -> Result<(), RuntimeError> {
+    fn build(&self, files: &CopyFiles) -> Result<(), RuntimeError> {
         let error = |e| self.error(e);
         let _held = self.means.hold_gate().map_err(error)?;
         let bounds = Bounds {
@@ -339,10 +346,16 @@ impl Conversion<'_> {
         }
         let wanted: Vec<&ArchiveEntry> = plan.files.iter().collect();
         let total = archive.pass_size(&wanted).map_err(error)?;
-        // Noted from before the decoding: a file changed meanwhile will not match.
-        let stat = source.stat().map_err(|e| error(read_error(e)))?;
-        let crc = source.crc(stat).map_err(error)?;
+        // Of the file being decoded, and from before: one changed meanwhile will not match.
+        let file = archive.file().map_err(|e| error(read_error(e)))?;
+        let stat = Stat::of(&file.metadata().map_err(|e| error(read_error(e)))?);
+        let crc = crc_of(file, self.means.cancel).map_err(error)?;
 
+        if fs::symlink_metadata(&files.zip).is_ok_and(|m| m.is_dir()) {
+            return Err(error(ArchiveError::Io(io::Error::other(
+                "un dossier occupe la place de la copie dans le cache",
+            ))));
+        }
         files.delete().map_err(|e| error(write_error(e)))?;
         let mut failure = None;
         let written = write_atomic_with(&files.zip, FileMode::Default, |file| {
@@ -525,11 +538,24 @@ struct Stat {
     mtime: Option<u128>,
 }
 
+impl Stat {
+    fn of(meta: &fs::Metadata) -> Self {
+        Self {
+            size: meta.len(),
+            mtime: meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos()),
+        }
+    }
+}
+
 /// The archive of the user, read whole at most once per state of the file.
 struct Source<'a> {
     path: &'a Path,
     cancel: &'a AtomicBool,
-    crc: Option<(Stat, u32)>,
+    known: Option<(Stat, u32)>,
 }
 
 impl<'a> Source<'a> {
@@ -537,46 +563,42 @@ impl<'a> Source<'a> {
         Self {
             path,
             cancel,
-            crc: None,
+            known: None,
         }
     }
 
     fn stat(&self) -> io::Result<Stat> {
-        let meta = fs::metadata(self.path)?;
-        Ok(Stat {
-            size: meta.len(),
-            mtime: meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_nanos()),
-        })
+        fs::metadata(self.path).map(|meta| Stat::of(&meta))
     }
 
-    fn crc(&mut self, stat: Stat) -> Result<u32, ArchiveError> {
-        if let Some((_, crc)) = self
-            .crc
-            .filter(|(of, _)| *of == stat && stat.mtime.is_some())
-        {
-            return Ok(crc);
+    /// Of one file: another may take the path between two looks.
+    fn stat_and_crc(&mut self) -> Result<(Stat, u32), ArchiveError> {
+        let file = open_regular(self.path).map_err(read_error)?;
+        let stat = Stat::of(&file.metadata().map_err(read_error)?);
+        if let Some(known) = self.known.filter(|(s, _)| *s == stat && s.mtime.is_some()) {
+            return Ok(known);
         }
-        let mut file = open_regular(self.path).map_err(read_error)?;
-        let mut hasher = crc32fast::Hasher::new();
-        let mut buf = vec![0; 1 << 20];
-        loop {
-            if is_cancelled(self.cancel) {
-                return Err(ArchiveError::Cancelled);
-            }
-            match file.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => hasher.update(&buf[..n]),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(read_error(e)),
-            }
+        let known = (stat, crc_of(file, self.cancel)?);
+        self.known = Some(known);
+        Ok(known)
+    }
+}
+
+/// From the start of `file`, wherever it is.
+fn crc_of(mut file: File, cancel: &AtomicBool) -> Result<u32, ArchiveError> {
+    file.rewind().map_err(read_error)?;
+    let mut hasher = crc32fast::Hasher::new();
+    let mut buf = vec![0; 1 << 20];
+    loop {
+        if is_cancelled(cancel) {
+            return Err(ArchiveError::Cancelled);
         }
-        let crc = hasher.finalize();
-        self.crc = Some((stat, crc));
-        Ok(crc)
+        match file.read(&mut buf) {
+            Ok(0) => return Ok(hasher.finalize()),
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(read_error(e)),
+        }
     }
 }
 

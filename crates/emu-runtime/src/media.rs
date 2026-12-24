@@ -31,7 +31,7 @@ use crate::workcopy::{self, Plan, SevenZipEntry};
 
 mod copies;
 
-pub(crate) use copies::lock_folder;
+pub(crate) use copies::{lock_folder, possible_games};
 pub use copies::{reset_work_dir, reset_working_copies};
 
 /// Most images accepted in one set (generated playlist, zip with several disks, disk menu additions).
@@ -533,7 +533,7 @@ fn disk_full(err: RuntimeError) -> RuntimeError {
                 io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
             ) =>
         {
-            tracing::warn!("disk full while writing {}", path.display());
+            tracing::warn!("disk full while writing {}", copy_name(&path));
             RuntimeError::DiskFull { path }
         }
         other => other,
@@ -774,8 +774,8 @@ impl<'a> Stage<'a> {
                 // corrupt) is still handed over whole when the core reads its format; it does its own parsing.
                 Err(e) if whole => {
                     tracing::warn!(
-                        "archive {} not inspected ({e}): handed over whole, the core reads it",
-                        source.display()
+                        "archive not inspected ({}): handed over whole, the core reads it",
+                        e.without_path()
                     );
                 }
                 Err(e) => return Err(e),
@@ -863,7 +863,7 @@ impl<'a> Stage<'a> {
                 _ => {
                     self.written +=
                         copy_file(&job.source, &job.dest, self.max_copy, self.means.cancel)?;
-                    tracing::info!("working copy of {} created", job.source.display());
+                    tracing::info!("working copy of {} created", copy_name(&job.source));
                 }
             }
             self.made.push(job.dest.clone());
@@ -943,7 +943,7 @@ impl<'a> Stage<'a> {
         }
         written.map_err(|e| io_error(dest, e))?;
         self.written += extracted;
-        tracing::info!(entry = %entry.name, "disk image extracted from {}", zip.display());
+        tracing::info!(entry = %entry.name, "disk image extracted from {}", copy_name(zip));
         Ok(())
     }
 
@@ -1867,7 +1867,7 @@ impl Disks<'_> {
         if let Some(prepared) = self.emulator.prepared.as_mut() {
             prepared.images.push(path.to_path_buf());
         }
-        tracing::info!(index = num, "disk {} added", path.display());
+        tracing::info!(index = num, "disk {} added", copy_name(path));
         Ok(num)
     }
 }

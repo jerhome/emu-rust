@@ -7,6 +7,8 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::crash;
+
 /// Locks held, released on drop.
 #[derive(Debug, Default)]
 pub(crate) struct GameLocks(Vec<File>);
@@ -38,6 +40,14 @@ impl GameLocks {
 
     /// Same with the lock files themselves.
     pub fn try_acquire_files(files: impl IntoIterator<Item = PathBuf>, mode: Mode) -> Attempt {
+        Self::try_acquire_resolved(files, mode, |path| fs::canonicalize(path))
+    }
+
+    fn try_acquire_resolved(
+        files: impl IntoIterator<Item = PathBuf>,
+        mode: Mode,
+        resolve: impl Fn(&Path) -> io::Result<PathBuf>,
+    ) -> Attempt {
         let mut held = Self::default();
         let mut paths: Vec<PathBuf> = Vec::new();
         for path in files {
@@ -46,9 +56,9 @@ impl GameLocks {
                 Err(e) => return Attempt::Impossible(e),
             };
             // Two spellings of one file, where the file system ignores the case: it would refuse itself.
-            let Ok(real) = fs::canonicalize(&path) else {
-                return Attempt::Busy;
-            };
+            let real = resolve(&path)
+                .or_else(|_| std::path::absolute(&path))
+                .unwrap_or_else(|_| path.clone());
             if paths.contains(&real) {
                 continue;
             }
@@ -70,6 +80,7 @@ impl GameLocks {
                 return Attempt::Impossible(e);
             }
         }
+        crash::between_locks();
         for file in &self.0 {
             match try_lock(file, Mode::Shared) {
                 Ok(()) => {}
@@ -197,6 +208,23 @@ mod tests {
         drop(playing);
         held(take(&["Foo", "Foo"], Mode::Exclusive));
         assert!(lock_path(tmp.path(), "Foo").is_file(), "never deleted");
+    }
+
+    /// Some network or virtual file systems do not resolve paths.
+    #[test]
+    fn a_path_that_cannot_be_resolved_is_locked_all_the_same() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = ["Foo", "Bar", "Foo"].map(|g| lock_path(tmp.path(), g));
+        let take = || {
+            GameLocks::try_acquire_resolved(files.clone(), Mode::Exclusive, |_| {
+                Err(io::ErrorKind::Unsupported.into())
+            })
+        };
+        let locks = held(take());
+        assert_eq!(locks.0.len(), 2);
+        assert!(matches!(take(), Attempt::Busy));
+        drop(locks);
+        held(take());
     }
 
     #[test]

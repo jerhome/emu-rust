@@ -731,6 +731,71 @@ fn an_unprotected_session_stays_in_its_temporary_folder() {
     assert!(!folder.join("Game.disks").exists());
 }
 
+/// A state may hold the path of the working copies: the core would write to those of the other sessions.
+#[test]
+fn an_unprotected_session_has_neither_states_nor_reset() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    let work = saves(&bench, &core).join("Game.disks");
+    let identity = bench.identity(&core, &spec);
+    let mut emu =
+        Emulator::load_content_as(&core, spec.clone(), identity, bench.options()).unwrap();
+    assert!(!emu.is_unprotected());
+    assert_eq!(emu.work_dir_to_reset().unwrap().as_deref(), Some(&*work));
+    let state = emu.save_state(0).unwrap();
+    emu.load_state(0).unwrap();
+    drop(emu);
+    let before = fs::read(&state).unwrap();
+
+    let lock = saves(&bench, &core).join(".Game.disks.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let (prepared, identity) =
+        bench.prepare_spec(&core, spec, &["st", "m3u"], UnprotectedCopy::UseTemporary);
+    let options = bench.options();
+    let mut emu = Emulator::load_prepared(&core, prepared.unwrap(), identity, options).unwrap();
+    assert!(emu.is_unprotected());
+    let refused = |e: RuntimeError| matches!(e, RuntimeError::UnprotectedSession);
+    assert!(refused(emu.load_state(0).unwrap_err()));
+    for slot in [0, 1] {
+        assert!(refused(emu.save_state(slot).unwrap_err()));
+    }
+    assert!(refused(emu.work_dir_to_reset().unwrap_err()));
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert!(!emu.state_path(1).unwrap().exists());
+}
+
+#[test]
+fn added_disks_that_cannot_be_restored_are_said() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = ContentSpec::File(bench.put("Solo.st", b"solo"));
+    let load = || {
+        let options = EmulatorOptions {
+            restore_added_disks: true,
+            ..bench.options()
+        };
+        let identity = bench.identity(&core, &spec);
+        Emulator::load_content_as(&core, spec.clone(), identity, options).unwrap()
+    };
+    let mut emu = load();
+    let extra = bench.put("Extra.st", b"extra");
+    emu.disks().unwrap().add(&extra).unwrap();
+    let slots = emu.disks().unwrap().slots().len();
+    drop(emu);
+    // Another window works on the folder.
+    let lock = fs::File::open(saves(&bench, &core).join(".Solo.disks.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let mut emu = load();
+    assert!(emu.added_disks_not_restored());
+    assert_eq!(emu.disks().unwrap().slots().len(), slots - 1);
+    drop((emu, lock));
+    let mut emu = load();
+    assert!(!emu.added_disks_not_restored());
+    assert_eq!(emu.disks().unwrap().slots().len(), slots);
+}
+
 // ---- DOS -----------------------------------------------------------------------------------------------------
 
 const DOS: (&str, &str) = ("MOCK_EXTENSIONS", "zip|exe|bat|iso|img|m3u");
@@ -787,6 +852,49 @@ fn a_dos_game_in_a_7z_is_played_from_its_copy() {
     assert_eq!(locked(&cache), [".Doom.lock"]);
     drop(emu);
     assert!(bench.content_dirs().is_empty());
+}
+
+/// « Ranger » moves the archive and says so to the registry: same name of saves, and the copy is kept.
+#[test]
+fn a_dos_archive_that_was_moved_keeps_its_copy() {
+    let bench = Bench::new(&[DOS]);
+    let core = mock_core::build(Variant::Default);
+    let play = |archive: &Path| {
+        let spec = ContentSpec::ZipCopy {
+            archive: archive.to_path_buf(),
+        };
+        let identity = bench.identity(&core, &spec);
+        let emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
+        emu.game_name().to_owned()
+    };
+    // Two games of one name: only the registry tells which one is « Doom (2) ».
+    let other = bench.root.path().join("other");
+    fs::create_dir(&other).unwrap();
+    let ContentSpec::ZipCopy { archive: first } = dos(&bench) else {
+        unreachable!()
+    };
+    let files = [("OTHER.EXE", &b"another game"[..])];
+    let bytes = sevenz::write(Method::Lzma2, true, &files, &[]);
+    let second = other.join("Doom.7z");
+    fs::write(&second, bytes).unwrap();
+    assert_eq!(play(&first), "Doom");
+    let name = play(&second);
+    assert_ne!(name, "Doom");
+    let copy = zip_copy_path(&dos_cache(&bench, &core), &name);
+    // To see whether it is made again.
+    let made = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let file = fs::File::options().write(true).open(&copy).unwrap();
+    file.set_modified(made).unwrap();
+    drop(file);
+
+    let tidy = bench.root.path().join("dos");
+    fs::create_dir(&tidy).unwrap();
+    let moved = tidy.join("Doom.7z");
+    fs::rename(&second, &moved).unwrap();
+    let moves = [(second, moved.clone())];
+    emu_runtime::relocate_identities(&bench.options().save_dir, &moves).unwrap();
+    assert_eq!(play(&moved), name);
+    assert_eq!(fs::metadata(&copy).unwrap().modified().unwrap(), made);
 }
 
 #[test]

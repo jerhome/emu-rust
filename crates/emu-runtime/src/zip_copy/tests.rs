@@ -5,13 +5,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use super::*;
 use crate::archive::ArchiveError;
-use crate::crash::stopped_at;
+use crate::crash::{BETWEEN_LOCKS, stopped_at};
 use crate::prepare::tests::support::{self, Entry, Kind, Method, RawArchive};
 use crate::prepare::tests::test_dir::TestDir;
 use crate::prepare::{PrepareProgress, UnprotectedCopy};
@@ -513,6 +514,48 @@ fn a_copy_that_is_not_that_of_the_archive_is_made_again() {
     }
 }
 
+/// The file read is the one that was opened, whatever is at its path since.
+#[test]
+fn an_archive_replaced_once_opened_does_not_pass_for_the_new_one() {
+    let bench = Bench::new();
+    bench.put(&stored(V1), 1);
+    let new = bench.root.path().join("new.7z");
+    fs::write(&new, stored(V2)).unwrap();
+    let path = bench.archive();
+    test_point::OPENED.set(Some(Box::new(move || fs::rename(new, path).unwrap())));
+    let first = bench.play();
+    assert!(test_point::OPENED.take().is_none(), "called");
+    assert_eq!(first, expected(V2));
+    assert_eq!(bench.play(), expected(V2));
+}
+
+#[test]
+fn an_archive_that_keeps_changing_is_said() {
+    fn change(path: PathBuf, day: u64) {
+        fs::write(&path, stored(if day.is_multiple_of(2) { V1 } else { V2 })).unwrap();
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(day * 86_400);
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        BETWEEN_LOCKS.set(Some(Box::new(move || change(path, day + 1))));
+    }
+    let bench = Bench::new();
+    change(bench.archive(), 1);
+    let error = extraction(bench.launch().unwrap_err());
+    BETWEEN_LOCKS.take();
+    assert!(matches!(error, ArchiveError::Changed), "{error}");
+    bench.play();
+}
+
+#[test]
+fn a_folder_in_place_of_the_copy_is_said_and_kept() {
+    let bench = Bench::new();
+    bench.put(&stored(V1), 1);
+    fs::create_dir_all(bench.copy().join("mine")).unwrap();
+    let error = extraction(bench.launch().unwrap_err());
+    assert!(error.to_string().contains("dossier"), "{error}");
+    assert!(bench.copy().join("mine").is_dir());
+}
+
 // ---- interruptions -------------------------------------------------------------------------------------------
 
 /// The two versions have the same sizes, so do their copies: only the order of the writes tells them apart.
@@ -665,6 +708,35 @@ fn a_copy_in_use_is_shared_but_never_made_again() {
     ));
     drop(making);
     bench.play();
+}
+
+#[test]
+fn a_copy_deleted_between_the_two_locks_is_made_again() {
+    let bench = Bench::new();
+    bench.put(&stored(V1), 1);
+    let core_dir = bench.core_dir();
+    BETWEEN_LOCKS.set(Some(Box::new(move || {
+        assert_eq!(clear_zip_copies(&core_dir).unwrap().removed, 1);
+    })));
+    assert_eq!(bench.play(), expected(V1));
+    assert!(BETWEEN_LOCKS.take().is_none(), "called");
+}
+
+#[test]
+fn a_lock_taken_between_the_two_is_waited_for() {
+    let bench = Bench::new();
+    bench.put(&stored(V1), 1);
+    let (path, other) = (bench.lock(), Rc::new(RefCell::new(None)));
+    let taken = Rc::clone(&other);
+    BETWEEN_LOCKS.set(Some(Box::new(move || {
+        *taken.borrow_mut() = Some(holds(&path, false));
+    })));
+    assert!(matches!(
+        bench.launch(),
+        Err(RuntimeError::WorkingCopiesInUse { .. })
+    ));
+    assert!(other.borrow_mut().take().is_some());
+    assert_eq!(bench.play(), expected(V1));
 }
 
 /// Nothing would be lost: no question to the user.

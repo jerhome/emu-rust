@@ -1445,3 +1445,35 @@ mod plan_moves_tests {
         }
     }
 }
+
+/// The copies are read again by their content at the next launch: nothing is lost by leaving them.
+#[test]
+fn working_copies_in_use_are_left_by_the_tidying() {
+    use crate::work_lock::{Attempt, GameLocks, Mode};
+    let fx = Fx::new();
+    let zip = fx.rom("a.zip", b"zip");
+    let roms = fs::canonicalize(fx.tmp.path().join("roms")).unwrap();
+    let src = path_key(&roms.join("a.zip"));
+    let dest = path_key(&roms.join("c64/a.zip"));
+    // The second folder of « Set », or the first of « Set (2) »: both may be playing.
+    let work = fx.saves().join("Set (2).disks");
+    keys_manifest(&work, &[("a.d64", &src, crc32fast::hash(b"zip"))]);
+    let to = move_rom(&fx, &zip, "c64/a.zip");
+    let moves = [(zip, to)];
+    for game in ["Set", "Set (2)"] {
+        let Attempt::Held(playing) =
+            GameLocks::try_acquire(&fx.saves(), &[game.to_owned()], Mode::Shared)
+        else {
+            panic!("not free");
+        };
+        let report = relocate_identities(&top_saves(&fx), &moves).unwrap();
+        assert_eq!(report.manifests, 0);
+        assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
+        assert!(report.skipped[0].1.contains("autre fenêtre"));
+        assert_eq!(manifest_sources(&work), vec![src.clone()]);
+        drop(playing);
+    }
+    let report = relocate_identities(&top_saves(&fx), &moves).unwrap();
+    assert_eq!(report.manifests, 1);
+    assert_eq!(manifest_sources(&work), vec![dest]);
+}

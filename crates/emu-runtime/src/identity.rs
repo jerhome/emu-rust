@@ -14,13 +14,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::content::io_error;
 use crate::error::RuntimeError;
-use crate::media::{ContentSpec, NO_GAME_NAME, is_playlist, parse_playlist};
+use crate::media::{ContentSpec, NO_GAME_NAME, is_playlist, parse_playlist, possible_games};
 use crate::saves::{
     FileMode, STATE_SLOTS, game_name_from_path, game_name_from_str, read_bounded, write_atomic,
     write_atomic_with,
 };
 use crate::snapshot::{SnapshotLimits, folder_fingerprint};
-use crate::work_lock::is_hidden_work_name;
+use crate::work_lock::{Attempt, GameLocks, Mode, is_hidden_work_name};
 use crate::workcopy::{self, DirState, Origin, escape, path_from_key, path_key, unescape};
 
 /// Who this game is for saves: resolved before loading (the UI needs it for per-game options), then handed to
@@ -1191,44 +1191,84 @@ fn relocate_core_dir(
         }
     }
     for folder in disks {
-        match workcopy::inspect(&folder, any_name)? {
-            DirState::Manifest(mut manifest) => {
-                let entries = &mut manifest.entries;
-                let mut changed = false;
-                let news: Vec<Option<Vec<u8>>> = entries
-                    .iter()
-                    .map(|e| moved_key(e.source_key(), table))
-                    .collect();
-                let olds: Vec<&[u8]> = entries.iter().map(|e| e.source_key()).collect();
-                let ok = plan_moves(&olds, &news, registry_key, |h, m| {
-                    on_landed_target(olds[h], table)
-                        && entries[h].source_size_crc() == entries[m].source_size_crc()
-                });
-                for ((e, new), ok) in entries.iter_mut().zip(news).zip(ok) {
-                    if let Some(key) = new {
-                        if ok {
-                            e.set_source_key(key);
-                            changed = true;
-                        } else {
-                            report
-                                .skipped
-                                .push((folder.join(workcopy::MANIFEST_NAME), collision_note(&key)));
-                        }
-                    }
-                }
-                if changed {
-                    workcopy::write(&folder, &manifest)?;
-                    report.manifests += 1;
-                }
-            }
-            DirState::Unreadable => report.skipped.push((
-                folder.join(workcopy::MANIFEST_NAME),
-                "manifeste illisible, laissé tel quel".to_owned(),
-            )),
-            _ => {}
-        }
+        relocate_folder(dir, &folder, table, report)?;
     }
     Ok(())
+}
+
+/// Under the lock of the game: a session may be completing the folder, or another window deleting it. One in use is left
+/// as it is: the next launch finds it by the content of its sources.
+fn relocate_folder(
+    dir: &Path,
+    folder: &Path,
+    table: &[Relocation],
+    report: &mut RelocateReport,
+) -> Result<(), RuntimeError> {
+    let path = folder.join(workcopy::MANIFEST_NAME);
+    let mut locks = None;
+    loop {
+        let mut manifest = match workcopy::inspect(folder, any_name)? {
+            DirState::Manifest(manifest) => manifest,
+            DirState::Unreadable => {
+                let why = "manifeste illisible, laissé tel quel".to_owned();
+                report.skipped.push((path, why));
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        let news: Vec<Option<Vec<u8>>> = manifest
+            .entries
+            .iter()
+            .map(|e| moved_key(e.source_key(), table))
+            .collect();
+        if news.iter().all(Option::is_none) {
+            return Ok(());
+        }
+        let owner = manifest.seven_zip.as_ref().map(|f| f.game.clone());
+        if locks.as_ref().is_none_or(|(of, _)| *of != owner) {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            let games = owner.clone().map_or_else(
+                || possible_games(name.strip_suffix(".disks").unwrap_or(&name)),
+                |game| vec![game],
+            );
+            drop(locks.take());
+            let held = match GameLocks::try_acquire(dir, &games, Mode::Exclusive) {
+                Attempt::Held(held) => held,
+                // Never deleted by another window: as before the locks.
+                Attempt::Impossible(_) if owner.is_none() => GameLocks::default(),
+                Attempt::Busy | Attempt::Impossible(_) => {
+                    let why = "copies utilisées par une autre fenêtre, laissées telles quelles";
+                    report.skipped.push((path, why.to_owned()));
+                    return Ok(());
+                }
+            };
+            locks = Some((owner, held));
+            // Read again under the lock.
+            continue;
+        }
+        let entries = &mut manifest.entries;
+        let mut changed = false;
+        let olds: Vec<&[u8]> = entries.iter().map(|e| e.source_key()).collect();
+        let ok = plan_moves(&olds, &news, registry_key, |h, m| {
+            on_landed_target(olds[h], table)
+                && entries[h].source_size_crc() == entries[m].source_size_crc()
+        });
+        for ((e, new), ok) in entries.iter_mut().zip(news).zip(ok) {
+            if let Some(key) = new {
+                if ok {
+                    e.set_source_key(key);
+                    changed = true;
+                } else {
+                    report.skipped.push((path.clone(), collision_note(&key)));
+                }
+            }
+        }
+        if changed {
+            workcopy::write(folder, &manifest)?;
+            report.manifests += 1;
+        }
+        return Ok(());
+    }
 }
 
 #[cfg(test)]

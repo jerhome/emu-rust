@@ -88,6 +88,12 @@ pub enum RuntimeError {
     /// are kept, but this session would not use them.
     #[error("the working copy of the game cannot be protected, and earlier copies exist")]
     UnprotectedSavedCopy,
+    /// Savestates are refused in a session without protection ([`crate::Emulator::is_unprotected`]): a state may hold the
+    /// path of the working copies, which the core would then write to. Its working copies cannot be reset either.
+    #[error(
+        "the working copies of this session are temporary: savestates and reset are not available"
+    )]
+    UnprotectedSession,
     /// The working copies of the game are being made, or deleted, by another window; nothing was done.
     #[error("copies de travail de {game} utilisées par une autre fenêtre : réessayez")]
     WorkingCopiesInUse {
@@ -108,6 +114,14 @@ pub enum RuntimeError {
 }
 
 impl RuntimeError {
+    /// For the log: no full path.
+    pub(crate) fn without_path(&self) -> String {
+        match self {
+            Self::Io { source, .. } => source.to_string(),
+            other => other.to_string(),
+        }
+    }
+
     /// The user cancelled a preparation or a folder snapshot: not an error to show.
     pub fn is_cancelled(&self) -> bool {
         matches!(

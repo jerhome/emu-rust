@@ -174,6 +174,7 @@ pub struct Emulator {
     pub(crate) copy_locks: GameLocks,
     /// Lock of the copy a DOS core reads in place of a `.7z`.
     _zip_lock: GameLocks,
+    pub(crate) added_disks_not_restored: bool,
     pub(crate) decode_gate: Arc<Mutex<()>>,
     /// `None` for `File` / `NoGame`: disks added from the menu then get working copies.
     /// Rules of a `ContentSpec::Media` session (disks added from the menu follow them too).
@@ -624,6 +625,7 @@ impl Emulator {
             prepared,
             copy_locks,
             _zip_lock: zip_lock,
+            added_disks_not_restored: false,
             decode_gate: options.decode_gate,
             media_rules,
             limits,
@@ -649,6 +651,33 @@ impl Emulator {
     /// `<saves>/<core_id>/<save_name>.disks`. Returned owned (the fallback is computed).
     pub fn work_dir(&self) -> Option<PathBuf> {
         crate::added::session_work_dir(self)
+    }
+
+    /// The working copies are temporary ([`crate::UnprotectedCopy::UseTemporary`]): nothing written on the disks is
+    /// kept, and [`Self::save_state`], [`Self::load_state`] and [`Self::work_dir_to_reset`] are refused with
+    /// [`RuntimeError::UnprotectedSession`].
+    pub fn is_unprotected(&self) -> bool {
+        self.prepared.as_ref().is_some_and(|p| p.unprotected)
+    }
+
+    /// Folder to give to [`crate::reset_work_dir`] once the emulator is dropped. Never deduce it from the name of the
+    /// game: in an unprotected session, that folder holds the progress of the other sessions.
+    pub fn work_dir_to_reset(&self) -> Result<Option<PathBuf>, RuntimeError> {
+        self.check_protected()?;
+        Ok(self.work_dir())
+    }
+
+    /// Disks added from the menu in an earlier session are missing from this one: another window was working on their
+    /// folder. They are kept, and will be back at the next launch.
+    pub fn added_disks_not_restored(&self) -> bool {
+        self.added_disks_not_restored
+    }
+
+    fn check_protected(&self) -> Result<(), RuntimeError> {
+        if self.is_unprotected() {
+            return Err(RuntimeError::UnprotectedSession);
+        }
+        Ok(())
     }
 
     /// Images prepared at load time (`ContentSpec::Media`), for the disk menu and « réinitialiser ».
@@ -915,6 +944,7 @@ impl Emulator {
 
     /// `encode_state` + `write_atomic` to `state_path(slot)`; returns the path.
     pub fn save_state(&mut self, slot: u8) -> Result<PathBuf, RuntimeError> {
+        self.check_protected()?;
         let path = self.state_path(slot)?;
         let payload = self.serialize_state()?;
         let header = StateHeader {
@@ -935,6 +965,7 @@ impl Emulator {
     /// Reads, `decode_state`s (`WrongCore` if another core id), warns on core version mismatch, then
     /// unserializes. On any error the running game is left untouched.
     pub fn load_state(&mut self, slot: u8) -> Result<(), RuntimeError> {
+        self.check_protected()?;
         let path = self.state_path(slot)?;
         let max = self.core.serialize_size() + STATE_READ_MARGIN;
         let bytes = read_bounded(&path, max).map_err(io_err(&path))?;
