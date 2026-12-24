@@ -952,7 +952,7 @@ pub(crate) fn lock_folder(
     }
 }
 
-/// « Repartir de zéro »: the savestates made with these copies are refused from then on
+/// « Réinitialiser les disquettes… »: the savestates made with these copies are refused from then on
 /// ([`RuntimeError::StateOfOtherWorkDir`]), although the new ones may take the same path.
 ///
 /// Deletes one working-copy folder, normally [`PreparedMedia::work_dir`] of the game (the core must not be

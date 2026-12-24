@@ -927,3 +927,50 @@ fn a_state_of_before_starting_over_is_refused_without_a_question() {
         assert!(state.is_file(), "kept");
     }
 }
+
+/// The shortcut asks in the menu; « Non » loads nothing and « Oui » loads. Without a window: the action of the shortcut
+/// is given to the game, and the real screen of the question gets the keys.
+#[test]
+fn a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad() {
+    use crate::gamepad::{GamepadInput, GamepadSource, PadButton};
+    use crate::ui::{UiAction, tests::Fixture};
+    if in_child(
+        "a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad",
+        "st|m3u",
+    ) {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        app.try_states();
+        edit_state(app.emulator(), |h| h.work_dir = None);
+        app.menu_without_window = true;
+        let hotkeys = Config::default().hotkeys;
+        let keyboard = hotkeys.action_for(hotkeys.load_state).unwrap();
+        let pad =
+            GamepadInput::<Box<dyn GamepadSource>>::hotkey_for(PadButton::Mode, PadButton::L1)
+                .unwrap();
+        let (down, enter) = (egui_key(NavKey::Down), egui_key(NavKey::Activate));
+        for (what, shortcut, keys, loaded) in [
+            ("keyboard, no", keyboard, vec![Key::Enter], false),
+            ("keyboard, yes", keyboard, vec![Key::Tab, Key::Enter], true),
+            ("pad, no", pad, vec![enter], false),
+            ("pad, yes", pad, vec![down, enter], true),
+        ] {
+            let before = app.messages().len();
+            app.state_hotkey(shortcut);
+            assert_eq!(app.messages().len(), before, "{what}: only asked");
+            let screen = Fixture::new();
+            let actions = screen.answer(&mut app.overlay, &keys);
+            match actions.as_slice() {
+                [UiAction::Resume] => app.close_overlay(),
+                [UiAction::ConfirmLoadState(slot)] => app.confirm_load_state(*slot),
+                other => panic!("{what}: {other:?}"),
+            }
+            assert!(!app.overlay.is_open(), "{what}: back to the game");
+            let said = app.messages();
+            let expected = crate::ui::text::state_loaded(0);
+            let last = &said[..said.len() - before];
+            assert_eq!(last.contains(&expected), loaded, "{what}: {last:?}");
+            assert_eq!(last.len(), usize::from(loaded), "{what}: {last:?}");
+        }
+    }
+}

@@ -798,10 +798,15 @@ pub const DOS_AUTOBOOT_WINS: &str = "Un programme a été choisi dans le menu DO
 pub const DOS_CLEAR_DEFAULT: &str = "Revenir au menu DOS";
 pub const DOS_DEFAULT_CLEARED: &str = "Programme par défaut retiré : le menu DOS choisira.";
 pub const ARCHIVE_CACHE_SECTION: &str = "Archives .7z";
-pub const ARCHIVE_CACHE_LABEL: &str = "Place maximale des copies tirées des archives .7z :";
-pub const ARCHIVE_CACHE_NOTE: &str = "Au-delà, les copies les plus anciennes sont supprimées puis refaites au besoin. \
-                                      Les copies qui portent une progression ne sont jamais supprimées. Minimum : \
-                                      1000 Mo.";
+pub const ARCHIVE_CACHE_LABEL: &str =
+    "Cache d'extraction (place maximale des copies tirées des archives .7z) :";
+pub fn archive_cache_note(min_mb: u64) -> String {
+    format!(
+        "Au-delà, les moins récemment utilisées sont supprimées puis refaites au besoin. Les copies qui portent une \
+         progression ne sont jamais supprimées. Minimum : {}.",
+        archive_cache_size(min_mb)
+    )
+}
 
 pub fn archive_cache_size(mb: u64) -> String {
     format!("{mb} Mo")

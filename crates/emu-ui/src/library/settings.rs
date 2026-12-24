@@ -587,7 +587,7 @@ impl LibraryUi {
                 self.settings.dirty = true;
             }
         });
-        weak(ui, text::ARCHIVE_CACHE_NOTE);
+        weak(ui, text::archive_cache_note(MIN_ARCHIVE_CACHE_MB));
     }
 
     fn credentials_section(&mut self, ui: &mut Ui) {

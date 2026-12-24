@@ -722,4 +722,4 @@ fn locked_banner(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

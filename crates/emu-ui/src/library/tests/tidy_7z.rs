@@ -259,24 +259,28 @@ fn a_tidying_and_its_undo_are_refused_during_an_extraction() {
 /// The launch starts its extraction at the end of a frame; the Enter of the next one still reaches the page.
 fn launch_then_enter(r: &mut Rig) {
     let before = r.started();
-    let request = LaunchRequest {
-        game: None,
-        title: "Metroid".to_owned(),
-        core: CoreId::new("snes9x").unwrap(),
-        core_path: PathBuf::from("snes9x_libretro.so"),
-        content: GameContent::Files(vec![r.metroid().path]),
-        computer: false,
-        warnings: Vec::new(),
-        system: None,
-        region: None,
-        spec: None,
-    };
+    let request = launch_of(&r.metroid().path);
     r.h.ui.status = None;
     r.h.ui.events.push(LibraryEvent::Launch(Box::new(request)));
     r.frame(Vec::new());
     assert!(r.h.ui.preparing());
     r.key(egui_key(NavKey::Activate));
     r.until("the extraction starts", |r| r.started() > before);
+}
+
+fn launch_of(file: &Path) -> LaunchRequest {
+    LaunchRequest {
+        game: None,
+        title: "Metroid".to_owned(),
+        core: CoreId::new("snes9x").unwrap(),
+        core_path: PathBuf::from("snes9x_libretro.so"),
+        content: GameContent::Files(vec![file.to_owned()]),
+        computer: false,
+        warnings: Vec::new(),
+        system: None,
+        region: None,
+        spec: None,
+    }
 }
 
 /// Asked by removing the core, which is refused for a core in use.
@@ -321,6 +325,27 @@ fn a_launch_that_extracts_is_refused_during_a_tidying() {
         assert!(r.h.ui.dialog.is_none(), "closed with the keyboard");
     }
     assert_eq!(r.started(), 0);
+
+    // Handed over whole, or extracted by `App::build` (nothing says what the core accepts): refused too, by itself or
+    // in a list; another file is not.
+    let playlist = r.h.ui.dirs.root.join("Metroid.m3u");
+    std::fs::write(&playlist, "Metroid.7z\n").unwrap();
+    for (file, refused) in [
+        (metroid.path.clone(), true),
+        (playlist, true),
+        (PathBuf::from("Metroid.sfc"), false),
+    ] {
+        r.h.ui.dialog = None;
+        let mut request = launch_of(&file);
+        request.core = CoreId::new("mystery").unwrap();
+        request.core_path = PathBuf::from("mystery_libretro.so");
+        r.h.ui.events.push(LibraryEvent::Launch(Box::new(request)));
+        let launched = !r.h.frame(Vec::new()).is_empty();
+        assert_eq!(launched, !refused, "{}", file.display());
+        assert_eq!(r.message().contains(IN_PROGRESS), refused);
+        assert!(!r.h.ui.preparing());
+    }
+    r.h.ui.dialog = None;
     let core = r.h.ui.dirs.cores.clone();
     let core = core.join(format!("snes9x_libretro{}", std::env::consts::DLL_SUFFIX));
     assert!(!in_use(&r), "core released");
@@ -340,11 +365,13 @@ fn the_room_of_the_copies_is_set_from_the_settings() {
     r.h.ui.set_page(Page::Settings);
     let seen = r.drawn();
     assert!(
-        seen.contains("Place maximale des copies tirées des archives .7z"),
+        seen.contains("Cache d'extraction (place maximale des copies tirées des archives .7z)"),
         "{seen}"
     );
     assert!(seen.contains("2000 Mo"), "{seen}");
     assert!(seen.contains("ne sont jamais supprimées"), "{seen}");
+    assert!(seen.contains("les moins récemment utilisées"), "{seen}");
+    assert!(seen.contains("Minimum : 1000 Mo"), "{seen}");
     let room = |r: &Rig| {
         Config::load(&r.h.ui.dirs.config_file)
             .unwrap()

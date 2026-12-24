@@ -19,6 +19,7 @@ use emu_runtime::{ContentSpec, PreparedLaunch, RuntimeError, UnprotectedCopy};
 use super::worker::Task;
 use super::{Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, notify, text};
 use crate::GameContent;
+use crate::content::{has_7z_ext, playlist_lists_7z};
 use crate::cores_ui;
 use crate::launch_prepare::{
     ContentInput, Plan, PrepareInput, PreparedGame, ResolvedLaunch, core_extensions,
@@ -107,6 +108,13 @@ fn files_of(content: &GameContent) -> &[PathBuf] {
         GameContent::Files(files) => files,
         _ => &[],
     }
+}
+
+/// A `.7z`, by itself or listed by a `.m3u`.
+fn plays_7z(content: &GameContent) -> bool {
+    files_of(content)
+        .iter()
+        .any(|f| has_7z_ext(f) || playlist_lists_7z(f))
 }
 
 impl LibraryUi {
@@ -207,7 +215,8 @@ impl LibraryUi {
             self.set_status(text::PREPARE_BUSY.to_owned(), Level::Warn);
             return None;
         }
-        if self.tidy.busy() && self.must_prepare_again(&request) {
+        // Whoever extracts it: without the extensions of the core, it is `App::build`.
+        if self.tidy.busy() && plays_7z(&request.content) {
             self.refuse_during_tidy(&request.title);
             return None;
         }

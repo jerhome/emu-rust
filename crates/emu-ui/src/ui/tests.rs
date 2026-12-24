@@ -212,7 +212,7 @@ fn osd_expiry_and_cap() {
 
 // Headless egui passes: keyboard navigation works without a window or a pointer.
 
-struct Fixture {
+pub(crate) struct Fixture {
     states_refused: bool,
     ctx: Context,
     config: Config,
@@ -230,7 +230,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut slots = vec![None; 10];
         slots[0] = Some(1_795_100_400);
         Self {
@@ -342,6 +342,15 @@ impl Fixture {
     }
 
     /// Sends keys one per pass (focus moves at the end of a pass), returns every action.
+    /// The keys pressed on a window just opened (its first passes only measure it).
+    /// For the tests with the mock core, which only builds on Unix.
+    #[cfg(unix)]
+    pub(crate) fn answer(&self, overlay: &mut Overlay, keys: &[Key]) -> Vec<UiAction> {
+        self.pass(overlay, 0, &[]);
+        self.pass(overlay, 0, &[]);
+        self.keys(overlay, 0, keys)
+    }
+
     fn keys(&self, overlay: &mut Overlay, slot: u8, keys: &[Key]) -> Vec<UiAction> {
         let mut all = Vec::new();
         for k in keys {

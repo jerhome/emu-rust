@@ -610,7 +610,7 @@ impl<S: GamepadSource> GamepadInput<S> {
         pad.held.contains(&self.modifier_of(pad))
     }
 
-    fn hotkey_for(modifier: PadButton, button: PadButton) -> Option<HotkeyAction> {
+    pub(crate) fn hotkey_for(modifier: PadButton, button: PadButton) -> Option<HotkeyAction> {
         use HotkeyAction as H;
         use PadButton as P;
         match button {
