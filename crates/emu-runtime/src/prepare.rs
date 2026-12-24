@@ -22,8 +22,10 @@ use crate::media::{
 };
 use crate::saves::{FileMode, write_atomic_with};
 use crate::sevenz::{self, SevenZ, is_cancelled, write_error};
+use crate::snapshot::SnapshotLimits;
 use crate::work_lock::GameLocks;
 use crate::workcopy::archived_image_accepted;
+use crate::zip_copy::{Conversion, ReadyCopy};
 
 /// Between two tries of a lock.
 const POLL: Duration = Duration::from_millis(100);
@@ -85,6 +87,8 @@ pub(crate) enum Ready {
     Spec(ContentSpec),
     Extracted(Extracted),
     Media(ReadyMedia),
+    /// A DOS game in a `.7z`, for a core that does not read it.
+    Copy(ReadyCopy),
 }
 
 #[derive(Debug)]
@@ -198,11 +202,9 @@ pub fn prepare_launch(
     progress: &mut dyn FnMut(PrepareProgress<'_>),
     cancel: &AtomicBool,
 ) -> Result<PreparedLaunch, RuntimeError> {
-    if matches!(spec, ContentSpec::ZipCopy { .. }) {
-        return Err(crate::zip_copy::not_supported_yet());
-    }
     let temp_root = std::env::temp_dir();
     let saves_core_dir = options.save_dir.join(core_id);
+    let cache_core_dir = options.cache_dir.join(core_id);
     let progress = RefCell::new(progress);
     let work = Work {
         means: Means {
@@ -217,6 +219,10 @@ pub fn prepare_launch(
         extensions,
         save_name: &identity.save_name,
         saves_core_dir: &saves_core_dir,
+        cache: Cache {
+            core_dir: &cache_core_dir,
+            bytes: options.archive_cache_bytes,
+        },
         limits: Limits::DEFAULT,
     };
     prepare_in(&work, spec).map(PreparedLaunch)
@@ -229,6 +235,7 @@ pub(crate) fn prepare_unprepared(
     extensions: &[String],
     save_name: &str,
     saves_core_dir: &Path,
+    cache: Cache<'_>,
     limits: Limits,
     gate: &Mutex<()>,
 ) -> Result<Ready, RuntimeError> {
@@ -238,6 +245,7 @@ pub(crate) fn prepare_unprepared(
         extensions,
         save_name,
         saves_core_dir,
+        cache,
         limits,
     };
     match spec {
@@ -334,7 +342,16 @@ struct Work<'a> {
     /// Name of the saves, of the working copies and of a generated playlist.
     save_name: &'a str,
     saves_core_dir: &'a Path,
+    cache: Cache<'a>,
     limits: Limits,
+}
+
+/// Where the copies made from a `.7z` go.
+#[derive(Clone, Copy)]
+pub(crate) struct Cache<'a> {
+    /// `<cache_dir>/<core_id>`.
+    pub core_dir: &'a Path,
+    pub bytes: u64,
 }
 
 fn prepare_in(work: &Work<'_>, spec: ContentSpec) -> Result<Ready, RuntimeError> {
@@ -348,6 +365,16 @@ fn prepare_in(work: &Work<'_>, spec: ContentSpec) -> Result<Ready, RuntimeError>
         {
             prepare_media(work, set, rules)
         }
+        ContentSpec::ZipCopy { archive } => Conversion {
+            archive: &archive,
+            cache_core_dir: work.cache.core_dir,
+            save_name: work.save_name,
+            cache_bytes: work.cache.bytes,
+            limits: SnapshotLimits::DEFAULT,
+            means: &work.means,
+        }
+        .prepare()
+        .map(Ready::Copy),
         spec => match cartridge(&spec, work.extensions) {
             Some(path) => match extract(&work.means, path, work.extensions) {
                 Ok(Taken::One(extracted)) => Ok(Ready::Extracted(extracted)),

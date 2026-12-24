@@ -24,6 +24,8 @@ use crate::media::MAX_COPY_BYTES;
 
 /// Decoded bytes between two looks at the cancellation.
 const CHUNK: usize = 64 * 1024;
+/// 1970-01-01 in the dates of a `.7z`, counted by 100 ns since 1601.
+const UNIX_EPOCH_NT: u64 = 116_444_736_000_000_000;
 
 /// An open archive: the file listed is the file decoded, whatever happens to its path meanwhile. To be dropped after
 /// any error.
@@ -32,26 +34,82 @@ pub(crate) struct SevenZ<'c> {
     source: Source<'c>,
     /// Block of each entry with data.
     blocks: Vec<Option<usize>>,
+    bounds: Bounds,
     cancel: &'c AtomicBool,
 }
 
 /// Writes one entry to the output it is given: see [`SevenZ::extract_each`].
 pub(crate) type Fill<'a> = dyn FnMut(&mut dyn Write) -> Result<(), ArchiveError> + 'a;
 
+/// Bounds on what the archive declares.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bounds {
+    pub entries: usize,
+    /// Decoded size of one entry.
+    pub entry: u64,
+    /// Decoded size of one block, up to its last wanted entry.
+    pub block: u64,
+}
+
+impl Bounds {
+    /// Cartridges and floppies.
+    const LAUNCH: Self = Self {
+        entries: MAX_7Z_ENTRIES,
+        entry: MAX_CONTENT_SIZE,
+        block: MAX_COPY_BYTES,
+    };
+}
+
+/// One line of the list of files, as the archive gives it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Listed<'a> {
+    /// For [`ArchiveEntry::index`].
+    pub index: usize,
+    /// With its folders. Untrusted.
+    pub path: &'a str,
+    pub kind: ListedKind,
+    pub size: u64,
+    /// Nanoseconds since the Unix epoch.
+    pub mtime: Option<u128>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListedKind {
+    File,
+    Folder,
+    /// Unix symbolic link or Windows reparse point.
+    Link,
+    /// Deletion mark of an update archive.
+    Deletion,
+}
+
 impl<'c> SevenZ<'c> {
     /// Reads the list of files, nothing else.
     pub fn open(path: &Path, cancel: &'c AtomicBool) -> Result<Self, ArchiveError> {
+        Self::open_within(path, cancel, Bounds::LAUNCH)
+    }
+
+    pub fn open_within(
+        path: &Path,
+        cancel: &'c AtomicBool,
+        bounds: Bounds,
+    ) -> Result<Self, ArchiveError> {
         let file = open_regular(path).map_err(read_error)?;
         let size = file.metadata().map_err(read_error)?.len();
         if size > MAX_ARCHIVE_FILE_BYTES {
             return Err(ArchiveError::FileTooLarge);
         }
         // An unwinding panic of the parser condemns the archive, not the application.
-        catch_unwind(AssertUnwindSafe(|| Self::list(file, size, cancel)))
+        catch_unwind(AssertUnwindSafe(|| Self::list(file, size, cancel, bounds)))
             .unwrap_or(Err(ArchiveError::Corrupt))
     }
 
-    fn list(file: File, size: u64, cancel: &'c AtomicBool) -> Result<Self, ArchiveError> {
+    fn list(
+        file: File,
+        size: u64,
+        cancel: &'c AtomicBool,
+        bounds: Bounds,
+    ) -> Result<Self, ArchiveError> {
         test_point::reached(cancel);
         let mut source = Source::new(file, size, cancel);
         let password = Password::empty();
@@ -65,7 +123,7 @@ impl<'c> SevenZ<'c> {
                 other => other,
             })
         })?;
-        if archive.files.len() > MAX_7Z_ENTRIES {
+        if archive.files.len() > bounds.entries {
             return Err(ArchiveError::TooManyEntries);
         }
         let blocks = blocks_of_entries(&archive, &password, &mut source);
@@ -73,25 +131,47 @@ impl<'c> SevenZ<'c> {
             archive,
             source,
             blocks,
+            bounds,
             cancel,
         })
+    }
+
+    /// The whole list, in archive order.
+    pub fn listed(&self) -> impl Iterator<Item = Listed<'_>> {
+        self.archive
+            .files
+            .iter()
+            .enumerate()
+            .map(|(index, f)| Listed {
+                index,
+                path: &f.name,
+                kind: if f.is_anti_item {
+                    ListedKind::Deletion
+                } else if f.has_windows_attributes && is_link(f.windows_attributes) {
+                    ListedKind::Link
+                } else if f.is_directory {
+                    ListedKind::Folder
+                } else {
+                    ListedKind::File
+                },
+                size: f.size,
+                mtime: f
+                    .has_last_modified_date
+                    .then(|| u64::from(f.last_modified_date).checked_sub(UNIX_EPOCH_NT))
+                    .flatten()
+                    .map(|t| u128::from(t) * 100),
+            })
     }
 
     /// Files whose name satisfies `accept`, in archive order, `max` at most: folders, links, deletion marks and names
     /// that are no file name are skipped, as in a `.zip`.
     pub fn accepted(&self, accept: impl Fn(&str) -> bool, max: usize) -> Vec<ArchiveEntry> {
-        self.archive
-            .files
-            .iter()
-            .enumerate()
-            .filter_map(|(index, f)| {
-                let link = f.has_windows_attributes && is_link(f.windows_attributes);
-                if f.is_directory || f.is_anti_item || link {
-                    return None;
-                }
-                let name = entry_file_name(f.name.as_bytes()).filter(|n| accept(n))?;
+        self.listed()
+            .filter(|f| f.kind == ListedKind::File)
+            .filter_map(|f| {
+                let name = entry_file_name(f.path.as_bytes()).filter(|n| accept(n))?;
                 Some(ArchiveEntry {
-                    index,
+                    index: f.index,
                     name,
                     declared: f.size,
                 })
@@ -123,6 +203,8 @@ impl<'c> SevenZ<'c> {
     /// The blocks to decode, each once, up to its last wanted entry.
     fn passes(&self, wanted: &[&ArchiveEntry]) -> Result<Vec<Pass>, ArchiveError> {
         let mut passes: Vec<Pass> = Vec::new();
+        // Pass of each block: a DOS game may have tens of thousands of blocks, one per file.
+        let mut pass_of = vec![None; self.archive.blocks.len()];
         for (k, entry) in wanted.iter().enumerate() {
             let file = self
                 .archive
@@ -138,15 +220,15 @@ impl<'c> SevenZ<'c> {
             }
             let block = self.blocks.get(entry.index).copied().flatten();
             let block = block.ok_or(ArchiveError::Corrupt)?;
-            match passes.iter_mut().find(|p| p.block == block) {
-                Some(pass) => pass.wanted.push((entry.index, k)),
+            let known = pass_of.get_mut(block).ok_or(ArchiveError::Corrupt)?;
+            match *known {
+                Some(pass) => {
+                    let pass: &mut Pass = &mut passes[pass];
+                    pass.wanted.push((entry.index, k));
+                }
                 None => {
-                    check_block(
-                        self.archive
-                            .blocks
-                            .get(block)
-                            .ok_or(ArchiveError::Corrupt)?,
-                    )?;
+                    check_block(&self.archive.blocks[block])?;
+                    *known = Some(passes.len());
                     passes.push(Pass {
                         block,
                         wanted: vec![(entry.index, k)],
@@ -154,24 +236,24 @@ impl<'c> SevenZ<'c> {
                     });
                 }
             }
-            if file.size > MAX_CONTENT_SIZE {
+            if file.size > self.bounds.entry {
                 return Err(ArchiveError::ContentTooLarge);
             }
         }
         for pass in &mut passes {
             pass.wanted.sort_unstable();
-            let last = pass.wanted.last().map_or(0, |(index, _)| *index);
-            pass.size = self
-                .archive
-                .files
-                .iter()
-                .zip(&self.blocks)
-                .take(last + 1)
-                .filter(|(_, b)| **b == Some(pass.block))
-                .fold(0u64, |sum, (f, _)| sum.saturating_add(f.size));
-            if pass.size > MAX_COPY_BYTES {
-                return Err(ArchiveError::ContentTooLarge);
+        }
+        for (index, (file, block)) in self.archive.files.iter().zip(&self.blocks).enumerate() {
+            let Some(pass) = block.and_then(|b| *pass_of.get(b)?) else {
+                continue;
+            };
+            let pass = &mut passes[pass];
+            if pass.wanted.last().is_some_and(|(last, _)| index <= *last) {
+                pass.size = pass.size.saturating_add(file.size);
             }
+        }
+        if passes.iter().any(|p| p.size > self.bounds.block) {
+            return Err(ArchiveError::ContentTooLarge);
         }
         passes.sort_by_key(|p| p.block);
         Ok(passes)
@@ -603,7 +685,7 @@ impl Seek for Source<'_> {
 
 /// Opens `path` and checks that it is a regular file. On Unix the open is non-blocking, so a FIFO does not hang the
 /// launch (no effect on regular files).
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

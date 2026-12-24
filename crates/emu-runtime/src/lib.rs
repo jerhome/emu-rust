@@ -29,6 +29,7 @@ mod resample;
 mod saves;
 mod sevenz;
 mod snapshot;
+mod stored_zip;
 mod timing;
 mod work_lock;
 mod workcopy;

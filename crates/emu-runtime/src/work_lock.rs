@@ -32,10 +32,15 @@ impl GameLocks {
 
     /// All the locks of `games` or none, without waiting. `games`: sanitized names; `saves_core_dir` must exist.
     pub fn try_acquire(saves_core_dir: &Path, games: &[String], mode: Mode) -> Attempt {
+        let paths = games.iter().map(|game| lock_path(saves_core_dir, game));
+        Self::try_acquire_files(paths, mode)
+    }
+
+    /// Same with the lock files themselves.
+    pub fn try_acquire_files(files: impl IntoIterator<Item = PathBuf>, mode: Mode) -> Attempt {
         let mut held = Self::default();
         let mut paths: Vec<PathBuf> = Vec::new();
-        for game in games {
-            let path = lock_path(saves_core_dir, game);
+        for path in files {
             let file = match open(&path) {
                 Ok(file) => file,
                 Err(e) => return Attempt::Impossible(e),
