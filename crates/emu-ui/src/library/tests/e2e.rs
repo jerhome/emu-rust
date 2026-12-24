@@ -847,3 +847,83 @@ fn a_state_error_shows_no_folder() {
         assert!(!said.iter().any(|m| m.contains(&root)), "{said:?}");
     }
 }
+
+/// Changes the header of the state of slot 0; its file.
+fn edit_state(emu: &Emulator, edit: impl FnOnce(&mut emu_runtime::StateHeader)) -> PathBuf {
+    let path = emu.state_path(0).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let (mut header, payload) = emu_runtime::decode_state(&bytes).unwrap();
+    edit(&mut header);
+    std::fs::write(&path, emu_runtime::encode_state(&header, payload)).unwrap();
+    path
+}
+
+/// A state of before 8.1 is asked about for hatari (here without a menu to ask in: refused, with the reason), from the
+/// keyboard as from the menu; vice keeps no path.
+#[test]
+fn a_state_of_before_the_note_is_asked_about_for_the_cores_that_keep_paths() {
+    if in_child(
+        "a_state_of_before_the_note_is_asked_about_for_the_cores_that_keep_paths",
+        "st|d64|m3u",
+    ) {
+        for (id, ext, asked) in [("hatari", "st", true), ("vice_x64", "d64", false)] {
+            let bench = Bench::new(id, &format!("{ext}|m3u|zip"));
+            let mut app = bench.play(&bench.disks(ext));
+            let said = app.try_states();
+            assert!(
+                said.iter().any(|m| m == &crate::ui::text::state_loaded(0)),
+                "{said:?}"
+            );
+            // As a version before 8.1 wrote it.
+            edit_state(app.emulator(), |h| assert!(h.work_dir.take().is_some()));
+            for from_menu in [true, false] {
+                let before = app.messages().len();
+                let (loaded, said) = app.ask_to_load(from_menu);
+                assert_eq!(loaded, !asked, "{id}: {said:?}");
+                // Newest first.
+                let last = &said[..said.len() - before];
+                let explained = matches!(last, [m] if m.contains("avant la version 8.1")
+                    && m.contains("d'autres disquettes")
+                    && !m.contains("même nom"));
+                assert_eq!(explained, asked, "{last:?}");
+            }
+        }
+    }
+}
+
+/// A state made before the player started over is refused at once, whatever else could be asked about it.
+#[test]
+fn a_state_of_before_starting_over_is_refused_without_a_question() {
+    if in_child(
+        "a_state_of_before_starting_over_is_refused_without_a_question",
+        "st|m3u",
+    ) {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let file = bench.disks("st");
+        let mut app = bench.play(&file);
+        app.try_states();
+        // Of another file of the same name too: that would be a question.
+        let state = edit_state(app.emulator(), |h| {
+            h.game_fp = Some("1:00000000".to_owned());
+        });
+        let reset = Restart::ResetDisks {
+            saves_core_dir: bench.saves(),
+            work_dir: app.emulator().work_dir(),
+            core_files: None,
+        };
+        drop(app);
+        assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
+        let mut app = bench.play(&file);
+        for from_menu in [true, false] {
+            let before = app.messages().len();
+            let (loaded, said) = app.ask_to_load(from_menu);
+            assert!(!loaded);
+            let last = &said[..said.len() - before];
+            assert!(
+                matches!(last, [m] if m.contains("autres copies des disquettes") && !m.contains("même nom")),
+                "explained, no question: {last:?}"
+            );
+        }
+        assert!(state.is_file(), "kept");
+    }
+}

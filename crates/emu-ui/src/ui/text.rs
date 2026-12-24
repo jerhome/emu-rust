@@ -2,6 +2,7 @@
 
 use emu_runtime::{AudioStatus, JoypadButton};
 
+use crate::game_identity::StateDoubts;
 use crate::keyboard::PadStyle;
 use winit::keyboard::KeyCode;
 
@@ -483,7 +484,8 @@ pub const DISKS_RESET: &str = "Réinitialiser les disquettes…";
 pub const DISKS_RESET_CONFIRM: &str = "Les copies de travail (avec la progression enregistrée sur les \
                                        disquettes), disquettes ajoutées comprises, ainsi que les disquettes de \
                                        sauvegarde créées par le core, seront effacées et le jeu redémarré depuis \
-                                       vos fichiers d'origine, qui ne sont jamais modifiés. Confirmer ?";
+                                       vos fichiers d'origine, qui ne sont jamais modifiés. Les sauvegardes d'état faites avant \
+                                       ne pourront plus être chargées. Confirmer ?";
 pub const DISKS_RESET_YES: &str = "Oui, réinitialiser";
 pub const DISKS_HINT: &str =
     "Entrée sur une disquette : l'insérer. Raccourci : touche hôte + D (suivante).";
@@ -1074,16 +1076,30 @@ pub const STATE_OTHER_CONTENT_DISKS: &str = "Cet état peut venir d'un autre fic
                                              modifier les disquettes de ce jeu.";
 pub const STATE_OTHER_CONTENT: &str = "Cet état peut venir d'un autre fichier du même nom.";
 pub const STATE_LOAD_YES: &str = "Oui, charger";
-pub const STATE_LOAD_UNCONFIRMED: &str = "Cet état peut venir d'un autre fichier du même nom : chargement \
-                                          annulé (menu indisponible pour confirmer).";
+/// Made before 8.1 by a core that writes to the paths kept in the state (ADR 0027).
+pub const STATE_OTHER_DISKS: &str = "Cet état a été fait avant la version 8.1 : le charger peut faire écrire le jeu \
+                                     sur d'autres disquettes que celles de la partie, même celles d'un autre jeu.";
 
-pub fn state_confirm(slot: u8, has_disks: bool) -> String {
-    let what = if has_disks {
+fn state_doubts(doubts: StateDoubts, has_disks: bool) -> String {
+    let content = doubts.other_content.then_some(if has_disks {
         STATE_OTHER_CONTENT_DISKS
     } else {
         STATE_OTHER_CONTENT
-    };
-    format!("État {slot} : {what}")
+    });
+    let disks = doubts.other_disks.then_some(STATE_OTHER_DISKS);
+    let said: Vec<&str> = content.into_iter().chain(disks).collect();
+    said.join(" ")
+}
+
+pub fn state_confirm(confirm: &super::ConfirmLoad) -> String {
+    let why = state_doubts(confirm.doubts, confirm.has_disks);
+    format!("État {} : {why}", confirm.slot)
+}
+
+/// No menu to ask in: the state is not loaded.
+pub fn state_unconfirmed(doubts: StateDoubts) -> String {
+    let why = state_doubts(doubts, false);
+    format!("{why} Chargement annulé (menu indisponible pour confirmer).")
 }
 
 pub const DISKS_ADDED: &str = "Disquettes ajoutées (Entrée : retirer…) :";

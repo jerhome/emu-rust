@@ -30,6 +30,7 @@ use crate::Screen;
 use crate::computer::eightbit::TapeAction;
 use crate::computer::input::KeyboardMode;
 use crate::config::{Config, DEFAULT_PROFILE, Hotkeys};
+use crate::game_identity::StateDoubts;
 use crate::hotkeys::HotkeyAction;
 use crate::keyboard::{KeyMap, PadStyle, is_modifier_key};
 
@@ -340,6 +341,8 @@ pub struct ConfirmLoad {
     pub from_menu: bool,
     /// The game has disks (the warning says they may be modified).
     pub has_disks: bool,
+    /// Why it is asked.
+    pub doubts: StateDoubts,
 }
 
 /// F3 overlay figures.

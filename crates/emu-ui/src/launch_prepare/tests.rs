@@ -425,14 +425,15 @@ fn the_command_line_explains_a_cache_too_small() {
 /// `[library] archive_cache_mb` reaches the runtime from the command line.
 #[test]
 fn the_command_line_uses_the_room_of_the_settings() {
-    static SEEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    static SEEN: Mutex<Vec<(u64, PathBuf)>> = Mutex::new(Vec::new());
     let dir = TestDir::new();
     let file = archive(&dir, "Keen.7z", "KEEN.EXE");
     let mut options = options(&dir, "dosbox_pure", file);
     let seeing = Preparer {
         needs: Preparer::default().needs,
         run: Arc::new(|input, _, _| {
-            SEEN.lock().unwrap().push(input.options.archive_cache_bytes);
+            let seen = (input.options.archive_cache_bytes, input.options.state_dir);
+            SEEN.lock().unwrap().push(seen);
             Err(extraction(ArchiveError::Cancelled))
         }),
     };
@@ -441,7 +442,12 @@ fn the_command_line_uses_the_room_of_the_settings() {
         options.config = Config::load(&options.dirs.config_file).unwrap();
         prepare_with(&seeing, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
     }
-    assert_eq!(*SEEN.lock().unwrap(), [2_000_000_000, 3_500_000_000]);
+    // The folder of the states: a copy whose game has one is kept.
+    let states = options.dirs.states.clone();
+    assert_eq!(
+        *SEEN.lock().unwrap(),
+        [(2_000_000_000, states.clone()), (3_500_000_000, states)]
+    );
 }
 
 #[test]

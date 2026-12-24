@@ -853,6 +853,11 @@ fn options_scope_row_switches_to_this_game() {
     assert_eq!(actions, vec![UiAction::SetGameScope(true)]);
 }
 
+const OTHER_FILE: StateDoubts = StateDoubts {
+    other_content: true,
+    other_disks: false,
+};
+
 fn slot_fixture_menu(f: &Fixture, confirm: ConfirmLoad) -> Overlay {
     let mut o = Overlay::default();
     o.open(Screen::Menu);
@@ -869,6 +874,7 @@ fn state_confirmation_defaults_to_no() {
         slot: 0,
         from_menu: true,
         has_disks: true,
+        doubts: OTHER_FILE,
     };
     // From the menu: Enter on the focused « Non » goes back to the menu, nothing loaded.
     let mut o = slot_fixture_menu(&f, confirm);
@@ -894,12 +900,42 @@ fn state_confirmation_defaults_to_no() {
     assert_eq!(f.keys(&mut o, 0, &[Key::Enter]), vec![UiAction::Resume]);
 }
 
+/// One question, whatever the number of reasons to ask it.
+#[test]
+fn a_state_confirmation_says_every_risk_at_once() {
+    let said = |other_content, other_disks| {
+        text::state_confirm(&ConfirmLoad {
+            slot: 2,
+            from_menu: true,
+            has_disks: true,
+            doubts: StateDoubts {
+                other_content,
+                other_disks,
+            },
+        })
+    };
+    let (name, disks) = (
+        "autre fichier du même nom",
+        "d'autres disquettes que celles de la partie",
+    );
+    assert!(said(true, false).contains(name) && !said(true, false).contains(disks));
+    assert!(!said(false, true).contains(name) && said(false, true).contains(disks));
+    assert!(said(true, true).contains(name) && said(true, true).contains(disks));
+    assert!(said(true, true).starts_with("État 2 : "));
+}
+
+#[test]
+fn starting_over_says_what_becomes_of_the_states() {
+    assert!(text::DISKS_RESET_CONFIRM.contains("sauvegardes d'état faites avant"));
+}
+
 #[test]
 fn back_cancels_a_state_confirmation() {
     let confirm = ConfirmLoad {
         slot: 3,
         from_menu: true,
         has_disks: false,
+        doubts: OTHER_FILE,
     };
     let mut o = Overlay::default();
     o.open(Screen::Menu);

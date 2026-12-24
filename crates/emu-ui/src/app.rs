@@ -33,7 +33,7 @@ use crate::computer::vkbd::{
 use crate::config::{MAX_SCALE, MIN_SCALE};
 use crate::config_computer::KeyboardModeChoice;
 use crate::egui_layer::EguiLayer;
-use crate::game_identity::state_load_needs_confirmation;
+use crate::game_identity::{StateLoad, state_load_plan};
 use crate::game_options::{GameOptions, LoadedGameOptions, effective_core_options_with};
 use crate::gamepad::{GamepadNotice, GamepadSettings, NavKey, PadBackend, PadMap, UnrecognizedPad};
 use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
@@ -90,6 +90,12 @@ impl App {
 
     pub(crate) fn messages(&self) -> Vec<String> {
         self.overlay.osd.history().map(|e| e.text.clone()).collect()
+    }
+
+    /// « Charger l'état » of the menu, or the shortcut; what is said since the launch, newest first.
+    pub(crate) fn ask_to_load(&mut self, from_menu: bool) -> (bool, Vec<String>) {
+        let loaded = self.request_load_state(from_menu);
+        (loaded, self.messages())
     }
 
     /// The save and load keys of the config; what they said.
@@ -1811,21 +1817,30 @@ impl App {
     }
 
     /// Load of the selected slot asked from the menu (`from_menu`), a keyboard shortcut or the pad. A state that
-    /// may come from another file of the same name asks first (default « Non »). `true` if the state was loaded.
+    /// may come from another file of the same name, or write to the floppies of another game (ADR 0027), asks first
+    /// (default « Non »). `true` if the state was loaded.
     fn request_load_state(&mut self, from_menu: bool) -> bool {
         // Before any question about the state.
         if self.emulator.is_unprotected() {
             self.refuse_states();
             return false;
         }
-        if !state_load_needs_confirmation(self.emulator.state_origin(self.slot)) {
-            return self.load_state();
-        }
+        let prefs = crate::cores_ui::preferences(&self.options.config.cores);
+        let keeps_paths = CoreId::new(&self.core_id)
+            .is_some_and(|id| crate::content::keeps_disk_paths(&prefs, &id));
+        let doubts = match state_load_plan(
+            self.emulator.state_origin(self.slot),
+            self.emulator.state_work_dir(self.slot),
+            keeps_paths,
+        ) {
+            StateLoad::Now => return self.load_state(),
+            StateLoad::Ask(doubts) => doubts,
+        };
         if self.egui.is_none() {
             // No menu to ask in (GL too old for egui): the safe answer.
             self.overlay
                 .osd
-                .error(text::STATE_LOAD_UNCONFIRMED, Instant::now());
+                .error(text::state_unconfirmed(doubts), Instant::now());
             return false;
         }
         if !from_menu {
@@ -1836,6 +1851,7 @@ impl App {
             slot: self.slot,
             from_menu,
             has_disks,
+            doubts,
         });
         self.request_redraw();
         false
@@ -1857,10 +1873,10 @@ impl App {
     }
 
     fn load_state(&mut self) -> bool {
-        self.warn_states_once();
         let now = Instant::now();
         match self.emulator.load_state(self.slot) {
             Ok(()) => {
+                self.warn_states_once();
                 tracing::info!("état {} chargé", self.slot);
                 self.overlay.osd.info(text::state_loaded(self.slot), now);
                 true

@@ -426,6 +426,15 @@ pub(crate) fn adopt_memory_card(
     }
 }
 
+/// Whether the savestates of `core` hold the paths of its floppies, where it writes once a state is loaded (ADR 0027:
+/// puae and hatari): a core of the Amiga or the Atari ST that is given working copies.
+pub(crate) fn keeps_disk_paths(prefs: &CorePreferences, core: &CoreId) -> bool {
+    prefs.media_policy(core) == CoreMediaPolicy::WorkingCopy
+        && ["amiga", "atarist"].iter().any(|id| {
+            emu_library::system(id).is_some_and(|s| prefs.for_system(s.core_key()).contains(core))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,6 +453,26 @@ mod tests {
                 ContentSpec::File(PathBuf::from(name)),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn only_the_cores_of_the_amiga_and_the_atari_st_keep_the_paths_of_their_floppies() {
+        let prefs = CorePreferences::builtin();
+        let keeps = |core: &str| keeps_disk_paths(&prefs, &CoreId::new(core).unwrap());
+        for core in ["puae", "puae2021", "hatari"] {
+            assert!(keeps(core), "{core}");
+        }
+        // `hatarib` gets the files of the player, never a copy.
+        for core in [
+            "hatarib",
+            "vice_x64",
+            "cap32",
+            "dosbox_pure",
+            "snes9x",
+            "other",
+        ] {
+            assert!(!keeps(core), "{core}");
         }
     }
 

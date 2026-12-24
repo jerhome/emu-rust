@@ -234,6 +234,7 @@ pub(crate) fn plan(
             options: PrepareOptions {
                 save_dir: input.dirs.saves.clone(),
                 cache_dir: input.dirs.cache_dir(),
+                state_dir: input.dirs.states.clone(),
                 archive_cache_bytes: input.config.library.archive_cache_bytes(),
                 // The library asks, then prepares again with `UseTemporary`; the command line only refuses.
                 unprotected: UnprotectedCopy::Refuse,

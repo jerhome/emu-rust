@@ -21,8 +21,8 @@ struct Rig {
     h: Harness,
     /// Lets the extraction under way end: cancelled, or on an error.
     end: mpsc::Sender<RuntimeError>,
-    /// Room given to each extraction started.
-    started: Arc<Mutex<Vec<u64>>>,
+    /// Room and folder of the states given to each extraction started.
+    started: Arc<Mutex<Vec<(u64, PathBuf)>>>,
 }
 
 fn refused(source: ArchiveError) -> RuntimeError {
@@ -64,7 +64,8 @@ fn rig() -> Rig {
     h.ui.preparer = Preparer {
         needs: |spec, _| matches!(spec, ContentSpec::File(p) if crate::content::has_7z_ext(p)),
         run: Arc::new(move |input, _, cancel| {
-            seen.lock().unwrap().push(input.options.archive_cache_bytes);
+            let given = (input.options.archive_cache_bytes, input.options.state_dir);
+            seen.lock().unwrap().push(given);
             let rx = rx.lock().unwrap();
             loop {
                 if let Ok(error) = rx.recv_timeout(Duration::from_millis(5)) {
@@ -367,7 +368,8 @@ fn the_room_of_the_copies_is_set_from_the_settings() {
     let metroid = r.metroid();
     list(&metroid.path);
     launch_then_enter(&mut r);
-    assert_eq!(*r.started.lock().unwrap(), [1_500_000_000], "used at once");
+    let given = (1_500_000_000, r.h.ui.dirs.states.clone());
+    assert_eq!(*r.started.lock().unwrap(), [given], "used at once");
     r.end_extraction();
 }
 
