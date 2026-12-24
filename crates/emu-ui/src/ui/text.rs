@@ -793,6 +793,14 @@ pub fn core_copy_failed(path: &std::path::Path, e: &dyn std::fmt::Display) -> St
     )
 }
 
+/// « Réinitialiser les disquettes » refused or failed; said by the library, where the game is not started again.
+pub fn reset_failed(title: &str, why: &str) -> String {
+    format!(
+        "La réinitialisation de « {} » a échoué : {why}",
+        sanitize_core_line(title)
+    )
+}
+
 /// A working copy that cannot be locked, on the command line: the confirmation only exists in the library.
 pub const LAUNCH_UNPROTECTED: &str = "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit serait \
                                       perdu en quittant. Lancez ce jeu depuis la bibliothèque, qui propose de jouer \
@@ -839,6 +847,10 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> 
             "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
              (écran Cores).",
             sanitize_core_line(name)
+        )),
+        E::WorkingCopiesInUse { game } => Some(format!(
+            "copies de travail de « {} » utilisées par une autre fenêtre : réessayez.",
+            sanitize_core_line(game)
         )),
         E::UnprotectedCopy | E::UnprotectedSavedCopy => Some(
             "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit pourrait être perdu."
@@ -1423,6 +1435,17 @@ mod tests {
             "{shown}"
         );
         assert_eq!(extraction_error(&e), Some(shown));
+    }
+
+    #[test]
+    fn copies_used_by_another_window_are_said_in_french_and_clean() {
+        let e = emu_runtime::RuntimeError::WorkingCopiesInUse {
+            game: "Ga\u{202E}me\n2".to_owned(),
+        };
+        let expected =
+            "copies de travail de « Ga me 2 » utilisées par une autre fenêtre : réessayez.";
+        assert_eq!(preparation_error(&e), expected);
+        assert_eq!(extraction_error(&e).as_deref(), Some(expected));
     }
 
     #[test]

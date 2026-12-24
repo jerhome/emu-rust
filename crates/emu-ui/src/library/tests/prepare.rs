@@ -227,37 +227,9 @@ impl Rig {
         assert_eq!(self.h.ui.page, Page::Home);
     }
 
-    /// Texts on screen (a new window is only measured by its first frame).
+    /// Texts on screen.
     fn drawn(&mut self) -> String {
-        self.h.frame(Vec::new());
-        fn collect(shape: &egui::Shape, out: &mut String) {
-            match shape {
-                egui::Shape::Text(t) => {
-                    out.push_str(t.galley.text());
-                    out.push('\n');
-                }
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
-                _ => {}
-            }
-        }
-        let raw = RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 720.0),
-            )),
-            focused: true,
-            ..RawInput::default()
-        };
-        let ui = &mut self.h.ui;
-        let mut run = self.h.ctx.run_ui(raw, |root| {
-            ui.show(root);
-        });
-        run.textures_delta.clear();
-        let mut out = String::new();
-        for clipped in &run.shapes {
-            collect(&clipped.shape, &mut out);
-        }
-        out
+        self.h.drawn()
     }
 }
 
@@ -769,6 +741,7 @@ fn a_copy_that_cannot_be_protected_is_asked_about() {
     for wanted in [
         text::UNPROTECTED_TITLE,
         &text::unprotected_body("Zelda"),
+        text::UNPROTECTED_NO_STATES,
         text::UNPROTECTED_ANYWAY,
         text::LAUNCH_CANCEL,
     ] {
@@ -927,4 +900,39 @@ fn the_question_says_that_saved_disks_are_kept() {
     );
     r.orders.send(Order::Finish).unwrap();
     r.until("the launch", |r| !r.h.ui.preparing());
+}
+
+impl Harness {
+    /// Texts on screen (a new window is only measured by its first frame).
+    pub(super) fn drawn(&mut self) -> String {
+        self.frame(Vec::new());
+        fn collect(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let raw = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            focused: true,
+            ..RawInput::default()
+        };
+        let ui = &mut self.ui;
+        let mut run = self.ctx.run_ui(raw, |root| {
+            ui.show(root);
+        });
+        run.textures_delta.clear();
+        let mut out = String::new();
+        for clipped in &run.shapes {
+            collect(&clipped.shape, &mut out);
+        }
+        out
+    }
 }

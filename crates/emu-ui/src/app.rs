@@ -71,6 +71,14 @@ pub(crate) struct Detached {
     pub unrecognized_pads: Vec<UnrecognizedPad>,
 }
 
+// For the tests with the mock core, which only builds on Unix.
+#[cfg(all(test, unix))]
+impl App {
+    pub(crate) fn emulator(&mut self) -> &mut Emulator {
+        &mut self.emulator
+    }
+}
+
 /// Why a hosted game ends to be started again by the library.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Restart {
@@ -102,6 +110,26 @@ pub(crate) struct CoreGameFiles {
 }
 
 impl Restart {
+    /// [`Self::apply`] for the host: `Some` with what to tell the player when the reset failed. The game is then not
+    /// started again.
+    pub(crate) fn reset_refusal(&self, title: &str) -> Option<String> {
+        let reset = matches!(self, Self::ResetDisks { .. });
+        match self.apply() {
+            Ok(_) => {
+                if reset {
+                    tracing::info!("disquettes réinitialisées");
+                }
+                None
+            }
+            Err(e) => {
+                let why = crate::ui::text::preparation_error(&e);
+                let message = text::reset_failed(title, &why);
+                tracing::warn!("{message}");
+                Some(message)
+            }
+        }
+    }
+
     /// Deletes the working copies of the game and the save files the core wrote for it (`ResetDisks` only). The
     /// core must be unloaded. `true` when something was deleted.
     pub(crate) fn apply(&self) -> Result<bool, emu_runtime::RuntimeError> {
@@ -113,10 +141,11 @@ impl Restart {
                 work_dir,
                 core_files,
             } => {
+                // First: a refusal (another window) must leave everything in place.
                 let copies = match work_dir {
                     Some(dir) => emu_runtime::reset_work_dir(saves_core_dir, dir),
                     None => emu_runtime::reset_working_copies(saves_core_dir, game),
-                };
+                }?;
                 let files = match core_files {
                     Some(f) => {
                         emu_runtime::reset_core_game_files(&f.dir, &f.content_name, &f.patterns)
@@ -135,7 +164,7 @@ impl Restart {
                     }
                 }
                 let deleted_files = !files?.is_empty();
-                Ok(copies? || deleted_files)
+                Ok(copies || deleted_files)
             }
         }
     }
@@ -2948,6 +2977,34 @@ mod tests {
         assert!(!core.join("disk1.save0.adf").exists());
         assert!(core.join("other.save0.adf").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_refused_reset_deletes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let core = root.path().join("core");
+        std::fs::create_dir(&core).unwrap();
+        let save = core.join("disk1.save0.adf");
+        std::fs::write(&save, b"s").unwrap();
+        let marker = core.join("Jeu.no-adopt");
+        let restart = Restart::ResetDisks {
+            saves_core_dir: core.clone(),
+            game: "Jeu".to_owned(),
+            // Refused by the runtime: not a folder of this core.
+            work_dir: Some(root.path().join("elsewhere.disks")),
+            core_files: Some(CoreGameFiles {
+                dir: core.clone(),
+                content_name: "disk1".to_owned(),
+                patterns: vec!["{game}.save*.adf".to_owned()],
+                adopt_marker: Some(marker.clone()),
+            }),
+        };
+        let why = restart.reset_refusal("Jeu\u{202E}x").expect("refused");
+        assert!(
+            why.starts_with("La réinitialisation de « Jeu x » a échoué : "),
+            "{why}"
+        );
+        assert!(save.is_file() && !marker.exists());
     }
 
     #[test]

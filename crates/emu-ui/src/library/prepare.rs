@@ -415,6 +415,7 @@ impl LibraryUi {
             if *saved_disks {
                 ui.label(text::UNPROTECTED_SAVED_KEPT);
             }
+            ui.label(text::UNPROTECTED_NO_STATES);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button(text::UNPROTECTED_ANYWAY).clicked() {

@@ -752,6 +752,8 @@ pub const PREPARE_EXIT_UNFINISHED: &str = "extraction encore en cours à la ferm
 /// Confirmation of a working copy that cannot be locked (design v8.1 §3.2).
 pub const UNPROTECTED_TITLE: &str = "Copie de travail non protégée";
 pub const UNPROTECTED_ANYWAY: &str = "Jouer quand même";
+pub const UNPROTECTED_NO_STATES: &str =
+    "Les sauvegardes d'état ne seront pas disponibles pendant cette partie.";
 pub const UNPROTECTED_SAVED_KEPT: &str =
     "Les disquettes déjà enregistrées sont gardées, mais cette partie ne les utilisera pas.";
 
