@@ -14,6 +14,7 @@ use super::sys::faulty::{Faulty, Mode};
 use super::sys::{RealSys, Sys};
 use super::tests::{noise, write};
 use super::*;
+use crate::archive::tests::sevenz;
 use crate::catalog::Catalog;
 use crate::custom::{Retirement, retired_file_name};
 use crate::{ForgetDats, ForgetScope, Library, ScanOptions, TidyRefusal};
@@ -1805,9 +1806,14 @@ fn a_cd_in_an_archive_follows_a_switch_only_when_a_dat_knows_it() {
         }],
     };
     lib.import_dat("psx", &dat, None).unwrap();
-    for (name, data) in [("known.zip", &track), ("unknown.zip", &noise(3000, 2))] {
+    for (name, data) in [("known", &track), ("unknown", &noise(3000, 2))] {
         let files = [("a.cue", &b"x"[..]), ("a.bin", &data[..])];
-        write(&own.join(name), &zip_of(&files));
+        write(&own.join(format!("{name}.zip")), &zip_of(&files));
+        let packed = sevenz::write(sevenz::Method::Lzma2, true, &files, &[]);
+        write(&own.join(format!("{name}.7z")), &packed);
+        // A track alone: a `.7z` cannot tell it from a cartridge.
+        let packed = sevenz::write(sevenz::Method::Lzma2, true, &files[1..], &[]);
+        write(&own.join(format!("{name} track.7z")), &packed);
     }
     let switch = SwitchMove {
         custom_id: "mycd".into(),
@@ -1823,10 +1829,41 @@ fn a_cd_in_an_archive_follows_a_switch_only_when_a_dat_knows_it() {
         Some(&switch),
     )
     .unwrap();
-    assert_eq!(unit_titles(&plan), ["known.zip"], "{:#?}", plan.units);
-    assert_eq!(plan.units[0].system.as_deref(), Some("psx"));
-    assert_eq!(
-        plan.ignored_paths,
-        [PathBuf::from("mycd").join("unknown.zip")]
-    );
+    let known = ["known track.7z", "known.7z", "known.zip"];
+    assert_eq!(unit_titles(&plan), known, "{:#?}", plan.units);
+    for unit in &plan.units {
+        assert_eq!(unit.system.as_deref(), Some("psx"));
+    }
+    let mut ignored = plan.ignored_paths.clone();
+    ignored.sort();
+    let mine = Path::new("mycd");
+    let stay = ["unknown track.7z", "unknown.7z", "unknown.zip"].map(|n| mine.join(n));
+    assert_eq!(ignored, stay);
+}
+
+/// A `.bin` may be a cartridge: under the folder of the system it goes to, it follows like a loose one.
+#[test]
+fn an_unknown_bin_in_an_archive_follows_a_switch_to_the_mega_drive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let roms = fs::canonicalize(tmp.path()).unwrap().join("roms");
+    let own = roms.join("mymd");
+    let files = [("a.bin", &noise(3000, 1)[..])];
+    write(&own.join("a.zip"), &zip_of(&files));
+    let packed = sevenz::write(sevenz::Method::Lzma2, true, &files, &[]);
+    write(&own.join("a.7z"), &packed);
+    let switch = SwitchMove {
+        custom_id: "mymd".into(),
+        official_id: "megadrive".into(),
+    };
+    let plan = super::plan::run_in(
+        &Library::open_in_memory().unwrap().conn,
+        leak(Catalog::official()),
+        &TidyOptions::new(&roms, &tmp.path().join("rangement")).unwrap(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+        Some("mymd"),
+        Some(&switch),
+    )
+    .unwrap();
+    assert_eq!(unit_titles(&plan), ["a.7z", "a.zip"], "{:#?}", plan.units);
 }

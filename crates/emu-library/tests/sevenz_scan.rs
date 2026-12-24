@@ -928,7 +928,7 @@ fn the_tidy_never_decodes_and_ticks_only_what_the_header_proves() {
     assert_eq!(status("advance"), sure(TidyReason::ArchiveContent, "gba"));
     assert_eq!(status("famicom"), sure(TidyReason::ArchiveContent, "nes"));
     assert_eq!(status("known"), sure(TidyReason::DatHash, "megadrive"));
-    assert_eq!(status("binary"), suggested("megadrive"));
+    assert_eq!(status("binary").0, TidyStatus::Ambiguous);
     assert_eq!(status("program"), suggested("dos"));
     assert_eq!(status("disc").0, TidyStatus::Ambiguous);
     assert_eq!(status("secret").0, TidyStatus::Unknown);
