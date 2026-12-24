@@ -1049,13 +1049,13 @@ fn dos_system(cat: &'static Catalog) -> Option<&'static SystemInfo> {
     cat.systems().iter().find(|s| s.folder_games)
 }
 
-/// Sega CD track found without the `.cue` naming it (also reported this way inside a zip).
+/// Sega CD track found without the `.cue` naming it (also reported this way inside an archive).
 pub(crate) const SEGA_TRACK_ALONE: &str = "piste de CD sans fichier .cue : ignorée";
 /// `Name (Track 02).bin` without its `.cue`: not a game by itself.
 pub(crate) const AUDIO_TRACK_ALONE: &str = "piste audio d'un disque : ignorée";
 
 pub(crate) const ZIPPED_DISC: &str =
-    "Les CD ne se lisent pas dans un zip : décompressez-le ou convertissez-le en CHD.";
+    "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.";
 
 fn analyze_archive(
     cat: &'static Catalog,
@@ -3434,7 +3434,7 @@ mod tests {
             let (report, _) = scan(&mut lib, &root);
             for zip in ["Disc.zip", "Iso.zip"] {
                 assert!(
-                    has_error(&report, zip, "Les CD ne se lisent pas dans un zip"),
+                    has_error(&report, zip, "Les CD ne se lisent pas dans une archive"),
                     "{report:?}"
                 );
             }
@@ -3969,7 +3969,10 @@ mod tests {
             let (report, _) = scan(&mut lib, &roms);
             assert!(lib.games().unwrap().is_empty());
             for zip in ["Ps.zip", "Eboot.zip"] {
-                assert!(has_error(&report, zip, "zip"), "{zip}: {report:?}");
+                assert!(
+                    has_error(&report, zip, "dans une archive"),
+                    "{zip}: {report:?}"
+                );
             }
         }
 

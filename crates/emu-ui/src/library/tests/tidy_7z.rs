@@ -365,7 +365,7 @@ fn the_room_of_the_copies_is_set_from_the_settings() {
     r.h.ui.set_page(Page::Settings);
     let seen = r.drawn();
     assert!(
-        seen.contains("Cache d'extraction (place maximale des copies tirées des archives .7z)"),
+        seen.contains("Cache d'extraction (place maximale des copies de disquettes"),
         "{seen}"
     );
     assert!(seen.contains("2000 Mo"), "{seen}");

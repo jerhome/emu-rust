@@ -17,7 +17,7 @@ use test_dir::TestDir;
 
 const SCAN_TIME: Duration = Duration::from_secs(60);
 const ZIPPED_DISC: &str =
-    "Les CD ne se lisent pas dans un zip : décompressez-le ou convertissez-le en CHD.";
+    "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.";
 
 #[test]
 fn the_games_are_listed_and_the_refusals_explained() {

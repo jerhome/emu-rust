@@ -437,10 +437,12 @@ pub fn featured_title(system: &str) -> String {
 }
 
 pub const DOS_CONF_REFUSED: &str =
-    "Les fichiers .conf ne se lancent pas : choisissez le dossier ou le zip du jeu.";
+    "Les fichiers .conf ne se lancent pas : choisissez le dossier ou l'archive du jeu.";
 
 pub fn dos_folder_refused(core: &str) -> String {
-    format!("Le core {core} ne lance pas les dossiers de jeu : choisissez un zip ou une image.")
+    format!(
+        "Le core {core} ne lance pas les dossiers de jeu : choisissez une archive ou une image."
+    )
 }
 
 pub fn dos_start_invalid(name: &str) -> String {

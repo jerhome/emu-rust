@@ -247,7 +247,7 @@ impl LaunchRefusal {
     pub fn message(self) -> &'static str {
         match self {
             LaunchRefusal::ArchivedDisc => {
-                "Les CD ne se lisent pas dans un zip : décompressez-le ou convertissez-le en CHD."
+                "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD."
             }
             LaunchRefusal::ForeignDisc => {
                 "Ce disque appartient à un autre système que celui du jeu : rangez-le dans le bon dossier de roms."

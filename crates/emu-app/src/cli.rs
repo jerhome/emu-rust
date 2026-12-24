@@ -38,8 +38,8 @@ pub const USAGE: &str = "Usage : emu-rust                         ouvre la bibli
                          --list-bios) et --unverified.\n\
                          --rom répété : disquettes d'un même jeu, dans l'ordre ; sans --rom : démarrage sans\n\
                          contenu (bureau d'un ordinateur, ex. --core hatari).\n\
-                         PC-DOS (--core dosbox_pure) : --rom accepte un zip, une image, un dossier de jeu (copié\n\
-                         dans le cache, jamais modifié) ou JEU/PROGRAMME.EXE ; les fichiers .conf sont refusés.\n\
+                         PC-DOS (--core dosbox_pure) : --rom accepte une archive (.zip, .7z), une image, un dossier\n\
+                         de jeu (copié dans le cache, jamais modifié) ou JEU/PROGRAMME.EXE ; les .conf sont refusés.\n\
                          --clear-dos-cache vide ces copies (sauvegardes conservées).\n\
                          Amstrad CPC / Commodore 64 : --launch donne la commande de démarrage (ex. RUN\"DISC) ou\n\
                          le programme de la disquette à lancer (ex. INTRO) ; --no-auto-fast-load désactive le\n\

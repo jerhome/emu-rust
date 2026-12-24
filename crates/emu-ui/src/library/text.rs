@@ -799,11 +799,11 @@ pub const DOS_CLEAR_DEFAULT: &str = "Revenir au menu DOS";
 pub const DOS_DEFAULT_CLEARED: &str = "Programme par défaut retiré : le menu DOS choisira.";
 pub const ARCHIVE_CACHE_SECTION: &str = "Archives .7z";
 pub const ARCHIVE_CACHE_LABEL: &str =
-    "Cache d'extraction (place maximale des copies tirées des archives .7z) :";
+    "Cache d'extraction (place maximale des copies de disquettes et des jeux DOS tirés d'un .7z) :";
 pub fn archive_cache_note(min_mb: u64) -> String {
     format!(
-        "Au-delà, les moins récemment utilisées sont supprimées puis refaites au besoin. Les copies qui portent une \
-         progression ne sont jamais supprimées. Minimum : {}.",
+        "Au-delà, les copies tirées d'un .7z et non modifiées sont supprimées, les moins récemment utilisées d'abord, \
+         puis refaites au besoin. Les copies qui portent une progression ne sont jamais supprimées. Minimum : {}.",
         archive_cache_size(min_mb)
     )
 }
@@ -813,8 +813,8 @@ pub fn archive_cache_size(mb: u64) -> String {
 }
 
 pub const DOS_CACHE_SECTION: &str = "Jeux DOS";
-pub const DOS_CACHE_NOTE: &str = "Copies des jeux en dossier (refaites au besoin). Vos sauvegardes ne sont pas \
-                                  touchées.";
+pub const DOS_CACHE_NOTE: &str = "Copies des jeux en dossier et des jeux tirés d'un .7z : supprimées, puis \
+                                  refaites au besoin. Vos sauvegardes ne sont pas touchées.";
 pub const DOS_CACHE_CLEARED: &str = "Cache DOS vidé.";
 
 pub fn dos_snapshot_body(game: &str) -> String {
@@ -1102,7 +1102,8 @@ pub fn uncertain_games_body(id: &str, files: &[String], more: bool) -> String {
         list.push_str("\n…");
     }
     format!(
-        "Déplacez ces fichiers hors de roms/{}/ (ou supprimez-les), puis recommencez :\n{list}",
+        "Déplacez ces fichiers hors de roms/{}/ (ou supprimez-les), puis recommencez. Une archive qui ne peut pas être \
+         lue est comptée comme un jeu.\n{list}",
         clean(id)
     )
 }
