@@ -43,6 +43,14 @@ fn dos(root: &Path) -> ContentSpec {
 }
 
 fn launch(root: &Path, spec: ContentSpec) -> Result<PreparedLaunch, RuntimeError> {
+    launch_within(root, spec, 1_000_000_000)
+}
+
+fn launch_within(
+    root: &Path,
+    spec: ContentSpec,
+    archive_cache_bytes: u64,
+) -> Result<PreparedLaunch, RuntimeError> {
     let (saves, states) = (root.join("saves"), root.join("states"));
     let (saves_core, states_core) = (saves.join(CORE), states.join(CORE));
     let identity = resolve_game_identity(&identity_request_for(&spec, &saves_core, &states_core))?;
@@ -50,7 +58,7 @@ fn launch(root: &Path, spec: ContentSpec) -> Result<PreparedLaunch, RuntimeError
         save_dir: saves,
         cache_dir: root.join("cache"),
         state_dir: states,
-        archive_cache_bytes: 1_000_000_000,
+        archive_cache_bytes,
         unprotected: UnprotectedCopy::Refuse,
         decode_gate: Arc::new(Mutex::new(())),
     };
@@ -167,4 +175,38 @@ fn two_windows_share_the_copies_and_neither_deletes_those_of_the_other() {
     assert!(reset().unwrap());
     let cleared = clear_zip_copies(&cache).unwrap();
     assert_eq!((cleared.removed, cleared.in_use), (1, 0));
+}
+
+/// Room is needed: the copies of the game played in the other window are intact and the oldest ones.
+#[test]
+fn a_window_does_not_make_room_with_the_copies_of_the_other() {
+    let root = TestDir::new();
+    let root = root.path();
+    let disk = [7; 5000];
+    for (name, file) in [
+        ("Game.7z", "A.st"),
+        ("Dos.7z", "GAME.EXE"),
+        ("New.7z", "N.st"),
+    ] {
+        let bytes = sevenz::write(sevenz::Method::Lzma2, true, &[(file, &disk)], &[]);
+        fs::write(root.join(name), bytes).unwrap();
+    }
+    let (saves, cache) = (root.join("saves").join(CORE), root.join("cache").join(CORE));
+    let copies = [saves.join("Game.disks"), zip_copy_path(&cache, "Dos")];
+    let new = || {
+        let mut spec = floppies(root);
+        if let ContentSpec::Media { set, .. } = &mut spec {
+            set.name = "New".into();
+            set.images = vec![root.join("New.7z")];
+        }
+        // This one alone.
+        drop(launch_within(root, spec, 6000).unwrap());
+        fs::remove_dir_all(saves.join("New.disks")).unwrap();
+    };
+    let other = Window::open(root);
+    new();
+    assert!(copies.iter().all(|copy| copy.exists()));
+    other.close();
+    new();
+    assert!(!copies.iter().any(|copy| copy.exists()));
 }

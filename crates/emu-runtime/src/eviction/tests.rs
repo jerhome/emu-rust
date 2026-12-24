@@ -159,6 +159,9 @@ impl Bench {
     /// Bytes under the folders of copies, hidden ones included.
     fn used(&self) -> u64 {
         fn files(dir: &Path) -> u64 {
+            if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+                return 0;
+            }
             fs::read_dir(dir)
                 .into_iter()
                 .flatten()
@@ -167,7 +170,8 @@ impl Bench {
                     let meta = fs::symlink_metadata(&path).unwrap();
                     match meta.is_dir() {
                         true => files(&path),
-                        false => meta.len(),
+                        false if meta.is_file() => meta.len(),
+                        false => 0,
                     }
                 })
                 .sum()
@@ -604,9 +608,14 @@ fn no_link_is_followed() {
     symlink(&mine, old.join("Disk.st")).unwrap();
     let beside = bench.played(ST, &bench.game("Beside", 4), 900);
     symlink(&mine, beside.join("link.st")).unwrap();
-    bench.bytes = DISK as u64;
-    bench.played(ST, &bench.game("New", 5), 0);
+    // They do not count: there is room.
+    bench.bytes = bench.used() + DISK as u64;
+    let new = bench.played(ST, &bench.game("New", 5), 100);
     assert!(floppy.is_dir() && dos.is_file());
+    assert_eq!(elsewhere.used(), intact);
+    bench.one_too_many();
+    bench.played(ST, &bench.game("Next", 6), 0);
+    assert!(!new.exists(), "the only one that could go");
     assert_eq!(elsewhere.used(), intact);
     assert_eq!(fs::read(&mine).unwrap(), [3; DISK]);
     assert!(old.is_dir() && beside.is_dir());
@@ -761,7 +770,7 @@ fn the_copy_being_replaced_does_not_count() {
     bench.game("Dos", 3);
     bench.bytes = bench.used() - 2 * DISK as u64;
     bench.played(DOS, &game, 0);
-    assert!(old.is_dir() && copy.is_file());
+    assert!(old.is_dir() && copy.is_file() && !WARNED.get());
     assert!(!own.exists() && !dead.exists() && making.is_file());
 }
 

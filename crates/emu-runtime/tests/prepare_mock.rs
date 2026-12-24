@@ -932,6 +932,157 @@ fn a_disk_added_from_the_menu_is_part_of_the_later_states() {
     assert_refused(&mut emu, 1);
 }
 
+// ---- room in the cache ---------------------------------------------------------------------------------------
+
+const DISK: usize = 5000;
+
+/// `<name>.7z`: one disk full of `fill`.
+fn one_disk(bench: &Bench, name: &str, fill: u8) -> ContentSpec {
+    let bytes = sevenz::write(Method::Lzma2, true, &[("Disk.st", &[fill; DISK])], &[]);
+    ContentSpec::Media {
+        set: MediaSet {
+            name: name.into(),
+            images: vec![bench.put(&format!("{name}.7z"), &bytes)],
+            playlist: None,
+            launch: None,
+        },
+        rules: MediaRules::new(MediaPolicy::WorkingCopy),
+    }
+}
+
+/// Without preparation, with a cache of `bytes`.
+fn load_within(bench: &Bench, core: &Path, spec: &ContentSpec, bytes: u64) -> Emulator {
+    let options = EmulatorOptions {
+        archive_cache_bytes: bytes,
+        ..bench.options()
+    };
+    let identity = bench.identity(core, spec);
+    Emulator::load_content_as(core, spec.clone(), identity, options).unwrap()
+}
+
+#[test]
+fn a_direct_load_and_a_disk_of_the_menu_make_room_too() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let games = [("A", 1), ("B", 2), ("C", 3)].map(|(name, fill)| one_disk(&bench, name, fill));
+    let folder = |name: &str| saves(&bench, &core).join(format!("{name}.disks"));
+    drop(load_within(&bench, &core, &games[0], u64::MAX));
+    // Two games with their manifests, not three disks.
+    let room = 3 * DISK as u64 - 1;
+    let mut emu = load_within(&bench, &core, &games[1], room);
+    assert!(folder("A").is_dir());
+    let extra = sevenz::write(Method::Lzma2, true, &[("Extra.st", &[4; DISK])], &[]);
+    emu.disks()
+        .unwrap()
+        .add(&bench.put("Extra.7z", &extra))
+        .unwrap();
+    assert!(!folder("A").exists());
+    drop(emu);
+    // With a disk of the menu, a folder is not one that can be made again.
+    drop(load_within(&bench, &core, &games[0], u64::MAX));
+    drop(load_within(&bench, &core, &games[2], 4 * DISK as u64 - 1));
+    assert!(folder("B").is_dir() && !folder("A").exists() && folder("C").is_dir());
+}
+
+/// Playing without writing on the disks leaves them as they were: only the state says that the game needs them.
+#[test]
+fn a_state_keeps_the_disks_it_was_made_with() {
+    for with_state in [false, true] {
+        let bench = Bench::new(&DISKS);
+        let core = mock_core::build(Variant::Default);
+        let old = one_disk(&bench, "Old", 1);
+        let mut emu = load_within(&bench, &core, &old, u64::MAX);
+        fingerprints(&mut emu);
+        if with_state {
+            emu.save_state(4).unwrap();
+        }
+        drop(emu);
+        drop(load_within(
+            &bench,
+            &core,
+            &one_disk(&bench, "New", 2),
+            2 * DISK as u64,
+        ));
+        let work = saves(&bench, &core).join("Old.disks");
+        assert_eq!(work.is_dir(), with_state);
+        if with_state {
+            let mut emu = load_within(&bench, &core, &old, u64::MAX);
+            assert_accepted(&mut emu, 4);
+        }
+    }
+}
+
+// ---- tidying -------------------------------------------------------------------------------------------------
+
+/// « Ranger » then « Annuler »: the copies follow the archive, as if nothing had happened.
+#[test]
+fn the_disks_of_a_7z_follow_it_there_and_back() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = one_disk(&bench, "Game", 1);
+    let ContentSpec::Media { set, rules } = spec.clone() else {
+        unreachable!()
+    };
+    let here = set.images[0].clone();
+    let tidy = bench.root.path().join("st");
+    fs::create_dir(&tidy).unwrap();
+    let there = tidy.join("Game.7z");
+    let moved = ContentSpec::Media {
+        set: MediaSet {
+            images: vec![there.clone()],
+            ..set
+        },
+        rules,
+    };
+    let emu = load_within(&bench, &core, &spec, u64::MAX);
+    let work = emu.work_dir().unwrap();
+    fs::write(work.join("Disk.st"), b"SAVED!").unwrap();
+    let path = work.join(".emu-rust-disks");
+    // Long ago: a launch would change it.
+    let text = fs::read_to_string(&path).unwrap();
+    let (head, tail) = text.split_once("folder\tGame\t").unwrap();
+    let (_, tail) = tail.split_once('\n').unwrap();
+    let before = format!("{head}folder\tGame\t42\n{tail}");
+    assert!(before.starts_with("emu-rust working copies 2\n"));
+    fs::write(&path, &before).unwrap();
+    let relocate = |from: &Path, to: &Path| {
+        fs::rename(from, to).unwrap();
+        let moves = [(from.to_path_buf(), to.to_path_buf())];
+        emu_runtime::relocate_identities(&bench.options().save_dir, &moves).unwrap()
+    };
+
+    // Being played: left as it is, and said.
+    let report = relocate(&here, &there);
+    assert_eq!((report.entries, report.manifests), (1, 0));
+    assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
+    assert!(report.skipped[0].1.contains("autre fenêtre"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    drop(emu);
+    relocate(&there, &here);
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+
+    let report = relocate(&here, &there);
+    assert_eq!((report.manifests, report.skipped.len()), (1, 0));
+    let after = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        after,
+        before.replace(here.to_str().unwrap(), there.to_str().unwrap())
+    );
+    assert_ne!(after, before);
+    relocate(&there, &here);
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+
+    // Found again at each place, even one the manifest was not told about.
+    let emu = load_within(&bench, &core, &spec, u64::MAX);
+    assert_eq!(emu.work_dir().as_deref(), Some(work.as_path()));
+    relocate(&here, &there);
+    drop(emu);
+    let emu = load_within(&bench, &core, &moved, u64::MAX);
+    assert_eq!(emu.game_name(), "Game");
+    assert_eq!(emu.work_dir().as_deref(), Some(work.as_path()));
+    assert_eq!(fs::read(work.join("Disk.st")).unwrap(), b"SAVED!");
+}
+
 // ---- DOS -----------------------------------------------------------------------------------------------------
 
 const DOS: (&str, &str) = ("MOCK_EXTENSIONS", "zip|exe|bat|iso|img|m3u");
