@@ -159,10 +159,17 @@ fn an_archive_of_a_custom_system_is_suggested_in_the_same_conditions() {
     }
     let locked = sevenz::encrypted_data("a.dmo", &rom).build();
     write(&fx.roms.join("locked.7z"), &locked);
+    // The encryption flag, in the local header and in the central directory.
+    let mut locked = zip_of(&[("a.dmo", &rom)]);
+    let directory = locked.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    locked[6] |= 1;
+    locked[directory + 8] |= 1;
+    write(&fx.roms.join("locked.zip"), &locked);
     let mut lib = Library::open_in_memory().unwrap();
     let plan = fx.plan_in(&lib, fx.cat);
-    assert_eq!(unit(&plan, "locked.7z").status, TidyStatus::Unknown);
     for format in ["zip", "7z"] {
+        let locked = unit(&plan, &format!("locked.{format}"));
+        assert_eq!(locked.status, TidyStatus::Unknown, "{format}");
         for (name, _, system) in &cases {
             let file = format!("{name}.{format}");
             let u = unit(&plan, &file);

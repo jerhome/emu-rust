@@ -149,6 +149,10 @@ thread_local! {
     static PROBE_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+fn has_sega_header(head: &[u8]) -> bool {
+    head.get(0x100..0x104) == Some(b"SEGA".as_slice())
+}
+
 /// Empties the probe cache: a run (scan, tidy plan) never trusts the probes of an earlier one.
 pub(crate) fn clear_probes() {
     PROBES.with(|p| p.borrow_mut().clear());
@@ -162,7 +166,7 @@ pub(crate) fn probe_cached(path: &Path) -> Option<BinProbe> {
     PROBE_READS.with(|c| c.set(c.get() + 1));
     let probe = crate::disc::probe_bin_head(path).ok().map(|head| BinProbe {
         kind: bin_kind(&head),
-        sega_header: head.get(0x100..0x104) == Some(b"SEGA".as_slice()),
+        sega_header: has_sega_header(&head),
     });
     PROBES.with(|p| p.borrow_mut().insert(path.to_path_buf(), probe));
     probe
@@ -285,15 +289,16 @@ pub(crate) struct Analysis {
     /// Sega CD 32X boot program found in the data track (7.4; probe of a `megacd` image or playlist only). The
     /// Redump name tags are added when the row is stored.
     needs_32x: bool,
-    /// `.bin` of a `.7z` whose first bytes were not looked at ([`Decode::Never`]): maybe a disc track.
-    pub(crate) unprobed: bool,
+    /// `.bin` of an archive in which no cartridge header was seen (a `.7z` is not looked into by the tidy): maybe a
+    /// disc track. Read by the tidy only.
+    pub(crate) bare_bin: bool,
 }
 
 /// Whether the entries of a `.7z` may be decoded (a zip always is).
 #[derive(Clone, Copy)]
 pub(crate) enum Decode<'g> {
     /// The tidy: header only (ADR 0027, "Rangement"). The function tells from the listing whether the `.bin` files of
-    /// an archive are the tracks of a known CD: such an archive is refused like any disc, even a zip, undecoded.
+    /// an archive are, or may be, the tracks of a CD: it is then refused like any disc, even a zip, undecoded.
     Never(&'g dyn Fn(&[Listed]) -> bool),
     /// The scan, holding `ScanOptions::decode_gate`.
     Gated(Option<&'g Mutex<()>>),
@@ -1160,7 +1165,7 @@ fn analyze_archive(
             region: None,
             zip_disks: false,
             needs_32x: false,
-            unprobed: false,
+            bare_bin: false,
         });
     }
     if computers.len() > 1 {
@@ -1188,11 +1193,12 @@ fn analyze_archive(
     };
     let mut rule = rule_of(attribute_in(cat, &ext, &found.folders))?;
     let is_bin = ext == "bin";
-    // The header of a `.7z` gives the CRC32 (that of a zip is read along with the content).
+    // The header of a `.7z` gives the CRC32; that of a zip is computed along with the SHA1.
     let from_header = archive
         .entries
         .get(index)
-        .filter(|_| archive.is_7z())
+        // The tidy never reads a `.bin` further than its first bytes: it may be a track of hundreds of MiB.
+        .filter(|_| archive.is_7z() || (is_bin && matches!(decode, Decode::Never(_))))
         .and_then(|e| e.info.crc32)
         .map(|crc32| RomHashes {
             full: Hashes {
@@ -1210,9 +1216,9 @@ fn analyze_archive(
         Decode::Gated(gate) => (true, gate),
         Decode::Never(_) => (!archive.is_7z(), None),
     };
-    let unprobed = is_bin && !may_decode;
+    let mut bare_bin = is_bin;
     if may_decode && (is_bin || to_hash) {
-        let (kind, read) = archive.read_entry(index, gate, |entry| {
+        let (kind, sega_header, read) = archive.read_entry(index, gate, |entry| {
             let mut head = Vec::new();
             let kind = if is_bin {
                 // The first bytes of a `.bin` decide (design v6.0 §3.4), bounded read.
@@ -1223,19 +1229,20 @@ fn analyze_archive(
             } else {
                 None
             };
+            let sega_header = has_sega_header(&head);
             let track = matches!(
                 kind,
                 Some(BinKind::SegaCdTrack | BinKind::PsxTrack | BinKind::OperaTrack)
             );
             if track || !to_hash {
-                return Ok((kind, None));
+                return Ok((kind, sega_header, None));
             }
             let whole = head.as_slice().chain(entry);
             let hashes = hash_reader(whole, declared, header, max).map_err(|e| match e {
                 LibraryError::Io { source, .. } => source,
                 other => io::Error::other(hash_error_message(&other)),
             })?;
-            Ok((kind, Some(hashes)))
+            Ok((kind, sega_header, Some(hashes)))
         })?;
         match kind {
             // Same rule as a track outside an archive (2.1): never a Mega Drive ROM.
@@ -1250,6 +1257,7 @@ fn analyze_archive(
             }
             Some(BinKind::MegaDrive | BinKind::Unknown) | None => {}
         }
+        bare_bin = is_bin && !sega_header && kind != Some(BinKind::Sega32x);
         hashes = read.or(hashes);
     }
     Ok(Analysis {
@@ -1261,7 +1269,7 @@ fn analyze_archive(
         region: None,
         zip_disks,
         needs_32x: false,
-        unprobed,
+        bare_bin,
     })
 }
 
@@ -1520,7 +1528,7 @@ fn analyze_file(
         region,
         zip_disks: false,
         needs_32x,
-        unprobed: false,
+        bare_bin: false,
     })
 }
 
@@ -1588,7 +1596,7 @@ fn analyze_dir(
         region: None,
         zip_disks: false,
         needs_32x: false,
-        unprobed: false,
+        bare_bin: false,
     })
 }
 
@@ -1615,7 +1623,7 @@ fn analyze_disc(
         region,
         zip_disks: false,
         needs_32x: false,
-        unprobed: false,
+        bare_bin: false,
     };
     let (system, pinned) = match attribute_in(cat, ext, &found.folders) {
         Attribution::Folder(s) if s.folder_games => {
@@ -1686,7 +1694,7 @@ fn disc_analysis(
         region,
         zip_disks: false,
         needs_32x: false,
-        unprobed: false,
+        bare_bin: false,
     };
     if !system.disc {
         return Ok(analysis(

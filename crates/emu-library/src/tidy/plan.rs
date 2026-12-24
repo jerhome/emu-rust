@@ -2,6 +2,7 @@
 //! units, classification by the scan's classifier with the folder rule neutralised, destinations and blocking
 //! checks. Nothing is written: neither the disk nor the database (SELECT only).
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
@@ -997,6 +998,8 @@ struct Classified {
     status: TidyStatus,
     candidates: Vec<String>,
     title: Option<String>,
+    /// A CD in an archive, or several `.bin` that no DAT says are cartridges.
+    archived_disc: bool,
 }
 
 impl Classified {
@@ -1006,6 +1009,7 @@ impl Classified {
             status: TidyStatus::Sure(reason),
             candidates: Vec::new(),
             title: Some(title),
+            archived_disc: false,
         }
     }
 
@@ -1025,6 +1029,7 @@ impl Classified {
             status: TidyStatus::Ambiguous,
             candidates,
             title: None,
+            archived_disc: false,
         }
     }
 
@@ -1034,6 +1039,7 @@ impl Classified {
             status,
             candidates: Vec::new(),
             title: None,
+            archived_disc: false,
         }
     }
 }
@@ -1062,6 +1068,7 @@ struct Classifier<'c> {
     conn: &'c Connection,
     names: NameIndex,
     discs: DiscIndex,
+    dats: archived_disc::Dats<'c>,
     max: u64,
 }
 
@@ -1097,17 +1104,26 @@ impl Classifier<'_> {
         } else {
             lower_ext(&found.path).unwrap_or_default()
         };
-        let conn = self.conn;
-        // An error of the database comes back with the next query, which reports it.
-        let is_disc = |e: &[Listed]| archived_disc::is_known(self.cat, conn, e).unwrap_or(false);
-        let analysis = match scan::analyze_in(
+        let failure = RefCell::new(None);
+        let dats = &self.dats;
+        let is_disc = |entries: &[Listed]| {
+            archived_disc::may_be_disc(dats, entries, cancel).unwrap_or_else(|e| {
+                failure.borrow_mut().get_or_insert(e);
+                true
+            })
+        };
+        let analyzed = scan::analyze_in(
             self.cat,
             found,
             self.max,
             cancel,
             &self.discs,
             Decode::Never(&is_disc),
-        ) {
+        );
+        if let Some(e) = failure.into_inner() {
+            return Err(e);
+        }
+        let analysis = match analyzed {
             Ok(a) => a,
             Err(Failure::Cancelled) => return Err(LibraryError::Cancelled),
             Err(Failure::Empty) => return Ok(None),
@@ -1132,13 +1148,11 @@ impl Classifier<'_> {
                 };
                 return Ok(Some((c, false)));
             }
-            Err(Failure::Message(m)) if m == ZIPPED_DISC => {
-                let c = match self.entries_of(found, cancel)? {
-                    Some(entries) => {
-                        archived_disc::classify(self.cat, conn, &found.path, &entries)?
-                    }
-                    None => Classified::status(TidyStatus::Unknown),
-                };
+            Err(Failure::Message(m))
+                if m == ZIPPED_DISC || (m == SEGA_TRACK_ALONE && is_archive_ext(&ext)) =>
+            {
+                let mut c = self.archived_disc(found, cancel)?;
+                c.archived_disc = true;
                 return Ok(Some((c, false)));
             }
             Err(Failure::Message(m)) => {
@@ -1194,6 +1208,8 @@ impl Classifier<'_> {
                 };
                 if by_dat(id.how) {
                     Classified::sure(&id.system, TidyReason::DatHash, title(id.title))
+                } else if analysis.bare_bin {
+                    self.archived_disc(found, cancel)?
                 } else if candidates.len() > 1 {
                     let stem = analysis.stem.clone();
                     let candidate_ids = if is_archive_ext(&ext) {
@@ -1203,17 +1219,7 @@ impl Classifier<'_> {
                     };
                     self.by_name(candidates, &stem, candidate_ids)?
                 } else {
-                    let reason = if analysis.unprobed {
-                        // Perhaps a disc track: the header of the archive cannot tell.
-                        return Ok(Some((
-                            Classified::suggested(
-                                &id.system,
-                                TidyReason::ArchiveContent,
-                                title(id.title),
-                            ),
-                            hashed,
-                        )));
-                    } else if is_archive_ext(&ext) {
+                    let reason = if is_archive_ext(&ext) {
                         TidyReason::ArchiveContent
                     } else if ext == "bin" && !self.bin_header(found) {
                         // `.bin` is shared by BIOS files and stray tracks: without a Sega header, only suggested.
@@ -1274,6 +1280,18 @@ impl Classifier<'_> {
         }
     }
 
+    /// An archive that holds a CD, or a `.bin` that may be one of its tracks.
+    fn archived_disc(
+        &self,
+        found: &Found,
+        cancel: &AtomicBool,
+    ) -> Result<Classified, LibraryError> {
+        match self.entries_of(found, cancel)? {
+            Some(entries) => archived_disc::classify(&self.dats, &found.path, &entries, cancel),
+            None => Ok(Classified::status(TidyStatus::Unknown)),
+        }
+    }
+
     /// Header of an archive the scan could already list; `None` if it no longer can.
     fn entries_of(
         &self,
@@ -1293,15 +1311,18 @@ impl Classifier<'_> {
     /// [`Self::custom_extension`] for an archive: every game file in it is of one custom system, and of no other.
     fn custom_archive(&self, entries: &[Listed], found: &Found) -> Classified {
         let mut owner: Option<&SystemInfo> = None;
-        for name in entries
-            .iter()
-            .filter(|e| e.info.is_file && e.info.size > 0)
-            .filter_map(|e| e.file_name.as_deref())
-        {
+        for entry in entries.iter().filter(|e| e.info.is_file && e.info.size > 0) {
+            let Some(name) = entry.file_name.as_deref() else {
+                continue;
+            };
             let ext = lower_ext(Path::new(name)).unwrap_or_default();
             match self.cat.for_extension(&ext).as_slice() {
                 [] => {}
-                [one] if one.is_custom() && owner.is_none_or(|o| o.id == one.id) => {
+                [one]
+                    if one.is_custom()
+                        && owner.is_none_or(|o| o.id == one.id)
+                        && entry.info.access.fault().is_none() =>
+                {
                     owner = Some(one);
                 }
                 _ => return Classified::status(TidyStatus::Unknown),
@@ -1423,6 +1444,7 @@ pub(super) fn run_in(
         conn,
         names: NameIndex::default(),
         discs: DiscIndex::load_in(cat, conn)?,
+        dats: archived_disc::Dats::new(cat, conn),
         max: options.max_file_size(),
     };
     let scan_root = normalize_root(options.scan_root());
@@ -1595,19 +1617,27 @@ pub(super) fn run_in(
                         let takes = unit.system.as_deref() == Some(sw.official_id.as_str())
                             || unit.candidates.contains(&sw.official_id);
                         // A CD in an archive that no DAT knows is never sure (ADR 0027): it stays, like a file the
-                        // official system does not take.
+                        // official system does not take. So does a `.bin` alone, unless it goes to a cartridge
+                        // system.
+                        let to_disc = cat.system(&sw.official_id).is_some_and(|s| s.disc);
                         let unknown_disc = m.base == TidyStatus::Ambiguous
-                            && is_archive_ext(&extension)
-                            && unit
-                                .candidates
-                                .iter()
-                                .any(|c| cat.system(c).is_some_and(|s| s.disc));
+                            && (c.archived_disc || (to_disc && is_archive_ext(&extension)));
                         if !blocked && (!takes || unknown_disc) {
                             ignored_extra.push(rel.clone());
                             continue;
                         }
                         if m.base == TidyStatus::Ambiguous {
-                            m.base = TidyStatus::Sure(TidyReason::Extension);
+                            // Discs among the choices of an archive: a `.bin` that nothing identifies.
+                            let bare_bin = is_archive_ext(&extension)
+                                && unit
+                                    .candidates
+                                    .iter()
+                                    .any(|id| cat.system(id).is_some_and(|s| s.disc));
+                            m.base = if bare_bin {
+                                TidyStatus::Suggested(TidyReason::ArchiveContent)
+                            } else {
+                                TidyStatus::Sure(TidyReason::Extension)
+                            };
                         }
                         if !blocked {
                             unit.system = Some(sw.official_id.clone());
