@@ -131,6 +131,9 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
   hatari retiennent le chemin des copies dans l'état et y écrivent après son chargement, même si un autre jeu l'occupe.
   1. Une copie dont le jeu a une sauvegarde d'état n'est **jamais évincée** (vérifié sous le verrou exclusif ; dossier
      d'états illisible : copie gardée).
+     **Exception, copies DOS** (décision de l'utilisateur du 2026-12-24) : la copie `from-7z` d'un jeu DOS peut être
+     évincée même si le jeu a une sauvegarde d'état. Elle est refaite au même endroit avec le même contenu, et la
+     progression est dans le `.pure.zip`.
   2. L'état note le dossier de travail dans son en-tête ; chargement **refusé**, avec une explication, si ce n'est pas
      celui de la session, dossier de sauvegardes déplacé compris.
      « Réinitialiser les disquettes » recrée souvent le dossier au même chemin : une marque cachée

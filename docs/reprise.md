@@ -4,12 +4,11 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-24 au soir (Mac) — #18 écrit et vérifié sur `wip-8.1`
+## État au 2026-12-24 au soir (Mac) — #18 fait sur `wip-8.1`
 
-- **#18** (plafond des copies, états et disquettes, rangement des `.7z`) : code fini, relu (`reviewer` opus, deux tours ;
-  `code-review`), `check.sh` vert sur OVH, vrais cores essayés. **Reste une décision avant de fermer** : la copie d'un
-  jeu DOS `.7z` peut être retirée même s'il a une sauvegarde d'état (elle est refaite à l'identique) ; l'ADR 0027 dit
-  « jamais ». Accord ⇒ une phrase dans l'ADR et commit « Closes #18 ». Ensuite `/mattpocock-skills:implement #19`.
+- **#18 fait** (plafond des copies, états et disquettes, rangement des `.7z`) : relu (`reviewer` opus, deux tours ;
+  `code-review`), `check.sh` vert sur OVH, vrais cores essayés. Exception DOS décidée le 2026-12-24 et écrite dans l'ADR
+  0027. **Suite** : `/clear`, puis `/mattpocock-skills:implement #19`.
 - **Tranché le 2026-12-24** (ADR 0027, point 3) : CD archivé « Sûre » si la piste 1 est reconnue sans contradiction ; nom
   exact seul : « Suggérée » ; `.bin` seul inconnu dans une archive : « ambiguë ».
 - **En place** : `emu-runtime` `eviction.rs` (plafond) et `work_note.rs` (note de l'état, marque `.<dossier>.reset`) ;
