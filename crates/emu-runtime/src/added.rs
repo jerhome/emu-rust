@@ -458,7 +458,7 @@ fn scan(
             if clean_temps && stale {
                 match fs::remove_file(&path) {
                     Ok(()) => tracing::info!("stale temporary file {} removed", file_name(&path)),
-                    Err(e) => tracing::warn!("cannot remove {}: {e}", path.display()),
+                    Err(e) => tracing::warn!("cannot remove {}: {e}", file_name(&path)),
                 }
             }
             continue;

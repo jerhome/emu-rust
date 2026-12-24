@@ -1236,9 +1236,14 @@ fn relocate_folder(
                 Attempt::Held(held) => held,
                 // Never deleted by another window: as before the locks.
                 Attempt::Impossible(_) if owner.is_none() => GameLocks::default(),
-                Attempt::Busy | Attempt::Impossible(_) => {
-                    let why = "copies utilisées par une autre fenêtre, laissées telles quelles";
-                    report.skipped.push((path, why.to_owned()));
+                refused => {
+                    let why = match refused {
+                        Attempt::Busy => "copies utilisées par une autre fenêtre",
+                        _ => "copies impossibles à protéger par un verrou",
+                    };
+                    report
+                        .skipped
+                        .push((path, format!("{why}, laissées telles quelles")));
                     return Ok(());
                 }
             };
