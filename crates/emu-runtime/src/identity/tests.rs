@@ -24,7 +24,7 @@ impl Fx {
         self.tmp.path().join("states/core")
     }
     fn rom(&self, rel: &str, data: &[u8]) -> PathBuf {
-        let path = self.tmp.path().join("roms").join(rel);
+        let path = nested(&self.tmp.path().join("roms"), rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, data).unwrap();
         path
@@ -844,8 +844,14 @@ fn top_saves(fx: &Fx) -> PathBuf {
     fx.tmp.path().join("saves")
 }
 
+/// `rel` under `dir`, `/` standing for the separator of the system.
+fn nested(dir: &Path, rel: &str) -> PathBuf {
+    rel.split('/')
+        .fold(dir.to_path_buf(), |p, name| p.join(name))
+}
+
 fn move_rom(fx: &Fx, from: &Path, rel: &str) -> PathBuf {
-    let to = fx.tmp.path().join("roms").join(rel);
+    let to = nested(&fx.tmp.path().join("roms"), rel);
     fs::create_dir_all(to.parent().unwrap()).unwrap();
     fs::rename(from, &to).unwrap();
     to
@@ -1255,7 +1261,7 @@ fn an_entry_on_the_destination_with_another_content_is_still_refused() {
     let zip = fx.rom("a.zip", b"zip");
     let roms = fs::canonicalize(fx.tmp.path().join("roms")).unwrap();
     let src = path_key(&roms.join("a.zip"));
-    let dest = path_key(&roms.join("c64/a.zip"));
+    let dest = path_key(&nested(&roms, "c64/a.zip"));
     let work = fx.saves().join("Set.disks");
     let crc = crc32fast::hash(b"zip");
     keys_manifest(&work, &[("D0.d64", &dest, crc ^ 1), ("D1.d64", &src, crc)]);
@@ -1454,7 +1460,7 @@ fn working_copies_in_use_are_left_by_the_tidying() {
     let zip = fx.rom("a.zip", b"zip");
     let roms = fs::canonicalize(fx.tmp.path().join("roms")).unwrap();
     let src = path_key(&roms.join("a.zip"));
-    let dest = path_key(&roms.join("c64/a.zip"));
+    let dest = path_key(&nested(&roms, "c64/a.zip"));
     // The second folder of « Set », or the first of « Set (2) »: both may be playing.
     let work = fx.saves().join("Set (2).disks");
     keys_manifest(&work, &[("a.d64", &src, crc32fast::hash(b"zip"))]);
