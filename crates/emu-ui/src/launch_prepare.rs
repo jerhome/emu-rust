@@ -273,6 +273,31 @@ fn core_reads_7z(dirs: &DataDirs, config: &Config, core_id: &str) -> bool {
     info.is_some_and(|i| i.extensions.iter().any(|e| e.eq_ignore_ascii_case("7z")))
 }
 
+/// Why the preparation failed. An archive that cannot be opened, whose floppies were extracted earlier, is never handed
+/// over whole to the core (it would start without the progress): under another name, it would be.
+pub(crate) fn preparation_failure(
+    dirs: &DataDirs,
+    config: &Config,
+    core_id: &str,
+    save_name: &str,
+    e: &RuntimeError,
+) -> String {
+    use emu_runtime::ArchiveError as A;
+    let why = text::preparation_error(e);
+    let unreadable = matches!(e, RuntimeError::Extraction { source, .. }
+        if !matches!(source, A::Cancelled | A::Busy | A::ListTooLong | A::Io(_) | A::Changed | A::DiskFull));
+    let extracted = dirs
+        .saves
+        .join(core_id)
+        .join(format!("{save_name}.disks"))
+        .is_dir();
+    if unreadable && extracted && core_reads_7z(dirs, config, core_id) {
+        format!("{why}. {}", text::REPLACED_ARCHIVE)
+    } else {
+        why
+    }
+}
+
 /// A `.7z` among several files, or listed by a `.m3u`.
 fn lists_7z_among_disks(content: &GameContent) -> bool {
     matches!(content, GameContent::Files(files)
@@ -363,6 +388,7 @@ fn prepare_with(
         return Ok(GamePreparation::NotNeeded);
     };
     let mut report = throttled(|p| progress(p.done, p.total));
+    let save_name = input.identity.save_name.clone();
     match (preparer.run)(input, &mut report, cancel) {
         Ok(launch) => Ok(GamePreparation::Ready(Box::new(PreparedGame {
             launch,
@@ -372,7 +398,13 @@ fn prepare_with(
         Err(RuntimeError::UnprotectedCopy | RuntimeError::UnprotectedSavedCopy) => {
             Err(say(&text::archive_refused(files, text::LAUNCH_UNPROTECTED)))
         }
-        Err(e) => Err(say(&text::preparation_error(&e))),
+        Err(e) => Err(say(&preparation_failure(
+            &options.dirs,
+            &options.config,
+            &core_id,
+            &save_name,
+            &e,
+        ))),
     }
 }
 

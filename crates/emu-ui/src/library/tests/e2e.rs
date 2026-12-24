@@ -33,6 +33,7 @@ fn in_child(test: &str, extensions: &str) -> bool {
         .args(["--exact", &format!("{module}::{test}"), "--test-threads=1"])
         .env(CHILD, "1")
         .env("MOCK_DISK", "ext")
+        .env("MOCK_NO_GAME", "1")
         .env("MOCK_EXTENSIONS", extensions)
         .status()
         .unwrap();
@@ -333,7 +334,7 @@ fn an_unprotected_copy_is_played_on_a_temporary_one() {
             panic!("to prepare");
         };
         let mut app = build(normal.clone(), Some(*game));
-        assert!(!app.has_temporary_copies());
+        assert!(app.can_reset_disks());
         let kept = images(app.emulator())[1].clone();
         std::fs::write(&kept, b"SAVED!").unwrap();
         drop(app);
@@ -345,7 +346,12 @@ fn an_unprotected_copy_is_played_on_a_temporary_one() {
             "{refused}"
         );
         let mut app = play_anyway(&mut h, &bench.core, &file, true);
-        assert!(app.has_temporary_copies(), "nothing to reset");
+        assert!(!app.can_reset_disks(), "nothing of this game to reset");
+        // Save, then load, from the keyboard or the pad.
+        let said = app.try_states();
+        let why = crate::ui::text::STATES_REFUSED;
+        assert_eq!(said.iter().filter(|m| *m == why).count(), 2, "{said:?}");
+        assert!(app.reset_restart().is_err());
         assert_eq!(app.emulator().work_dir(), None);
         let temporary = images(app.emulator());
         assert!(!temporary[1].starts_with(&saves), "{temporary:?}");
@@ -508,13 +514,17 @@ fn dos_library(bench: &Bench, preparer: Preparer) -> Harness {
 }
 
 fn launch_dos(h: &mut Harness, bench: &Bench, file: &Path) {
+    launch(h, bench, "dosbox_pure", file);
+}
+
+fn launch(h: &mut Harness, bench: &Bench, core: &str, file: &Path) {
     let request = LaunchRequest {
         game: None,
         title: "Keen".to_owned(),
-        core: CoreId::new("dosbox_pure").unwrap(),
+        core: CoreId::new(core).unwrap(),
         core_path: bench.core.clone(),
         content: GameContent::Files(vec![file.to_owned()]),
-        computer: false,
+        computer: core != "dosbox_pure",
         warnings: Vec::new(),
         system: None,
         region: None,
@@ -624,5 +634,138 @@ fn a_dos_list_of_7z_is_refused_from_every_side() {
             Some(crate::ui::text::DOS_7Z_ADDED)
         );
         assert_eq!(app.emulator().disks().map(|mut d| d.slots()), before);
+    }
+}
+
+/// Disks added from the menu in a session without prepared floppies: reset as before, and said when another window
+/// keeps them away.
+fn added_disks_of(bench: &Bench, content: GameContent, extra: &str, offered: bool) {
+    let play = || {
+        let mut options = options(&bench.dirs, &bench.core, Path::new("unused"));
+        options.content = content.clone();
+        let prepared = match prepare_game(&options, &mut |_, _| {}).unwrap() {
+            GamePreparation::Ready(game) => Some(*game),
+            _ => None,
+        };
+        build(options, prepared)
+    };
+    let added = bench.root.join(extra);
+    std::fs::write(&added, b"extra").unwrap();
+    let mut app = play();
+    app.add_disk_from_menu(added);
+    let folder = app.emulator().work_dir().expect("a folder of copies");
+    assert!(folder.join(extra).is_file());
+    assert_eq!(app.can_reset_disks(), offered);
+    let reset = app.reset_restart().unwrap();
+    drop(app);
+
+    let name = folder.file_name().unwrap().to_string_lossy();
+    let lock = std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(folder.with_file_name(format!(".{name}.lock")))
+        .unwrap();
+    lock.lock().unwrap();
+    let app = play();
+    let why = crate::ui::text::ADDED_DISKS_NOT_RESTORED;
+    assert!(
+        app.messages().iter().any(|m| m == why),
+        "{:?}",
+        app.messages()
+    );
+    drop(app);
+    drop(lock);
+    let app = play();
+    assert!(!app.messages().iter().any(|m| m == why));
+    drop(app);
+
+    assert_eq!(reset.reset_refusal("Game"), None);
+    assert!(!folder.exists());
+}
+
+// The disk menu never offered the reset without prepared floppies; the folder of the added ones is still the one a
+// reset deletes.
+#[test]
+fn a_session_without_a_game_resets_its_added_disks() {
+    if in_child("a_session_without_a_game_resets_its_added_disks", "st|m3u") {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        added_disks_of(&bench, GameContent::NoGame, "Extra.st", false);
+    }
+}
+
+#[test]
+fn a_session_of_a_plain_file_resets_its_added_disks() {
+    if in_child(
+        "a_session_of_a_plain_file_resets_its_added_disks",
+        "d64|crt|m3u",
+    ) {
+        let bench = Bench::new("vice_x64", "d64|crt|m3u|zip");
+        // The cartridge of a `.7z` is a plain file for the runtime, with no floppy prepared.
+        let file = bench.archive("Cart.7z", &[("Cart.crt", b"cartridge")]);
+        let content = GameContent::Files(vec![file]);
+        added_disks_of(&bench, content, "Extra.d64", false);
+    }
+}
+
+/// An archive replaced under the same name by one only the core can read: refused, with what to do.
+#[test]
+fn a_replaced_archive_says_to_rename_it() {
+    if in_child("a_replaced_archive_says_to_rename_it", "st|7z|m3u") {
+        let bench = Bench::new("hatari", "st|7z|m3u|zip");
+        let file = bench.disks("st");
+        drop(bench.play(&file));
+        std::fs::write(&file, b"7z of a kind only the core knows").unwrap();
+        let advice = crate::ui::text::REPLACED_ARCHIVE;
+
+        let cli = prepare_game(&options(&bench.dirs, &bench.core, &file), &mut |_, _| {});
+        let error = cli.unwrap_err();
+        assert!(error.starts_with("Game.7z : "), "{error}");
+        assert!(error.ends_with(advice), "{error}");
+
+        let mut h = dos_library(&bench, Preparer::default());
+        launch(&mut h, &bench, "hatari", &file);
+        until(&mut h, "the refusal", |h| !h.ui.preparing());
+        let Some(Dialog::Message(message)) = &h.ui.dialog else {
+            panic!("a message expected");
+        };
+        assert!(message.contains(advice), "{message}");
+
+        // No floppy was ever taken out of it: nothing to rename.
+        std::fs::remove_dir_all(bench.saves().join("Game.disks")).unwrap();
+        let ready = prepare_game(&options(&bench.dirs, &bench.core, &file), &mut |_, _| {});
+        assert!(ready.is_ok(), "{ready:?}");
+    }
+}
+
+/// A passing error of the runtime, from the library: French, with the title and the name of the archive.
+#[test]
+fn an_archive_changed_during_the_conversion_is_said_in_the_library() {
+    if in_child(
+        "an_archive_changed_during_the_conversion_is_said_in_the_library",
+        DOS,
+    ) {
+        let bench = Bench::new("dosbox_pure", DOS);
+        let failing = Preparer {
+            needs: Preparer::default().needs,
+            run: Arc::new(|_, _, _| {
+                Err(emu_runtime::RuntimeError::Extraction {
+                    archive: "Ke\u{202E}en.7z".to_owned(),
+                    source: emu_runtime::ArchiveError::Changed,
+                })
+            }),
+        };
+        let mut h = dos_library(&bench, failing);
+        launch_dos(&mut h, &bench, &keen(&bench, "Keen.7z"));
+        until(&mut h, "the refusal", |h| !h.ui.preparing());
+        let Some(Dialog::Message(message)) = &h.ui.dialog else {
+            panic!("a message expected");
+        };
+        assert!(
+            message.contains(
+                "« Keen » : Ke en.7z : archive modifiée pendant la conversion : réessayez"
+            ),
+            "{message}"
+        );
     }
 }

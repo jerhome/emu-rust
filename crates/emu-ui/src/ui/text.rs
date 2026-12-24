@@ -806,6 +806,26 @@ pub const LAUNCH_UNPROTECTED: &str = "la copie de travail du jeu ne peut pas êt
                                       perdu en quittant. Lancez ce jeu depuis la bibliothèque, qui propose de jouer \
                                       quand même.";
 
+/// The reset stopped after the floppies.
+pub fn reset_partly_failed(title: &str, why: &str) -> String {
+    format!(
+        "Les disquettes de « {} » ont bien été réinitialisées, mais pas la sauvegarde du core : {why}",
+        sanitize_core_line(title)
+    )
+}
+
+/// After the reason of an archive that could not be opened, when floppies were taken out of it before.
+pub const REPLACED_ARCHIVE: &str = "Si vous avez remplacé cette archive par une autre, renommez la nouvelle : les \
+                                    disquettes déjà extraites de l'ancienne restent conservées.";
+
+/// Savestates in a « Jouer quand même » session: a state may hold the path of the temporary copies.
+pub const STATES_REFUSED: &str =
+    "Partie « Jouer quand même » : pas de sauvegarde d'état, ni à enregistrer ni à charger.";
+pub const RESET_UNPROTECTED: &str =
+    "Partie « Jouer quand même » : ses disquettes temporaires ne se réinitialisent pas.";
+pub const ADDED_DISKS_NOT_RESTORED: &str = "Disquettes ajoutées absentes : une autre fenêtre utilise leur dossier. \
+     Elles sont conservées et reviendront au prochain lancement.";
+
 pub const DOS_7Z_IN_LIST: &str = "ce jeu DOS cite une archive .7z dans une liste de disques, ce que son core ne sait \
                                   pas lire : lancez l'archive seule, ou décompressez-la.";
 pub const DOS_7Z_ADDED: &str =
@@ -829,6 +849,14 @@ pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String
 pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> {
     use emu_runtime::RuntimeError as E;
     match e {
+        // A read or a write that failed for now; the runtime's own messages of this kind are French already.
+        E::Extraction {
+            archive,
+            source: emu_runtime::ArchiveError::Io(io),
+        } if io.get_ref().is_none() => Some(format!(
+            "{} : lecture ou écriture impossible pour le moment ({io}) : réessayez.",
+            sanitize_core_line(archive)
+        )),
         E::Extraction { archive, source } => {
             Some(format!("{} : {source}", sanitize_core_line(archive)))
         }
@@ -1435,6 +1463,17 @@ mod tests {
             "{shown}"
         );
         assert_eq!(extraction_error(&e), Some(shown));
+    }
+
+    #[test]
+    fn a_message_of_the_runtime_in_french_is_kept_as_is() {
+        let e = emu_runtime::RuntimeError::Extraction {
+            archive: "a.7z".to_owned(),
+            source: emu_runtime::ArchiveError::Io(std::io::Error::other(
+                "un dossier occupe la place",
+            )),
+        };
+        assert_eq!(preparation_error(&e), "a.7z : un dossier occupe la place");
     }
 
     #[test]

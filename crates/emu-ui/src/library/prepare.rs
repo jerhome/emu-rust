@@ -518,7 +518,13 @@ impl LibraryUi {
                 );
             }
             Some(Err(e)) => {
-                let why = crate::ui::text::preparation_error(&e);
+                let why = crate::launch_prepare::preparation_failure(
+                    &self.dirs,
+                    &self.config,
+                    &input.core_id,
+                    &input.identity.save_name,
+                    &e,
+                );
                 self.fail_preparation(&request.title, &why);
             }
             None => self.fail_preparation(&request.title, text::PREPARE_STOPPED),

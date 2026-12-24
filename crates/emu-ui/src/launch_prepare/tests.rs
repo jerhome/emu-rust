@@ -421,3 +421,26 @@ fn the_command_line_explains_a_cache_too_small() {
     assert!(error.starts_with("Keen.7z : "), "{error}");
     assert!(error.contains("augmentez le cache"), "{error}");
 }
+
+#[test]
+fn the_command_line_says_a_read_that_failed_for_now() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let options = options(&dir, "dosbox_pure", file);
+    let failing = Preparer {
+        needs: Preparer::default().needs,
+        run: Arc::new(|_, _, _| {
+            Err(emu_runtime::RuntimeError::Extraction {
+                archive: "Keen.7z".to_owned(),
+                source: emu_runtime::ArchiveError::Io(std::io::ErrorKind::TimedOut.into()),
+            })
+        }),
+    };
+    let error =
+        prepare_with(&failing, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    assert!(
+        error.starts_with("Keen.7z : lecture ou écriture impossible"),
+        "{error}"
+    );
+    assert!(error.ends_with(": réessayez."), "{error}");
+}

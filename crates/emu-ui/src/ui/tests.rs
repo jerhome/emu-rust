@@ -213,6 +213,7 @@ fn osd_expiry_and_cap() {
 // Headless egui passes: keyboard navigation works without a window or a pointer.
 
 struct Fixture {
+    states_refused: bool,
     ctx: Context,
     config: Config,
     slots: Vec<Option<u64>>,
@@ -252,6 +253,7 @@ impl Fixture {
             disks: None,
             overrides: BTreeMap::new(),
             dos: false,
+            states_refused: false,
             hosted: false,
             eightbit: EightBitView::default(),
             pad_dualshock: None,
@@ -314,6 +316,7 @@ impl Fixture {
 
     fn data(&self, slot: u8) -> UiData<'_> {
         UiData {
+            states_refused: self.states_refused,
             game: "jeu",
             core_id: "mock",
             style: PadStyle::Generic,
@@ -1137,4 +1140,30 @@ fn launch_text_is_edited_by_keyboard() {
     o.back();
     assert!(o.launch_edit.is_none());
     assert_eq!(o.screen(), Some(Screen::CoreOptions));
+}
+
+/// « Jouer quand même »: both state rows are greyed, with the reason.
+#[test]
+fn states_refused_are_greyed_and_explained() {
+    let mut f = Fixture::new();
+    f.states_refused = true;
+    f.slots[0] = Some(1);
+    for n in 0..8 {
+        let mut o = opened(Screen::Menu, &f);
+        let mut keys = vec![Key::ArrowDown; n];
+        keys.push(Key::Enter);
+        let actions = f.keys(&mut o, 0, &keys);
+        assert!(
+            !actions
+                .iter()
+                .any(|a| matches!(a, UiAction::SaveState | UiAction::LoadState)),
+            "{actions:?}"
+        );
+    }
+    let mut o = opened(Screen::Menu, &f);
+    assert!(
+        f.painted(&mut o)
+            .iter()
+            .any(|t| t.text == text::STATES_REFUSED)
+    );
 }
