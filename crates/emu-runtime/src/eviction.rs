@@ -65,7 +65,7 @@ impl Room<'_> {
             let mut held = Vec::new();
             let mut let_go = Vec::new();
             let mut freed = 0;
-            while total - freed > self.bytes {
+            while total.saturating_sub(freed) > self.bytes {
                 let kept = total.saturating_sub(freed + left);
                 let candidate = match candidates.next() {
                     Some(candidate) if kept <= self.bytes => candidate,
