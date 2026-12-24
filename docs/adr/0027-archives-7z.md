@@ -133,8 +133,13 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
      d'états illisible : copie gardée).
   2. L'état note le dossier de travail dans son en-tête ; chargement **refusé**, avec une explication, si ce n'est pas
      celui de la session, dossier de sauvegardes déplacé compris.
+     « Réinitialiser les disquettes » recrée souvent le dossier au même chemin : une marque cachée
+     `.<dossier>.reset`, posée à côté sous le verrou avant la suppression, entre dans la note ; les états faits avant sont
+     donc refusés aussi. L'éviction ne change pas cette marque.
   3. État sans cette note (fait avant la règle) : **confirmation**, « Non » par défaut, pour l'Amiga et l'Atari ST
      seulement.
+- **Registre des jeux et éviction** (relecture du 2026-12-24) : une copie n'est évincée que si le registre d'identités
+  est lisible et contient son jeu. Registre perdu, le nom du dossier peut être la seule trace du nom des sauvegardes.
 - **Un dossier `.disks` n'est jamais visible sans son manifeste** (relecture du 2026-12-22, bloquant B1) : sans lui, le
   code le prend pour un dossier ancien et ne voit plus les `(n).disks` suivants ni leur progression. Création, sous
   verrou exclusif : dossier caché, copies, manifeste, puis renommage. Suppression : renommage en dossier caché, puis
@@ -182,6 +187,8 @@ Contrats de référence : ADR 0025 (systèmes personnalisés, catalogue), ADR 00
    « ambiguë » (l'utilisateur choisit) ; jamais « Sûre » par extension
    seule. Cette règle **amende ADR 0023 §4.3** (étape 3, « une image CD dans un zip reste refusée ») et ajoute
    l'exception du nom exact pour un CD archivé (amendement écrit le 2026-12-22, revu le 2026-12-24).
+   Un `.bin` **seul** dans une archive, sans empreinte DAT ni en-tête Sega lisible, suit la même règle : ce peut être une
+   piste de CD ou un BIOS. L'en-tête n'est lu que dans un `.zip` (un `.7z` n'est jamais décompressé au rangement).
    Collisions : taille et CRC32 du fichier entier. **Journal inchangé** : le rangement ordinaire écrit toujours la version 1, la bascule la version
    2 (ADR 0023, amendement du 2026-11-27), sans ligne nouvelle dans l'une ou l'autre ; les copies extraites suivent
    par `relocate_identities` (aller et annulation), qui doit garder le format du manifeste (v1 ou v2) et `last_used` ;

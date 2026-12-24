@@ -406,15 +406,12 @@ système). Sinon, même ordre que le scan, appliqué « comme si aucun dossier n
 (CRC32 / SHA1, série, piste 01) ; (3) contenu de l'archive (`.zip`, et `.7z` en 8.1 : extensions des entrées ; CD
 archivé : règle ci-dessous) ; (4) nom présent dans **un seul** DAT ; (5) extension propre à un seul système.
 
-**Règles revues par l'utilisateur le 2026-12-24** (priment sur le paragraphe suivant) : piste 1 reconnue, sans autre
-piste qui la contredise ⇒ « Sûre » ; nom exact sans aucune piste reconnue ⇒ « Suggérée ». Détail : ADR 0027, « Recalage
-sur la 8.0 », point 3.
-
-**CD dans une archive** (amendement du 2026-12-22 pour la 8.1, ADR 0027 ; `.zip` et `.7z`) : remplace « une image CD
-dans un zip reste refusée ». « Sûre » si les CRC32 et tailles des pistes `.bin` (ou de l'`.iso` seule), lus dans
-l'en-tête, désignent un jeu du DAT d'un seul système, ou si le nom exact de l'archive est celui d'un jeu du DAT d'un
-seul système ; sinon « ambiguë ». Le `.cue` est ignoré ; jamais « Sûre » par extension seule. Le CD ainsi rangé reste
-refusé au lancement jusqu'à la 8.1.1.
+**CD dans une archive** (amendement du 2026-12-22 pour la 8.1, règles revues par l'utilisateur le 2026-12-24 ; `.zip`
+et `.7z`) : remplace « une image CD dans un zip reste refusée ». CRC32 et tailles des pistes lus dans l'en-tête, `.cue`
+ignoré : piste 1 reconnue, sans autre piste qui la contredise ⇒ « Sûre » ; nom exact sans aucune piste reconnue ⇒
+« Suggérée » ; sinon « ambiguë ». Jamais « Sûre » par extension seule. Un `.bin` seul dans une archive, sans empreinte
+DAT ni en-tête lisible, suit la même règle. Détail : ADR 0027, « Recalage sur la 8.0 », point 3. Le CD ainsi rangé
+reste refusé au lancement jusqu'à la 8.1.1.
 
 - **Sûre** (bibliothèque, 1, 2, 3 ou 5) : cochée d'office.
 - **Suggérée** (4 ; jeu-dossier DOS ; zip pris pour du DOS ; **`.bin` sans en-tête**) : montrée **décochée**,
