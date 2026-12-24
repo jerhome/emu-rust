@@ -985,3 +985,21 @@ fn files_named_like_a_known_bios_stay_in_place() {
         TidyStatus::Suggested(TidyReason::Extension)
     );
 }
+
+#[test]
+fn an_error_of_the_dats_stops_the_plan_instead_of_hiding_a_disc() {
+    let f = fixture();
+    let library = Library::open_in_memory().unwrap();
+    // Only the search of a CRC32 reads this column.
+    library
+        .conn
+        .execute_batch("ALTER TABLE dat_entry RENAME COLUMN rom_name TO gone")
+        .unwrap();
+    let archive = zip_of(&[("a.bin", &noise(4096, 1)[..])]);
+    write(&f.roms.join("a.zip"), &archive);
+    let plan = library.plan_tidy(&f.options(), &AtomicBool::new(false), &mut |_| {});
+    assert!(
+        matches!(plan, Err(crate::LibraryError::Database(_))),
+        "{plan:?}"
+    );
+}

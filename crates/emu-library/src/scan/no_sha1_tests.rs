@@ -33,7 +33,7 @@ fn put(lib: &Library, name: &str, crc32: u32, size: u64, sha1: Option<[u8; 20]>)
         region: None,
         zip_disks: false,
         needs_32x: false,
-        unprobed: false,
+        bare_bin: false,
     };
     let existing = load_existing(&lib.conn).unwrap();
     let mut names = NameIndex::default();

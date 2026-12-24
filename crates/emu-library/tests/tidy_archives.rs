@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use emu_library::{
-    CoverKind, CoverState, Dat, DatEntry, DatSource, Library, TidyBlock, TidyPlan, TidyReason,
-    TidyStatus, TidyUnit, last_tidy,
+    CoverKind, CoverState, Dat, DatEntry, Library, TidyBlock, TidyPlan, TidyReason, TidyStatus,
+    TidyUnit, last_tidy,
 };
 use sevenz::{Method, RawArchive};
 
@@ -67,11 +67,7 @@ fn import(lib: &mut Library, system: &str, games: &[(&str, &[&[u8]])]) {
         version: None,
         entries,
     };
-    let source = if system == "dos" {
-        emu_library::system(system).unwrap().dats[0]
-    } else {
-        DatSource::Redump
-    };
+    let source = emu_library::system(system).unwrap().dats[0];
     lib.import_dat_source(system, source, &dat, None).unwrap();
 }
 
@@ -340,8 +336,126 @@ fn what_is_not_a_cd_keeps_its_rule() {
         assert_eq!(unit.status, suggested, "{format}");
         assert_eq!(unit.system.as_deref(), Some("dos"), "{format}");
 
+        import(&mut case.lib, "megadrive", &[("Cart (USA)", &[&rom])]);
         case.put(&format!("x.{format}"), &pack(format, &[("a.bin", &rom)]));
-        assert_eq!(case.only().system.as_deref(), Some("megadrive"), "{format}");
+        let unit = case.only();
+        assert_sure(
+            &unit,
+            "megadrive",
+            TidyReason::DatHash,
+            "Cart (USA)",
+            format,
+        );
+    }
+}
+
+/// `len` bytes that no DAT knows, with `magic` at `at`.
+fn image(len: usize, at: usize, magic: &[u8]) -> Vec<u8> {
+    let mut data = vec![7; len];
+    data[at..at + magic.len()].copy_from_slice(magic);
+    data
+}
+
+/// Without a `.cue`, a `.bin` is a cartridge or a track: only a DAT or a cartridge header tells which.
+#[test]
+fn a_bin_that_nothing_identifies_is_never_sure() {
+    let (rom, other) = (noise(4096, 1), noise(9000, 2));
+    let big = image(9 << 20, 0, b"");
+    let sega_track = image(4096, 0, b"SEGADISCSYSTEM");
+    let cartridge = image(4096, 0x100, b"SEGA MEGA DRIVE ");
+    let cases: Vec<(&str, Vec<File<'_>>)> = vec![
+        ("unknown", vec![("a.bin", &rom)]),
+        (
+            "audio track first",
+            vec![("a (Track 2).bin", &rom), ("a (Track 1).bin", &other)],
+        ),
+        ("audio track alone", vec![("a (Track 2).bin", &rom)]),
+        ("big", vec![("a.bin", &big)]),
+        ("sega track", vec![("a.bin", &sega_track)]),
+        (
+            "cartridge and another",
+            vec![("a.bin", &cartridge), ("b.bin", &other)],
+        ),
+        (
+            "listed cartridge and another",
+            vec![("a.bin", b"listed cartridge"), ("b.bin", &other)],
+        ),
+        ("cartridge and disc", vec![("a.bin", b"in two DATs")]),
+    ];
+    let lone = ["megadrive", "megacd", "psx", "3do"];
+    for format in BOTH {
+        let mut case = Case::new();
+        let games: &[(&str, &[&[u8]])] = &[
+            ("Listed (USA)", &[b"listed cartridge"]),
+            ("Two (USA)", &[b"in two DATs"]),
+            ("Both (USA)", &[b"1"]),
+            ("Cart only (USA)", &[b"2"]),
+        ];
+        import(&mut case.lib, "megadrive", games);
+        let games: &[(&str, &[&[u8]])] = &[
+            (EUROPE, &[b"3"]),
+            ("Two (Japan)", &[b"in two DATs"]),
+            ("Both (USA)", &[b"4"]),
+        ];
+        import(&mut case.lib, "megacd", games);
+        for (what, files) in &cases {
+            let planned = |name: &str| {
+                let file = format!("{name}.{format}");
+                case.put(&file, &pack(format, files));
+                let unit = case.only();
+                fs::remove_file(case.fx.roms.join(file)).unwrap();
+                unit
+            };
+            let what = format!("{format}: {what}");
+            for name in ["x", "Both (USA)", "Cart only (USA)"] {
+                assert_ambiguous(&planned(name), &lone, &what);
+            }
+            if !what.ends_with("listed cartridge and another") {
+                let unit = planned(EUROPE);
+                assert_sure(&unit, "megacd", TidyReason::DatName, EUROPE, &what);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cartridge_in_bin_stays_sure_by_its_header_or_its_dat() {
+    let megadrive = b"SEGA MEGA DRIVE ";
+    let small = image(4096, 0x100, megadrive);
+    let big = image(9 << 20, 0x100, megadrive);
+    let named_like_a_track: File<'_> = ("a (Track 2).bin", &small);
+    for files in [
+        &[("a.bin", &small[..])][..],
+        &[("a.bin", &big)],
+        &[named_like_a_track],
+    ] {
+        let case = Case::new();
+        case.put("x.zip", &pack("zip", files));
+        let unit = case.only();
+        assert_sure(
+            &unit,
+            "megadrive",
+            TidyReason::ArchiveContent,
+            "x",
+            files[0].0,
+        );
+        fs::remove_file(case.fx.roms.join("x.zip")).unwrap();
+        // The content of a `.7z` is never looked at.
+        case.put("x.7z", &pack("7z", files));
+        assert_eq!(case.only().status, TidyStatus::Ambiguous);
+    }
+    let (a, b) = (noise(4096, 1), noise(5000, 2));
+    for format in BOTH {
+        let mut case = Case::new();
+        import(
+            &mut case.lib,
+            "megadrive",
+            &[("A (USA)", &[&a]), ("B (USA)", &[&b])],
+        );
+        let both: Files<'_> = &[("a.bin", &a), ("b.bin", &b)];
+        case.put(&format!("x.{format}"), &pack(format, both));
+        let unit = case.only();
+        assert_sure(&unit, "megadrive", TidyReason::DatHash, "A (USA)", format);
     }
 }
 
