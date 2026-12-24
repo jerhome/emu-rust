@@ -1200,6 +1200,9 @@ fn custom_games_on_disk_lists_the_files_the_definition_claims() {
         put_file(&own.join(archive), &bytes);
     }
     std::fs::write(own.join("broken.7z"), b"not a 7z").unwrap();
+    // Its names can be read: it does hold a game of the definition, playable or not.
+    let locked = sevenz::encrypted_data("b.dmo", b"1").build();
+    put_file(&own.join("sub").join("locked.7z"), &locked);
     // Another folder, even with the same extension, is not under `roms/zzdemo/`.
     put_file(&roms.join("snes").join("c.dmo"), b"5");
     let found = custom_games_on_disk(&roms, &catalog, "zzdemo", 100).unwrap();
@@ -1208,6 +1211,7 @@ fn custom_games_on_disk_lists_the_files_the_definition_claims() {
         own.join("pack.7z"),
         own.join("pack.zip"),
         own.join("sub").join("deep").join("a.xyz"),
+        own.join("sub").join("locked.7z"),
     ];
     assert_eq!(found, expected);
     // The bound keeps the first ones in order.
