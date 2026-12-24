@@ -16,7 +16,7 @@ Vérifier : `sha256sum -c SHA256SUMS.txt --ignore-missing`. Aucun core, BIOS ni 
 3. Écran Cores (ou `emu-rust --install-core recommended`) : installer les cores recommandés (vérifiés, jamais de BIOS téléchargé).
 4. Jaquettes : désactivées par défaut ; à activer dans les Réglages si souhaité.
 
-## ROM de test libres (une par système)
+## ROM de test libres
 
 | Système | ROM | Licence |
 |---|---|---|
@@ -49,7 +49,7 @@ Autres : même chemin avec `snes9x_libretro`, `gambatte_libretro` (Game Boy / Co
 - [ ] `emu-rust --version` affiche `@VERSION@` ; `emu-rust` sans argument ouvre la bibliothèque.
 - [ ] Réglages : dossier des ROMs choisi, scan terminé, les jeux apparaissent (noms identifiés par le DAT si présent).
 - [ ] Écran Cores : installation des cores recommandés réussie ; BIOS manquants signalés, non téléchargés.
-- [ ] Lancer une ROM de test pour chacun des 6 systèmes : fenêtre à la bonne taille, image nette, son sans craquements.
+- [ ] Lancer une ROM de test par système essayé : fenêtre à la bonne taille, image nette, son sans craquements.
 - [ ] Clavier : flèches, X / Z, Entrée ; menu Échap (Reprendre, Touches, Quitter) ; profil adapté au système.
 - [ ] Savestate F2 / F4 (Game Gear : restauré sans image, défaut connu du core).
 - [ ] Retour du jeu vers la bibliothèque (Échap) ; favori, « récemment joués » mis à jour.
@@ -57,4 +57,5 @@ Autres : même chemin avec `snes9x_libretro`, `gambatte_libretro` (Game Boy / Co
 - [ ] (Facultatif) Jaquettes activées : elles s'affichent, la bibliothèque reste fluide ; hors ligne sans erreur bloquante.
 - [ ] `config.toml` présent (Unix : mode `600`).
 
-Limites connues : pas de manette, binaires non signés (voir le CHANGELOG).
+Systèmes, touches et manettes : voir le manuel (bouton « Aide » de l'application, ou `docs/manuel.md`). Limites
+connues : voir le CHANGELOG. Les binaires ne sont pas signés.

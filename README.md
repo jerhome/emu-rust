@@ -44,7 +44,7 @@ ligne de commande (depuis PowerShell : `.\emu-rust-cli.exe --help`).
 |---|---|---|
 | 7.1 → 7.5 | Finition (pied de page, icône, Journal, messages copiables, terminal caché, `emu-rust-cli.exe`), manette USB type SNES (7.2), refonte visuelle (7.3), Sega CD 32X (7.4), fusion des travaux Mac et PC (7.5) | livrées (7.5.0) |
 | 7.6 | Rangement des ROMs : « Ranger les ROMs… » (aperçu, choix du système, annulation, reprise après arrêt brutal ; sauvegardes, favoris et jaquettes suivent les jeux) | livrée (7.6.0) |
-| 8.x | 8.0 systèmes libretro non testés ajoutés depuis l'application (cartouches, dont Atari Lynx) ; 8.1 archives .7z ; 8.2 interface en anglais ; 8.3 core jgenesis au choix ; 8.4 à 8.6 systèmes personnalisés CD, ordinateurs, arcade | livrée (8.0.2) |
+| 8.x | 8.0 systèmes libretro non testés ajoutés depuis l'application (cartouches, dont Atari Lynx) ; 8.1 archives .7z ; 8.2 interface en anglais ; 8.3 core jgenesis au choix ; 8.4 à 8.6 systèmes personnalisés CD, ordinateurs, arcade | livrée : 8.0.2 ; 8.1 terminée, essai réel en attente, pas encore publiée |
 | 9.0 | Rendu matériel : OpenGL d'abord, puis DirectX ; Vulkan au second plan | prévue, après la 8.6 |
 
 Détails : [docs/roadmap.md](docs/roadmap.md). Décisions d'architecture : [docs/adr/](docs/adr/).
