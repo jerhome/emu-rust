@@ -1206,8 +1206,11 @@ fn custom_games_on_disk_lists_the_files_the_definition_claims() {
     // Another folder, even with the same extension, is not under `roms/zzdemo/`.
     put_file(&roms.join("snes").join("c.dmo"), b"5");
     let found = custom_games_on_disk(&roms, &catalog, "zzdemo", 100).unwrap();
+    // What cannot be listed (`broken.*`) may hold a game: counted.
     let expected: Vec<PathBuf> = vec![
         own.join("B.DMO"),
+        own.join("broken.7z"),
+        own.join("broken.zip"),
         own.join("pack.7z"),
         own.join("pack.zip"),
         own.join("sub").join("deep").join("a.xyz"),
@@ -1224,6 +1227,55 @@ fn custom_games_on_disk_lists_the_files_the_definition_claims() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// An archive whose content cannot be told is never « no game » (ADR 0025 §9): the deletion that forgets the rows
+/// must be refused, and name the file.
+#[test]
+fn custom_games_on_disk_counts_an_archive_it_cannot_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let roms = std::fs::canonicalize(tmp.path()).unwrap().join("roms");
+    let catalog = custom_catalog(tmp.path());
+    let own = roms.join("zzdemo");
+    std::fs::create_dir_all(&own).unwrap();
+
+    let whole = own.join("whole.zip");
+    zip_with(&whole, &["a.bin"]);
+    let zip = std::fs::read(&whole).unwrap();
+    std::fs::remove_file(&whole).unwrap();
+    let seven = sevenz::write(sevenz::Method::Copy, true, &[("a.bin", b"1")], &[]);
+    let mut cases: Vec<(&str, Vec<u8>)> = vec![
+        ("garbage.zip", b"not a zip".to_vec()),
+        ("cut.zip", zip[..zip.len() / 2].to_vec()),
+        ("garbage.7z", b"not a 7z".to_vec()),
+        ("cut.7z", seven[..seven.len() / 2].to_vec()),
+        ("hidden.7z", sevenz::encrypted_header("a.bin", b"1").build()),
+    ];
+    // Past the names looked at in one `.zip`: the game may be among the others.
+    let many: Vec<String> = (0..MAX_ZIP_NAMES).map(|i| format!("{i}.bin")).collect();
+    let mut many: Vec<&str> = many.iter().map(String::as_str).collect();
+    many.push("late.dmo");
+    zip_with(&whole, &many);
+    cases.push(("many.zip", std::fs::read(&whole).unwrap()));
+    std::fs::remove_file(&whole).unwrap();
+
+    for (name, bytes) in cases {
+        let path = own.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            custom_games_on_disk(&roms, &catalog, "zzdemo", 10).unwrap(),
+            std::slice::from_ref(&path),
+            "{name}"
+        );
+        // Taken out of the folder, as the user is asked to: nothing blocks any more.
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            custom_games_on_disk(&roms, &catalog, "zzdemo", 10)
+                .unwrap()
+                .is_empty(),
+            "{name}"
+        );
+    }
 }
 
 #[test]
