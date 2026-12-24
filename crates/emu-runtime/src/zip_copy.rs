@@ -2,7 +2,7 @@
 //! stored `.zip`, in a folder of its own beside the snapshots of game folders.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
@@ -96,6 +96,71 @@ pub fn clear_zip_copies(cache_core_dir: &Path) -> io::Result<ZipCopiesCleared> {
     failure.map_or(Ok(cleared), Err)
 }
 
+/// A copy that can be made again, seen by who needs room (`eviction.rs`).
+pub(crate) struct OldCopy {
+    files: CopyFiles,
+    /// With its manifest.
+    pub size: u64,
+    /// Seconds since the Unix epoch.
+    pub last_used: u64,
+}
+
+impl OldCopy {
+    pub fn lock_file(&self) -> PathBuf {
+        self.files.lock_file()
+    }
+
+    /// Under the exclusive lock: nobody played it, nor made it again, since it was listed.
+    pub fn is_unused_since(&self) -> bool {
+        self.files.last_used() == Some(self.last_used)
+    }
+
+    /// Under the exclusive lock.
+    pub fn delete(&self) -> io::Result<()> {
+        self.files.delete()
+    }
+}
+
+/// Size of all the copies of one core, and each of them. What dead processes were writing is deleted on the way.
+pub(crate) fn old_copies(cache_core_dir: &Path) -> (u64, Vec<OldCopy>) {
+    let dir = zip_copies_dir(cache_core_dir);
+    if check_folder(&dir).is_err() {
+        return (0, Vec::new());
+    }
+    let unfinished: BTreeSet<String> = list(&dir)
+        .iter()
+        .filter(|(name, _)| is_temporary(name))
+        .filter_map(|(name, _)| owner(name).map(str::to_owned))
+        .collect();
+    for game in unfinished {
+        let files = CopyFiles::new(&dir, &game);
+        if let Attempt::Held(_lock) = files.lock(Mode::Exclusive)
+            && let Err(e) = files.delete_temporary()
+        {
+            tracing::warn!("unfinished copy of a .7z kept: {}", e.kind());
+        }
+    }
+    let mut total = 0u64;
+    let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
+    for (name, size) in list(&dir) {
+        total = total.saturating_add(size);
+        if let Some(game) = owner(&name) {
+            let of_game = sizes.entry(game.to_owned()).or_default();
+            *of_game = of_game.saturating_add(size);
+        }
+    }
+    let copies = sizes.into_iter().filter_map(|(game, size)| {
+        let files = CopyFiles::new(&dir, &game);
+        let last_used = files.last_used()?;
+        Some(OldCopy {
+            files,
+            size,
+            last_used,
+        })
+    });
+    (total, copies.collect())
+}
+
 /// A real folder: through a link, files that are not ours would be deleted or replaced.
 fn check_folder(dir: &Path) -> io::Result<()> {
     if fs::symlink_metadata(dir)?.is_dir() {
@@ -125,6 +190,25 @@ fn owner(name: &str) -> Option<&str> {
     finished(name).map(|len| &name[..len])
 }
 
+/// Among the names that have an [`owner`].
+fn is_temporary(name: &str) -> bool {
+    name.starts_with('.') && !name.ends_with(ZIP_SUFFIX) && !name.ends_with(MANIFEST_SUFFIX)
+}
+
+/// Names and sizes of the regular files of the folder; what cannot be read is left out.
+fn list(dir: &Path) -> Vec<(String, u64)> {
+    let Ok(items) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    items
+        .flatten()
+        .filter_map(|item| {
+            let meta = item.metadata().ok().filter(fs::Metadata::is_file)?;
+            Some((item.file_name().to_str()?.to_owned(), meta.len()))
+        })
+        .collect()
+}
+
 /// The files of one game.
 struct CopyFiles {
     dir: PathBuf,
@@ -146,7 +230,33 @@ impl CopyFiles {
 
     /// The file is never deleted: two processes would end up locking two different ones.
     fn lock(&self, mode: Mode) -> Attempt {
-        GameLocks::try_acquire_files([self.dir.join(format!(".{}.lock", self.game))], mode)
+        GameLocks::try_acquire_files([self.lock_file()], mode)
+    }
+
+    fn lock_file(&self) -> PathBuf {
+        self.dir.join(format!(".{}.lock", self.game))
+    }
+
+    /// Without a readable manifest, the date of the file. `None`: there is no copy.
+    fn last_used(&self) -> Option<u64> {
+        let meta = fs::symlink_metadata(&self.zip).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let modified = || {
+            let since = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+            Some(since.as_secs())
+        };
+        let noted = Manifest::read(&self.manifest).map(|m| m.last_used);
+        Some(noted.or_else(modified).unwrap_or(0))
+    }
+
+    /// Of all the files of the game, the temporary ones too.
+    fn size(&self) -> u64 {
+        list(&self.dir)
+            .iter()
+            .filter(|(name, _)| owner(name) == Some(&self.game))
+            .fold(0, |sum, (_, size)| sum.saturating_add(*size))
     }
 
     /// The manifest first: it must never stand beside a copy that is not its own.
@@ -155,19 +265,24 @@ impl CopyFiles {
             remove(path)?;
             crash::step();
         }
-        // What a dead process was writing.
+        self.delete_temporary()?;
+        crash::step();
+        sync_dir(&self.dir);
+        Ok(())
+    }
+
+    /// What a dead process was writing.
+    fn delete_temporary(&self) -> io::Result<()> {
         for item in fs::read_dir(&self.dir)? {
             let item = item?;
             let name = item.file_name();
             if name
                 .to_str()
-                .is_some_and(|n| n.starts_with('.') && owner(n) == Some(&self.game))
+                .is_some_and(|n| is_temporary(n) && owner(n) == Some(&self.game))
             {
                 remove(&item.path())?;
             }
         }
-        crash::step();
-        sync_dir(&self.dir);
         Ok(())
     }
 }
@@ -360,6 +475,11 @@ impl Conversion<'_> {
             return Err(error(ArchiveError::Io(io::Error::other(
                 "un dossier occupe la place de la copie dans le cache",
             ))));
+        }
+        if let Some(room) = self.means.room {
+            // The old copy goes in any case.
+            room.make(needed, files.size(), None, self.means.cancel)
+                .map_err(error)?;
         }
         files.delete().map_err(|e| error(write_error(e)))?;
         let mut failure = None;
@@ -590,7 +710,7 @@ impl<'a> Source<'a> {
 }
 
 /// From the start of `file`, wherever it is.
-fn crc_of(mut file: File, cancel: &AtomicBool) -> Result<u32, ArchiveError> {
+pub(crate) fn crc_of(mut file: File, cancel: &AtomicBool) -> Result<u32, ArchiveError> {
     file.rewind().map_err(read_error)?;
     let mut hasher = crc32fast::Hasher::new();
     let mut buf = vec![0; 1 << 20];

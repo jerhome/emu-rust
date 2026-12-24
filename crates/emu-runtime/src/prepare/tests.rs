@@ -9,6 +9,8 @@ pub(crate) mod support;
 #[path = "../../../../tests/support/test_dir.rs"]
 pub(crate) mod test_dir;
 
+pub(crate) mod log;
+
 use std::sync::atomic::Ordering;
 
 use support::{Entry, Method, RawArchive};
@@ -22,6 +24,15 @@ struct Bench {
     gate: Mutex<()>,
     gate_wait: Option<Duration>,
     cancel: AtomicBool,
+}
+
+fn no_limit(root: &Path) -> Room<'_> {
+    Room {
+        save_dir: root,
+        cache_dir: root,
+        state_dir: root,
+        bytes: u64::MAX,
+    }
 }
 
 impl Bench {
@@ -63,7 +74,7 @@ impl Bench {
             saves_core_dir: &self.root.path().join("saves"),
             cache: Cache {
                 core_dir: &self.root.path().join("cache"),
-                bytes: u64::MAX,
+                room: no_limit(self.root.path()),
             },
             limits: Limits::DEFAULT,
         };
@@ -595,7 +606,7 @@ fn prepare_spec(
         saves_core_dir: &saves,
         cache: Cache {
             core_dir: &bench.root.path().join("cache"),
-            bytes: u64::MAX,
+            room: no_limit(bench.root.path()),
         },
         limits: Limits::DEFAULT,
     };

@@ -10,6 +10,7 @@ use crate::archive::ArchiveError;
 use crate::content::tests::build_zip;
 use crate::crash::{BETWEEN_LOCKS, REFUSED_RENAMES, stopped_at};
 use crate::media::{MediaSet, prepare_media_with};
+use crate::prepare::tests::log::logged;
 use crate::prepare::tests::support::{self, Method};
 use crate::prepare::tests::test_dir::TestDir;
 use crate::sevenz::test_point;
@@ -1278,41 +1279,12 @@ fn a_7z_replaced_once_opened_does_not_pass_for_the_new_one() {
 
 // ---- log ------------------------------------------------------------------------------------------------------
 
-struct Log(Mutex<Vec<String>>);
-
-impl tracing::field::Visit for Log {
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        let lines = self.0.get_mut().unwrap();
-        lines.push(format!("{}={value:?}", field.name()));
-    }
-}
-
-impl tracing::Subscriber for Log {
-    fn enabled(&self, m: &tracing::Metadata<'_>) -> bool {
-        m.target().starts_with("emu_runtime")
-    }
-    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        tracing::span::Id::from_u64(1)
-    }
-    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-    fn event(&self, event: &tracing::Event<'_>) {
-        let mut fields = Log(Mutex::default());
-        event.record(&mut fields);
-        let line = fields.0.into_inner().unwrap().join(" ");
-        self.0.lock().unwrap().push(line);
-    }
-    fn enter(&self, _: &tracing::span::Id) {}
-    fn exit(&self, _: &tracing::span::Id) {}
-}
-
 #[test]
 fn no_full_path_in_the_log() {
     let mut bench = Bench::new();
     // A core that reads archives gets the damaged ones whole.
     bench.exts.push("zip".into());
-    let log = std::sync::Arc::new(Log(Mutex::default()));
-    tracing::subscriber::with_default(std::sync::Arc::clone(&log), || {
+    let lines = logged(|| {
         // What cannot be removed: leftovers holding a folder.
         for name in [".Game.new-1", ".Game.disks.evicted-1-0"] {
             fs::create_dir_all(bench.folder(name).join("folder").join("full")).unwrap();
@@ -1330,7 +1302,6 @@ fn no_full_path_in_the_log() {
         let damaged = bench.rom("3", "Game.zip", b"not a zip");
         bench.launch(&damaged).unwrap();
     });
-    let lines = log.0.lock().unwrap();
     assert!(lines.len() >= 4, "{lines:?}");
     let root = bench.root.path().to_string_lossy().into_owned();
     for line in lines.iter() {

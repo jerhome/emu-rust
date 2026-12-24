@@ -125,6 +125,7 @@ impl Bench {
         let options = PrepareOptions {
             save_dir: options.save_dir,
             cache_dir: options.cache_dir,
+            state_dir: options.state_dir,
             archive_cache_bytes: options.archive_cache_bytes,
             unprotected,
             decode_gate: options.decode_gate,

@@ -49,6 +49,7 @@ fn launch(root: &Path, spec: ContentSpec) -> Result<PreparedLaunch, RuntimeError
     let options = PrepareOptions {
         save_dir: saves,
         cache_dir: root.join("cache"),
+        state_dir: states,
         archive_cache_bytes: 1_000_000_000,
         unprotected: UnprotectedCopy::Refuse,
         decode_gate: Arc::new(Mutex::new(())),

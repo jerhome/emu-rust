@@ -22,6 +22,7 @@ use crate::content::{self, ArchiveEntry, Limits, io_error};
 use crate::content_dir::ContentDir;
 use crate::emulator::Emulator;
 use crate::error::RuntimeError;
+use crate::eviction::Room;
 use crate::fsname::sanitize_component;
 use crate::prepare::{Means, PrepareProgress, extraction_error, is_dos, must_stop};
 use crate::saves::{FileMode, game_name_from_str, read_bounded, write_atomic_with};
@@ -33,7 +34,7 @@ use crate::workcopy::{self, Plan, SevenZipEntry};
 mod copies;
 
 pub use copies::reset_work_dir;
-pub(crate) use copies::{lock_folder, possible_games};
+pub(crate) use copies::{lock_folder, possible_games, remove_folder, sweep};
 
 /// Most images accepted in one set (generated playlist, zip with several disks, disk menu additions).
 /// Same value as `emu_library::MAX_MEDIA_IMAGES`.
@@ -831,6 +832,21 @@ impl<'a> Stage<'a> {
             dest,
         });
         Ok(self.jobs.len() - 1)
+    }
+
+    /// To be called before [`Self::run`] for copies that stay: deletes older ones if what is about to come out of `.7z`
+    /// files does not fit in the cache with them.
+    fn make_room(&self, archives: &[Option<OpenArchive<'_>>]) -> Result<(), RuntimeError> {
+        let from_7z = |job: &&Job| {
+            job.entry.is_some()
+                && matches!(archives.get(job.src), Some(Some(OpenArchive::SevenZ(_))))
+        };
+        match (self.means.room, self.jobs.iter().find(from_7z)) {
+            (Some(room), Some(job)) => room
+                .make(self.reserved, 0, Some(&self.work_dir), self.means.cancel)
+                .map_err(|e| extraction_error(&job.source, e)),
+            _ => Ok(()),
+        }
     }
 
     /// Writes the queued files. `archives[src]`: the archives of the jobs. Returns, for each job, what came out of a
@@ -1909,7 +1925,17 @@ impl Emulator {
         let exts = self.core.system_info().valid_extensions.clone();
         let gate = Arc::clone(&self.decode_gate);
         let temp_root = std::env::temp_dir();
-        let means = Means::direct(&temp_root, &gate);
+        let (save_dir, state_dir) = (self.save_root.clone(), self.state_root.clone());
+        let cache_dir = self.cache_root.clone();
+        let means = Means {
+            room: Some(Room {
+                save_dir: &save_dir,
+                cache_dir: &cache_dir,
+                state_dir: &state_dir,
+                bytes: self.archive_cache_bytes,
+            }),
+            ..Means::direct(&temp_root, &gate)
+        };
         let copied = rules.policy == MediaPolicy::WorkingCopy && !rules.is_direct(image);
         let unprotected = self.prepared.as_ref().is_some_and(|p| p.unprotected);
         if copied && !unprotected {

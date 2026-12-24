@@ -14,6 +14,7 @@ use emu_libretro::{
 use crate::audio::{AudioSink, NullSink};
 use crate::content::{self, Limits};
 use crate::error::RuntimeError;
+use crate::eviction::Room;
 use crate::frame::{FrameRgba, convert_frame};
 use std::collections::VecDeque;
 
@@ -173,7 +174,9 @@ pub struct Emulator {
     /// Stem of the `GameSource::Path` handed to `retro_load_game`.
     content_name: Option<String>,
     pub(crate) save_root: PathBuf,
-    state_root: PathBuf,
+    pub(crate) state_root: PathBuf,
+    pub(crate) cache_root: PathBuf,
+    pub(crate) archive_cache_bytes: u64,
     /// SRAM as last restored or written; `flush_sram` writes only when the core's copy differs.
     sram_snapshot: Vec<u8>,
     /// Holds the file extracted from an archive. Never read: its drop removes the folder. Declared after `core`, so
@@ -499,7 +502,12 @@ impl Emulator {
                 &saves_core_dir,
                 prepare::Cache {
                     core_dir: &options.cache_dir.join(&core_id),
-                    bytes: options.archive_cache_bytes,
+                    room: Room {
+                        save_dir: &options.save_dir,
+                        cache_dir: &options.cache_dir,
+                        state_dir: &options.state_dir,
+                        bytes: options.archive_cache_bytes,
+                    },
                 },
                 limits,
                 &options.decode_gate,
@@ -639,6 +647,8 @@ impl Emulator {
             content_name,
             save_root: options.save_dir,
             state_root: options.state_dir,
+            cache_root: options.cache_dir,
+            archive_cache_bytes: options.archive_cache_bytes,
             sram_snapshot,
             _content_dir: content_dir,
             prepared,

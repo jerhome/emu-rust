@@ -335,6 +335,10 @@ impl Wanted<'_> {
             slots.push(Slot::Written { copy, job });
             Ok(())
         })?;
+        // Not for the temporary folder of an unprotected session.
+        if stage.work_dir.parent() == Some(self.saves_core_dir) {
+            stage.make_room(&plan.archives)?;
+        }
         let extracted = stage.run(&mut plan.archives)?;
         let content = stage.content(self.game, self.shape, &ranges)?;
         let mut recorded = Vec::with_capacity(slots.len());
@@ -652,7 +656,7 @@ fn remove_made(made: &[PathBuf]) {
 }
 
 /// Removes the hidden folders of `saves_core_dir` whose name satisfies `ours`; best effort.
-fn sweep(saves_core_dir: &Path, ours: impl Fn(&str) -> bool) {
+pub(crate) fn sweep(saves_core_dir: &Path, ours: impl Fn(&str) -> bool) {
     let Ok(list) = fs::read_dir(saves_core_dir) else {
         return;
     };
@@ -749,6 +753,7 @@ impl Added<'_> {
         stage.used.extend(reserved.iter().map(|n| n.to_lowercase()));
         let entry = plan.items[0].entry.clone();
         let (copy, _) = stage.allocate(0, self.image, entry.as_ref())?;
+        stage.make_room(&plan.archives)?;
         stage.run(&mut plan.archives)?;
         let entry = ManifestEntry::new(
             Origin::Added,
@@ -1042,7 +1047,12 @@ pub(crate) fn possible_games(stem: &str) -> Vec<String> {
     games
 }
 
-fn remove_folder(saves_core_dir: &Path, dir: &Path, name: &str) -> Result<bool, RuntimeError> {
+/// Under the exclusive lock of the folder. An error means that it is untouched.
+pub(crate) fn remove_folder(
+    saves_core_dir: &Path,
+    dir: &Path,
+    name: &str,
+) -> Result<bool, RuntimeError> {
     let meta = match fs::symlink_metadata(dir) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),

@@ -16,6 +16,7 @@ mod diskorder;
 mod dry_run;
 mod emulator;
 mod error;
+mod eviction;
 mod exit;
 mod frame;
 mod fsname;
