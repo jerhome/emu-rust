@@ -25,6 +25,8 @@ enum Order {
     Fail(fn() -> ArchiveError),
     /// The working copy cannot be locked.
     Unprotected,
+    /// Same, and disks were already saved for the game.
+    UnprotectedSaved,
 }
 
 /// Core, content and extensions of a preparation.
@@ -104,6 +106,9 @@ fn rig() -> Rig {
                     Ok(Order::Finish) => break Ok(passed_through(&input)),
                     Ok(Order::Fail(why)) => break failed(why()),
                     Ok(Order::Unprotected) => break Err(RuntimeError::UnprotectedCopy),
+                    Ok(Order::UnprotectedSaved) => {
+                        break Err(RuntimeError::UnprotectedSavedCopy);
+                    }
                     Err(_) if cancel.load(Ordering::Relaxed) => {
                         break failed(ArchiveError::Cancelled);
                     }
@@ -853,4 +858,26 @@ fn a_key_held_since_the_launch_does_not_answer_the_question() {
         assert!(!r.h.ui.preparing(), "released, then pressed: « Annuler »");
         r.assert_cancelled();
     }
+}
+
+#[test]
+fn the_question_says_that_saved_disks_are_kept() {
+    let mut r = rig();
+    r.extracting();
+    r.orders.send(Order::UnprotectedSaved).unwrap();
+    r.until("the question", |r| r.h.ui.asking_unprotected());
+    r.h.frame(Vec::new());
+    let seen = r.drawn();
+    assert!(seen.contains(&text::unprotected_body("Zelda")), "{seen}");
+    assert!(seen.contains(text::UNPROTECTED_SAVED_KEPT), "{seen}");
+
+    let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+    click_at(&mut r.h, anyway);
+    r.until("prepared again", |r| r.started() == 2);
+    assert_eq!(
+        r.unprotected.lock().unwrap()[1],
+        UnprotectedCopy::UseTemporary
+    );
+    r.orders.send(Order::Finish).unwrap();
+    r.until("the launch", |r| !r.h.ui.preparing());
 }

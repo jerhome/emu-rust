@@ -355,7 +355,7 @@ fn prepare_with(
             resolved,
         }))),
         Err(e) if e.is_cancelled() => Ok(GamePreparation::Cancelled),
-        Err(RuntimeError::UnprotectedCopy) => {
+        Err(RuntimeError::UnprotectedCopy | RuntimeError::UnprotectedSavedCopy) => {
             Err(say(&text::archive_refused(files, text::LAUNCH_UNPROTECTED)))
         }
         Err(e) => Err(say(&text::preparation_error(&e))),

@@ -827,7 +827,7 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> 
              (écran Cores).",
             sanitize_core_line(name)
         )),
-        E::UnprotectedCopy => Some(
+        E::UnprotectedCopy | E::UnprotectedSavedCopy => Some(
             "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit pourrait être perdu."
                 .to_owned(),
         ),

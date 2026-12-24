@@ -332,8 +332,18 @@ fn the_command_line_refuses_an_unprotected_copy_and_points_to_the_library() {
     let file = archive(&dir, "Zelda.7z", "Zelda.sfc");
     let options = options(&dir, "snes9x", file);
     write_info(&options, "snes9x", "smc|sfc");
-    let preparer = fake(|| Err(RuntimeError::UnprotectedCopy));
-    let error =
-        prepare_with(&preparer, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
-    assert_eq!(error, format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED));
+    let ends: [fn() -> Result<(), RuntimeError>; 2] = [
+        || Err(RuntimeError::UnprotectedCopy),
+        || Err(RuntimeError::UnprotectedSavedCopy),
+    ];
+    for end in ends {
+        let error = prepare_with(
+            &fake(end),
+            &options,
+            &mut |_, _| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert_eq!(error, format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED));
+    }
 }

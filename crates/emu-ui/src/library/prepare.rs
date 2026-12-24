@@ -77,7 +77,7 @@ enum Stage {
         request: Box<LaunchRequest>,
         resolved: Box<ResolvedLaunch>,
         input: Box<PrepareInput>,
-        /// Disks are already saved for this game. TODO(#17): `RuntimeError::UnprotectedCopy` does not say it yet.
+        /// Disks are already saved for this game: kept, but not used by this session.
         saved_disks: bool,
     },
 }
@@ -492,9 +492,13 @@ impl LibraryUi {
             }
             Some(Err(e)) if e.is_cancelled() => self.end_cancelled(),
             // Too late for « Annuler » too: no question then.
-            Some(Err(RuntimeError::UnprotectedCopy)) if task.is_cancelled() => self.end_cancelled(),
+            Some(Err(RuntimeError::UnprotectedCopy | RuntimeError::UnprotectedSavedCopy))
+                if task.is_cancelled() =>
+            {
+                self.end_cancelled()
+            }
             // Asked once: a refusal after the answer is an error.
-            Some(Err(RuntimeError::UnprotectedCopy))
+            Some(Err(e @ (RuntimeError::UnprotectedCopy | RuntimeError::UnprotectedSavedCopy)))
                 if input.options.unprotected == UnprotectedCopy::Refuse =>
             {
                 self.start_stage(
@@ -502,7 +506,7 @@ impl LibraryUi {
                         request,
                         resolved,
                         input,
-                        saved_disks: false,
+                        saved_disks: matches!(e, RuntimeError::UnprotectedSavedCopy),
                     },
                     ctx,
                 );
