@@ -523,6 +523,7 @@ impl LibraryUi {
                     &self.config,
                     &input.core_id,
                     &input.identity.save_name,
+                    &input.spec,
                     &e,
                 );
                 self.fail_preparation(&request.title, &why);

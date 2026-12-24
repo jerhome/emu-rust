@@ -280,9 +280,16 @@ pub(crate) fn preparation_failure(
     config: &Config,
     core_id: &str,
     save_name: &str,
+    spec: &ContentSpec,
     e: &RuntimeError,
 ) -> String {
     use emu_runtime::ArchiveError as A;
+    if let ContentSpec::ZipCopy { archive } = spec {
+        let name = archive.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(why) = text::dos_archive_failed(&name, e) {
+            return why;
+        }
+    }
     let why = text::preparation_error(e);
     let unreadable = matches!(e, RuntimeError::Extraction { source, .. }
         if !matches!(source, A::Cancelled | A::Busy | A::ListTooLong | A::Io(_) | A::Changed | A::DiskFull));
@@ -389,6 +396,7 @@ fn prepare_with(
     };
     let mut report = throttled(|p| progress(p.done, p.total));
     let save_name = input.identity.save_name.clone();
+    let spec = input.spec.clone();
     match (preparer.run)(input, &mut report, cancel) {
         Ok(launch) => Ok(GamePreparation::Ready(Box::new(PreparedGame {
             launch,
@@ -403,6 +411,7 @@ fn prepare_with(
             &options.config,
             &core_id,
             &save_name,
+            &spec,
             &e,
         ))),
     }

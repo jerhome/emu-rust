@@ -305,7 +305,7 @@ impl Host {
             (back.restart, current, event_loop, &back.error)
         {
             // Before any new preparation: a `PreparedLaunch` holds the lock the reset needs.
-            reset_failed = restart.reset_refusal(&request.title);
+            reset_failed = restart.reset_and_report(&request.title, |m| self.library.for_user(m));
             if reset_failed.is_none() {
                 self.library.config_from_game(back.config);
                 if self.library.must_prepare_again(&request) {

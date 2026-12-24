@@ -890,20 +890,91 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> 
 
 /// Why a game could not be extracted, without the folder of the file.
 pub(crate) fn preparation_error(e: &emu_runtime::RuntimeError) -> String {
-    use emu_runtime::RuntimeError as E;
+    runtime_reason(e)
+}
+
+/// A runtime error in French, without any folder. The detail of the runtime, in English, goes to the Journal.
+pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> String {
+    use emu_runtime::{LibretroError as L, RuntimeError as E};
     let name = |path: &std::path::Path| {
         path.file_name()
             .map(|n| sanitize_core_line(&n.to_string_lossy()))
             .unwrap_or_default()
     };
+    let logged = |shown: String| {
+        tracing::warn!("détail : {}", sanitize_core_line(&e.to_string()));
+        shown
+    };
+    if let Some(shown) = extraction_error(e) {
+        return shown;
+    }
     match e {
-        E::Io { path, source } => format!("{} : {source}", name(path)),
+        E::Io { path, source } | E::Libretro(L::Io { path, source }) => {
+            format!("{} : {source}", name(path))
+        }
         E::DiskFull { path } => format!(
             "disque plein pendant l'écriture de {} : libérez de la place puis relancez.",
             name(path)
         ),
-        other => extraction_error(other).unwrap_or_else(|| other.to_string()),
+        E::DiskInserted => DISKS_INSERTED_REFUSED.to_owned(),
+        E::DiskListFull { .. } => DISKS_LIST_FULL.to_owned(),
+        E::NoDiskControl => NO_DISK_CONTROL.to_owned(),
+        E::UnprotectedSession => RESET_UNPROTECTED.to_owned(),
+        E::InvalidStart(start) => dos_start_invalid(start),
+        E::SnapshotCancelled => "préparation annulée.".to_owned(),
+        E::SnapshotTooLarge { .. } => "jeu trop gros pour être préparé.".to_owned(),
+        E::UnrepresentableName(path) => {
+            format!("nom de fichier impossible à préparer : {}", name(path))
+        }
+        E::NoContentInArchive(path) => format!(
+            "{} : aucun fichier de l'archive n'est accepté par le core.",
+            name(path)
+        ),
+        E::ContentTooLarge { path, size } => {
+            format!("{} : trop gros ({}).", name(path), format_size(*size))
+        }
+        E::Archive { path, .. } => logged(format!("{} : archive illisible.", name(path))),
+        E::RemovalRefused { path, .. } => logged(format!(
+            "suppression de {} refusée : rien n'a été supprimé.",
+            name(path)
+        )),
+        E::InvalidMediaSet(_) => {
+            logged("cette liste de disquettes n'est pas utilisable.".to_owned())
+        }
+        E::InvalidLaunch(_) => logged("commande de lancement non valide.".to_owned()),
+        E::Libretro(_) => logged("le core a refusé l'opération.".to_owned()),
+        _ => logged("erreur inattendue (détail dans le Journal).".to_owned()),
     }
+}
+
+/// An archive a DOS game cannot be made of (design v8.1 §3.3); `None` for the other errors. The conversion bounds
+/// only the depth of the folders.
+pub(crate) fn dos_archive_failed(archive: &str, e: &emu_runtime::RuntimeError) -> Option<String> {
+    use emu_runtime::RuntimeError as E;
+    let why = match e {
+        E::UnrepresentableName(path) => {
+            let entry = path.to_string_lossy();
+            // As the runtime refuses them; any other refused name is that of another entry.
+            let impossible = entry.trim_end_matches('/').split('/').any(|c| {
+                matches!(c, "" | "." | "..")
+                    || c.contains(|c: char| c.is_control() || c == ':' || c == '\\')
+            });
+            let reason = if impossible {
+                "a un nom impossible (caractère comme « : »)"
+            } else {
+                "a le même nom qu'un autre, aux majuscules près"
+            };
+            format!("le fichier « {} » {reason}.", sanitize_core_line(&entry))
+        }
+        E::SnapshotTooLarge { limit } => {
+            format!("dossiers imbriqués trop profondément ({limit} niveaux au plus).")
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "{} : {why} Rien n'a été converti.",
+        sanitize_core_line(archive)
+    ))
 }
 
 pub fn launch_error(e: &crate::UiError) -> String {
@@ -1149,14 +1220,17 @@ pub fn clean_failed(e: &dyn std::fmt::Display) -> String {
 
 /// Disk operation error, with the actions the player can take for the known cases.
 pub fn disk_error(e: &emu_runtime::RuntimeError) -> String {
+    use emu_runtime::RuntimeError as E;
     match e {
-        emu_runtime::RuntimeError::DiskInserted => DISKS_INSERTED_REFUSED.to_owned(),
-        emu_runtime::RuntimeError::DiskListFull { .. } => DISKS_LIST_FULL.to_owned(),
-        emu_runtime::RuntimeError::DiskFull { path } => format!(
+        E::DiskInserted => DISKS_INSERTED_REFUSED.to_owned(),
+        E::DiskListFull { .. } => DISKS_LIST_FULL.to_owned(),
+        E::DiskFull { path } => format!(
             "Disque plein : {} n'a pas pu être écrit (copie partielle supprimée).",
-            path.display()
+            path.file_name()
+                .map(|n| sanitize_core_line(&n.to_string_lossy()))
+                .unwrap_or_default()
         ),
-        other => disk_failed(other),
+        other => disk_failed(&runtime_reason(other)),
     }
 }
 
@@ -1474,6 +1548,55 @@ mod tests {
             )),
         };
         assert_eq!(preparation_error(&e), "a.7z : un dossier occupe la place");
+    }
+
+    #[test]
+    fn disk_and_preparation_errors_are_in_french() {
+        use emu_runtime::RuntimeError as E;
+        let path = || std::path::PathBuf::from("/x/Jeu.st");
+        let errors = [
+            E::UnprotectedCopy,
+            E::UnprotectedSavedCopy,
+            E::WorkingCopiesInUse { game: "Jeu".into() },
+            E::UnprotectedSession,
+            E::NoDiskControl,
+            E::DiskInserted,
+            E::DiskListFull { max: 8 },
+            E::InvalidMediaSet("not a working-copy folder".into()),
+            E::InvalidLaunch("line break".into()),
+            E::InvalidStart("x".into()),
+            E::RemovalRefused {
+                path: path(),
+                reason: "not a regular file".into(),
+            },
+            E::NoContentInArchive(path()),
+            E::Archive {
+                path: path(),
+                message: "invalid Zip archive".into(),
+            },
+            E::ContentTooLarge {
+                path: path(),
+                size: 5,
+            },
+            E::SnapshotTooLarge { limit: 16 },
+            E::SnapshotCancelled,
+            E::UnrepresentableName(path()),
+            E::Libretro(emu_runtime::LibretroError::NoGame),
+            E::Gl("shader".into()),
+        ];
+        for e in errors {
+            let english = e.to_string();
+            for shown in [
+                disk_error(&e),
+                preparation_error(&e),
+                clean_failed(&runtime_reason(&e)),
+            ] {
+                assert!(!shown.contains(&english), "{shown}");
+                let detail = ["not a ", "line break", "invalid ", "shader"];
+                assert!(!detail.iter().any(|d| shown.contains(d)), "{shown}");
+                assert!(!shown.contains("/x/"), "{shown}");
+            }
+        }
     }
 
     #[test]
