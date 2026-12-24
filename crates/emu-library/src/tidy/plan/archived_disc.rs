@@ -1,9 +1,9 @@
 //! System of a CD inside a `.zip` or `.7z` (ADR 0027 « Rangement », ADR 0023 §4.3), from the header of the archive
 //! alone: nothing is decoded. The libretro Redump DATs list one file per disc, its first track: the other tracks are
-//! always unknown.
+//! always unknown. A complete Redump DAT, imported by hand, lists them all.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
@@ -23,8 +23,8 @@ const AUDIO: &[&str] = &["wav", "mp3", "ogg", "flac", "ape", "raw"];
 /// Images that emu-rust does not check: maybe another disc (`.chd` and `.pbp` too).
 const UNCHECKED: &[&str] = &["img", "mdf", "nrg", "cdi", "ecm"];
 
-/// `(system id, game)` of the DAT lines of one track.
-type Lines = BTreeSet<(String, String)>;
+/// `(system id, game)` of the DAT lines of one track, and whether it is the first track of that game.
+type Lines = BTreeMap<(String, String), bool>;
 
 /// What the DATs of the official systems say, each question asked once per plan: many discs share a silent track, and
 /// no index covers the names.
@@ -61,7 +61,10 @@ impl<'c> Dats<'c> {
         let mut found = Lines::new();
         for system in self.official() {
             let games = dat_lines(self.conn, system, crc, size)?;
-            found.extend(games.into_iter().map(|(game, _)| (system.id.clone(), game)));
+            for (game, rom_name) in games {
+                *found.entry((system.id.clone(), game)).or_default() |=
+                    !audio_track_name(Path::new(&rom_name));
+            }
         }
         let found = Rc::new(found);
         self.lines.borrow_mut().insert((crc, size), found.clone());
@@ -181,12 +184,12 @@ pub(super) fn may_be_disc(
     let lines = dats.lines_of(&contents, cancel)?;
     let of_disc = lines
         .iter()
-        .any(|l| l.iter().any(|(system, _)| dats.is_disc(system)));
+        .any(|l| l.keys().any(|(system, _)| dats.is_disc(system)));
     Ok(of_disc || (contents.tracks.len() > 1 && lines.iter().any(|l| l.is_empty())))
 }
 
 /// The archive at `path` holds a CD, or a `.bin` that nothing identifies. Sure when the recognised tracks are of one
-/// game, by themselves or with the exact name of the file; suggested by that name alone; else the user's choice.
+/// game, by themselves if the first one is there, or with the exact name of the file; suggested by that name alone; else the user's choice.
 pub(super) fn classify(
     dats: &Dats<'_>,
     path: &Path,
@@ -226,11 +229,13 @@ pub(super) fn classify(
     };
     // The games that every recognised track is of.
     let common: Vec<&(String, String)> = first
-        .iter()
-        .filter(|line| others.iter().all(|l| l.contains(line)))
+        .keys()
+        .filter(|line| others.iter().all(|l| l.contains_key(line)))
         .collect();
-    if let [(system, game)] = common.as_slice()
+    if let [line @ (system, game)] = common.as_slice()
         && dats.is_disc(system)
+        // The other tracks are the same in a translated disc, and often in several games.
+        && known.iter().any(|l| l.get(line) == Some(&true))
         && !contents.another_disc(&lines)
         // A file named like another game contradicts its tracks.
         && (named.is_empty() || *game == name)

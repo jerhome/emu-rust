@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,7 +11,7 @@ use super::exec::Exec;
 use super::journal::{self, Journal, State};
 use super::sys::faulty::{Faulty, Mode};
 use super::sys::{RealSys, Sys};
-use super::tests::{noise, write};
+use super::tests::{noise, write, zip_of};
 use super::*;
 use crate::archive::tests::sevenz;
 use crate::catalog::Catalog;
@@ -34,17 +33,6 @@ fn definition_text(id: &str, database: Option<&str>, extensions: &[&str]) -> Str
          [origin]\ncore = \"demo_core\"\ncreated_by = \"8.0.0\"\ncreated_unix = 1\n",
         list.join(", ")
     )
-}
-
-fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, data) in entries {
-        w.start_file(*name, options).unwrap();
-        w.write_all(data).unwrap();
-    }
-    w.finish().unwrap().into_inner()
 }
 
 fn mv() -> SwitchMove {

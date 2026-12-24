@@ -55,7 +55,11 @@ fn import(lib: &mut Library, system: &str, games: &[(&str, &[&[u8]])]) {
         .flat_map(|(game, tracks)| {
             tracks.iter().enumerate().map(move |(i, data)| DatEntry {
                 game: (*game).to_owned(),
-                rom_name: format!("{game} (Track {}).bin", i + 1),
+                rom_name: if tracks.len() == 1 {
+                    format!("{game}.bin")
+                } else {
+                    format!("{game} (Track {}).bin", i + 1)
+                },
                 size: data.len() as u64,
                 crc32: crc32fast::hash(data),
                 sha1: None,
@@ -171,6 +175,63 @@ fn a_cd_whose_first_track_is_of_one_dat_game_is_sure() {
             );
             check(&[("a.bin", &t1)], EUROPE);
         }
+    }
+}
+
+/// A complete Redump DAT, imported by hand, lists every track.
+#[test]
+fn only_the_first_track_of_a_complete_dat_makes_a_cd_sure() {
+    let (t1, t2, patched) = (noise(9000, 1), noise(5000, 2), noise(9000, 3));
+    let silence = vec![0; 4704];
+    let (other, another) = (noise(9000, 4), noise(5000, 5));
+    let sheet: File<'_> = ("a.cue", b"x");
+    let original: File<'_> = ("a (Track 1).bin", &t1);
+    let translated: File<'_> = ("a (Track 1).bin", &patched);
+    let second: File<'_> = ("a (Track 2).bin", &t2);
+    let silent: File<'_> = ("a (Track 3).bin", &silence);
+    let foreign: File<'_> = ("a (Track 2).bin", &another);
+    let twice: File<'_> = ("a (Track 4).bin", &silence);
+    for format in BOTH {
+        let mut case = Case::new();
+        import(
+            &mut case.lib,
+            "psx",
+            &[
+                (EUROPE, &[&t1, &t2, &silence, &silence]),
+                ("Bar (USA)", &[&other, &another, &silence]),
+            ],
+        );
+        let elsewhere = noise(7000, 6);
+        import(
+            &mut case.lib,
+            "megacd",
+            &[("Baz (Japan)", &[&elsewhere, &silence])],
+        );
+        for files in [
+            &[sheet, original, second, silent, twice][..],
+            // Silence is of this game too: it takes nothing away.
+            &[sheet, original, silent],
+            &[sheet, original],
+            &[original, second, silent],
+            &[sheet, original, ("a (Track 2).bin", &patched)],
+        ] {
+            let unit = planned(&case, format, "x", files);
+            assert_sure(&unit, "psx", TidyReason::DatHash, EUROPE, format);
+        }
+        for (files, choices) in [
+            (&[sheet, translated, second][..], &DISC_SYSTEMS[..]),
+            (&[sheet, translated, second, silent], &DISC_SYSTEMS),
+            (&[sheet, second], &DISC_SYSTEMS),
+            (&[sheet, original, foreign], &DISC_SYSTEMS),
+            (&[translated, second], &LONE),
+            (&[second], &LONE),
+        ] {
+            let unit = planned(&case, format, "Foo (T-Fr)", files);
+            assert_ambiguous(&unit, choices, format);
+        }
+        // The exact name with any track of that game.
+        let unit = planned(&case, format, EUROPE, &[sheet, translated, second]);
+        assert_sure(&unit, "psx", TidyReason::DatName, EUROPE, format);
     }
 }
 
