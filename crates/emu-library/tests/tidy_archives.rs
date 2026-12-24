@@ -285,6 +285,15 @@ fn the_exact_name_is_sure_when_a_track_is_of_that_game() {
                 let unit = planned(&case, format, name, files);
                 assert_sure(&unit, "psx", TidyReason::DatName, name, format);
             }
+            // Another disc beside takes away the proof of the track alone, not that of the name.
+            for beside in [
+                &[("b.chd", &rom[..])][..],
+                &[("b.cue", b"y"), ("b.bin", &rom)],
+            ] {
+                let with: Vec<File<'_>> = files.iter().chain(beside).copied().collect();
+                let unit = planned(&case, format, eu, &with);
+                assert_sure(&unit, "psx", TidyReason::DatName, eu, format);
+            }
             for name in ["Foo", "foo (usa)", "Foo (Japan)"] {
                 let unit = planned(&case, format, name, files);
                 assert_ambiguous(&unit, choices, &format!("{format}: {name}"));

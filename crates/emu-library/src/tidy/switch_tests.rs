@@ -1866,4 +1866,9 @@ fn an_unknown_bin_in_an_archive_follows_a_switch_to_the_mega_drive() {
     )
     .unwrap();
     assert_eq!(unit_titles(&plan), ["a.7z", "a.zip"], "{:#?}", plan.units);
+    for unit in &plan.units {
+        let suggested = TidyStatus::Suggested(TidyReason::ArchiveContent);
+        assert_eq!(unit.status, suggested, "{unit:#?}");
+        assert_eq!(unit.system.as_deref(), Some("megadrive"));
+    }
 }

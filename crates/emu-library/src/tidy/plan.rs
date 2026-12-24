@@ -1627,7 +1627,17 @@ pub(super) fn run_in(
                             continue;
                         }
                         if m.base == TidyStatus::Ambiguous {
-                            m.base = TidyStatus::Sure(TidyReason::Extension);
+                            // Discs among the choices of an archive: a `.bin` that nothing identifies.
+                            let bare_bin = is_archive_ext(&extension)
+                                && unit
+                                    .candidates
+                                    .iter()
+                                    .any(|id| cat.system(id).is_some_and(|s| s.disc));
+                            m.base = if bare_bin {
+                                TidyStatus::Suggested(TidyReason::ArchiveContent)
+                            } else {
+                                TidyStatus::Sure(TidyReason::Extension)
+                            };
                         }
                         if !blocked {
                             unit.system = Some(sw.official_id.clone());
