@@ -48,8 +48,8 @@ guillemets sont ceux de l'application : si l'écran affiche autre chose, notez l
    relancez : le second lancement est nettement plus rapide et la partie enregistrée est là. Dans les Réglages, la
    rubrique « Archives .7z » montre le « Cache d'extraction » (2000 Mo par défaut).
 7. **CD archivé refusé.** Placez le CD en `.7z` dans le dossier de sa console et « Scanner » : il n'apparaît pas
-   dans la grille, et « Voir les fichiers non lus » donne « Les CD ne se lisent pas dans une archive : décompressez-le ou
-   convertissez-le en CHD. » (le texte dit « zip » même pour un `.7z`). Aucune extraction ne se lance.
+   dans la grille, et « Voir les fichiers non lus » donne « Les CD ne se lisent pas dans une archive :
+   décompressez-la ou convertissez le CD en CHD. ». Aucune extraction ne se lance.
 8. **Rangement, aller.** Sortez de leurs sous-dossiers la cartouche, le jeu à disquettes et le CD (mettez les `.7z`
    directement dans `roms/`), puis « Scanner » une fois. Réglages → « Ranger les ROMs… ».
    Les jeux sont proposés vers leur système ; le CD porte « CD dans une archive : le ranger ne suffit pas, ce jeu
