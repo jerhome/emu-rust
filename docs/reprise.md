@@ -4,6 +4,29 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-24 au soir (Mac) — #18 écrit et vérifié sur `wip-8.1`
+
+- **#18** (plafond des copies, états et disquettes, rangement des `.7z`) : code fini, relu (`reviewer` opus, deux tours ;
+  `code-review`), `check.sh` vert sur OVH, vrais cores essayés. **Reste une décision avant de fermer** : la copie d'un
+  jeu DOS `.7z` peut être retirée même s'il a une sauvegarde d'état (elle est refaite à l'identique) ; l'ADR 0027 dit
+  « jamais ». Accord ⇒ une phrase dans l'ADR et commit « Closes #18 ». Ensuite `/mattpocock-skills:implement #19`.
+- **Tranché le 2026-12-24** (ADR 0027, point 3) : CD archivé « Sûre » si la piste 1 est reconnue sans contradiction ; nom
+  exact seul : « Suggérée » ; `.bin` seul inconnu dans une archive : « ambiguë ».
+- **En place** : `emu-runtime` `eviction.rs` (plafond) et `work_note.rs` (note de l'état, marque `.<dossier>.reset`) ;
+  `emu-library` `tidy/plan/archived_disc.rs` ; réglage « Cache d'extraction » (`archive_cache_mb`).
+- **À écrire en #19** (manuel, CHANGELOG, guide d'essai) :
+  - « Cache d'extraction » ; un jeu à disquettes qui a une sauvegarde d'état garde sa copie ;
+  - états refusés après « Réinitialiser les disquettes… », après un déplacement du dossier des sauvegardes, ou si ce
+    dossier est ouvert par un autre chemin (lien) ; question pour les états d'avant la 8.1 (Amiga, Atari ST) ;
+  - cartouche Mega Drive `.bin` en `.7z` absente du DAT : « ambiguë » (« Sûre » en `.zip` grâce à son en-tête).
+- **Dettes du #18** :
+  - un fichier d'état illisible fait garder toutes les disquettes de son core (nommé au Journal) ;
+  - instantané d'un dossier DOS et rangement ne s'excluent pas (antérieur) ;
+  - refontes proposées : enum à la place de `archived_disc` / `bare_bin` dans `tidy/plan.rs` (avec la 8.1.1), variantes de
+    `Failure`, `Room` construit trois fois, `Room::make` long ;
+  - `atarist_hatari` (vrai core, `--ignored`) : `emutos_desktop_is_reproducible` et `nova_defense…` instables, 4 passages
+    en échec sur 6 avant comme après le #18 ; à corriger dans le test.
+
 ## État au 2026-12-24 (Mac) — #17 fait sur `wip-8.1`
 
 - **#15, #16, #17 faits.** Disquettes et jeux DOS en `.7z`, verrou par jeu, dossiers de copies créés cachés, manifeste
