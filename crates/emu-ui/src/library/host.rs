@@ -16,7 +16,7 @@ use winit::window::{WindowAttributes, WindowId};
 use super::demo::Demo;
 use super::pad_settings::LearnPad;
 use super::{LaunchRequest, Level, LibraryEvent, LibraryUi, Page, text};
-use crate::app::{App, Restart, open_gamepad, pad_poll_interval};
+use crate::app::{App, open_gamepad, pad_poll_interval};
 use crate::egui_layer::EguiLayer;
 use crate::gamepad::{GamepadInput, GamepadSettings, GamepadSource, NavKey, PadBackend, PadInfo};
 use crate::launch_prepare::PreparedGame;
@@ -300,25 +300,27 @@ impl Host {
             egui.assume_focused(w.window());
         }
         let current = self.current.take();
+        let mut reset_failed = None;
         if let (Some(restart), Some(request), Some(event_loop), None) =
             (back.restart, current, event_loop, &back.error)
         {
-            if matches!(restart, Restart::ResetDisks { .. }) {
-                match restart.apply() {
-                    Ok(_) => tracing::info!("disquettes réinitialisées"),
-                    Err(e) => tracing::warn!("réinitialisation des disquettes : {e}"),
+            // Before any new preparation: a `PreparedLaunch` holds the lock the reset needs.
+            reset_failed = restart.reset_refusal(&request.title);
+            if reset_failed.is_none() {
+                self.library.config_from_game(back.config);
+                if self.library.must_prepare_again(&request) {
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                    self.library.restart(request);
+                    self.request_redraw();
+                    return;
                 }
+                return self.start_game(event_loop, request, None);
             }
-            self.library.config_from_game(back.config);
-            if self.library.must_prepare_again(&request) {
-                event_loop.set_control_flow(ControlFlow::Wait);
-                self.library.restart(request);
-                self.request_redraw();
-                return;
-            }
-            return self.start_game(event_loop, request, None);
         }
-        let error = back.error.map(|e| crate::ui::text::launch_error(&e));
+        let error = back
+            .error
+            .map(|e| crate::ui::text::launch_error(&e))
+            .or_else(|| reset_failed.map(|m| self.library.for_user(&m)));
         self.library.game_over(Some(back.config), error);
         if let Some(event_loop) = event_loop {
             event_loop.set_control_flow(ControlFlow::Wait);

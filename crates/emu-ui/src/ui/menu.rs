@@ -90,11 +90,15 @@ pub(super) fn show(
             |t| text::slot_saved_at(&text::format_unix_utc(t)),
         );
         ui.label(RichText::new(info).weak());
-        if button(ui, text::SAVE_STATE, true, &mut false) {
+        let states = !data.states_refused;
+        if button(ui, text::SAVE_STATE, states, &mut false) {
             actions.push(UiAction::SaveState);
         }
-        if button(ui, text::LOAD_STATE, saved.is_some(), &mut false) {
+        if button(ui, text::LOAD_STATE, states && saved.is_some(), &mut false) {
             actions.push(UiAction::LoadState);
+        }
+        if !states {
+            ui.label(RichText::new(text::STATES_REFUSED).weak());
         }
         ui.separator();
 

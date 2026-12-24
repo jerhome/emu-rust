@@ -23,9 +23,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use emu_runtime::{
-    CollectSink, ContentSpec, Emulator, EmulatorOptions, GameIdentity, JoypadButton, MemoryKind,
-    NullInput, PrepareOptions, PreparedLaunch, RuntimeError, ScriptedInput, UnprotectedCopy,
-    identity_request_for, needs_preparation, prepare_launch, resolve_game_identity, sweep_stale_in,
+    ArchiveError, CollectSink, ContentSpec, Emulator, EmulatorOptions, GameIdentity, JoypadButton,
+    MediaPolicy, MediaRules, MediaSet, MemoryKind, NullInput, PrepareOptions, PreparedLaunch,
+    RuntimeError, ScriptedInput, UnprotectedCopy, clear_zip_copies, identity_request_for,
+    needs_preparation, prepare_launch, reset_work_dir, resolve_game_identity, sweep_stale_in,
+    zip_copy_path,
 };
 use env_guard::EnvGuard;
 use mock_core::Variant;
@@ -108,13 +110,23 @@ impl Bench {
         extensions: &[&str],
     ) -> (Result<PreparedLaunch, RuntimeError>, GameIdentity) {
         let spec = ContentSpec::File(rom.to_path_buf());
+        self.prepare_spec(core, spec, extensions, UnprotectedCopy::Refuse)
+    }
+
+    fn prepare_spec(
+        &self,
+        core: &Path,
+        spec: ContentSpec,
+        extensions: &[&str],
+        unprotected: UnprotectedCopy,
+    ) -> (Result<PreparedLaunch, RuntimeError>, GameIdentity) {
         let identity = self.identity(core, &spec);
         let options = self.options();
         let options = PrepareOptions {
             save_dir: options.save_dir,
             cache_dir: options.cache_dir,
             archive_cache_bytes: options.archive_cache_bytes,
-            unprotected: UnprotectedCopy::Refuse,
+            unprotected,
             decode_gate: options.decode_gate,
         };
         let id = emu_runtime::core_id_from_path(core);
@@ -423,10 +435,37 @@ fn a_direct_load_waits_for_the_gate_of_its_options() {
     });
 }
 
-/// What the folder of the game is when a given message is logged: `(message, folder there, in use)`.
+/// What the session holds when a given message is logged.
+#[derive(Debug, Clone)]
+struct Seen {
+    message: String,
+    /// The folder of the game is there.
+    there: bool,
+    in_use: bool,
+    /// Names of the lock files held.
+    locked: Vec<String>,
+}
+
 struct Watch {
+    root: PathBuf,
     tmp: PathBuf,
-    seen: Arc<Mutex<Vec<(String, bool, bool)>>>,
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+/// Names of the lock files under `dir` that somebody holds.
+fn locked(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for item in fs::read_dir(dir).into_iter().flatten() {
+        let path = item.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            found.extend(locked(&path));
+        } else if name.ends_with(".lock") && fs::File::open(&path).unwrap().try_lock().is_err() {
+            found.push(name);
+        }
+    }
+    found.sort();
+    found
 }
 
 struct Message(String);
@@ -455,7 +494,12 @@ impl tracing::Subscriber for Watch {
         let there = dirs.iter().any(|d| d.join("Inner.bin").is_file());
         // A sweep would take the folder if it were not in use.
         let in_use = there && sweep_stale_in(&self.tmp, tomorrow()) == 0;
-        self.seen.lock().unwrap().push((m.0, there, in_use));
+        self.seen.lock().unwrap().push(Seen {
+            message: m.0,
+            there,
+            in_use,
+            locked: locked(&self.root),
+        });
     }
     fn enter(&self, _: &tracing::span::Id) {}
     fn exit(&self, _: &tracing::span::Id) {}
@@ -467,16 +511,22 @@ fn tomorrow() -> SystemTime {
 
 /// Runs `f` and returns what the folder was at the only message containing `text`.
 fn at_message(bench: &Bench, text: &str, f: impl FnOnce()) -> (bool, bool) {
+    let seen = seen_at(bench, text, f);
+    (seen.there, seen.in_use)
+}
+
+fn seen_at(bench: &Bench, text: &str, f: impl FnOnce()) -> Seen {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let watch = Watch {
+        root: bench.root.path().join("data"),
         tmp: bench.tmp.clone(),
         seen: Arc::clone(&seen),
     };
     tracing::subscriber::with_default(watch, f);
     let seen = seen.lock().unwrap();
-    let found: Vec<_> = seen.iter().filter(|(m, ..)| m.contains(text)).collect();
+    let found: Vec<_> = seen.iter().filter(|s| s.message.contains(text)).collect();
     assert_eq!(found.len(), 1, "`{text}` in {seen:?}");
-    (found[0].1, found[0].2)
+    found[0].clone()
 }
 
 /// This core says so once its library has been closed, and stays in memory (ADR 0022).
@@ -523,5 +573,477 @@ fn the_sweep_spares_a_game_being_played() {
         let emu = bench.launch(&core, &rom).unwrap();
         assert_eq!(sweep_stale_in(&bench.tmp, tomorrow()), 0, "{rom:?}");
         play(&bench, emu);
+    }
+}
+
+const DISKS: [(&str, &str); 2] = [("MOCK_DISK", "ext"), ("MOCK_EXTENSIONS", "st|m3u")];
+
+/// `Game.7z`: two disks, in one solid block.
+fn disks(bench: &Bench) -> ContentSpec {
+    let files = [("Game A.st", &b"disk a"[..]), ("Game B.st", b"disk b")];
+    let bytes = sevenz::write(Method::Lzma2, true, &files, &[]);
+    ContentSpec::Media {
+        set: MediaSet {
+            name: "Game".into(),
+            images: vec![bench.put("Game.7z", &bytes)],
+            playlist: None,
+            launch: None,
+        },
+        rules: MediaRules::new(MediaPolicy::WorkingCopy),
+    }
+}
+
+fn saves(bench: &Bench, core: &Path) -> PathBuf {
+    let id = emu_runtime::core_id_from_path(core);
+    bench.options().save_dir.join(id)
+}
+
+fn in_use(result: Result<bool, RuntimeError>) -> bool {
+    matches!(result, Err(RuntimeError::WorkingCopiesInUse { game }) if game == "Game")
+}
+
+#[test]
+fn disks_of_a_7z_are_locked_until_the_core_is_gone() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    assert!(needs_preparation(&spec, &strings(&["st", "m3u"])));
+    let (prepared, identity) =
+        bench.prepare_spec(&core, spec.clone(), &["st", "m3u"], UnprotectedCopy::Refuse);
+    let work = saves(&bench, &core).join("Game.disks");
+    // Held from the preparation, whatever thread it ran on.
+    assert!(in_use(reset_work_dir(&saves(&bench, &core), &work)));
+    let options = bench.options();
+    let emu = Emulator::load_prepared(&core, prepared.unwrap(), identity, options).unwrap();
+    assert_eq!(emu.work_dir().as_deref(), Some(work.as_path()));
+    let images = emu.prepared_media().unwrap().images.clone();
+    assert_eq!(images, [work.join("Game A.st"), work.join("Game B.st")]);
+    assert!(in_use(reset_work_dir(&saves(&bench, &core), &work)));
+    fs::write(&images[1], b"SAVED!").unwrap();
+    drop(emu);
+    // Without preparation, from the same copies.
+    let identity = bench.identity(&core, &spec);
+    let emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
+    assert_eq!(fs::read(&images[1]).unwrap(), b"SAVED!");
+    drop(emu);
+    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+    assert!(bench.content_dirs().is_empty());
+}
+
+#[test]
+fn a_refused_load_releases_the_copies() {
+    let bench = Bench::new(&[DISKS[0], DISKS[1], ("MOCK_LOAD_ERROR", "1")]);
+    let core = mock_core::build(Variant::Default);
+    let (prepared, identity) = bench.prepare_spec(
+        &core,
+        disks(&bench),
+        &["st", "m3u"],
+        UnprotectedCopy::Refuse,
+    );
+    let options = bench.options();
+    assert!(Emulator::load_prepared(&core, prepared.unwrap(), identity, options).is_err());
+    let work = saves(&bench, &core).join("Game.disks");
+    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+}
+
+/// The `.info` said `dim`, the binary does not.
+#[test]
+fn disks_the_binary_does_not_take_are_refused() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let mut spec = disks(&bench);
+    if let ContentSpec::Media { set, .. } = &mut spec {
+        let bytes = sevenz::write(Method::Lzma2, true, &[("Game.dim", ROM)], &[]);
+        set.images = vec![bench.put("Dim.7z", &bytes)];
+    }
+    let (prepared, identity) =
+        bench.prepare_spec(&core, spec, &["dim", "m3u"], UnprotectedCopy::Refuse);
+    let error = Emulator::load_prepared(&core, prepared.unwrap(), identity, bench.options())
+        .err()
+        .expect("refused");
+    assert!(
+        matches!(&error, RuntimeError::PreparedFileRefused { name } if name == "Game.dim"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_7z_added_from_the_menu_waits_two_seconds_for_the_gate() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    let identity = bench.identity(&core, &spec);
+    let options = bench.options();
+    let gate = Arc::clone(&options.decode_gate);
+    let mut emu = Emulator::load_content_as(&core, spec, identity, options).unwrap();
+    let extra = sevenz::write(Method::Lzma2, true, &[("Extra.st", b"extra")], &[]);
+    let extra = bench.put("Extra.7z", &extra);
+    let before = emu.disks().unwrap().slots();
+    let held = gate.lock().unwrap();
+    let start = std::time::Instant::now();
+    let error = emu.disks().unwrap().add(&extra).unwrap_err();
+    assert!(start.elapsed() >= Duration::from_secs(2));
+    assert!(
+        matches!(
+            &error,
+            RuntimeError::Extraction {
+                source: ArchiveError::Busy,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    drop(held);
+    assert_eq!(emu.disks().unwrap().slots(), before);
+    assert_eq!(emu.disks().unwrap().added(), []);
+    let index = emu.disks().unwrap().add(&extra).unwrap();
+    let added = emu.disks().unwrap().added();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].index, Some(index));
+    assert_eq!(fs::read(&added[0].copy).unwrap(), b"extra");
+}
+
+/// The user accepted to lose what is written: nothing goes to the folder of saves, the disks of the menu neither.
+#[test]
+fn an_unprotected_session_stays_in_its_temporary_folder() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    let folder = saves(&bench, &core);
+    fs::create_dir_all(folder.join(".Game.disks.lock")).unwrap();
+    let exts = ["st", "m3u"];
+    let (refused, _) = bench.prepare_spec(&core, spec.clone(), &exts, UnprotectedCopy::Refuse);
+    assert!(matches!(refused, Err(RuntimeError::UnprotectedCopy)));
+    let (prepared, identity) =
+        bench.prepare_spec(&core, spec, &exts, UnprotectedCopy::UseTemporary);
+    let options = bench.options();
+    let mut emu = Emulator::load_prepared(&core, prepared.unwrap(), identity, options).unwrap();
+    assert_eq!(emu.work_dir(), None);
+    let extra = bench.put("Extra.st", b"extra");
+    emu.disks().unwrap().add(&extra).unwrap();
+    let slots = emu.disks().unwrap().slots();
+    let last = slots.last().unwrap().path.clone().unwrap();
+    assert_ne!(last, extra);
+    assert!(last.starts_with(&bench.tmp), "{last:?}");
+    assert_eq!(fs::read(&last).unwrap(), b"extra");
+    drop(emu);
+    assert!(bench.content_dirs().is_empty());
+    assert!(!folder.join("Game.disks").exists());
+}
+
+/// A state may hold the path of the working copies: the core would write to those of the other sessions.
+#[test]
+fn an_unprotected_session_has_neither_states_nor_reset() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    let work = saves(&bench, &core).join("Game.disks");
+    let identity = bench.identity(&core, &spec);
+    let mut emu =
+        Emulator::load_content_as(&core, spec.clone(), identity, bench.options()).unwrap();
+    assert!(!emu.is_unprotected());
+    assert_eq!(emu.work_dir_to_reset().unwrap().as_deref(), Some(&*work));
+    let state = emu.save_state(0).unwrap();
+    emu.load_state(0).unwrap();
+    drop(emu);
+    let before = fs::read(&state).unwrap();
+
+    let lock = saves(&bench, &core).join(".Game.disks.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let (prepared, identity) =
+        bench.prepare_spec(&core, spec, &["st", "m3u"], UnprotectedCopy::UseTemporary);
+    let options = bench.options();
+    let mut emu = Emulator::load_prepared(&core, prepared.unwrap(), identity, options).unwrap();
+    assert!(emu.is_unprotected());
+    let refused = |e: RuntimeError| matches!(e, RuntimeError::UnprotectedSession);
+    assert!(refused(emu.load_state(0).unwrap_err()));
+    for slot in [0, 1] {
+        assert!(refused(emu.save_state(slot).unwrap_err()));
+    }
+    assert!(refused(emu.work_dir_to_reset().unwrap_err()));
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert!(!emu.state_path(1).unwrap().exists());
+}
+
+#[test]
+fn added_disks_that_cannot_be_restored_are_said() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = ContentSpec::File(bench.put("Solo.st", b"solo"));
+    let load = || {
+        let options = EmulatorOptions {
+            restore_added_disks: true,
+            ..bench.options()
+        };
+        let identity = bench.identity(&core, &spec);
+        Emulator::load_content_as(&core, spec.clone(), identity, options).unwrap()
+    };
+    let mut emu = load();
+    let extra = bench.put("Extra.st", b"extra");
+    emu.disks().unwrap().add(&extra).unwrap();
+    let slots = emu.disks().unwrap().slots().len();
+    drop(emu);
+    // Another window works on the folder.
+    let lock = fs::File::open(saves(&bench, &core).join(".Solo.disks.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let mut emu = load();
+    assert!(emu.added_disks_not_restored());
+    assert_eq!(emu.disks().unwrap().slots().len(), slots - 1);
+    drop((emu, lock));
+    let mut emu = load();
+    assert!(!emu.added_disks_not_restored());
+    assert_eq!(emu.disks().unwrap().slots().len(), slots);
+}
+
+// ---- DOS -----------------------------------------------------------------------------------------------------
+
+const DOS: (&str, &str) = ("MOCK_EXTENSIONS", "zip|exe|bat|iso|img|m3u");
+const DOS_EXTENSIONS: [&str; 6] = ["zip", "exe", "bat", "iso", "img", "m3u"];
+
+/// `Doom.7z`, to convert.
+fn dos(bench: &Bench) -> ContentSpec {
+    let files = [("DOOM/DOOM.EXE", ROM), ("DOOM/DOOM.WAD", b"levels")];
+    let bytes = sevenz::write(Method::Lzma2, true, &files, &["DOOM/SAVES"]);
+    ContentSpec::ZipCopy {
+        archive: bench.put("Doom.7z", &bytes),
+    }
+}
+
+fn dos_cache(bench: &Bench, core: &Path) -> PathBuf {
+    let id = emu_runtime::core_id_from_path(core);
+    bench.options().cache_dir.join(id)
+}
+
+#[test]
+fn a_dos_game_in_a_7z_is_played_from_its_copy() {
+    let bench = Bench::new(&[DOS]);
+    let core = mock_core::build(Variant::Default);
+    let spec = dos(&bench);
+    let cache = dos_cache(&bench, &core);
+    let copy = zip_copy_path(&cache, "Doom");
+    let (prepared, identity) = bench.prepare_spec(
+        &core,
+        spec.clone(),
+        &DOS_EXTENSIONS,
+        UnprotectedCopy::Refuse,
+    );
+    // Held from the preparation.
+    assert_eq!(locked(&cache), [".Doom.lock"]);
+    let made = fs::read(&copy).unwrap();
+    let mut emu =
+        Emulator::load_prepared(&core, prepared.unwrap(), identity, bench.options()).unwrap();
+    // The core names its `.pure.zip` after the copy, the saves and states follow the archive.
+    assert_eq!(emu.content_name(), Some("Doom"));
+    assert_eq!(emu.game_name(), "Doom");
+    assert!(emu.sram_path().ends_with(Path::new("Doom.srm")));
+    let images = fingerprints(&mut emu);
+    let cleared = clear_zip_copies(&cache).unwrap();
+    assert_eq!((cleared.removed, cleared.in_use), (0, 1));
+    assert_eq!(fs::read(&copy).unwrap(), made);
+    drop(emu);
+    assert_eq!(locked(&cache), [""; 0]);
+    let cleared = clear_zip_copies(&cache).unwrap();
+    assert_eq!((cleared.removed, cleared.in_use), (1, 0));
+    // Without preparation; the copy is made again.
+    let identity = bench.identity(&core, &spec);
+    let mut emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
+    assert_eq!(fingerprints(&mut emu), images);
+    assert_eq!(locked(&cache), [".Doom.lock"]);
+    drop(emu);
+    assert!(bench.content_dirs().is_empty());
+}
+
+/// « Ranger » moves the archive and says so to the registry: same name of saves, and the copy is kept.
+#[test]
+fn a_dos_archive_that_was_moved_keeps_its_copy() {
+    let bench = Bench::new(&[DOS]);
+    let core = mock_core::build(Variant::Default);
+    let play = |archive: &Path| {
+        let spec = ContentSpec::ZipCopy {
+            archive: archive.to_path_buf(),
+        };
+        let identity = bench.identity(&core, &spec);
+        let emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
+        emu.game_name().to_owned()
+    };
+    // Two games of one name: only the registry tells which one is « Doom (2) ».
+    let other = bench.root.path().join("other");
+    fs::create_dir(&other).unwrap();
+    let ContentSpec::ZipCopy { archive: first } = dos(&bench) else {
+        unreachable!()
+    };
+    let files = [("OTHER.EXE", &b"another game"[..])];
+    let bytes = sevenz::write(Method::Lzma2, true, &files, &[]);
+    let second = other.join("Doom.7z");
+    fs::write(&second, bytes).unwrap();
+    assert_eq!(play(&first), "Doom");
+    let name = play(&second);
+    assert_ne!(name, "Doom");
+    let copy = zip_copy_path(&dos_cache(&bench, &core), &name);
+    // To see whether it is made again.
+    let made = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let file = fs::File::options().write(true).open(&copy).unwrap();
+    file.set_modified(made).unwrap();
+    drop(file);
+
+    let tidy = bench.root.path().join("dos");
+    fs::create_dir(&tidy).unwrap();
+    let moved = tidy.join("Doom.7z");
+    fs::rename(&second, &moved).unwrap();
+    let moves = [(second, moved.clone())];
+    emu_runtime::relocate_identities(&bench.options().save_dir, &moves).unwrap();
+    assert_eq!(play(&moved), name);
+    assert_eq!(fs::metadata(&copy).unwrap().modified().unwrap(), made);
+}
+
+#[test]
+fn a_direct_load_is_refused_by_a_cache_too_small() {
+    let bench = Bench::new(&[DOS]);
+    let core = mock_core::build(Variant::Default);
+    let spec = dos(&bench);
+    let identity = bench.identity(&core, &spec);
+    let options = EmulatorOptions {
+        archive_cache_bytes: 10,
+        ..bench.options()
+    };
+    let error = Emulator::load_content_as(&core, spec, identity, options)
+        .err()
+        .expect("refused");
+    assert!(
+        matches!(error, RuntimeError::CacheTooSmall { limit: 10, .. }),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_core_whose_binary_takes_no_zip_is_not_given_the_copy() {
+    let bench = Bench::new(&[]);
+    let core = mock_core::build(Variant::Default);
+    let (prepared, identity) =
+        bench.prepare_spec(&core, dos(&bench), &DOS_EXTENSIONS, UnprotectedCopy::Refuse);
+    let error = Emulator::load_prepared(&core, prepared.unwrap(), identity, bench.options())
+        .err()
+        .expect("refused");
+    assert!(
+        matches!(&error, RuntimeError::PreparedFileRefused { name } if name == "Doom.zip"),
+        "{error}"
+    );
+    assert_eq!(locked(&dos_cache(&bench, &core)), [""; 0]);
+}
+
+/// A folder of the same name: another save name, and a snapshot the archive never touches.
+#[test]
+fn a_dos_folder_of_the_same_name_keeps_its_snapshot() {
+    let bench = Bench::new(&[DOS]);
+    let core = mock_core::build(Variant::Default);
+    let cache = dos_cache(&bench, &core);
+    let dir = bench.root.path().join("Doom");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("DOOM.EXE"), b"the folder").unwrap();
+    let folder = ContentSpec::Folder {
+        dir,
+        name: "Doom".into(),
+        start: None,
+    };
+    let play = |spec: ContentSpec| {
+        let identity = bench.identity(&core, &spec);
+        let emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
+        emu.game_name().to_owned()
+    };
+    assert_eq!(play(folder.clone()), "Doom");
+    let snapshot = emu_runtime::snapshot_path(&cache, "Doom");
+    let before = fs::read(&snapshot).unwrap();
+    let name = play(dos(&bench));
+    assert_ne!(name, "Doom");
+    assert!(zip_copy_path(&cache, &name).is_file());
+    clear_zip_copies(&cache).unwrap();
+    assert_eq!(fs::read(&snapshot).unwrap(), before);
+    assert_eq!(play(folder), "Doom");
+}
+
+#[test]
+fn a_7z_added_to_a_dos_game_is_refused_unless_the_core_reads_it() {
+    let extra = sevenz::write(Method::Lzma2, true, &[("DISK2.IMG", b"disk")], &[]);
+    for (extensions, reads) in [(DOS.1, false), ("zip|7z|exe|bat|iso|img|m3u", true)] {
+        let bench = Bench::new(&[("MOCK_DISK", "ext"), ("MOCK_EXTENSIONS", extensions)]);
+        let core = mock_core::build(Variant::Default);
+        let extra_path = bench.put("Extra.7z", &extra);
+        let spec = dos(&bench);
+        let identity = bench.identity(&core, &spec);
+        let mut emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
+        let before = emu.disks().unwrap().slots();
+        let added = emu.disks().unwrap().add(&extra_path);
+        if reads {
+            added.unwrap();
+            let copy = emu.disks().unwrap().added()[0].copy.clone();
+            assert_eq!(copy.file_name().unwrap(), "Extra.7z");
+            assert_eq!(fs::read(&copy).unwrap(), extra, "whole");
+        } else {
+            let error = added.unwrap_err();
+            assert!(matches!(error, RuntimeError::InvalidMediaSet(_)), "{error}");
+            assert_eq!(emu.disks().unwrap().slots(), before);
+            assert_eq!(emu.disks().unwrap().added(), []);
+        }
+    }
+}
+
+// ---- locks outlive the core ----------------------------------------------------------------------------------
+
+fn game_and_its_lock(
+    bench: &Bench,
+    dos_game: bool,
+) -> (ContentSpec, &'static [&'static str], &'static str) {
+    if dos_game {
+        (dos(bench), &DOS_EXTENSIONS, ".Doom.lock")
+    } else {
+        (disks(bench), &["st", "m3u"], ".Game.disks.lock")
+    }
+}
+
+/// Said by `retro_deinit`: the core still has its files open.
+#[test]
+fn the_locks_outlive_a_core_that_refuses_the_game() {
+    for dos_game in [false, true] {
+        let extensions = if dos_game { DOS } else { DISKS[1] };
+        let bench = Bench::new(&[DISKS[0], extensions, ("MOCK_LOAD_ERROR", "1")]);
+        let core = mock_core::build(Variant::Default);
+        let (spec, extensions, lock) = game_and_its_lock(&bench, dos_game);
+        let (prepared, identity) =
+            bench.prepare_spec(&core, spec.clone(), extensions, UnprotectedCopy::Refuse);
+        let prepared = prepared.unwrap();
+        let seen = seen_at(&bench, "error after load", || {
+            assert!(Emulator::load_prepared(&core, prepared, identity, bench.options()).is_err());
+        });
+        assert_eq!(seen.locked, [lock]);
+        assert_eq!(locked(&bench.root.path().join("data")), [""; 0]);
+        // Without preparation.
+        let identity = bench.identity(&core, &spec);
+        let seen = seen_at(&bench, "error after load", || {
+            assert!(Emulator::load_content_as(&core, spec, identity, bench.options()).is_err());
+        });
+        assert_eq!(seen.locked, [lock]);
+        assert_eq!(locked(&bench.root.path().join("data")), [""; 0]);
+    }
+}
+
+/// Said once the library has been closed, by a core that stays in memory.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_locks_outlive_the_core_at_the_end_of_a_game() {
+    let built = mock_core::build(Variant::NoDelete);
+    for dos_game in [false, true] {
+        let extensions = if dos_game { DOS } else { DISKS[1] };
+        let bench = Bench::new(&[DISKS[0], extensions]);
+        let core = bench.put(
+            &format!("locks{}.so", u8::from(dos_game)),
+            &fs::read(&built).unwrap(),
+        );
+        let (spec, _, lock) = game_and_its_lock(&bench, dos_game);
+        let identity = bench.identity(&core, &spec);
+        let emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
+        let seen = seen_at(&bench, "stayed in memory", || drop(emu));
+        assert_eq!(seen.locked, [lock]);
+        assert_eq!(locked(&bench.root.path().join("data")), [""; 0]);
     }
 }

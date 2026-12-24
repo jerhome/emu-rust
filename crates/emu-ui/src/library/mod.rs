@@ -945,12 +945,6 @@ impl LibraryUi {
             },
             _ => None,
         };
-        if self.is_7z_not_extracted_yet(&manager, &prefs, &check, &args) {
-            cores_ui::release(&manager);
-            let msg = text::game_failed(&args.title, crate::ui::text::LAUNCH_7Z_DISKS);
-            self.open_dialog(Dialog::Message(msg));
-            return;
-        }
         let title = args.title.clone();
         let game_id = args.game_id;
         let request = |core: CoreId, core_path: PathBuf, warnings: Vec<String>| LaunchRequest {
@@ -1018,32 +1012,6 @@ impl LibraryUi {
                 self.open_dialog(Dialog::Message(text::game_failed(&title, &msg)));
             }
         }
-    }
-
-    /// TODO(#17): remove with `LAUNCH_7Z_DISKS`. Floppies and DOS games in a `.7z` are not extracted yet: refused unless
-    /// the core lists `7z`. A core to install whose `.info` is not known yet is installed first: the launch comes back
-    /// here.
-    fn is_7z_not_extracted_yet(
-        &self,
-        manager: &emu_assets::cores::CoreManager,
-        prefs: &emu_assets::cores::CorePreferences,
-        check: &LaunchCheck,
-        args: &LaunchArgs,
-    ) -> bool {
-        let GameContent::Files(files) = &args.content else {
-            return false;
-        };
-        let (id, unknown) = match check {
-            LaunchCheck::NeedsInstall(id) => (id, false),
-            LaunchCheck::Ready { id, .. } | LaunchCheck::FirmwareMissing { id, .. } => (id, true),
-            // Not launched anyway, with a message of its own.
-            _ => return false,
-        };
-        let spec = crate::content::content_spec(id.as_str(), &args.content, prefs);
-        crate::launch_prepare::is_7z_of_disks(files, &spec, args.computer)
-            && manager
-                .info(id)
-                .map_or(unknown, |info| !crate::launch_prepare::reads_7z(&info))
     }
 
     /// The single 3.0 check of `core` for this launch (design v3.0 §3.5.5, v6.0 §2.2), gated as in 2.1 (unknown

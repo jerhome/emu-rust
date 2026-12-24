@@ -619,11 +619,17 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
     match action {
         CoresAction::ListBios => return list_bios(dirs).map(|()| true),
         CoresAction::ClearDosCache => {
-            let freed = emu_ui::clear_dos_cache(dirs, config)?;
+            let cleared = emu_ui::clear_dos_cache(dirs, config)?;
             println!(
                 "Cache DOS vidé : {} Kio libérés (sauvegardes conservées).",
-                freed / 1024
+                cleared.freed / 1024
             );
+            if cleared.in_use > 0 {
+                println!(
+                    "Copies gardées car utilisées par une autre fenêtre : {}.",
+                    cleared.in_use
+                );
+            }
             return Ok(true);
         }
         CoresAction::InstallBios {

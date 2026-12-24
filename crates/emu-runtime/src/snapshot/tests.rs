@@ -73,7 +73,7 @@ fn zip_entries(path: &Path) -> BTreeMap<String, (Vec<u8>, bool)> {
         entry.read_to_end(&mut data).unwrap();
         out.insert(
             String::from_utf8(entry.name_raw().to_vec()).unwrap(),
-            (data, entry.compression() == CompressionMethod::Stored),
+            (data, entry.compression() == zip::CompressionMethod::Stored),
         );
     }
     out
@@ -454,29 +454,4 @@ fn start_program_rules() {
             "{bad:?}"
         );
     }
-}
-
-#[test]
-fn dos_dates() {
-    let ns = |secs: u64| Some(u128::from(secs) * 1_000_000_000);
-    let parts = |d: DateTime| {
-        (
-            d.year(),
-            d.month(),
-            d.day(),
-            d.hour(),
-            d.minute(),
-            d.second(),
-        )
-    };
-    assert_eq!(parts(dos_time(None)), (1980, 1, 1, 0, 0, 0));
-    assert_eq!(parts(dos_time(ns(0))), (1980, 1, 1, 0, 0, 0), "before 1980");
-    // 2000-02-29 12:34:56 UTC.
-    assert_eq!(parts(dos_time(ns(951_827_696))), (2000, 2, 29, 12, 34, 56));
-    // 1980-01-01 00:00:01 UTC: seconds rounded down to even by the zip format.
-    assert_eq!(parts(dos_time(ns(315_532_801))), (1980, 1, 1, 0, 0, 0));
-    assert_eq!(parts(dos_time(Some(u128::MAX))).0, 2107);
-    assert_eq!(civil_from_days(0), (1970, 1, 1));
-    assert_eq!(civil_from_days(-1), (1969, 12, 31));
-    assert_eq!(civil_from_days(20_819), (2027, 1, 1));
 }

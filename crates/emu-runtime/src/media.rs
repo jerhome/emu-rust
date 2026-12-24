@@ -3,7 +3,7 @@
 //!
 //! Safety rules (reviewed): the user's files are only ever opened for reading; every write goes to
 //! `<saves>/<core_id>/<game>[ (n)].disks/` (`WorkingCopy`) or to a private temporary directory (`Direct`), through
-//! `write_atomic_with`. Zip entries are untrusted: names reduced to a sanitized base name, sizes bounded by the
+//! `write_atomic_with`. Archive entries are untrusted: names reduced to a sanitized base name, sizes bounded by the
 //! `content.rs` limits.
 
 use std::collections::HashSet;
@@ -11,18 +11,28 @@ use std::fs;
 use std::io::{self, BufReader, Read};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use emu_libretro::{DiskControl, DiskControlKind};
 use zip::ZipArchive;
 
+use crate::archive::ArchiveError;
 use crate::content::{self, ArchiveEntry, Limits, io_error};
 use crate::content_dir::ContentDir;
 use crate::emulator::Emulator;
 use crate::error::RuntimeError;
 use crate::fsname::sanitize_component;
+use crate::prepare::{Means, PrepareProgress, extraction_error, is_dos, must_stop};
 use crate::saves::{FileMode, game_name_from_str, read_bounded, write_atomic_with};
-use crate::workcopy::{self, DirState, MANIFEST_NAME, ManifestEntry, Origin, Plan};
+use crate::sevenz::{Fill, SevenZ, is_cancelled, write_error};
+use crate::work_lock::GameLocks;
+use crate::workcopy::{self, Plan, SevenZipEntry};
+
+mod copies;
+
+pub(crate) use copies::{lock_folder, possible_games};
+pub use copies::{reset_work_dir, reset_working_copies};
 
 /// Most images accepted in one set (generated playlist, zip with several disks, disk menu additions).
 /// Same value as `emu_library::MAX_MEDIA_IMAGES`.
@@ -53,6 +63,10 @@ pub enum ContentSpec {
         name: String,
         start: Option<String>,
     },
+    /// `.7z` handed over as a stored `.zip` copy of all its entries (DOS, design v8.1 §3.3):
+    /// `zip_copy_path(<cache_dir>/<core_id>, GameIdentity::save_name)`, made by [`crate::prepare_launch`] when it is
+    /// absent or out of date. Saves and states follow `archive`.
+    ZipCopy { archive: PathBuf },
 }
 
 /// Game name (saves, states, working copies of disks added from the menu) of a `ContentSpec::NoGame` session.
@@ -63,7 +77,7 @@ pub const NO_GAME_NAME: &str = "no-game";
 pub struct MediaSet {
     /// Game name (ADR 0011 naming): working-copy folder and generated playlist are named after it.
     pub name: String,
-    /// Plain images or `.zip` archives holding images; at most [`MAX_MEDIA_IMAGES`]. May be empty when
+    /// Plain images, or `.zip` / `.7z` archives holding images; at most [`MAX_MEDIA_IMAGES`]. May be empty when
     /// `playlist` is set. A single `.m3u` here counts as `playlist`.
     pub images: Vec<PathBuf>,
     /// A user `.m3u`: used as is when the policy is `Direct` and the core has no `m3u_launch` (its entries are
@@ -116,9 +130,9 @@ pub const MAX_COPY_BYTES: u64 = 2 << 30;
 
 /// How the sources of a [`MediaSet`] reach the core (ADR 0017 §6, `docs/design/v3.0-amiga.md` §3.5.1). Each
 /// source is evaluated in this order: (1) extension listed in `media_direct`: handed over in place (absolute
-/// path), never copied nor extracted, even a zip; (2) otherwise a `.zip` is inspected whatever extensions the
-/// core declares, and extracted when it holds at least one image the core accepts; (3) otherwise `policy`
-/// applies (a zip without any accepted image is passed whole when the core declares `zip`, refused if not).
+/// path), never copied nor extracted, even an archive; (2) otherwise a `.zip` or a `.7z` is inspected whatever extensions
+/// the core declares, and extracted when it holds at least one image the core accepts; (3) otherwise `policy`
+/// applies (an archive without any accepted image is passed whole when the core declares its extension, refused if not).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaRules {
     /// Default policy of the core (`media` of `emu-assets/data/cores.toml`).
@@ -144,6 +158,11 @@ impl MediaRules {
             m3u_launch: M3uLaunch::None,
             multi_disc: MultiDisc::Playlist,
         }
+    }
+
+    /// A user `.m3u` is handed over as it is, unless it lists a `.7z` to extract.
+    fn passes_playlists(&self) -> bool {
+        self.policy == MediaPolicy::Direct && self.m3u_launch == M3uLaunch::None
     }
 
     /// The source's extension is in `media_direct` (case ignored): it is handed over in place.
@@ -173,6 +192,9 @@ pub struct PreparedMedia {
     /// `Direct` only: private directory holding extracted zip entries and the generated playlist. Removed when
     /// the last clone is dropped, so keep this value alive as long as the core may read the files.
     pub(crate) temp_dir: Option<Arc<ContentDir>>,
+    /// The working copies are in `temp_dir` ([`crate::UnprotectedCopy::UseTemporary`]): nothing written is kept, for
+    /// the disks added from the menu too.
+    pub(crate) unprotected: bool,
 }
 
 /// Why new working copies were started in a suffixed folder ([`PreparedMedia::notice`]). The older copies, and
@@ -210,9 +232,6 @@ fn work_dir_for(saves_core_dir: &Path, game: &str) -> PathBuf {
     work_dir_candidate(saves_core_dir, &game_name_from_str(game), 1)
 }
 
-/// Most `<game> (n).disks` folders tried for one game name.
-const MAX_WORK_DIRS: u32 = 64;
-
 /// `n`-th working-copy folder of an already sanitized game name: `<game>.disks`, then `<game> (n).disks`.
 fn work_dir_candidate(saves_core_dir: &Path, game: &str, n: u32) -> PathBuf {
     if n <= 1 {
@@ -224,17 +243,23 @@ fn work_dir_candidate(saves_core_dir: &Path, game: &str, n: u32) -> PathBuf {
 
 /// Copies / extracts / writes the playlist as `rules` require. Never modifies the files of `set`.
 ///
+/// The lock on the working copies is released before returning: the result says what a launch would use, a launch goes
+/// through [`crate::prepare_launch`] or `Emulator::load_content_as`, which keep it.
+///
 /// `saves_core_dir` = `<saves>/<core_id>`. Working copies are created only when absent (an existing copy holds
 /// the player's progress and is reused); every write is atomic (`write_atomic`).
 ///
 /// Each source (image of the set, or entry of a user `.m3u`) is evaluated in the order of design v3.0 §3.5.1:
 /// (1) extension in `media_direct`: referenced in place by its absolute path, never copied nor extracted, even a
-/// zip; (2) otherwise a `.zip` is inspected (central directory only) whatever extensions the core declares, and
+/// zip; (2) otherwise a `.zip` or a `.7z` is inspected (list of files only) whatever extensions the core declares, and
 /// its entries the core accepts (other than `zip`, `7z`, `m3u`) are extracted into the working-copy folder
 /// (`WorkingCopy`) or a private temporary directory (`Direct`); (3) otherwise the policy applies: a plain file is
 /// copied (`WorkingCopy`, at most `max_copy_bytes`, else `InvalidMediaSet`) or referenced in place (`Direct`); a
 /// zip holding no accepted image is handed over whole when the core declares `zip` (copied under
 /// `WorkingCopy`, in place under `Direct`) and refused otherwise (`NoContentInArchive`).
+///
+/// A `.7z` alone in the set and holding only cartridges is no disk: its first one goes to the private temporary
+/// directory whatever the policy, without any working copy (ADR 0027).
 ///
 /// Working-copy folder (`workcopy.rs` for the identity of a source): `<game>.disks`, `<game> (2).disks`, … are
 /// examined in order and the first one whose manifest records copies of this set's sources is used; a folder
@@ -265,23 +290,49 @@ pub fn prepare_media(
     accepted_extensions: &[String],
     saves_core_dir: &Path,
 ) -> Result<PreparedMedia, RuntimeError> {
+    let gate = Mutex::new(());
     prepare_media_with(
         set,
         rules,
         accepted_extensions,
         saves_core_dir,
         Limits::DEFAULT,
+        &Means::direct(&std::env::temp_dir(), &gate),
     )
+    .map(|(media, _)| media)
 }
 
+/// The locks protect the working copies: to be held for as long as the core may use them.
 pub(crate) fn prepare_media_with(
     set: &MediaSet,
     rules: &MediaRules,
     exts: &[String],
     saves_core_dir: &Path,
     limits: Limits,
-) -> Result<PreparedMedia, RuntimeError> {
-    prepare_media_inner(set, rules, exts, saves_core_dir, limits).map_err(disk_full)
+    means: &Means<'_>,
+) -> Result<(PreparedMedia, GameLocks), RuntimeError> {
+    prepare_media_inner(set, rules, exts, saves_core_dir, limits, means).map_err(disk_full)
+}
+
+/// The user playlist of the set.
+fn playlist_of(set: &MediaSet) -> Option<&Path> {
+    set.playlist
+        .as_deref()
+        .or_else(|| match set.images.as_slice() {
+            [only] if is_playlist(only) => Some(only),
+            _ => None,
+        })
+}
+
+/// Whether a `.7z` of the set (or of its playlist) has to be opened. Reads nothing but the playlist.
+pub(crate) fn lists_7z(set: &MediaSet, rules: &MediaRules, exts: &[String]) -> bool {
+    let opened = |path: &PathBuf| has_ext(path, "7z") && !rules.is_direct(path);
+    match playlist_of(set) {
+        // Handed over as it is to a core that opens the archives itself.
+        Some(_) if rules.passes_playlists() && accepts_ext(exts, "7z") => false,
+        Some(playlist) => parse_playlist(playlist).is_ok_and(|entries| entries.iter().any(opened)),
+        None => set.images.iter().any(opened),
+    }
 }
 
 fn prepare_media_inner(
@@ -290,15 +341,10 @@ fn prepare_media_inner(
     exts: &[String],
     saves_core_dir: &Path,
     limits: Limits,
-) -> Result<PreparedMedia, RuntimeError> {
+    means: &Means<'_>,
+) -> Result<(PreparedMedia, GameLocks), RuntimeError> {
     let game = game_name_from_str(&set.name);
-    let playlist = set
-        .playlist
-        .clone()
-        .or_else(|| match set.images.as_slice() {
-            [only] if is_playlist(only) => Some(only.clone()),
-            _ => None,
-        });
+    let playlist = playlist_of(set);
     if playlist.is_none() && set.images.is_empty() {
         return Err(RuntimeError::InvalidMediaSet("no disk image".into()));
     }
@@ -318,33 +364,33 @@ fn prepare_media_inner(
             ));
         }
         if launch.is_none() && set.images.len() > 1 {
-            return prepare_disk_control(set, rules, exts, limits);
+            return prepare_disk_control(set, rules, exts, limits, means).map(unlocked);
         }
     }
 
     // A core declaring `m3u_launch` never gets a user `.m3u` as is: it may carry a `#COMMAND:` (VICE: core
-    // arguments). It is read back with the white list and regenerated below.
-    if rules.policy == MediaPolicy::Direct
-        && rules.m3u_launch == M3uLaunch::None
+    // arguments). It is read back with the white list and regenerated below, as is one that lists a `.7z` to extract.
+    if rules.passes_playlists()
+        && !lists_7z(set, rules, exts)
         && let Some(playlist) = playlist
     {
         // Handed over untouched; the entries are only listed for the disk menu.
-        let images = parse_playlist(&playlist).unwrap_or_else(|e| {
+        let images = parse_playlist(playlist).unwrap_or_else(|e| {
             tracing::warn!("cannot list the disks of {}: {e}", playlist.display());
             Vec::new()
         });
-        return Ok(PreparedMedia {
-            content: playlist,
+        return Ok(unlocked(PreparedMedia {
+            content: playlist.to_path_buf(),
             images,
             work_dir: None,
             notice: None,
             dropped_lines: 0,
             temp_dir: None,
-        });
+            unprotected: false,
+        }));
     }
 
     let layout = playlist
-        .as_deref()
         .map(|p| read_playlist_for(p, rules.m3u_launch, launch.is_some()))
         .transpose()?;
     let dropped_lines = layout.as_ref().map_or(0, |l| l.dropped);
@@ -362,33 +408,97 @@ fn prepare_media_inner(
         Some(layout) => layout.entries(),
         None => set.images.clone(),
     };
+    if let ([only], None, None) = (sources.as_slice(), &layout, launch)
+        && has_ext(only, "7z")
+        && !rules.is_direct(only)
+        && let Some(media) = cartridge_of_7z(only, rules, exts, limits, means)?
+    {
+        return Ok(unlocked(media));
+    }
     let all_direct = sources.iter().all(|s| rules.is_direct(s));
     if rules.policy == MediaPolicy::WorkingCopy && !all_direct {
-        return prepare_working_copies(&game, &sources, shape, rules, exts, saves_core_dir, limits)
-            .map(|prepared| PreparedMedia {
+        let (prepared, locks) = copies::Wanted {
+            game: &game,
+            sources: &sources,
+            shape,
+            rules,
+            exts,
+            saves_core_dir,
+            limits,
+            means,
+        }
+        .prepare()?;
+        return Ok((
+            PreparedMedia {
                 dropped_lines,
                 ..prepared
-            });
+            },
+            locks,
+        ));
     }
     // `Direct`, or only direct sources: nothing is copied, a playlist goes to a private temporary directory.
-    let mut stage = Stage::new(MediaPolicy::Direct, exts, limits, PathBuf::new())?;
-    stage.media_direct = &rules.media_direct;
-    stage.max_copy = rules.max_copy_bytes;
+    let mut stage = Stage::new(MediaPolicy::Direct, rules, exts, limits, means);
+    let mut archives = Vec::new();
     let mut ranges = Vec::with_capacity(sources.len());
     for source in &sources {
         let start = stage.images.len();
-        stage.add_source(source, MAX_MEDIA_IMAGES)?;
+        stage.add_source(source, MAX_MEDIA_IMAGES, &mut archives)?;
         ranges.push(start..stage.images.len());
     }
+    stage.run(&mut archives)?;
     let content = stage.content(&game, shape, &ranges)?;
-    Ok(PreparedMedia {
-        content,
-        images: stage.images,
-        work_dir: None,
-        notice: None,
+    Ok(unlocked(PreparedMedia {
         dropped_lines,
-        temp_dir: stage.temp_dir,
-    })
+        ..stage.into_media(content)
+    }))
+}
+
+/// No working copy, so nothing to lock.
+fn unlocked(media: PreparedMedia) -> (PreparedMedia, GameLocks) {
+    (media, GameLocks::default())
+}
+
+/// Cartridges of the computers (C64, MSX, Amstrad Plus), never disks.
+const CARTRIDGE_EXTENSIONS: [&str; 5] = ["crt", "cpr", "mx1", "mx2", "rom"];
+
+pub(crate) fn is_computer_cartridge(name: &str) -> bool {
+    CARTRIDGE_EXTENSIONS
+        .iter()
+        .any(|x| has_ext(Path::new(name), x))
+}
+
+/// Whether the core runs a computer with cartridges of its own. `rom` does not tell: consoles have some too.
+pub(crate) fn takes_computer_cartridges(exts: &[String]) -> bool {
+    CARTRIDGE_EXTENSIONS
+        .iter()
+        .any(|x| *x != "rom" && accepts_ext(exts, x))
+}
+
+/// The first cartridge of a `.7z` whose accepted entries are all cartridges; `None` for any other archive, or one that
+/// cannot be read: left to the rules of the disks, which say why.
+fn cartridge_of_7z(
+    path: &Path,
+    rules: &MediaRules,
+    exts: &[String],
+    limits: Limits,
+    means: &Means<'_>,
+) -> Result<Option<PreparedMedia>, RuntimeError> {
+    let (archive, entries) = match archive_images(path, exts, limits, MAX_MEDIA_IMAGES, means) {
+        Ok(Some(found)) => found,
+        Err(e) if must_stop(&e) => return Err(e),
+        Ok(None) | Err(_) => return Ok(None),
+    };
+    if !entries.iter().all(|e| is_computer_cartridge(&e.name)) {
+        return Ok(None);
+    }
+    // In the order of the archive, as for a console.
+    let Some(entry) = entries.iter().min_by_key(|e| e.index) else {
+        return Ok(None);
+    };
+    let mut stage = Stage::new(MediaPolicy::Direct, rules, exts, limits, means);
+    let (content, _) = stage.allocate(0, path, Some(entry))?;
+    stage.run(&mut [Some(archive)])?;
+    Ok(Some(stage.into_media(content)))
 }
 
 /// `MultiDisc::DiskControl`: no playlist; the first image is the content, `images` lists them all.
@@ -397,26 +507,20 @@ fn prepare_disk_control(
     rules: &MediaRules,
     exts: &[String],
     limits: Limits,
+    means: &Means<'_>,
 ) -> Result<PreparedMedia, RuntimeError> {
-    let mut stage = Stage::new(MediaPolicy::Direct, exts, limits, PathBuf::new())?;
-    stage.media_direct = &rules.media_direct;
-    stage.max_copy = rules.max_copy_bytes;
+    let mut stage = Stage::new(MediaPolicy::Direct, rules, exts, limits, means);
+    let mut archives = Vec::new();
     for source in &set.images {
-        stage.add_source(source, MAX_MEDIA_IMAGES)?;
+        stage.add_source(source, MAX_MEDIA_IMAGES, &mut archives)?;
     }
+    stage.run(&mut archives)?;
     let content = stage
         .images
         .first()
         .cloned()
         .ok_or_else(|| RuntimeError::InvalidMediaSet("no disk image".into()))?;
-    Ok(PreparedMedia {
-        content,
-        images: stage.images,
-        work_dir: None,
-        notice: None,
-        dropped_lines: 0,
-        temp_dir: stage.temp_dir,
-    })
+    Ok(stage.into_media(content))
 }
 
 /// An I/O error meaning "no space left" (or quota exceeded) becomes [`RuntimeError::DiskFull`].
@@ -429,244 +533,11 @@ fn disk_full(err: RuntimeError) -> RuntimeError {
                 io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
             ) =>
         {
-            tracing::warn!("disk full while writing {}", path.display());
+            tracing::warn!("disk full while writing {}", copy_name(&path));
             RuntimeError::DiskFull { path }
         }
         other => other,
     }
-}
-
-/// Folder chosen for a set, with what its manifest says.
-struct ChosenDir {
-    dir: PathBuf,
-    /// No manifest yet (earlier version): existing copies are adopted by name.
-    legacy: bool,
-    entries: Vec<ManifestEntry>,
-    present: Vec<bool>,
-    /// Entry of `entries` holding the copy of each plan item.
-    assignment: Vec<Option<usize>>,
-    notice: Option<WorkDirNotice>,
-}
-
-fn choose_work_dir(
-    saves_core_dir: &Path,
-    game: &str,
-    plan: &mut Plan,
-) -> Result<ChosenDir, RuntimeError> {
-    let mut free: Option<u32> = None;
-    let mut changed = None;
-    // Folders whose manifest does not obviously belong to this set: checked (possibly hashing sources) only
-    // after the quick matches, so a game kept in `(n).disks` does not cost a full CRC at each launch.
-    let mut deferred: Vec<(PathBuf, Vec<ManifestEntry>, Vec<bool>)> = Vec::new();
-    let found = |dir: PathBuf, entries, present, assignment| ChosenDir {
-        dir,
-        legacy: false,
-        entries,
-        present,
-        assignment,
-        notice: None,
-    };
-    // Tries one manifest folder: `Some` when it holds this set's copies.
-    let try_folder = |dir: PathBuf,
-                      entries: Vec<ManifestEntry>,
-                      present: Vec<bool>,
-                      plan: &mut Plan,
-                      changed: &mut Option<PathBuf>|
-     -> Result<Option<ChosenDir>, RuntimeError> {
-        match workcopy::assign(&entries, &present, plan)? {
-            Some(assignment) => Ok(Some(found(dir, entries, present, assignment))),
-            None => {
-                if changed.is_none() && plan.shares_path(&entries, &present) {
-                    *changed = Some(dir);
-                }
-                Ok(None)
-            }
-        }
-    };
-    let mut legacy = None;
-    for n in 1..=MAX_WORK_DIRS {
-        let dir = work_dir_candidate(saves_core_dir, game, n);
-        match workcopy::inspect(&dir, is_disk_file_name)? {
-            DirState::Absent => {
-                free.get_or_insert(n);
-            }
-            DirState::NotDir | DirState::Unreadable => {}
-            DirState::Legacy => {
-                legacy = Some(dir);
-                break;
-            }
-            DirState::Manifest(entries) => {
-                let mut present = workcopy::present(&dir, &entries)?;
-                // A copy named like a file we generate in the folder is ignored, never handed to the core.
-                let playlist = format!("{game}.m3u").to_lowercase();
-                for (p, e) in present.iter_mut().zip(&entries) {
-                    *p &= e.copy.to_lowercase() != playlist;
-                }
-                if plan.quick_match(&entries, &present) {
-                    if let Some(c) = try_folder(dir, entries, present, plan, &mut changed)? {
-                        return Ok(c);
-                    }
-                } else {
-                    deferred.push((dir, entries, present));
-                }
-            }
-        }
-    }
-    for (dir, entries, present) in deferred {
-        if let Some(c) = try_folder(dir, entries, present, plan, &mut changed)? {
-            return Ok(c);
-        }
-    }
-    if let Some(dir) = legacy {
-        return Ok(ChosenDir {
-            dir,
-            legacy: true,
-            entries: Vec::new(),
-            present: Vec::new(),
-            assignment: Vec::new(),
-            notice: None,
-        });
-    }
-    let Some(first_free) = free else {
-        return Err(RuntimeError::InvalidMediaSet(format!(
-            "{MAX_WORK_DIRS} working-copy folders already exist for `{game}`"
-        )));
-    };
-    // Exclusive creation: another instance (a homonymous game) that took the folder since the scan is skipped.
-    // Two instances of the very same game starting together can still share a folder (not guarded).
-    fs::create_dir_all(saves_core_dir).map_err(|e| io_error(saves_core_dir, e))?;
-    let mut created = None;
-    for n in first_free..=MAX_WORK_DIRS {
-        let dir = work_dir_candidate(saves_core_dir, game, n);
-        match fs::create_dir(&dir) {
-            Ok(()) => {
-                created = Some((n, dir));
-                break;
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(io_error(&dir, e)),
-        }
-    }
-    let Some((n, dir)) = created else {
-        return Err(RuntimeError::InvalidMediaSet(format!(
-            "{MAX_WORK_DIRS} working-copy folders already exist for `{game}`"
-        )));
-    };
-    // Only a folder pushed aside by another one is news; the first folder of a game (or one reset) is not.
-    let notice = (n > 1).then_some(match changed {
-        Some(previous) => WorkDirNotice::SourceChanged { previous },
-        None => WorkDirNotice::SameName,
-    });
-    if let Some(notice) = &notice {
-        tracing::warn!(?notice, "new working copies in {}", dir.display());
-    }
-    Ok(ChosenDir {
-        dir,
-        legacy: false,
-        entries: Vec::new(),
-        present: Vec::new(),
-        assignment: Vec::new(),
-        notice,
-    })
-}
-
-fn prepare_working_copies(
-    game: &str,
-    sources: &[PathBuf],
-    shape: Shape<'_>,
-    rules: &MediaRules,
-    exts: &[String],
-    saves_core_dir: &Path,
-    limits: Limits,
-) -> Result<PreparedMedia, RuntimeError> {
-    // Direct sources are referenced in place: neither planned, nor recorded in the manifest.
-    let copied: Vec<PathBuf> = sources
-        .iter()
-        .filter(|s| !rules.is_direct(s))
-        .cloned()
-        .collect();
-    let mut plan = Plan::new(
-        &copied,
-        exts,
-        limits,
-        MAX_MEDIA_IMAGES,
-        rules.max_copy_bytes,
-    )?;
-    let chosen = choose_work_dir(saves_core_dir, game, &mut plan)?;
-    let mut stage = Stage::new(MediaPolicy::WorkingCopy, exts, limits, chosen.dir.clone())?;
-    stage.media_direct = &rules.media_direct;
-    stage.max_copy = rules.max_copy_bytes;
-    // Files of other sources stay out of reach: only a pre-manifest folder adopts copies by name.
-    stage.fresh = !chosen.legacy;
-    stage.used.insert(MANIFEST_NAME.to_lowercase());
-    stage.used.insert(format!("{game}.m3u").to_lowercase());
-    for (entry, &present) in chosen.entries.iter().zip(&chosen.present) {
-        if present {
-            stage.used.insert(entry.copy.to_lowercase());
-        }
-    }
-    let mut recorded = Vec::with_capacity(plan.items.len());
-    let mut consumed = vec![false; chosen.entries.len()];
-    let mut ranges = Vec::with_capacity(sources.len());
-    let mut next_item = 0;
-    let mut plan_src = 0;
-    for source in sources {
-        let start = stage.images.len();
-        if rules.is_direct(source) {
-            stage.push_in_place(source)?;
-            ranges.push(start..stage.images.len());
-            continue;
-        }
-        while next_item < plan.items.len() && plan.items[next_item].src == plan_src {
-            let i = next_item;
-            next_item += 1;
-            let src = plan.items[i].src;
-            match chosen.assignment.get(i).copied().flatten() {
-                Some(j) => {
-                    consumed[j] = true;
-                    let mut entry = chosen.entries[j].clone();
-                    entry.origin = Origin::Set;
-                    entry.refresh(&plan.sources[src]);
-                    stage.push(chosen.dir.join(&entry.copy))?;
-                    recorded.push(entry);
-                }
-                None => {
-                    let copy = stage.materialize(&mut plan, i)?;
-                    let name = plan.items[i].entry.as_ref().map(|e| e.name.clone());
-                    recorded.push(ManifestEntry::new(
-                        Origin::Set,
-                        copy_name(&copy),
-                        name,
-                        &mut plan.sources[src],
-                    )?);
-                }
-            }
-        }
-        plan_src += 1;
-        ranges.push(start..stage.images.len());
-    }
-    // Disks added from the menu stay available to later sessions (the newest within the manifest's bound, which
-    // the core's 32-image list keeps out of reach).
-    let kept: Vec<&ManifestEntry> = chosen
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|&(j, e)| !consumed[j] && chosen.present[j] && e.origin == Origin::Added)
-        .map(|(_, e)| e)
-        .collect();
-    let room = workcopy::MAX_MANIFEST_ENTRIES.saturating_sub(recorded.len());
-    let skip = kept.len().saturating_sub(room);
-    recorded.extend(kept.into_iter().skip(skip).cloned());
-    let content = stage.content(game, shape, &ranges)?;
-    workcopy::write(&chosen.dir, &recorded)?;
-    Ok(PreparedMedia {
-        content,
-        images: stage.images,
-        work_dir: Some(chosen.dir),
-        notice: chosen.notice,
-        dropped_lines: 0,
-        temp_dir: None,
-    })
 }
 
 fn copy_name(copy: &Path) -> String {
@@ -720,50 +591,82 @@ fn disk_file_name(raw: &str) -> String {
     }
 }
 
-/// Destination of the images of one set (or of one disk added from the menu).
+/// Destination of the images of one set (or of one disk added from the menu). The names are given first, in the order
+/// of the images; the files are written afterwards ([`Stage::run`]), so that a `.7z` is decoded once.
 struct Stage<'a> {
     policy: MediaPolicy,
     exts: &'a [String],
     /// `MediaRules::media_direct`: referenced in place.
     media_direct: &'a [String],
-    /// `MediaRules::max_copy_bytes`: largest whole file copied.
+    /// `MediaRules::max_copy_bytes`: largest whole file copied. The sum of what the stage writes is bounded by it too,
+    /// so an archive of many large entries cannot fill the disk.
     max_copy: u64,
-    /// Bytes written so far by this stage (copies and extractions); the sum is bounded by `max_copy` too, so a
-    /// zip of many large entries cannot fill the disk.
+    /// Announced sizes of the files to write.
+    reserved: u64,
+    /// Bytes really written.
     written: u64,
     limits: Limits,
+    means: &'a Means<'a>,
+    /// `WorkingCopy`: an existing folder.
     work_dir: PathBuf,
     temp_dir: Option<Arc<ContentDir>>,
     images: Vec<PathBuf>,
     /// Lower-cased names already given in the destination folder (case-insensitive filesystems).
     used: HashSet<String>,
-    /// Disk added during a session: never adopt a file already on disk (it may be another source's working copy).
+    /// Never adopt a file already on disk (it may be another source's working copy).
     fresh: bool,
+    jobs: Vec<Job>,
+    /// New files written so far.
+    made: Vec<PathBuf>,
+}
+
+/// One file to write.
+struct Job {
+    /// Position of the source among the archives given to [`Stage::run`].
+    src: usize,
+    source: PathBuf,
+    /// Of the archive `source`; `None`: the whole file.
+    entry: Option<ArchiveEntry>,
+    dest: PathBuf,
 }
 
 impl<'a> Stage<'a> {
     fn new(
         policy: MediaPolicy,
+        rules: &'a MediaRules,
         exts: &'a [String],
         limits: Limits,
-        work_dir: PathBuf,
-    ) -> Result<Self, RuntimeError> {
-        if policy == MediaPolicy::WorkingCopy {
-            fs::create_dir_all(&work_dir).map_err(|e| io_error(&work_dir, e))?;
-        }
-        Ok(Self {
+        means: &'a Means<'a>,
+    ) -> Self {
+        Self {
             policy,
             exts,
-            media_direct: &[],
-            max_copy: MAX_COPY_BYTES,
+            media_direct: &rules.media_direct,
+            max_copy: rules.max_copy_bytes,
+            reserved: 0,
             written: 0,
             limits,
-            work_dir,
+            means,
+            work_dir: PathBuf::new(),
             temp_dir: None,
             images: Vec::new(),
             used: HashSet::new(),
             fresh: false,
-        })
+            jobs: Vec::new(),
+            made: Vec::new(),
+        }
+    }
+
+    fn into_media(self, content: PathBuf) -> PreparedMedia {
+        PreparedMedia {
+            content,
+            images: self.images,
+            work_dir: None,
+            notice: None,
+            dropped_lines: 0,
+            temp_dir: self.temp_dir,
+            unprotected: false,
+        }
     }
 
     /// Folder receiving copies and extracted entries.
@@ -772,8 +675,9 @@ impl<'a> Stage<'a> {
             MediaPolicy::WorkingCopy => Ok(self.work_dir.clone()),
             MediaPolicy::Direct => {
                 if self.temp_dir.is_none() {
+                    let parent = self.means.temp_root;
                     self.temp_dir = Some(Arc::new(
-                        ContentDir::new().map_err(|e| io_error(&std::env::temp_dir(), e))?,
+                        ContentDir::new_in(parent).map_err(|e| io_error(parent, e))?,
                     ));
                 }
                 Ok(self
@@ -833,113 +737,214 @@ impl<'a> Stage<'a> {
         self.push(path)
     }
 
-    /// One source, in the order of design v3.0 §3.5.1 (see [`prepare_media`]); a zip gives at most `max_per_zip`
-    /// images (more than [`MAX_MEDIA_IMAGES`] in a set is an error).
-    fn add_source(&mut self, source: &Path, max_per_zip: usize) -> Result<(), RuntimeError> {
+    /// One source under `Direct`, in the order of design v3.0 §3.5.1 (see [`prepare_media`]); an archive gives at most
+    /// `max_per_archive` images (more than [`MAX_MEDIA_IMAGES`] in a set is an error). Opened archives join `archives`,
+    /// for [`Self::run`].
+    fn add_source(
+        &mut self,
+        source: &Path,
+        max_per_archive: usize,
+        archives: &mut Vec<Option<OpenArchive<'a>>>,
+    ) -> Result<(), RuntimeError> {
         if accepts_ext(self.media_direct, ext_of(source)) {
             return self.push_in_place(source);
         }
-        if has_ext(source, "zip") {
+        if let Some(kind) = archive_kind(source) {
             let room = MAX_MEDIA_IMAGES
                 .saturating_sub(self.images.len())
-                .min(max_per_zip);
-            match zip_images(source, self.exts, self.limits, room) {
-                Ok(Some((mut archive, entries))) => {
-                    if entries.len() > room && max_per_zip == MAX_MEDIA_IMAGES {
+                .min(max_per_archive);
+            let whole = accepts_ext(self.exts, kind);
+            match archive_images(source, self.exts, self.limits, room, self.means) {
+                Ok(Some((archive, entries))) => {
+                    if entries.len() > room && max_per_archive == MAX_MEDIA_IMAGES {
                         return Err(too_many());
                     }
+                    let src = archives.len();
+                    archives.push(Some(archive));
                     for entry in entries.iter().take(room) {
-                        self.extract_entry(&mut archive, source, entry)?;
+                        self.allocate(src, source, Some(entry))?;
                     }
                     return Ok(());
                 }
-                // No image inside: a core reading zips gets the archive whole (step 3).
-                Ok(None) if accepts_ext(self.exts, "zip") => {}
+                // No image inside: a core reading the format gets the archive whole (step 3).
+                Ok(None) if whole => {}
                 Ok(None) => return Err(RuntimeError::NoContentInArchive(source.to_path_buf())),
-                // Invariant (2.0 behaviour kept): a zip refused by the inspection (too many entries, too large,
-                // corrupt) is still handed over whole when the core reads zips; the core does its own parsing.
-                Err(e) if accepts_ext(self.exts, "zip") => {
+                Err(e) if must_stop(&e) => return Err(e),
+                // Invariant (2.0 behaviour kept): an archive refused by the inspection (too many entries, too large,
+                // corrupt) is still handed over whole when the core reads its format; it does its own parsing.
+                Err(e) if whole => {
                     tracing::warn!(
-                        "zip {} not inspected ({e}): handed over whole, the core reads zips",
-                        source.display()
+                        "archive not inspected ({}): handed over whole, the core reads it",
+                        e.without_path()
                     );
                 }
                 Err(e) => return Err(e),
             }
         }
-        match self.policy {
-            MediaPolicy::Direct => self.push_in_place(source),
-            MediaPolicy::WorkingCopy => self.copy_plain(source).map(drop),
-        }
+        self.push_in_place(source)
     }
 
-    /// Working copy of a whole file; an existing regular file at the chosen name is adopted (`!fresh` only).
-    fn copy_plain(&mut self, source: &Path) -> Result<PathBuf, RuntimeError> {
-        let name = disk_file_name(&source.file_name().unwrap_or_default().to_string_lossy());
-        let size = fs::metadata(source).map_err(|e| io_error(source, e))?.len();
-        self.reserve(source, size)?;
+    /// Next image: a copy of `source`, or of its `entry`. Returns its path and the position of its job; no job when an
+    /// existing file is adopted (`!fresh` only).
+    fn allocate(
+        &mut self,
+        src: usize,
+        source: &Path,
+        entry: Option<&ArchiveEntry>,
+    ) -> Result<(PathBuf, Option<usize>), RuntimeError> {
+        let (name, size) = match entry {
+            Some(entry) => (disk_file_name(&entry.name), entry.declared),
+            None => (
+                disk_file_name(&source.file_name().unwrap_or_default().to_string_lossy()),
+                file_size(source)?,
+            ),
+        };
         let dest = self.dest_path(&name, size)?;
-        if !exists(&dest)? {
-            copy_file(source, &dest, self.max_copy)?;
-            self.written += size;
-            tracing::info!("working copy of {} created", source.display());
-        }
+        let job = if self.policy == MediaPolicy::Direct || !exists(&dest)? {
+            Some(self.queue(src, source, entry, size, dest.clone())?)
+        } else {
+            None
+        };
         self.push(dest.clone())?;
-        Ok(dest)
+        Ok((dest, job))
     }
 
-    /// Refuses `size` more bytes when the set would exceed `max_copy` in total (same error as one oversized file).
-    fn reserve(&self, source: &Path, size: u64) -> Result<(), RuntimeError> {
-        let total = self.written.saturating_add(size);
-        if size > self.max_copy || total > self.max_copy {
+    /// Refused when the set would exceed `max_copy` in total (same error as one oversized file).
+    fn queue(
+        &mut self,
+        src: usize,
+        source: &Path,
+        entry: Option<&ArchiveEntry>,
+        size: u64,
+        dest: PathBuf,
+    ) -> Result<usize, RuntimeError> {
+        let total = self.reserved.saturating_add(size);
+        if total > self.max_copy {
             return Err(copy_too_large(source, total, self.max_copy));
         }
-        Ok(())
+        self.reserved = total;
+        self.jobs.push(Job {
+            src,
+            source: source.to_path_buf(),
+            entry: entry.cloned(),
+            dest,
+        });
+        Ok(self.jobs.len() - 1)
     }
 
-    /// Copy (or extraction) of one planned image.
-    fn materialize(&mut self, plan: &mut Plan, i: usize) -> Result<PathBuf, RuntimeError> {
-        let src = plan.items[i].src;
-        let source = plan.sources[src].path.clone();
-        match (plan.items[i].entry.clone(), plan.archives[src].as_mut()) {
-            (Some(entry), Some(archive)) => self.extract_entry(archive, &source, &entry),
-            _ => self.copy_plain(&source),
-        }
-    }
-
-    fn extract_entry(
+    /// Writes the queued files. `archives[src]`: the archives of the jobs. Returns, for each job, what came out of a
+    /// `.7z`.
+    fn run(
         &mut self,
-        archive: &mut ZipArchive<BufReader<fs::File>>,
+        archives: &mut [Option<OpenArchive<'_>>],
+    ) -> Result<Vec<Option<SevenZipEntry>>, RuntimeError> {
+        let jobs = std::mem::take(&mut self.jobs);
+        let mut extracted = vec![None; jobs.len()];
+        // Jobs of each `.7z`.
+        let mut solid: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (i, job) in jobs.iter().enumerate() {
+            if is_cancelled(self.means.cancel) {
+                return Err(extraction_error(&job.source, ArchiveError::Cancelled));
+            }
+            match (
+                &job.entry,
+                archives.get_mut(job.src).and_then(Option::as_mut),
+            ) {
+                (Some(_), Some(OpenArchive::SevenZ(_))) => {
+                    match solid.iter_mut().find(|(src, _)| *src == job.src) {
+                        Some((_, picked)) => picked.push(i),
+                        None => solid.push((job.src, vec![i])),
+                    }
+                    continue;
+                }
+                (Some(entry), Some(OpenArchive::Zip(archive))) => {
+                    self.extract_zip_entry(archive, &job.source, entry, &job.dest)?;
+                }
+                _ => {
+                    self.written +=
+                        copy_file(&job.source, &job.dest, self.max_copy, self.means.cancel)?;
+                    tracing::info!("working copy of {} created", copy_name(&job.source));
+                }
+            }
+            self.made.push(job.dest.clone());
+        }
+        if solid.is_empty() {
+            return Ok(extracted);
+        }
+        let first = &jobs[solid[0].1[0]].source;
+        let _held = self
+            .means
+            .hold_gate()
+            .map_err(|e| extraction_error(first, e))?;
+        let mut passes = Vec::with_capacity(solid.len());
+        for (src, picked) in &solid {
+            let wanted: Vec<&ArchiveEntry> = picked
+                .iter()
+                .filter_map(|&i| jobs[i].entry.as_ref())
+                .collect();
+            if let Some(Some(OpenArchive::SevenZ(archive))) = archives.get(*src) {
+                let size = archive
+                    .pass_size(&wanted)
+                    .map_err(|e| extraction_error(&jobs[picked[0]].source, e))?;
+                passes.push((*src, picked, wanted, size));
+            }
+        }
+        let total = passes.iter().map(|(.., size)| size).sum();
+        let mut before = 0;
+        for (src, picked, wanted, size) in passes {
+            if let Some(Some(OpenArchive::SevenZ(archive))) = archives.get_mut(src) {
+                let means = self.means;
+                let mut report = |done, k: usize| {
+                    (means.progress)(PrepareProgress {
+                        done: before + done,
+                        total,
+                        entry: &wanted[k].name,
+                    });
+                };
+                let mut write = |k: usize, fill: &mut Fill<'_>| {
+                    let dest = &jobs[picked[k]].dest;
+                    extracted[picked[k]] = Some(write_7z_entry(dest, fill)?);
+                    self.made.push(dest.clone());
+                    Ok(())
+                };
+                archive
+                    .extract_each(&wanted, &mut write, &mut report)
+                    .map_err(|e| extraction_error(&jobs[picked[0]].source, e))?;
+            }
+            before += size;
+        }
+        Ok(extracted)
+    }
+
+    fn extract_zip_entry(
+        &mut self,
+        archive: &mut UserZip,
         zip: &Path,
         entry: &ArchiveEntry,
-    ) -> Result<PathBuf, RuntimeError> {
-        let dest = self.dest_path(&disk_file_name(&entry.name), entry.declared)?;
-        if self.policy == MediaPolicy::Direct || !exists(&dest)? {
-            self.reserve(zip, entry.declared)?;
-            let mut failure = None;
-            let mut extracted = 0;
-            // An entry lying about its size is cut by the remaining budget, not only by `max_size`.
-            let bound = self
-                .limits
-                .max_size
-                .min(self.max_copy.saturating_sub(self.written));
-            let written = write_atomic_with(&dest, FileMode::Default, |file| {
-                content::copy_entry(archive, zip, entry, bound, file, &dest)
-                    .map(|n| extracted = n)
-                    .map_err(|e| {
-                        failure = Some(e);
-                        io::Error::other("zip entry not extracted")
-                    })
-            });
-            if let Some(e) = failure {
-                return Err(e);
-            }
-            written.map_err(|e| io_error(&dest, e))?;
-            self.written += extracted;
-            tracing::info!(entry = %entry.name, "disk image extracted from {}", zip.display());
+        dest: &Path,
+    ) -> Result<(), RuntimeError> {
+        let mut failure = None;
+        let mut extracted = 0;
+        // An entry lying about its size is cut by the remaining budget, not only by `max_size`.
+        let bound = self
+            .limits
+            .max_size
+            .min(self.max_copy.saturating_sub(self.written));
+        let written = write_atomic_with(dest, FileMode::Default, |file| {
+            content::copy_entry(archive, zip, entry, bound, file, dest)
+                .map(|n| extracted = n)
+                .map_err(|e| {
+                    failure = Some(e);
+                    io::Error::other("zip entry not extracted")
+                })
+        });
+        if let Some(e) = failure {
+            return Err(e);
         }
-        self.push(dest.clone())?;
-        Ok(dest)
+        written.map_err(|e| io_error(dest, e))?;
+        self.written += extracted;
+        tracing::info!(entry = %entry.name, "disk image extracted from {}", copy_name(zip));
+        Ok(())
     }
 
     /// File given to `retro_load_game`: the only image, or a generated playlist. A user playlist whose kept
@@ -951,27 +956,53 @@ impl<'a> Stage<'a> {
         ranges: &[Range<usize>],
     ) -> Result<PathBuf, RuntimeError> {
         match self.images.as_slice() {
-            [only]
-                if shape.launch.is_none()
-                    && !shape.layout.is_some_and(UserPlaylist::has_directives) =>
-            {
-                Ok(only.clone())
+            [only] if !self.needs_playlist(shape) => Ok(only.clone()),
+            _ => {
+                let (path, text) = self.playlist(game, shape, ranges)?;
+                if !holds(&path, &text) {
+                    let new = !exists(&path)?;
+                    write_atomic_with(&path, FileMode::Default, |f| io::Write::write_all(f, &text))
+                        .map_err(|e| io_error(&path, e))?;
+                    if new {
+                        self.made.push(path.clone());
+                    }
+                }
+                Ok(path)
             }
-            _ => self.write_playlist(game, shape, ranges),
         }
+    }
+
+    /// Same file as [`Self::content`] without writing anything: `None` when the playlist is not there as it should be.
+    fn content_in_place(
+        &mut self,
+        game: &str,
+        shape: Shape<'_>,
+        ranges: &[Range<usize>],
+    ) -> Result<Option<PathBuf>, RuntimeError> {
+        if !self.needs_playlist(shape) {
+            return Ok(self.images.first().cloned());
+        }
+        let (path, text) = self.playlist(game, shape, ranges)?;
+        Ok(holds(&path, &text).then_some(path))
+    }
+
+    fn needs_playlist(&self, shape: Shape<'_>) -> bool {
+        self.images.len() != 1
+            || shape.launch.is_some()
+            || shape.layout.is_some_and(UserPlaylist::has_directives)
     }
 
     /// `<game>.m3u` next to the copies (relative names for the copies, absolute paths otherwise) or in the temp
     /// directory (absolute paths). `layout` (a user playlist) puts its kept `#` lines and labels back in place;
     /// `ranges[k]` are the images given by its `k`-th entry. `launch` (validated by [`validate_launch`]):
-    /// `Command` ⇒ first line `#COMMAND:<launch>`; `Program` ⇒ first entry `<image>:<launch>`. Rewritten only
-    /// when its content changes.
-    fn write_playlist(
+    /// `Command` ⇒ first line `#COMMAND:<launch>`; `Program` ⇒ first entry `<image>:<launch>`. Returns the path and
+    /// the text.
+    fn playlist(
         &mut self,
         game: &str,
         shape: Shape<'_>,
         ranges: &[Range<usize>],
-    ) -> Result<PathBuf, RuntimeError> {
+    ) -> Result<(PathBuf, Vec<u8>), RuntimeError> {
         let Shape { layout, launch } = shape;
         let dir = self.dest_dir()?;
         let path = dir.join(format!("{game}.m3u"));
@@ -1050,12 +1081,59 @@ impl<'a> Stage<'a> {
                 }
             }
         }
-        let unchanged = read_bounded(&path, text.len()).is_ok_and(|old| old == text);
-        if !unchanged {
-            write_atomic_with(&path, FileMode::Default, |f| io::Write::write_all(f, &text))
-                .map_err(|e| io_error(&path, e))?;
+        Ok((path, text))
+    }
+}
+
+fn holds(path: &Path, text: &[u8]) -> bool {
+    read_bounded(path, text.len()).is_ok_and(|old| old == text)
+}
+
+fn file_size(path: &Path) -> Result<u64, RuntimeError> {
+    fs::metadata(path)
+        .map(|m| m.len())
+        .map_err(|e| io_error(path, e))
+}
+
+/// Writes one entry of a `.7z`, and says what its content was.
+fn write_7z_entry(dest: &Path, fill: &mut Fill<'_>) -> Result<SevenZipEntry, ArchiveError> {
+    struct Summed<'f> {
+        file: &'f mut fs::File,
+        size: u64,
+        crc: crc32fast::Hasher,
+    }
+    impl io::Write for Summed<'_> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            let n = self.file.write(data)?;
+            self.crc.update(&data[..n]);
+            self.size += n as u64;
+            Ok(n)
         }
-        Ok(path)
+        fn flush(&mut self) -> io::Result<()> {
+            self.file.flush()
+        }
+    }
+    let mut failure = None;
+    let mut entry = SevenZipEntry { size: 0, crc32: 0 };
+    let written = write_atomic_with(dest, FileMode::Default, |file| {
+        let mut out = Summed {
+            file,
+            size: 0,
+            crc: crc32fast::Hasher::new(),
+        };
+        if let Err(e) = fill(&mut out) {
+            failure = Some(e);
+            return Err(io::Error::other("7z entry not extracted"));
+        }
+        entry = SevenZipEntry {
+            size: out.size,
+            crc32: out.crc.finalize(),
+        };
+        Ok(())
+    });
+    match failure {
+        Some(e) => Err(e),
+        None => written.map(|()| entry).map_err(write_error),
     }
 }
 
@@ -1074,28 +1152,55 @@ fn copy_too_large(source: &Path, size: u64, max: u64) -> RuntimeError {
 /// An opened, untrusted zip archive.
 pub(crate) type UserZip = ZipArchive<BufReader<fs::File>>;
 
-/// Opens a zip as untrusted input and lists, from its central directory only, up to `max + 1` entries the core
-/// accepts (`workcopy::zip_entry_accepted`: never `zip`, `7z` nor `m3u`; links and folders skipped); one more
-/// than allowed, so that an oversized set is reported instead of silently losing disks. `None`: no such entry.
-pub(crate) fn zip_images(
-    zip: &Path,
+/// An opened, untrusted archive of the user.
+pub(crate) enum OpenArchive<'c> {
+    Zip(UserZip),
+    SevenZ(Box<SevenZ<'c>>),
+}
+
+/// Extension of the archives that are opened, `None` for any other file.
+pub(crate) fn archive_kind(path: &Path) -> Option<&'static str> {
+    ["zip", "7z"].into_iter().find(|kind| has_ext(path, kind))
+}
+
+/// Opens an archive as untrusted input and lists, without decoding anything, up to `max + 1` entries the core accepts
+/// (`workcopy::archived_image_accepted`: never an archive nor a playlist; links and folders skipped); one more than
+/// allowed, so that an oversized set is reported instead of silently losing disks. `None`: no such entry.
+pub(crate) fn archive_images<'c>(
+    path: &Path,
     exts: &[String],
     limits: Limits,
     max: usize,
-) -> Result<Option<(UserZip, Vec<ArchiveEntry>)>, RuntimeError> {
-    let mut archive = content::open_archive(zip, limits)?;
-    let entries = content::accepted_entries(
-        &mut archive,
-        zip,
-        |name| workcopy::zip_entry_accepted(exts, name),
-        max.saturating_add(1),
-    )?;
-    // Logical disk order, whatever the order of the central directory (a `.m3u` lists them as extracted).
-    Ok((!entries.is_empty()).then(|| {
-        let mut entries = entries;
-        crate::diskorder::sort_zip_disks(&mut entries);
-        (archive, entries)
-    }))
+    means: &Means<'c>,
+) -> Result<Option<(OpenArchive<'c>, Vec<ArchiveEntry>)>, RuntimeError> {
+    let accept = |name: &str| workcopy::archived_image_accepted(exts, name);
+    let max = max.saturating_add(1);
+    let (archive, mut entries) = if has_ext(path, "7z") {
+        if is_dos(exts) {
+            // One file out of a DOS game is not the game: whole or not at all.
+            return if accepts_ext(exts, "7z") {
+                Ok(None)
+            } else {
+                Err(RuntimeError::InvalidMediaSet(
+                    "a .7z cannot be used as a disk of a DOS game".into(),
+                ))
+            };
+        }
+        let _held = means.hold_gate().map_err(|e| extraction_error(path, e))?;
+        let archive = SevenZ::open(path, means.cancel).map_err(|e| extraction_error(path, e))?;
+        let entries = archive.accepted(accept, max);
+        (OpenArchive::SevenZ(Box::new(archive)), entries)
+    } else {
+        let mut archive = content::open_archive(path, limits)?;
+        let entries = content::accepted_entries(&mut archive, path, accept, max)?;
+        (OpenArchive::Zip(archive), entries)
+    };
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    // Logical disk order, whatever the order of the archive (a `.m3u` lists them as extracted).
+    crate::diskorder::sort_zip_disks(&mut entries);
+    Ok(Some((archive, entries)))
 }
 
 fn exists(path: &Path) -> Result<bool, RuntimeError> {
@@ -1121,8 +1226,13 @@ fn path_bytes(path: &Path) -> Result<Vec<u8>, RuntimeError> {
         .ok_or_else(|| RuntimeError::InvalidMediaSet(format!("non UTF-8 path {}", path.display())))
 }
 
-/// Streams `source` into `dest` atomically; `source` is only read.
-fn copy_file(source: &Path, dest: &Path, max: u64) -> Result<(), RuntimeError> {
+/// Streams `source` into `dest` atomically; `source` is only read. Returns the bytes copied.
+fn copy_file(
+    source: &Path,
+    dest: &Path,
+    max: u64,
+    cancel: &AtomicBool,
+) -> Result<u64, RuntimeError> {
     let mut input = fs::File::open(source).map_err(|e| io_error(source, e))?;
     let meta = input.metadata().map_err(|e| io_error(source, e))?;
     if !meta.is_file() {
@@ -1139,12 +1249,16 @@ fn copy_file(source: &Path, dest: &Path, max: u64) -> Result<(), RuntimeError> {
     }
     let mut read_error = None;
     let mut grown = None;
+    let mut copied = 0;
     let written = write_atomic_with(dest, FileMode::Default, |out| {
         // The file may grow after `metadata`: one byte past the limit detects it.
         let mut limited = (&mut input).take(max + 1);
         let mut buf = vec![0u8; 64 * 1024];
         let mut total = 0u64;
         loop {
+            if is_cancelled(cancel) {
+                return Err(io::Error::other("cancelled"));
+            }
             let n = match limited.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
@@ -1162,6 +1276,7 @@ fn copy_file(source: &Path, dest: &Path, max: u64) -> Result<(), RuntimeError> {
             grown = Some(total);
             return Err(io::Error::other("source too large"));
         }
+        copied = total;
         Ok(())
     });
     if let Some(e) = read_error {
@@ -1173,7 +1288,11 @@ fn copy_file(source: &Path, dest: &Path, max: u64) -> Result<(), RuntimeError> {
             size,
         });
     }
-    written.map_err(|e| io_error(dest, e))
+    if written.is_err() && is_cancelled(cancel) {
+        return Err(extraction_error(source, ArchiveError::Cancelled));
+    }
+    written.map_err(|e| io_error(dest, e))?;
+    Ok(copied)
 }
 
 /// `#` lines of a user `.m3u` copied into a generated one (design v3.0 §3.5.1, white list): `#SAVEDISK:` (puae:
@@ -1395,14 +1514,6 @@ fn playlist_entry_path(entry: &str) -> PathBuf {
     }
 }
 
-/// Deletes `<saves_core_dir>/<game>.disks` (menu « Réinitialiser les disquettes »); the core must not be running
-/// that game. Returns `false` when there was nothing to delete. A game whose copies live in a suffixed
-/// `<game> (n).disks` folder ([`PreparedMedia::work_dir`]) must be reset with [`reset_work_dir`]: this function
-/// would delete the copies of the other game owning `<game>.disks`.
-pub fn reset_working_copies(saves_core_dir: &Path, game: &str) -> Result<bool, RuntimeError> {
-    remove_work_dir(&work_dir_for(saves_core_dir, game))
-}
-
 /// Deletes the save files a core wrote next to its saves for one game (`game_saves` of `cores.toml`, design
 /// v3.0 §3.5.3; puae: `{game}.save*.adf` created for `#SAVEDISK:`), and returns the deleted paths. The core must
 /// not be running that game.
@@ -1579,42 +1690,6 @@ impl SaveGlob {
     }
 }
 
-/// Deletes one working-copy folder, normally [`PreparedMedia::work_dir`] of the game (the core must not be
-/// running it). Refused unless `work_dir` is a `*.disks` entry directly inside `saves_core_dir`. Returns `false`
-/// when there was nothing to delete.
-pub fn reset_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, RuntimeError> {
-    let named_disks = work_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.len() > ".disks".len() && n.ends_with(".disks"));
-    if work_dir.parent() != Some(saves_core_dir) || !named_disks {
-        return Err(RuntimeError::InvalidMediaSet(format!(
-            "{} is not a working-copy folder of {}",
-            work_dir.display(),
-            saves_core_dir.display()
-        )));
-    }
-    remove_work_dir(work_dir)
-}
-
-fn remove_work_dir(dir: &Path) -> Result<bool, RuntimeError> {
-    let meta = match fs::symlink_metadata(dir) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(io_error(dir, e)),
-    };
-    // A link in place of the folder: remove the link, never what it points to (`remove_dir_all` does not
-    // follow links inside the folder either).
-    let removed = if meta.is_dir() {
-        fs::remove_dir_all(dir)
-    } else {
-        remove_link(dir)
-    };
-    removed.map_err(|e| io_error(dir, e))?;
-    tracing::info!("working copies removed: {}", dir.display());
-    Ok(true)
-}
-
 /// Removes a file or a link without following it.
 fn remove_link(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
@@ -1746,8 +1821,9 @@ impl Disks<'_> {
     /// `File` / `NoGame` sessions, whose policy is unknown) the core gets a working copy in
     /// the game's working-copy folder ([`PreparedMedia::work_dir`], else `<saves>/<core_id>/<game>.disks/`): the
     /// copy made the last time the same source was added is reused (with its progress), otherwise a new copy is
-    /// made under a free name (never merged with a file of another source); a zip the core cannot read
-    /// gives its first accepted entry. The generated playlist is unchanged; a working copy is recorded in the
+    /// made under a free name (never merged with a file of another source); an archive the core cannot read
+    /// gives its first accepted entry. A `.7z` is extracted here, on the calling thread; if another one is still being
+    /// decoded after 2 s, [`ArchiveError::Busy`] and the list is unchanged. The generated playlist is unchanged; a working copy is recorded in the
     /// folder's manifest and re-added at the next sessions (`EmulatorOptions::restore_added_disks`). At most
     /// [`MAX_MEDIA_IMAGES`] images: beyond, the addition is refused (nothing is forgotten to make room).
     pub fn add(&mut self, image: &Path) -> Result<u32, RuntimeError> {
@@ -1791,7 +1867,7 @@ impl Disks<'_> {
         if let Some(prepared) = self.emulator.prepared.as_mut() {
             prepared.images.push(path.to_path_buf());
         }
-        tracing::info!(index = num, "disk {} added", path.display());
+        tracing::info!(index = num, "disk {} added", copy_name(path));
         Ok(num)
     }
 }
@@ -1815,30 +1891,41 @@ impl Emulator {
             .media_rules
             .clone()
             .unwrap_or_else(|| MediaRules::new(MediaPolicy::WorkingCopy));
-        let work_dir = self
-            .prepared
-            .as_ref()
-            .and_then(|p| p.work_dir.clone())
-            .unwrap_or_else(|| work_dir_for(&self.save_root.join(&self.core_id), &self.game_name));
         let exts = self.core.system_info().valid_extensions.clone();
-        if rules.policy == MediaPolicy::WorkingCopy && !rules.is_direct(image) {
+        let gate = Arc::clone(&self.decode_gate);
+        let temp_root = std::env::temp_dir();
+        let means = Means::direct(&temp_root, &gate);
+        let copied = rules.policy == MediaPolicy::WorkingCopy && !rules.is_direct(image);
+        let unprotected = self.prepared.as_ref().is_some_and(|p| p.unprotected);
+        if copied && !unprotected {
             let known = self
                 .prepared
                 .as_ref()
                 .map(|p| p.images.as_slice())
                 .unwrap_or_default();
-            return stage_added_copy(
-                &work_dir,
+            let prepared_dir = self.prepared.as_ref().and_then(|p| p.work_dir.clone());
+            let saves_core_dir = self.save_root.join(&self.core_id);
+            let game = game_name_from_str(&self.game_name);
+            let added = copies::Added {
                 image,
-                &exts,
-                self.limits,
-                rules.max_copy_bytes,
+                rules: &rules,
+                exts: &exts,
+                limits: self.limits,
                 known,
-            );
+                means: &means,
+            };
+            return match prepared_dir {
+                // The session holds the lock.
+                Some(dir) => added.copy_to(&dir),
+                None => added.copy_alone(&saves_core_dir, &game, &mut self.copy_locks),
+            };
         }
-        let mut stage = Stage::new(MediaPolicy::Direct, &exts, self.limits, work_dir)?;
-        stage.media_direct = &rules.media_direct;
-        stage.max_copy = rules.max_copy_bytes;
+        let policy = if copied {
+            MediaPolicy::WorkingCopy
+        } else {
+            MediaPolicy::Direct
+        };
+        let mut stage = Stage::new(policy, &rules, &exts, self.limits, &means);
         stage.temp_dir = self.prepared.as_ref().and_then(|p| p.temp_dir.clone());
         // Names already handed to the core keep theirs; a new name never overwrites them in the temp directory.
         stage.fresh = true;
@@ -1847,7 +1934,20 @@ impl Emulator {
                 stage.used.insert(name.to_string_lossy().to_lowercase());
             }
         }
-        stage.add_source(image, 1)?;
+        if copied {
+            // Unprotected session: beside its other copies.
+            if let Some(temp) = &stage.temp_dir {
+                stage.work_dir = temp.path().to_path_buf();
+            }
+            let image = [image.to_path_buf()];
+            let mut plan = Plan::new(&image, &exts, self.limits, 1, stage.max_copy, &means)?;
+            stage.allocate(0, &image[0], plan.items[0].entry.as_ref())?;
+            stage.run(&mut plan.archives)?;
+        } else {
+            let mut archives = Vec::new();
+            stage.add_source(image, 1, &mut archives)?;
+            stage.run(&mut archives)?;
+        }
         let path = stage
             .images
             .pop()
@@ -1859,74 +1959,6 @@ impl Emulator {
     }
 }
 
-/// Working copy of a disk added from the menu, in `work_dir`. The folder's manifest remembers which source each
-/// added copy comes from, so adding the same source again (in a later session) gives back the same copy and its
-/// progress; a copy already handed to the core this session (`known`) is never given twice. Anything else gets
-/// a new copy under a free name: an added disk never adopts a file it did not record. A folder without a
-/// readable manifest (earlier version, damaged) still gets the copy but nothing is recorded there.
-fn stage_added_copy(
-    work_dir: &Path,
-    image: &Path,
-    exts: &[String],
-    limits: Limits,
-    max_copy: u64,
-    known: &[PathBuf],
-) -> Result<PathBuf, RuntimeError> {
-    let mut manifest = match workcopy::inspect(work_dir, is_disk_file_name)? {
-        DirState::Absent => Some(Vec::new()),
-        DirState::Manifest(entries) => Some(entries),
-        DirState::Legacy | DirState::Unreadable => None,
-        DirState::NotDir => {
-            return Err(RuntimeError::InvalidMediaSet(format!(
-                "{} is not a folder",
-                work_dir.display()
-            )));
-        }
-    };
-    if manifest
-        .as_ref()
-        .is_some_and(|m| m.len() >= workcopy::MAX_MANIFEST_ENTRIES)
-    {
-        return Err(list_full());
-    }
-    let mut plan = Plan::new(&[image.to_path_buf()], exts, limits, 1, max_copy)?;
-    if let Some(entries) = manifest.as_mut() {
-        let present = workcopy::present(work_dir, entries)?;
-        let in_use = |e: &ManifestEntry| known.iter().any(|k| *k == work_dir.join(&e.copy));
-        if let Some(j) = workcopy::find_added(entries, &present, &mut plan, in_use)? {
-            entries[j].refresh(&plan.sources[0]);
-            workcopy::write(work_dir, entries)?;
-            let path = work_dir.join(&entries[j].copy);
-            tracing::info!("working copy {} reused", path.display());
-            return Ok(path);
-        }
-    }
-    let mut stage = Stage::new(
-        MediaPolicy::WorkingCopy,
-        exts,
-        limits,
-        work_dir.to_path_buf(),
-    )?;
-    stage.max_copy = max_copy;
-    stage.fresh = true;
-    stage.used.insert(MANIFEST_NAME.to_lowercase());
-    for name in known.iter().filter_map(|k| k.file_name()) {
-        stage.used.insert(name.to_string_lossy().to_lowercase());
-    }
-    let path = stage.materialize(&mut plan, 0)?;
-    if let Some(mut entries) = manifest {
-        let name = plan.items[0].entry.as_ref().map(|e| e.name.clone());
-        entries.push(ManifestEntry::new(
-            Origin::Added,
-            copy_name(&path),
-            name,
-            &mut plan.sources[0],
-        )?);
-        workcopy::write(work_dir, &entries)?;
-    }
-    Ok(path)
-}
-
 #[cfg(test)]
 mod launch_tests;
 
@@ -1934,6 +1966,7 @@ mod launch_tests;
 mod tests {
     use super::*;
     use crate::content::tests::build_zip;
+    use crate::workcopy::{DirState, MANIFEST_NAME, Manifest, Origin};
     use tempfile::TempDir;
 
     fn exts() -> Vec<String> {
@@ -1976,14 +2009,14 @@ mod tests {
         ) -> Result<PreparedMedia, RuntimeError> {
             prepare_media(set, &MediaRules::new(policy), &exts(), &self.saves())
         }
-        /// Every file under the temp root except `roms/`, relative.
+        /// Every file under the temp root except `roms/` and the locks (never deleted), relative.
         fn written(&self) -> Vec<String> {
             fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
                 for e in fs::read_dir(dir).unwrap() {
                     let p = e.unwrap().path();
                     if p.is_dir() {
                         walk(&p, root, out);
-                    } else {
+                    } else if !p.to_string_lossy().ends_with(".disks.lock") {
                         out.push(
                             p.strip_prefix(root)
                                 .unwrap()
@@ -2009,6 +2042,36 @@ mod tests {
         }
     }
 
+    fn with_means<T>(f: impl FnOnce(&Means<'_>) -> T) -> T {
+        f(&Means::direct(&std::env::temp_dir(), &Mutex::new(())))
+    }
+
+    /// `prepare_media` with other limits.
+    fn prepare_limited(
+        set: &MediaSet,
+        rules: &MediaRules,
+        exts: &[String],
+        saves: &Path,
+        limits: Limits,
+    ) -> Result<PreparedMedia, RuntimeError> {
+        with_means(|means| prepare_media_with(set, rules, exts, saves, limits, means))
+            .map(|(media, _)| media)
+    }
+
+    fn add_copy(dir: &Path, image: &Path, known: &[PathBuf]) -> Result<PathBuf, RuntimeError> {
+        with_means(|means| {
+            copies::Added {
+                image,
+                rules: &MediaRules::new(MediaPolicy::WorkingCopy),
+                exts: &exts(),
+                limits: Limits::DEFAULT,
+                known,
+                means,
+            }
+            .copy_to(dir)
+        })
+    }
+
     fn snapshot(paths: &[PathBuf]) -> Vec<Vec<u8>> {
         paths.iter().map(|p| fs::read(p).unwrap()).collect()
     }
@@ -2024,16 +2087,7 @@ mod tests {
         fs::write(&p.images[0], b"progress").unwrap();
         let emu_stage = |prepared: &PreparedMedia, src: &Path| {
             let work = prepared.work_dir.clone().unwrap();
-            let exts = exts();
-            let mut st =
-                Stage::new(MediaPolicy::WorkingCopy, &exts, Limits::DEFAULT, work).unwrap();
-            st.fresh = true;
-            for k in &prepared.images {
-                st.used
-                    .insert(k.file_name().unwrap().to_string_lossy().to_lowercase());
-            }
-            st.add_source(src, 1).unwrap();
-            st.images.pop().unwrap()
+            add_copy(&work, src, &prepared.images).unwrap()
         };
         let added = emu_stage(&p, &other);
         assert_ne!(added, p.images[0]);
@@ -2824,8 +2878,8 @@ mod tests {
             ..Limits::DEFAULT
         };
         let wc = MediaRules::new(MediaPolicy::WorkingCopy);
-        let err = prepare_media_with(&set("Big", vec![zip]), &wc, &exts(), &f.saves(), limits)
-            .unwrap_err();
+        let err =
+            prepare_limited(&set("Big", vec![zip]), &wc, &exts(), &f.saves(), limits).unwrap_err();
         // The reader stops at the declared size and the CRC then fails: refused either way.
         assert!(
             matches!(
@@ -2835,7 +2889,7 @@ mod tests {
             "{err}"
         );
         let declared_too_big = f.file("Big2.zip", &build_zip(&[(b"big.st", &[7u8; 100], None)]));
-        let err = prepare_media_with(
+        let err = prepare_limited(
             &set("Big2", vec![declared_too_big]),
             &wc,
             &exts(),
@@ -2852,7 +2906,7 @@ mod tests {
             multi_disc: MultiDisc::Playlist,
             ..MediaRules::new(MediaPolicy::WorkingCopy)
         };
-        let err = prepare_media_with(
+        let err = prepare_limited(
             &set("P", vec![plain.clone()]),
             &small,
             &exts(),
@@ -3102,7 +3156,8 @@ mod tests {
         fs::write(&manifest, text).unwrap();
         f.prepare(&set("G", vec![src]), MediaPolicy::WorkingCopy)
             .unwrap();
-        let DirState::Manifest(entries) = workcopy::inspect(&dir, is_disk_file_name).unwrap()
+        let DirState::Manifest(Manifest { entries, .. }) =
+            workcopy::inspect(&dir, is_disk_file_name).unwrap()
         else {
             panic!("manifest unreadable after rewrite");
         };
@@ -3128,7 +3183,7 @@ mod tests {
         }
         fs::write(&manifest, &text).unwrap();
         assert!(matches!(
-            stage_added_copy(&dir, &extra, &exts(), Limits::DEFAULT, MAX_COPY_BYTES, &[]),
+            add_copy(&dir, &extra, &[]),
             Err(RuntimeError::DiskListFull { .. })
         ));
         assert_eq!(fs::read_to_string(&manifest).unwrap(), text);
@@ -3147,7 +3202,9 @@ mod tests {
             .unwrap();
         let state = |p: &PreparedMedia| {
             let dir = p.work_dir.clone().unwrap();
-            let DirState::Manifest(e) = workcopy::inspect(&dir, is_disk_file_name).unwrap() else {
+            let DirState::Manifest(Manifest { entries: e, .. }) =
+                workcopy::inspect(&dir, is_disk_file_name).unwrap()
+            else {
                 panic!()
             };
             let present = workcopy::present(&dir, &e).unwrap();
@@ -3155,16 +3212,19 @@ mod tests {
         };
         let (e1, p1) = state(&first);
         let (e2, p2) = state(&second);
-        let plan = Plan::new(
-            &[two],
-            &exts(),
-            Limits::DEFAULT,
-            MAX_MEDIA_IMAGES,
-            MAX_COPY_BYTES,
-        )
-        .unwrap();
-        assert!(plan.quick_match(&e2, &p2));
-        assert!(!plan.quick_match(&e1, &p1));
+        with_means(|means| {
+            let plan = Plan::new(
+                &[two],
+                &exts(),
+                Limits::DEFAULT,
+                MAX_MEDIA_IMAGES,
+                MAX_COPY_BYTES,
+                means,
+            )
+            .unwrap();
+            assert!(plan.quick_match(&e2, &p2));
+            assert!(!plan.quick_match(&e1, &p1));
+        });
     }
 
     #[test]
@@ -3405,9 +3465,7 @@ mod tests {
             .prepare(&set("Game", vec![own.clone()]), MediaPolicy::WorkingCopy)
             .unwrap();
         let work = p.work_dir.clone().unwrap();
-        let add = |src: &Path, known: &[PathBuf]| {
-            stage_added_copy(&work, src, &exts(), Limits::DEFAULT, MAX_COPY_BYTES, known).unwrap()
-        };
+        let add = |src: &Path, known: &[PathBuf]| add_copy(&work, src, known).unwrap();
         let added = add(&extra, &p.images);
         assert_eq!(added, work.join("Save.st"));
         fs::write(&added, b"saved game").unwrap();

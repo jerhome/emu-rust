@@ -81,12 +81,47 @@ pub enum RuntimeError {
         name: String,
     },
     /// The working copy cannot be locked and [`crate::UnprotectedCopy::Refuse`] was given: ask the user, then call
-    /// [`crate::prepare_launch`] again with [`crate::UnprotectedCopy::UseTemporary`].
+    /// [`crate::prepare_launch`] again with [`crate::UnprotectedCopy::UseTemporary`]. The game has no copies yet.
     #[error("the working copy of the game cannot be protected")]
     UnprotectedCopy,
+    /// Same as [`Self::UnprotectedCopy`] for a game whose floppies were already copied, with what it wrote on them: they
+    /// are kept, but this session would not use them.
+    #[error("the working copy of the game cannot be protected, and earlier copies exist")]
+    UnprotectedSavedCopy,
+    /// Savestates are refused in a session without protection ([`crate::Emulator::is_unprotected`]): a state may hold the
+    /// path of the working copies, which the core would then write to. Its working copies cannot be reset either.
+    #[error(
+        "the working copies of this session are temporary: savestates and reset are not available"
+    )]
+    UnprotectedSession,
+    /// The working copies of the game are being made, or deleted, by another window; nothing was done.
+    #[error("copies de travail de {game} utilisées par une autre fenêtre : réessayez")]
+    WorkingCopiesInUse {
+        /// `GameIdentity::save_name`.
+        game: String,
+    },
+    /// A copy made from a `.7z` (DOS) would not fit in the whole cache; nothing was decoded.
+    #[error(
+        "{archive} : une fois décompressé ({needed} octets), il dépasse le cache ({limit} octets) ; augmentez le cache dans les Réglages"
+    )]
+    CacheTooSmall {
+        /// File name of the archive, never its path. Untrusted text: clean it before display.
+        archive: String,
+        needed: u64,
+        /// `PrepareOptions::archive_cache_bytes`.
+        limit: u64,
+    },
 }
 
 impl RuntimeError {
+    /// For the log: no full path.
+    pub(crate) fn without_path(&self) -> String {
+        match self {
+            Self::Io { source, .. } => source.to_string(),
+            other => other.to_string(),
+        }
+    }
+
     /// The user cancelled a preparation or a folder snapshot: not an error to show.
     pub fn is_cancelled(&self) -> bool {
         matches!(

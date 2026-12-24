@@ -2276,4 +2276,7 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
     );
 }
 
+// The mock core only builds on Unix.
+#[cfg(unix)]
+mod e2e;
 mod prepare;

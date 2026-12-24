@@ -100,6 +100,23 @@ pub(crate) fn playlist_lists_7z(path: &Path) -> bool {
         })
 }
 
+/// Cartridges of computers (C64, CPC, MSX): read only, like those of consoles.
+const COMPUTER_CARTRIDGES: &[&str] = &["crt", "cpr", "rom", "mx1", "mx2"];
+
+/// A `.7z` holding a computer cartridge and no floppy, tape nor program: handled like a console cartridge (ADR 0027).
+fn is_computer_cartridge_archive(path: &Path) -> bool {
+    if !has_7z_ext(path) {
+        return false;
+    }
+    let extensions = crate::sevenz_names::extensions(path);
+    let cartridge = |e: &String| COMPUTER_CARTRIDGES.contains(&e.as_str());
+    extensions.with_data.iter().any(cartridge)
+        && !extensions
+            .with_data
+            .iter()
+            .any(|e| !cartridge(e) && is_disk_ext(e))
+}
+
 /// §2.4 (design v2.1-identite-disques): a `.zip` whose retained entries (non-empty files) all have a console extension
 /// is a console ROM archive. Only the header is read; an unreadable or empty archive is not.
 ///
@@ -118,12 +135,12 @@ fn is_console_archive(path: &Path) -> bool {
     !names.is_empty() && names.iter().all(|n| is_console_file(Path::new(n)))
 }
 
-/// `direct` computer cores that declare `zip` but insert no floppy from it (« Drive A: disc missing », checked
+/// `direct` computer cores that declare `zip` (or read no `.7z`) but insert no floppy from the archive (« Drive A: disc missing », checked
 /// with the real core): a zip is handed to them as a media set so the runtime extracts the images. No
 /// `cores.toml` key says this yet, hence the local list. hatarib is left out on purpose: it reads zips itself
 /// (Hatari), not checked with the real core, and the name of the modified floppy it writes to saves/ would change.
 /// Working-copy cores (hatari, puae, vice) always get media sets; dosbox_pure reads zips (`media_direct`).
-const NO_FLOPPY_FROM_ZIP: &[&str] = &["cap32"];
+const NO_FLOPPY_FROM_ARCHIVE: &[&str] = &["cap32"];
 
 fn is_known(prefs: &CorePreferences, id: &CoreId) -> bool {
     prefs
@@ -165,6 +182,9 @@ pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreference
             };
         }
     };
+    if files.len() == 1 && is_computer_cartridge_archive(&files[0]) {
+        return ContentSpec::File(files[0].clone());
+    }
     let id = CoreId::new(core_id);
     let policy = match id.as_ref().map(|id| prefs.media_policy(id)) {
         Some(CoreMediaPolicy::WorkingCopy) => MediaPolicy::WorkingCopy,
@@ -197,9 +217,10 @@ pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreference
             rules,
         };
     }
-    let floppy_zip =
-        files.len() == 1 && has_zip_ext(&files[0]) && NO_FLOPPY_FROM_ZIP.contains(&core_id);
-    if files.len() == 1 && policy == MediaPolicy::Direct && !floppy_zip {
+    let floppy_archive = files.len() == 1
+        && (has_zip_ext(&files[0]) || has_7z_ext(&files[0]))
+        && NO_FLOPPY_FROM_ARCHIVE.contains(&core_id);
+    if files.len() == 1 && policy == MediaPolicy::Direct && !floppy_archive {
         return ContentSpec::File(files[0].clone());
     }
     ContentSpec::Media {
@@ -638,6 +659,56 @@ mod tests {
             content_spec("mystery", &GameContent::Files(vec![broken]), &prefs),
             ContentSpec::File(_)
         ));
+    }
+
+    #[test]
+    fn cap32_receives_every_floppy_of_a_7z() {
+        let prefs = CorePreferences::builtin();
+        let dir = crate::test_dir::TestDir::new();
+        let path = dir.path().join("Two.7z");
+        crate::test_archive::write_7z(
+            &path,
+            &[("Two (Disk 1).dsk", b"a"), ("Two (Disk 2).dsk", b"b")],
+        );
+        match content_spec("cap32", &GameContent::Files(vec![path.clone()]), &prefs) {
+            ContentSpec::Media { set, rules } => {
+                assert_eq!(set.images, vec![path]);
+                assert_eq!(rules.policy, MediaPolicy::Direct);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Like a console cartridge (ADR 0027): the file of a computer cartridge is extracted for the game only.
+    #[test]
+    fn a_computer_cartridge_in_a_7z_is_a_file() {
+        let prefs = CorePreferences::builtin();
+        let dir = crate::test_dir::TestDir::new();
+        let file = |core: &str, name: &str, files: &[(&str, &[u8])]| {
+            let path = dir.path().join(name);
+            crate::test_archive::write_7z(&path, files);
+            matches!(
+                content_spec(core, &GameContent::Files(vec![path]), &prefs),
+                ContentSpec::File(_)
+            )
+        };
+        assert!(file("vice_x64", "crt.7z", &[("Game.CRT", b"cart")]));
+        assert!(file(
+            "vice_x64sc",
+            "readme.7z",
+            &[("Game.crt", b"c"), ("a.txt", b"x")]
+        ));
+        assert!(file("cap32", "cpr.7z", &[("Game.cpr", b"cart")]));
+        assert!(file("fmsx", "msx.7z", &[("Game.rom", b"cart")]));
+        assert!(file("bluemsx", "mx2.7z", &[("Game.mx2", b"cart")]));
+        assert!(!file("vice_x64", "d64.7z", &[("Game.d64", b"disk")]));
+        assert!(!file("vice_x64", "prg.7z", &[("Game.prg", b"prg")]));
+        assert!(!file(
+            "vice_x64",
+            "both.7z",
+            &[("a.crt", b"c"), ("b.d64", b"d")]
+        ));
+        assert!(!file("hatari", "st.7z", &[("Game.st", b"disk")]));
     }
 
     #[test]

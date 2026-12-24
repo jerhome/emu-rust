@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 use crate::content_dir::ContentDir;
 use crate::identity::{GameIdentity, SaveScope, identity_request_for, resolve_game_identity};
 use crate::input::{AnalogStick, InputBackend, InputFrame, KeyboardState, MouseState};
-use crate::media::{ContentSpec, Disks, MediaRules, MultiDisc, PreparedMedia, prepare_media_with};
+use crate::media::{ContentSpec, Disks, MediaRules, MultiDisc, PreparedMedia};
 use crate::prepare::{self, PreparedLaunch, Ready};
 use crate::saves::{
     FileMode, STATE_SLOTS, StateFileError, StateHeader, StateOrigin, core_id_from_path,
@@ -29,6 +29,7 @@ use crate::saves::{
 use crate::snapshot::{
     SnapshotLimits, SnapshotStatus, snapshot_folder, snapshot_path, snapshot_status, validate_start,
 };
+use crate::work_lock::GameLocks;
 
 /// Largest content accepted from an archive (declared or actually decompressed size): 512 MiB.
 pub const MAX_CONTENT_SIZE: u64 = 512 * 1024 * 1024;
@@ -169,6 +170,12 @@ pub struct Emulator {
     /// `ContentSpec::Media` sessions; holds the private temp directory of a `Direct` set (dropped after
     /// `core`, as `_content_dir`).
     pub(crate) prepared: Option<PreparedMedia>,
+    /// On the working copies the core uses; released after `core` too.
+    pub(crate) copy_locks: GameLocks,
+    /// Lock of the copy a DOS core reads in place of a `.7z`.
+    _zip_lock: GameLocks,
+    pub(crate) added_disks_not_restored: bool,
+    pub(crate) decode_gate: Arc<Mutex<()>>,
     /// `None` for `File` / `NoGame`: disks added from the menu then get working copies.
     /// Rules of a `ContentSpec::Media` session (disks added from the menu follow them too).
     pub(crate) media_rules: Option<MediaRules>,
@@ -362,7 +369,7 @@ impl Emulator {
         Self::load_with_limits(core, content, options, Limits::DEFAULT, None)
     }
 
-    /// A cartridge in a `.7z` is extracted here, which may take long: see [`crate::prepare_launch`]. If another one is
+    /// What comes from a `.7z` is extracted here, which may take long: see [`crate::prepare_launch`]. If another one is
     /// still being decoded after 2 s, the load fails with [`crate::ArchiveError::Busy`].
     ///
     /// 2.1 entry point: same as [`Self::load_content`] with an identity the caller resolved beforehand
@@ -464,17 +471,26 @@ impl Emulator {
         // Declared before `core`: on any error below, the core goes first, then the files it may hold open.
         let mut content_dir = None;
         let mut prepared = None;
+        let mut copy_locks = GameLocks::default();
+        let mut zip_lock = GameLocks::default();
         let mut core = Core::load(core_path, config)?;
         let mut media_rules = None;
         let mut folder_content_name = None;
         let ready = match ready {
             // Not prepared by the caller: done here, without progress nor cancellation.
-            Ready::Spec(spec) => prepare::extract_unprepared(
+            Ready::Spec(spec) => prepare::prepare_unprepared(
                 spec,
                 &core.system_info().valid_extensions,
+                &game_name,
+                &saves_core_dir,
+                prepare::Cache {
+                    core_dir: &options.cache_dir.join(&core_id),
+                    bytes: options.archive_cache_bytes,
+                },
+                limits,
                 &options.decode_gate,
             )?,
-            extracted => extracted,
+            prepared => prepared,
         };
         let source = match ready {
             Ready::Extracted(extracted) => {
@@ -493,18 +509,40 @@ impl Emulator {
                 content_dir = content.temp_dir;
                 Some(content.source)
             }
-            Ready::Spec(ContentSpec::Media { mut set, rules }) => {
-                set.name.clone_from(&game_name);
-                let exts = &core.system_info().valid_extensions;
-                // Working copies stay flat under `<saves>/<core_id>/` (`<save_name>.disks`), whatever the save
-                // directory handed to the core (2.1 identity design §2.1).
-                let media = prepare_media_with(&set, &rules, exts, &saves_core_dir, limits)?;
-                let source = GameSource::Path(media.content.clone());
-                prepared = Some(media);
-                media_rules = Some(rules);
-                Some(source)
+            Ready::Media(ready) => {
+                // Held whatever happens below, as `prepared`.
+                copy_locks = ready.locks;
+                let media = &*prepared.insert(ready.media);
+                media_rules = Some(ready.rules);
+                prepare::check_extensions(
+                    media,
+                    &ready.extensions,
+                    &core.system_info().valid_extensions,
+                )?;
+                Some(GameSource::Path(media.content.clone()))
+            }
+            // `prepare_unprepared` prepares every set.
+            Ready::Spec(ContentSpec::Media { .. }) => {
+                return Err(RuntimeError::InvalidMediaSet("set not prepared".into()));
             }
             Ready::Spec(ContentSpec::NoGame) => None,
+            Ready::Copy(copy) => {
+                zip_lock = copy.lock;
+                if !content::accepts(&core.system_info().valid_extensions, "copy.zip") {
+                    return Err(RuntimeError::PreparedFileRefused {
+                        name: copy
+                            .path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    });
+                }
+                Some(GameSource::Path(copy.path))
+            }
+            // `prepare_unprepared` converts it.
+            Ready::Spec(ContentSpec::ZipCopy { .. }) => {
+                return Err(RuntimeError::InvalidMediaSet("archive not prepared".into()));
+            }
             Ready::Spec(ContentSpec::Folder { dir, start, .. }) => {
                 let snapshot = snapshot_path(&options.cache_dir.join(&core_id), &game_name);
                 let path = prepare_folder(&dir, &snapshot, start.as_deref())?;
@@ -585,6 +623,10 @@ impl Emulator {
             sram_snapshot,
             _content_dir: content_dir,
             prepared,
+            copy_locks,
+            _zip_lock: zip_lock,
+            added_disks_not_restored: false,
+            decode_gate: options.decode_gate,
             media_rules,
             limits,
             keyboard_polled: false,
@@ -609,6 +651,33 @@ impl Emulator {
     /// `<saves>/<core_id>/<save_name>.disks`. Returned owned (the fallback is computed).
     pub fn work_dir(&self) -> Option<PathBuf> {
         crate::added::session_work_dir(self)
+    }
+
+    /// The working copies are temporary ([`crate::UnprotectedCopy::UseTemporary`]): nothing written on the disks is
+    /// kept, and [`Self::save_state`], [`Self::load_state`] and [`Self::work_dir_to_reset`] are refused with
+    /// [`RuntimeError::UnprotectedSession`].
+    pub fn is_unprotected(&self) -> bool {
+        self.prepared.as_ref().is_some_and(|p| p.unprotected)
+    }
+
+    /// Folder to give to [`crate::reset_work_dir`] once the emulator is dropped. Never deduce it from the name of the
+    /// game: in an unprotected session, that folder holds the progress of the other sessions.
+    pub fn work_dir_to_reset(&self) -> Result<Option<PathBuf>, RuntimeError> {
+        self.check_protected()?;
+        Ok(self.work_dir())
+    }
+
+    /// Disks added from the menu in an earlier session are missing from this one: another window was working on their
+    /// folder. They are kept, and will be back at the next launch.
+    pub fn added_disks_not_restored(&self) -> bool {
+        self.added_disks_not_restored
+    }
+
+    fn check_protected(&self) -> Result<(), RuntimeError> {
+        if self.is_unprotected() {
+            return Err(RuntimeError::UnprotectedSession);
+        }
+        Ok(())
     }
 
     /// Images prepared at load time (`ContentSpec::Media`), for the disk menu and « réinitialiser ».
@@ -875,6 +944,7 @@ impl Emulator {
 
     /// `encode_state` + `write_atomic` to `state_path(slot)`; returns the path.
     pub fn save_state(&mut self, slot: u8) -> Result<PathBuf, RuntimeError> {
+        self.check_protected()?;
         let path = self.state_path(slot)?;
         let payload = self.serialize_state()?;
         let header = StateHeader {
@@ -895,6 +965,7 @@ impl Emulator {
     /// Reads, `decode_state`s (`WrongCore` if another core id), warns on core version mismatch, then
     /// unserializes. On any error the running game is left untouched.
     pub fn load_state(&mut self, slot: u8) -> Result<(), RuntimeError> {
+        self.check_protected()?;
         let path = self.state_path(slot)?;
         let max = self.core.serialize_size() + STATE_READ_MARGIN;
         let bytes = read_bounded(&path, max).map_err(io_err(&path))?;

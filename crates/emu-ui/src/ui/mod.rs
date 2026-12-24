@@ -357,6 +357,8 @@ pub struct StatsView {
 
 /// Read-only data for one egui pass.
 pub struct UiData<'a> {
+    /// « Jouer quand même »: no state can be saved or loaded.
+    pub states_refused: bool,
     pub game: &'a str,
     /// Key of the core profile in the config (see `PadStyle::profile_key`).
     pub core_id: &'a str,
@@ -564,6 +566,11 @@ impl Overlay {
     pub fn end_capture(&mut self, notice: String) {
         self.capture = None;
         self.notice = Some(notice);
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     pub fn set_notice(&mut self, notice: impl Into<String>) {

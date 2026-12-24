@@ -74,8 +74,8 @@ pub use crate::cores_ui::{open_core_manager, open_free_bios_manager};
 pub use crate::crash_guard::check_previous_launches;
 pub use crate::custom::{AddWarning, Addability, addability, addability_with};
 pub use crate::dos_launch::{
-    clear_dos_cache, dos_cli_content, invalidate_core_caches, prepare_dos_snapshot,
-    system_cache_names,
+    DosCacheCleared, clear_dos_cache, dos_cli_content, invalidate_core_caches,
+    prepare_dos_snapshot, system_cache_names,
 };
 pub use crate::dry_run::{
     DRY_RUN_FRAMES, DRY_RUN_TIMEOUT, DryRunCommand, DryRunDir, DryRunVerdict, GameCopyError,

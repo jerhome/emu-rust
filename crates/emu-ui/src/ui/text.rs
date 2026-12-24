@@ -793,10 +793,45 @@ pub fn core_copy_failed(path: &std::path::Path, e: &dyn std::fmt::Display) -> St
     )
 }
 
-/// Floppies or a DOS game in a `.7z`, for a core that does not read this format. TODO(#17): remove.
-pub const LAUNCH_7Z_DISKS: &str = "ce jeu utilise une archive .7z, dont emu-rust ne sait pas encore sortir les \
-                                   disquettes ni les jeux DOS. Décompressez-la ou refaites-la en .zip (puis rescannez \
-                                   la bibliothèque).";
+/// « Réinitialiser les disquettes » refused or failed; said by the library, where the game is not started again.
+pub fn reset_failed(title: &str, why: &str) -> String {
+    format!(
+        "La réinitialisation de « {} » a échoué : {why}",
+        sanitize_core_line(title)
+    )
+}
+
+/// A working copy that cannot be locked, on the command line: the confirmation only exists in the library.
+pub const LAUNCH_UNPROTECTED: &str = "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit serait \
+                                      perdu en quittant. Lancez ce jeu depuis la bibliothèque, qui propose de jouer \
+                                      quand même.";
+
+/// The reset stopped after the floppies.
+pub fn reset_partly_failed(title: &str, why: &str) -> String {
+    format!(
+        "Les disquettes de « {} » ont bien été réinitialisées, mais pas la sauvegarde du core : {why}",
+        sanitize_core_line(title)
+    )
+}
+
+/// After the reason of an archive that could not be opened, when floppies were taken out of it before.
+pub const REPLACED_ARCHIVE: &str = "Si vous avez remplacé cette archive par une autre, renommez la nouvelle : les \
+                                    disquettes déjà extraites de l'ancienne restent conservées.";
+
+/// Savestates in a « Jouer quand même » session: a state may hold the path of the temporary copies.
+pub const STATES_REFUSED: &str =
+    "Partie « Jouer quand même » : pas de sauvegarde d'état, ni à enregistrer ni à charger.";
+pub const RESET_UNPROTECTED: &str =
+    "Partie « Jouer quand même » : ses disquettes temporaires ne se réinitialisent pas.";
+pub const ADDED_DISKS_NOT_RESTORED: &str = "Disquettes ajoutées absentes : une autre fenêtre utilise leur dossier. \
+     Elles sont conservées et reviendront au prochain lancement.";
+
+pub const DOS_7Z_IN_LIST: &str = "ce jeu DOS cite une archive .7z dans une liste de disques, ce que son core ne sait \
+                                  pas lire : lancez l'archive seule, ou décompressez-la.";
+pub const DOS_7Z_ADDED: &str =
+    "Ce core DOS ne lit pas les .7z : décompressez l'archive avant de l'ajouter.";
+pub const DOS_CACHE_LINK: &str =
+    "le dossier from-7z du cache est un lien ou un fichier : rien n'y a été supprimé";
 
 /// « Jeu.7z : why », for a refusal of the command line (no title there).
 pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String {
@@ -814,15 +849,38 @@ pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String
 pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> {
     use emu_runtime::RuntimeError as E;
     match e {
+        // A read or a write that failed for now; the runtime's own messages of this kind are French already.
+        E::Extraction {
+            archive,
+            source: emu_runtime::ArchiveError::Io(io),
+        } if io.get_ref().is_none() => Some(format!(
+            "{} : lecture ou écriture impossible pour le moment ({io}) : réessayez.",
+            sanitize_core_line(archive)
+        )),
         E::Extraction { archive, source } => {
             Some(format!("{} : {source}", sanitize_core_line(archive)))
         }
+        E::CacheTooSmall {
+            archive,
+            needed,
+            limit,
+        } => Some(format!(
+            "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
+             Réglages.",
+            sanitize_core_line(archive),
+            format_size(*needed),
+            format_size(*limit)
+        )),
         E::PreparedFileRefused { name } => Some(format!(
             "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
              (écran Cores).",
             sanitize_core_line(name)
         )),
-        E::UnprotectedCopy => Some(
+        E::WorkingCopiesInUse { game } => Some(format!(
+            "copies de travail de « {} » utilisées par une autre fenêtre : réessayez.",
+            sanitize_core_line(game)
+        )),
+        E::UnprotectedCopy | E::UnprotectedSavedCopy => Some(
             "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit pourrait être perdu."
                 .to_owned(),
         ),
@@ -1389,6 +1447,44 @@ mod tests {
         assert_eq!(key_label(KeyCode::F2), "F2");
         assert_eq!(key_label(KeyCode::Numpad4), "4 (pavé num.)");
         assert_eq!(key_label(KeyCode::ArrowUp), "Flèche haut");
+    }
+
+    #[test]
+    fn a_cache_too_small_is_explained_in_french_and_clean() {
+        let e = emu_runtime::RuntimeError::CacheTooSmall {
+            archive: "Ke\u{202E}en\n.7z".to_owned(),
+            needed: 3 << 30,
+            limit: 2 << 30,
+        };
+        let shown = preparation_error(&e);
+        assert!(shown.starts_with("Ke en .7z : "), "{shown}");
+        assert!(
+            shown.contains("augmentez le cache dans les Réglages"),
+            "{shown}"
+        );
+        assert_eq!(extraction_error(&e), Some(shown));
+    }
+
+    #[test]
+    fn a_message_of_the_runtime_in_french_is_kept_as_is() {
+        let e = emu_runtime::RuntimeError::Extraction {
+            archive: "a.7z".to_owned(),
+            source: emu_runtime::ArchiveError::Io(std::io::Error::other(
+                "un dossier occupe la place",
+            )),
+        };
+        assert_eq!(preparation_error(&e), "a.7z : un dossier occupe la place");
+    }
+
+    #[test]
+    fn copies_used_by_another_window_are_said_in_french_and_clean() {
+        let e = emu_runtime::RuntimeError::WorkingCopiesInUse {
+            game: "Ga\u{202E}me\n2".to_owned(),
+        };
+        let expected =
+            "copies de travail de « Ga me 2 » utilisées par une autre fenêtre : réessayez.";
+        assert_eq!(preparation_error(&e), expected);
+        assert_eq!(extraction_error(&e).as_deref(), Some(expected));
     }
 
     #[test]

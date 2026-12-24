@@ -10,6 +10,7 @@ mod audio_reopen;
 mod audio_ring;
 mod content;
 mod content_dir;
+mod crash;
 mod dialog;
 mod diskorder;
 mod dry_run;
@@ -28,8 +29,11 @@ mod resample;
 mod saves;
 mod sevenz;
 mod snapshot;
+mod stored_zip;
 mod timing;
+mod work_lock;
 mod workcopy;
+mod zip_copy;
 
 pub use emu_libretro::{
     AvInfo, ControllerType, CoreMessage, CoreOption, CoreOptionCategory, CoreOptionValue,
@@ -93,3 +97,4 @@ pub use crate::snapshot::{
     SnapshotLimits, SnapshotReport, SnapshotStatus, snapshot_folder, snapshot_path, snapshot_status,
 };
 pub use crate::timing::FramePacer;
+pub use crate::zip_copy::{ZipCopiesCleared, clear_zip_copies, zip_copy_path};

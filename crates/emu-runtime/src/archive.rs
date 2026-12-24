@@ -51,6 +51,9 @@ pub enum ArchiveError {
     /// [`MAX_7Z_LIST_TIME`] passed.
     #[error("archive trop grosse : sa liste de fichiers est trop longue à lire")]
     ListTooLong,
+    /// The archive kept changing while it was being converted.
+    #[error("archive modifiée pendant la conversion : réessayez")]
+    Changed,
     /// Wrong CRC32, malformed data or a caught panic of the decoder.
     #[error("archive abîmée")]
     Corrupt,

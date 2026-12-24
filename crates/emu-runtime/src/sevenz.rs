@@ -1,4 +1,4 @@
-//! Reads one entry of a `.7z` (ADR 0027), as `emu_library::archive` does for the scan: the rules on coders, memory and
+//! Reads entries of a `.7z` (ADR 0027), as `emu_library::archive` does for the scan: the rules on coders, memory and
 //! time are the same (the crate graph forbids sharing them), the bounds on sizes are those of a launch.
 //!
 //! The archive is untrusted: `sevenz-rust2` decodes whatever a small header declares, so every bound is checked on the
@@ -17,12 +17,15 @@ use crate::archive::{
     ArchiveError, MAX_7Z_CODERS, MAX_7Z_DECODER_KIB, MAX_7Z_ENTRIES, MAX_7Z_HEADER_KIB,
     MAX_ARCHIVE_FILE_BYTES,
 };
-use crate::content::entry_file_name;
+use crate::content::{ArchiveEntry, entry_file_name};
+use crate::crash;
 use crate::emulator::MAX_CONTENT_SIZE;
 use crate::media::MAX_COPY_BYTES;
 
 /// Decoded bytes between two looks at the cancellation.
 const CHUNK: usize = 64 * 1024;
+/// 1970-01-01 in the dates of a `.7z`, counted by 100 ns since 1601.
+const UNIX_EPOCH_NT: u64 = 116_444_736_000_000_000;
 
 /// An open archive: the file listed is the file decoded, whatever happens to its path meanwhile. To be dropped after
 /// any error.
@@ -31,30 +34,84 @@ pub(crate) struct SevenZ<'c> {
     source: Source<'c>,
     /// Block of each entry with data.
     blocks: Vec<Option<usize>>,
+    bounds: Bounds,
     cancel: &'c AtomicBool,
 }
 
-/// A file entry; `name` is a safe single file name.
-#[derive(Debug)]
-pub(crate) struct Entry {
-    index: usize,
-    pub name: String,
+/// Writes one entry to the output it is given: see [`SevenZ::extract_each`].
+pub(crate) type Fill<'a> = dyn FnMut(&mut dyn Write) -> Result<(), ArchiveError> + 'a;
+
+/// Bounds on what the archive declares.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bounds {
+    pub entries: usize,
+    /// Decoded size of one entry.
+    pub entry: u64,
+    /// Decoded size of one block, up to its last wanted entry.
+    pub block: u64,
+}
+
+impl Bounds {
+    /// Cartridges and floppies.
+    const LAUNCH: Self = Self {
+        entries: MAX_7Z_ENTRIES,
+        entry: MAX_CONTENT_SIZE,
+        block: MAX_COPY_BYTES,
+    };
+}
+
+/// One line of the list of files, as the archive gives it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Listed<'a> {
+    /// For [`ArchiveEntry::index`].
+    pub index: usize,
+    /// With its folders. Untrusted.
+    pub path: &'a str,
+    pub kind: ListedKind,
+    pub size: u64,
+    /// Nanoseconds since the Unix epoch.
+    pub mtime: Option<u128>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListedKind {
+    File,
+    Folder,
+    /// Unix symbolic link or Windows reparse point.
+    Link,
+    /// Deletion mark of an update archive.
+    Deletion,
 }
 
 impl<'c> SevenZ<'c> {
     /// Reads the list of files, nothing else.
     pub fn open(path: &Path, cancel: &'c AtomicBool) -> Result<Self, ArchiveError> {
+        Self::open_within(path, cancel, Bounds::LAUNCH)
+    }
+
+    pub fn open_within(
+        path: &Path,
+        cancel: &'c AtomicBool,
+        bounds: Bounds,
+    ) -> Result<Self, ArchiveError> {
         let file = open_regular(path).map_err(read_error)?;
         let size = file.metadata().map_err(read_error)?.len();
         if size > MAX_ARCHIVE_FILE_BYTES {
             return Err(ArchiveError::FileTooLarge);
         }
         // An unwinding panic of the parser condemns the archive, not the application.
-        catch_unwind(AssertUnwindSafe(|| Self::list(file, size, cancel)))
-            .unwrap_or(Err(ArchiveError::Corrupt))
+        let opened = catch_unwind(AssertUnwindSafe(|| Self::list(file, size, cancel, bounds)))
+            .unwrap_or(Err(ArchiveError::Corrupt));
+        test_point::opened();
+        opened
     }
 
-    fn list(file: File, size: u64, cancel: &'c AtomicBool) -> Result<Self, ArchiveError> {
+    fn list(
+        file: File,
+        size: u64,
+        cancel: &'c AtomicBool,
+        bounds: Bounds,
+    ) -> Result<Self, ArchiveError> {
         test_point::reached(cancel);
         let mut source = Source::new(file, size, cancel);
         let password = Password::empty();
@@ -68,7 +125,7 @@ impl<'c> SevenZ<'c> {
                 other => other,
             })
         })?;
-        if archive.files.len() > MAX_7Z_ENTRIES {
+        if archive.files.len() > bounds.entries {
             return Err(ArchiveError::TooManyEntries);
         }
         let blocks = blocks_of_entries(&archive, &password, &mut source);
@@ -76,112 +133,232 @@ impl<'c> SevenZ<'c> {
             archive,
             source,
             blocks,
+            bounds,
             cancel,
         })
     }
 
-    /// First file whose name satisfies `accept`, in archive order: folders, links, deletion marks and names that are
-    /// no file name are skipped, as in a `.zip`.
-    pub fn first_accepted(&self, accept: impl Fn(&str) -> bool) -> Option<Entry> {
+    /// Another handle on the file being decoded, which may no longer be the one at its path. Its position is shared, which
+    /// the decoding does not mind.
+    pub fn file(&self) -> io::Result<File> {
+        self.source.file.try_clone()
+    }
+
+    /// The whole list, in archive order.
+    pub fn listed(&self) -> impl Iterator<Item = Listed<'_>> {
         self.archive
             .files
             .iter()
             .enumerate()
-            .find_map(|(index, f)| {
-                let link = f.has_windows_attributes && is_link(f.windows_attributes);
-                if f.is_directory || f.is_anti_item || link {
-                    return None;
-                }
-                let name = entry_file_name(f.name.as_bytes()).filter(|n| accept(n))?;
-                Some(Entry { index, name })
+            .map(|(index, f)| Listed {
+                index,
+                path: &f.name,
+                kind: if f.is_anti_item {
+                    ListedKind::Deletion
+                } else if f.has_windows_attributes && is_link(f.windows_attributes) {
+                    ListedKind::Link
+                } else if f.is_directory {
+                    ListedKind::Folder
+                } else {
+                    ListedKind::File
+                },
+                size: f.size,
+                mtime: f
+                    .has_last_modified_date
+                    .then(|| u64::from(f.last_modified_date).checked_sub(UNIX_EPOCH_NT))
+                    .flatten()
+                    .map(|t| u128::from(t) * 100),
             })
+    }
+
+    /// Files whose name satisfies `accept`, in archive order, `max` at most: folders, links, deletion marks and names
+    /// that are no file name are skipped, as in a `.zip`.
+    pub fn accepted(&self, accept: impl Fn(&str) -> bool, max: usize) -> Vec<ArchiveEntry> {
+        self.listed()
+            .filter(|f| f.kind == ListedKind::File)
+            .filter_map(|f| {
+                let name = entry_file_name(f.path.as_bytes()).filter(|n| accept(n))?;
+                Some(ArchiveEntry {
+                    index: f.index,
+                    name,
+                    declared: f.size,
+                })
+            })
+            .take(max)
+            .collect()
     }
 
     /// Writes the content of `entry` to `out`; on error `out` holds anything. In a solid archive the entries before
     /// it are decoded and dropped, in the same pass, and count in `progress` (`done`, `total`).
     pub fn extract(
         &mut self,
-        entry: &Entry,
+        entry: &ArchiveEntry,
         out: &mut dyn Write,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<(), ArchiveError> {
-        catch_unwind(AssertUnwindSafe(|| self.decode(entry.index, out, progress)))
-            .unwrap_or(Err(ArchiveError::Corrupt))
+        let total = self.pass_size(&[entry])?;
+        self.extract_each(&[entry], &mut |_, fill| fill(out), &mut |done, _| {
+            progress(done, total);
+        })
+    }
+
+    /// Bytes [`Self::extract_each`] will decode. Every bound on the declared properties is checked here.
+    pub fn pass_size(&self, wanted: &[&ArchiveEntry]) -> Result<u64, ArchiveError> {
+        let passes = self.passes(wanted)?;
+        Ok(passes.iter().map(|p| p.size).sum())
+    }
+
+    /// The blocks to decode, each once, up to its last wanted entry.
+    fn passes(&self, wanted: &[&ArchiveEntry]) -> Result<Vec<Pass>, ArchiveError> {
+        let mut passes: Vec<Pass> = Vec::new();
+        // Pass of each block: a DOS game may have tens of thousands of blocks, one per file.
+        let mut pass_of = vec![None; self.archive.blocks.len()];
+        for (k, entry) in wanted.iter().enumerate() {
+            let file = self
+                .archive
+                .files
+                .get(entry.index)
+                .ok_or(ArchiveError::Corrupt)?;
+            if !file.has_stream {
+                // An empty file: nothing is stored for it.
+                if file.size != 0 {
+                    return Err(ArchiveError::Corrupt);
+                }
+                continue;
+            }
+            let block = self.blocks.get(entry.index).copied().flatten();
+            let block = block.ok_or(ArchiveError::Corrupt)?;
+            let known = pass_of.get_mut(block).ok_or(ArchiveError::Corrupt)?;
+            match *known {
+                Some(pass) => {
+                    let pass: &mut Pass = &mut passes[pass];
+                    pass.wanted.push((entry.index, k));
+                }
+                None => {
+                    check_block(&self.archive.blocks[block])?;
+                    *known = Some(passes.len());
+                    passes.push(Pass {
+                        block,
+                        wanted: vec![(entry.index, k)],
+                        size: 0,
+                    });
+                }
+            }
+            if file.size > self.bounds.entry {
+                return Err(ArchiveError::ContentTooLarge);
+            }
+        }
+        for pass in &mut passes {
+            pass.wanted.sort_unstable();
+        }
+        for (index, (file, block)) in self.archive.files.iter().zip(&self.blocks).enumerate() {
+            let Some(pass) = block.and_then(|b| *pass_of.get(b)?) else {
+                continue;
+            };
+            let pass = &mut passes[pass];
+            if pass.wanted.last().is_some_and(|(last, _)| index <= *last) {
+                pass.size = pass.size.saturating_add(file.size);
+            }
+        }
+        if passes.iter().any(|p| p.size > self.bounds.block) {
+            return Err(ArchiveError::ContentTooLarge);
+        }
+        passes.sort_by_key(|p| p.block);
+        Ok(passes)
+    }
+
+    /// Decodes the `wanted` entries, a solid block once for all of them. `write(k, fill)` is called once for each, in
+    /// archive order: it gives `fill` the output of `wanted[k]` and returns what `fill` returned. `progress(done, k)`:
+    /// bytes decoded so far, entry `k` being the current or next one.
+    pub fn extract_each(
+        &mut self,
+        wanted: &[&ArchiveEntry],
+        write: &mut dyn FnMut(usize, &mut Fill<'_>) -> Result<(), ArchiveError>,
+        progress: &mut dyn FnMut(u64, usize),
+    ) -> Result<(), ArchiveError> {
+        catch_unwind(AssertUnwindSafe(|| self.decode(wanted, write, progress))).unwrap_or_else(
+            |payload| {
+                crash::go_on(payload);
+                Err(ArchiveError::Corrupt)
+            },
+        )
     }
 
     fn decode(
         &mut self,
-        index: usize,
-        out: &mut dyn Write,
-        progress: &mut dyn FnMut(u64, u64),
+        wanted: &[&ArchiveEntry],
+        write: &mut dyn FnMut(usize, &mut Fill<'_>) -> Result<(), ArchiveError>,
+        progress: &mut dyn FnMut(u64, usize),
     ) -> Result<(), ArchiveError> {
-        let wanted = self.archive.files.get(index).ok_or(ArchiveError::Corrupt)?;
-        if !wanted.has_stream {
-            // An empty file: nothing is stored for it.
-            return if wanted.size == 0 {
-                Ok(())
-            } else {
-                Err(ArchiveError::Corrupt)
-            };
+        let passes = self.passes(wanted)?;
+        for (k, entry) in wanted.iter().enumerate() {
+            if !self.archive.files[entry.index].has_stream {
+                write(k, &mut |_| Ok(()))?;
+            }
         }
-        let block = self.blocks.get(index).copied().flatten();
-        let block = block.ok_or(ArchiveError::Corrupt)?;
-        check_block(
-            self.archive
-                .blocks
-                .get(block)
-                .ok_or(ArchiveError::Corrupt)?,
-        )?;
-        if wanted.size > MAX_CONTENT_SIZE {
-            return Err(ArchiveError::ContentTooLarge);
-        }
-        let total = self
-            .archive
-            .files
-            .iter()
-            .zip(&self.blocks)
-            .take(index + 1)
-            .filter(|(_, b)| **b == Some(block))
-            .fold(0u64, |sum, (f, _)| sum.saturating_add(f.size));
-        if total > MAX_COPY_BYTES {
-            return Err(ArchiveError::ContentTooLarge);
-        }
-        progress(0, total);
-
         let password = Password::empty();
         let cancel = self.cancel;
         let mut buf = vec![0; CHUNK];
         let mut done = 0;
-        let mut outcome = None;
-        let decoded = decoder(block, &self.archive, &password, &mut self.source).for_each_entries(
-            &mut |entry, stream| {
-                let is_wanted = std::ptr::eq(entry, wanted);
-                // Every entry is read to its end here: the library would drain what is left without any
-                // cancellation, and it checks the CRC32 on the read that returns 0.
-                let copied = copy_entry(stream, entry.size, &mut buf, cancel, &mut |chunk| {
-                    if is_wanted {
-                        test_point::written()
-                            .and_then(|()| out.write_all(chunk))
-                            .map_err(write_error)?;
+        for pass in &passes {
+            let mut next = pass.wanted.iter().copied().peekable();
+            if let Some((_, k)) = next.peek() {
+                progress(done, *k);
+            }
+            let files = &self.archive.files;
+            let mut outcome = None;
+            let decoded = decoder(pass.block, &self.archive, &password, &mut self.source)
+                .for_each_entries(&mut |entry, stream| {
+                    let Some(&(index, k)) = next.peek() else {
+                        return Ok(false);
+                    };
+                    let is_wanted = std::ptr::eq(entry, &files[index]);
+                    // Every entry is read to its end here: the library would drain what is left without any
+                    // cancellation, and it checks the CRC32 on the read that returns 0.
+                    let copied = if is_wanted {
+                        next.next();
+                        write(k, &mut |out| {
+                            copy_entry(stream, entry.size, &mut buf, cancel, &mut |chunk| {
+                                test_point::written()
+                                    .and_then(|()| out.write_all(chunk))
+                                    .map_err(write_error)?;
+                                done += chunk.len() as u64;
+                                progress(done, k);
+                                Ok(())
+                            })
+                        })
+                    } else {
+                        copy_entry(stream, entry.size, &mut buf, cancel, &mut |chunk| {
+                            done += chunk.len() as u64;
+                            progress(done, k);
+                            Ok(())
+                        })
+                    };
+                    if copied.is_err() || next.peek().is_none() {
+                        outcome = Some(copied);
+                        return Ok(false);
                     }
-                    done += chunk.len() as u64;
-                    progress(done, total);
-                    Ok(())
+                    Ok(true)
                 });
-                if copied.is_err() || is_wanted {
-                    outcome = Some(copied);
-                    return Ok(false);
+            match outcome {
+                // What the library says after a failure of ours is only a consequence of it.
+                Some(Err(e)) => return Err(e),
+                Some(Ok(())) => {
+                    decoded.map_err(error_of)?;
                 }
-                Ok(true)
-            },
-        );
-        match outcome {
-            // What the library says after a failure of ours is only a consequence of it.
-            Some(Err(e)) => Err(e),
-            Some(Ok(())) => decoded.map(|_| ()).map_err(error_of),
-            None => Err(decoded.err().map_or(ArchiveError::Corrupt, error_of)),
+                None => return Err(decoded.err().map_or(ArchiveError::Corrupt, error_of)),
+            }
         }
+        Ok(())
     }
+}
+
+/// One block, with the wanted entries it holds: index in the archive, position in the request.
+struct Pass {
+    block: usize,
+    wanted: Vec<(usize, usize)>,
+    /// Bytes decoded, skipped entries included.
+    size: u64,
 }
 
 /// Gives the `declared` bytes of `stream` to `sink`, by bounded chunks: a few packed bytes can expand to hundreds of
@@ -516,7 +693,7 @@ impl Seek for Source<'_> {
 
 /// Opens `path` and checks that it is a regular file. On Unix the open is non-blocking, so a FIFO does not hang the
 /// launch (no effect on regular files).
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -542,6 +719,16 @@ pub(crate) mod test_point {
     pub(super) fn reached(_: &AtomicBool) {}
 
     #[cfg(not(test))]
+    pub(super) fn opened() {}
+
+    #[cfg(test)]
+    pub(super) fn opened() {
+        if let Some(other) = OPENED.take() {
+            other();
+        }
+    }
+
+    #[cfg(not(test))]
     pub(super) fn written() -> io::Result<()> {
         Ok(())
     }
@@ -558,6 +745,9 @@ pub(crate) mod test_point {
 
     #[cfg(test)]
     thread_local! {
+        /// What another program does, once, when an archive has just been opened.
+        pub(crate) static OPENED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
         pub(crate) static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         pub(crate) static CANCEL_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         pub(crate) static PANIC_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };

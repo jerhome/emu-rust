@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use emu_runtime::{ArchiveError, ContentSpec, PrepareProgress, PreparedLaunch, RuntimeError};
+use emu_runtime::{
+    ArchiveError, ContentSpec, PrepareProgress, PreparedLaunch, RuntimeError, UnprotectedCopy,
+};
 
 use super::*;
 use crate::gamepad::NavKey;
@@ -21,6 +23,10 @@ enum Order {
     /// Ends well, even after a cancellation (which then came too late).
     Finish,
     Fail(fn() -> ArchiveError),
+    /// The working copy cannot be locked.
+    Unprotected,
+    /// Same, and disks were already saved for the game.
+    UnprotectedSaved,
 }
 
 /// Core, content and extensions of a preparation.
@@ -31,6 +37,8 @@ struct Rig {
     orders: mpsc::Sender<Order>,
     /// Each preparation started.
     started: Arc<Mutex<Vec<Started>>>,
+    /// What each of them was told about a copy that cannot be locked.
+    unprotected: Arc<Mutex<Vec<UnprotectedCopy>>>,
     /// Preparations that are over.
     ended: Arc<AtomicUsize>,
 }
@@ -50,8 +58,17 @@ fn passed_through(input: &PrepareInput) -> PreparedLaunch {
 }
 
 fn is_7z(spec: &ContentSpec, extensions: &[String]) -> bool {
-    matches!(spec, ContentSpec::File(p) if crate::content::has_7z_ext(p))
-        && !extensions.iter().any(|e| e == "7z")
+    match spec {
+        ContentSpec::ZipCopy { .. } => true,
+        ContentSpec::Media { set, .. } => {
+            set.images.iter().any(|f| crate::content::has_7z_ext(f))
+                && !extensions.iter().any(|e| e == "7z")
+        }
+        ContentSpec::File(p) => {
+            crate::content::has_7z_ext(p) && !extensions.iter().any(|e| e == "7z")
+        }
+        _ => false,
+    }
 }
 
 /// The library with the `.info` of two cores and the fake preparation.
@@ -71,6 +88,8 @@ fn rig() -> Rig {
     let rx = Mutex::new(rx);
     let started = Arc::new(Mutex::new(Vec::new()));
     let ended = Arc::new(AtomicUsize::new(0));
+    let unprotected = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::clone(&unprotected);
     let (seen, over) = (Arc::clone(&started), Arc::clone(&ended));
     h.ui.preparer = Preparer {
         needs: is_7z,
@@ -80,6 +99,7 @@ fn rig() -> Rig {
                 input.spec.clone(),
                 input.extensions.clone(),
             ));
+            told.lock().unwrap().push(input.options.unprotected);
             let failed = |source| {
                 Err(RuntimeError::Extraction {
                     archive: "Zelda.7z".to_owned(),
@@ -94,6 +114,10 @@ fn rig() -> Rig {
                     }
                     Ok(Order::Finish) => break Ok(passed_through(&input)),
                     Ok(Order::Fail(why)) => break failed(why()),
+                    Ok(Order::Unprotected) => break Err(RuntimeError::UnprotectedCopy),
+                    Ok(Order::UnprotectedSaved) => {
+                        break Err(RuntimeError::UnprotectedSavedCopy);
+                    }
                     Err(_) if cancel.load(Ordering::Relaxed) => {
                         break failed(ArchiveError::Cancelled);
                     }
@@ -109,6 +133,7 @@ fn rig() -> Rig {
         h,
         orders,
         started,
+        unprotected,
         ended,
     }
 }
@@ -202,37 +227,9 @@ impl Rig {
         assert_eq!(self.h.ui.page, Page::Home);
     }
 
-    /// Texts on screen (a new window is only measured by its first frame).
+    /// Texts on screen.
     fn drawn(&mut self) -> String {
-        self.h.frame(Vec::new());
-        fn collect(shape: &egui::Shape, out: &mut String) {
-            match shape {
-                egui::Shape::Text(t) => {
-                    out.push_str(t.galley.text());
-                    out.push('\n');
-                }
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
-                _ => {}
-            }
-        }
-        let raw = RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 720.0),
-            )),
-            focused: true,
-            ..RawInput::default()
-        };
-        let ui = &mut self.h.ui;
-        let mut run = self.h.ctx.run_ui(raw, |root| {
-            ui.show(root);
-        });
-        run.textures_delta.clear();
-        let mut out = String::new();
-        for clipped in &run.shapes {
-            collect(&clipped.shape, &mut out);
-        }
-        out
+        self.h.drawn()
     }
 }
 
@@ -520,40 +517,78 @@ fn the_archive_is_listed_before_the_core_is_chosen() {
     assert!(matches!(r.h.ui.dialog, Some(Dialog::Install { .. })));
 }
 
-/// TODO(#17): floppies and DOS games are not extracted yet.
-#[test]
-fn disks_and_dos_games_in_a_7z_are_refused_unless_the_core_reads_it() {
-    let mut r = rig();
+fn write_core_info(r: &mut Rig, core: &str, extensions: &str) {
     let info = r.h.ui.dirs.cores.join("info");
-    for (core, extensions) in [("hatari", "st|msa|zip"), ("dosbox_pure", "zip|dosz|exe")] {
-        std::fs::write(
-            info.join(format!("{core}_libretro.info")),
-            format!("display_name = \"{core}\"\nsupported_extensions = \"{extensions}\"\n"),
-        )
-        .unwrap();
-    }
+    std::fs::write(
+        info.join(format!("{core}_libretro.info")),
+        format!("display_name = \"{core}\"\nsupported_extensions = \"{extensions}\"\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_dos_game_is_converted_behind_the_same_window() {
+    let mut r = rig();
+    write_core_info(&mut r, "dosbox_pure", "zip|dosz|exe|bat");
+    let path = r.archive("Keen.7z", "KEEN.EXE");
+    let mut request = r.request("dosbox_pure", &path);
+    request.title = "Keen".to_owned();
+    assert!(r.launch(request).is_empty(), "held back");
+    r.until("the conversion starts", |r| r.started() == 1);
+    assert_eq!(
+        r.started.lock().unwrap()[0].1,
+        ContentSpec::ZipCopy {
+            archive: path.clone()
+        }
+    );
+    r.h.frame(Vec::new());
+    let seen = r.drawn();
+    assert!(seen.contains(&text::prepare_dos_body("Keen")), "{seen}");
+    r.h.key(Key::Escape);
+    let events = r.until("the end", |r| !r.h.ui.preparing());
+    assert!(events.is_empty(), "{events:?}");
+    r.assert_cancelled();
+}
+
+#[test]
+fn disks_in_a_7z_are_prepared_not_refused() {
+    let mut r = rig();
+    write_core_info(&mut r, "hatari", "st|msa|zip");
+    let path = r.archive("Nova.7z", "Nova.st");
+    let request = r.request("hatari", &path);
+    assert!(r.launch(request).is_empty());
+    r.until("the extraction starts", |r| r.started() == 1);
+    assert!(matches!(
+        r.started.lock().unwrap()[0].1,
+        ContentSpec::Media { .. }
+    ));
+    r.orders.send(Order::Finish).unwrap();
+    r.until("the launch", |r| !r.h.ui.preparing());
+    assert_eq!(r.message(), None);
+}
+
+/// A game of the grid, its core not installed yet: the install is offered, not a refusal.
+#[test]
+fn a_game_of_disks_or_dos_in_a_7z_is_not_refused_from_the_grid() {
+    let mut r = rig();
+    write_core_info(&mut r, "hatari", "st|msa|zip");
+    write_core_info(&mut r, "dosbox_pure", "zip|dosz|exe|bat");
     r.h.ui = LibraryUi::open(r.h.ui.dirs.clone(), r.h.ui.config.clone(), true);
     r.h.frame(Vec::new());
     let playlist = r.h.ui.dirs.root.join("Nova.m3u");
     std::fs::write(&playlist, "Nova.7z\n").unwrap();
-    let mut refused = |system: &str, path: &str, entry: &str| {
+    for (system, path, entry) in [
+        ("atarist", "Nova.7Z", "Nova.st"),
+        ("atarist", playlist.to_str().unwrap(), "Nova.st"),
+        ("dos", "Keen.7z", "KEEN.EXE"),
+    ] {
         r.h.ui.dialog = None;
         r.h.ui.launch_game(game(99, system, path, Some(entry)));
-        match &r.h.ui.dialog {
-            Some(Dialog::Message(m)) => m.contains(crate::ui::text::LAUNCH_7Z_DISKS),
-            Some(Dialog::Install { .. }) => false,
-            _ => panic!("message or install expected"),
-        }
-    };
-    assert!(refused("atarist", "Nova.7Z", "Nova.st"));
-    assert!(refused("dos", "Keen.7z", "KEEN.EXE"));
-    assert!(refused("atarist", playlist.to_str().unwrap(), "Nova.st"));
-    assert!(
-        !refused("amiga", "Turrican.7z", "Turrican.adf"),
-        "read by puae"
-    );
-    assert!(!refused("atarist", "Nova.zip", "Nova.st"));
-    assert!(!refused("snes", "Zelda.7z", "Zelda.sfc"));
+        assert!(
+            matches!(r.h.ui.dialog, Some(Dialog::Install { .. })),
+            "{system} {path}"
+        );
+    }
 }
 
 /// The launch that follows the installation of its core.
@@ -684,5 +719,220 @@ fn a_key_held_since_the_launch_does_not_cancel() {
         r.h.key(key);
         r.until("the end", |r| !r.h.ui.preparing());
         r.assert_cancelled();
+    }
+}
+
+impl Rig {
+    /// An extraction that ends with « the working copy cannot be locked », its question drawn.
+    fn asked(&mut self) {
+        self.extracting();
+        self.orders.send(Order::Unprotected).unwrap();
+        self.until("the question", |r| r.h.ui.asking_unprotected());
+        self.h.frame(Vec::new());
+        self.h.frame(Vec::new());
+    }
+}
+
+#[test]
+fn a_copy_that_cannot_be_protected_is_asked_about() {
+    let mut r = rig();
+    r.asked();
+    let seen = r.drawn();
+    for wanted in [
+        text::UNPROTECTED_TITLE,
+        &text::unprotected_body("Zelda"),
+        text::UNPROTECTED_NO_STATES,
+        text::UNPROTECTED_ANYWAY,
+        text::LAUNCH_CANCEL,
+    ] {
+        assert!(seen.contains(wanted), "{wanted}: {seen}");
+    }
+    assert!(!seen.contains(text::UNPROTECTED_SAVED_KEPT), "{seen}");
+    assert_eq!(r.message(), None);
+    assert!(r.core_in_use(), "kept for the answer");
+    assert!(r.h.ui.preparing(), "no other launch meanwhile");
+}
+
+/// « Annuler » has the focus: Enter alone cancels.
+#[test]
+fn the_question_is_cancelled_with_the_keyboard_the_pad_or_the_mouse() {
+    let mut r = rig();
+    let keys = [
+        Key::Escape,
+        Key::Enter,
+        Key::Space,
+        egui_key(NavKey::Back),
+        egui_key(NavKey::Activate),
+    ];
+    for key in keys {
+        r.asked();
+        let before = r.started();
+        let events = r.h.key(key);
+        assert!(events.is_empty(), "{key:?}: {events:?}");
+        assert!(!r.h.ui.preparing(), "{key:?}");
+        assert_eq!(r.started(), before, "{key:?}");
+        r.assert_cancelled();
+    }
+    r.asked();
+    let cancel = button_center(&mut r, text::LAUNCH_CANCEL);
+    click_at(&mut r.h, cancel);
+    assert!(!r.h.ui.preparing());
+    r.assert_cancelled();
+}
+
+#[test]
+fn playing_anyway_prepares_again_with_a_temporary_copy() {
+    let mut r = rig();
+    // Mouse, then the arrows (those of the keyboard and of the pad), then Tab backwards.
+    for way in 0..3 {
+        r.asked();
+        let before = r.started();
+        match way {
+            0 => {
+                let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+                click_at(&mut r.h, anyway);
+            }
+            1 => {
+                r.h.key(egui_key(NavKey::Left));
+                r.h.key(egui_key(NavKey::Activate));
+            }
+            _ => {
+                for pressed in [true, false] {
+                    r.h.frame(vec![Event::Key {
+                        key: Key::Tab,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::SHIFT,
+                    }]);
+                }
+                r.h.key(Key::Enter);
+            }
+        }
+        r.until("prepared again", |r| r.started() > before);
+        {
+            let started = r.started.lock().unwrap();
+            assert_eq!(started[before], started[before - 1], "the same preparation");
+            let told = r.unprotected.lock().unwrap();
+            assert_eq!(
+                told[before - 1..],
+                [UnprotectedCopy::Refuse, UnprotectedCopy::UseTemporary]
+            );
+        }
+        r.orders.send(Order::Finish).unwrap();
+        let mut events = r.until("the launch", |r| !r.h.ui.preparing());
+        events.extend(r.h.frame(Vec::new()));
+        assert!(
+            matches!(events.as_slice(), [LibraryEvent::LaunchPrepared(..)]),
+            "way {way}: {events:?}"
+        );
+        assert!(r.core_in_use());
+    }
+}
+
+/// The user already said yes: asking again would loop.
+#[test]
+fn a_refusal_after_the_answer_is_an_error() {
+    let mut r = rig();
+    r.asked();
+    let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+    click_at(&mut r.h, anyway);
+    r.until("prepared again", |r| r.started() == 2);
+    r.orders.send(Order::Unprotected).unwrap();
+    r.until("the end", |r| !r.h.ui.preparing());
+    assert!(r.message().is_some_and(|m| m.contains("Zelda")));
+    assert!(!r.core_in_use(), "core released");
+}
+
+/// Enter launched the game and is still down when the question appears: it answers nothing.
+#[test]
+fn a_key_held_since_the_launch_does_not_answer_the_question() {
+    for key in [Key::Enter, Key::Space] {
+        let mut r = rig();
+        let event = |pressed, repeat| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: Modifiers::NONE,
+        };
+        let path = r.archive("Zelda.7z", "Zelda.sfc");
+        let request = r.request("snes9x", &path);
+        // The press itself acts on the grid; only what it repeats matters here.
+        r.h.frame(vec![event(true, false)]);
+        r.h.ui.dialog = None;
+        r.launch(request);
+        r.orders.send(Order::Unprotected).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut after = 0;
+        while after < 10 {
+            assert!(Instant::now() < deadline, "the question never came");
+            r.h.frame(vec![event(true, true)]);
+            assert!(r.h.ui.preparing(), "{key:?}: answered");
+            after += usize::from(r.h.ui.asking_unprotected());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(r.started(), 1, "{key:?}: answered");
+        r.h.frame(vec![event(false, false)]);
+        r.h.key(key);
+        assert!(!r.h.ui.preparing(), "released, then pressed: « Annuler »");
+        r.assert_cancelled();
+    }
+}
+
+#[test]
+fn the_question_says_that_saved_disks_are_kept() {
+    let mut r = rig();
+    r.extracting();
+    r.orders.send(Order::UnprotectedSaved).unwrap();
+    r.until("the question", |r| r.h.ui.asking_unprotected());
+    r.h.frame(Vec::new());
+    let seen = r.drawn();
+    assert!(seen.contains(&text::unprotected_body("Zelda")), "{seen}");
+    assert!(seen.contains(text::UNPROTECTED_SAVED_KEPT), "{seen}");
+
+    let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+    click_at(&mut r.h, anyway);
+    r.until("prepared again", |r| r.started() == 2);
+    assert_eq!(
+        r.unprotected.lock().unwrap()[1],
+        UnprotectedCopy::UseTemporary
+    );
+    r.orders.send(Order::Finish).unwrap();
+    r.until("the launch", |r| !r.h.ui.preparing());
+}
+
+impl Harness {
+    /// Texts on screen (a new window is only measured by its first frame).
+    pub(super) fn drawn(&mut self) -> String {
+        self.frame(Vec::new());
+        fn collect(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let raw = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            focused: true,
+            ..RawInput::default()
+        };
+        let ui = &mut self.ui;
+        let mut run = self.ctx.run_ui(raw, |root| {
+            ui.show(root);
+        });
+        run.textures_delta.clear();
+        let mut out = String::new();
+        for clipped in &run.shapes {
+            collect(&clipped.shape, &mut out);
+        }
+        out
     }
 }

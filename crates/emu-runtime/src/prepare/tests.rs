@@ -5,7 +5,7 @@ use crate::MAX_7Z_LIST_TIME;
 use crate::sevenz::test_point;
 
 #[path = "../../../../tests/support/sevenz.rs"]
-mod support;
+pub(crate) mod support;
 #[path = "../../../../tests/support/test_dir.rs"]
 pub(crate) mod test_dir;
 
@@ -48,16 +48,28 @@ impl Bench {
     ) -> Result<Extracted, ArchiveError> {
         let path = self.root.path().join("Game.7z");
         fs::write(&path, bytes).unwrap();
+        let progress = RefCell::new(progress);
+        let extensions = strings(&["bin", "exe"]);
         let work = Work {
-            temp_root: &self.tmp,
-            extensions: &strings(&["bin", "exe"]),
-            gate: &self.gate,
-            gate_wait: self.gate_wait,
-            cancel: &self.cancel,
+            means: Means {
+                temp_root: &self.tmp,
+                gate_wait: self.gate_wait,
+                cancel: &self.cancel,
+                progress: &|p| (progress.borrow_mut())(p),
+                ..Means::direct(&self.tmp, &self.gate)
+            },
+            extensions: &extensions,
+            save_name: "Game",
+            saves_core_dir: &self.root.path().join("saves"),
+            cache: Cache {
+                core_dir: &self.root.path().join("cache"),
+                bytes: u64::MAX,
+            },
+            limits: Limits::DEFAULT,
         };
-        match prepare_in(&work, ContentSpec::File(path), progress) {
+        match prepare_in(&work, ContentSpec::File(path)) {
             Ok(Ready::Extracted(extracted)) => Ok(extracted),
-            Ok(Ready::Spec(spec)) => panic!("not extracted: {spec:?}"),
+            Ok(other) => panic!("not extracted: {other:?}"),
             Err(error) => {
                 let text = error.to_string();
                 let folder = self.root.path().to_string_lossy();
@@ -555,4 +567,268 @@ fn damaged_archives_never_panic_nor_write_elsewhere() {
     }
     assert!(read > 50 && refused > 500, "{read} read, {refused} refused");
     assert_eq!(names(bench.root.path()), ["Game.7z", "private-tmp"]);
+}
+
+/// Whatever the extensions, an empty list included: the interface already decided to convert.
+#[test]
+fn a_zip_copy_is_always_prepared() {
+    let spec = ContentSpec::ZipCopy {
+        archive: PathBuf::from("Game.7z"),
+    };
+    for extensions in [&["zip", "exe", "bat"][..], &["7z"], &[]] {
+        assert!(needs_preparation(&spec, &strings(extensions)));
+    }
+}
+
+/// What the interface sends, prepared for the core `extensions` describe.
+fn prepare_spec(
+    bench: &Bench,
+    spec: ContentSpec,
+    extensions: &[&str],
+) -> Result<Ready, RuntimeError> {
+    let extensions = strings(extensions);
+    let saves = bench.root.path().join("saves");
+    let work = Work {
+        means: Means::direct(&bench.tmp, &bench.gate),
+        extensions: &extensions,
+        save_name: "Game",
+        saves_core_dir: &saves,
+        cache: Cache {
+            core_dir: &bench.root.path().join("cache"),
+            bytes: u64::MAX,
+        },
+        limits: Limits::DEFAULT,
+    };
+    prepare_in(&work, spec)
+}
+
+fn media_spec(images: &[PathBuf], policy: MediaPolicy) -> ContentSpec {
+    ContentSpec::Media {
+        set: MediaSet {
+            name: "Replaced by the save name".into(),
+            images: images.to_vec(),
+            playlist: None,
+            launch: None,
+        },
+        rules: MediaRules::new(policy),
+    }
+}
+
+fn media_of(ready: Result<Ready, RuntimeError>) -> ReadyMedia {
+    match ready.unwrap() {
+        Ready::Media(ready) => ready,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn put(bench: &Bench, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let path = bench.root.path().join(name);
+    fs::write(&path, support::write(Method::Lzma2, true, files, &[])).unwrap();
+    path
+}
+
+const CAP32: [&str; 6] = ["dsk", "sna", "tap", "cdt", "cpr", "m3u"];
+/// VICE reads archives itself.
+const VICE: [&str; 6] = ["d64", "prg", "crt", "m3u", "zip", "7z"];
+const TWO_DISKS: &[(&str, &[u8])] = &[("Game B.dsk", b"side b"), ("Game A.dsk", b"side a")];
+
+#[test]
+fn sets_with_a_7z_to_open_are_prepared() {
+    let bench = Bench::new();
+    let root = bench.root.path();
+    let playlist = root.join("List.m3u");
+    fs::write(&playlist, "One.zip\nTwo.7z\n").unwrap();
+    let plain = root.join("Plain.m3u");
+    fs::write(&plain, "One.zip\nTwo.adf\n").unwrap();
+    let needs = |image: &Path, policy, exts: &[&str]| {
+        needs_preparation(&media_spec(&[image.to_path_buf()], policy), &strings(exts))
+    };
+    for policy in [MediaPolicy::Direct, MediaPolicy::WorkingCopy] {
+        assert!(needs(Path::new("Game.7Z"), policy, &["adf"]));
+        assert!(needs(&playlist, policy, &["adf"]));
+        for name in ["Game.zip", "Game.adf", "Absent.m3u"] {
+            assert!(!needs(Path::new(name), policy, &["adf"]), "{name}");
+        }
+        assert!(!needs(&plain, policy, &["adf"]));
+        assert!(!needs(&playlist, policy, &[]), "extensions unknown");
+        // Its images come out even when the core reads `.7z`, as for a `.zip`.
+        assert!(needs(Path::new("Game.7z"), policy, &["adf", "7z"]));
+    }
+    assert!(!needs(&playlist, MediaPolicy::Direct, &["adf", "7z"]));
+    let mut in_place = media_spec(&[PathBuf::from("Game.7z")], MediaPolicy::WorkingCopy);
+    if let ContentSpec::Media { rules, .. } = &mut in_place {
+        rules.media_direct = strings(&["7z"]);
+    }
+    assert!(!needs_preparation(&in_place, &strings(&["adf"])));
+}
+
+/// cap32 takes one file: the first disk alone would lose the others.
+#[test]
+fn every_disk_of_a_7z_given_as_one_file_is_kept() {
+    let bench = Bench::new();
+    let archive = put(&bench, "Game.7z", TWO_DISKS);
+    let as_file = ContentSpec::File(archive.clone());
+    let as_media = media_spec(&[archive], MediaPolicy::Direct);
+    for spec in [as_file, as_media] {
+        assert!(needs_preparation(&spec, &strings(&CAP32)));
+        let ready = media_of(prepare_spec(&bench, spec, &CAP32));
+        let dir = ready.media.temp_dir().unwrap().to_path_buf();
+        assert_eq!(ready.media.content, dir.join("Game.m3u"));
+        assert_eq!(
+            fs::read_to_string(&ready.media.content).unwrap(),
+            format!(
+                "{}\n{}\n",
+                dir.join("Game A.dsk").display(),
+                dir.join("Game B.dsk").display()
+            )
+        );
+        assert_eq!(fs::read(dir.join("Game B.dsk")).unwrap(), b"side b");
+        assert!(ready.locks.is_empty());
+        drop(ready);
+        assert_eq!(names(&bench.tmp), [""; 0]);
+    }
+    // One disk: that file.
+    let one = put(&bench, "One.7z", &TWO_DISKS[..1]);
+    match prepare_spec(&bench, ContentSpec::File(one), &CAP32).unwrap() {
+        Ready::Extracted(found) => assert_eq!(found.name, "Game B.dsk"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_computer_cartridge_goes_to_the_private_folder() {
+    let bench = Bench::new();
+    for (name, exts) in [
+        ("Game.crt", &VICE[..]),
+        ("Game.cpr", &CAP32),
+        ("Game.rom", &["rom", "mx1", "dsk", "zip", "7z", "m3u"]),
+        ("Game.mx2", &["rom", "mx2", "dsk", "m3u"]),
+    ] {
+        let archive = put(
+            &bench,
+            "Game.7z",
+            &[("a.txt", b"text"), (name, DATA), ("z.txt", b"")],
+        );
+        let spec = ContentSpec::File(archive.clone());
+        assert!(needs_preparation(&spec, &strings(exts)), "{name}");
+        match prepare_spec(&bench, spec, exts).unwrap() {
+            Ready::Extracted(found) => {
+                assert_eq!(found.name, name);
+                assert_eq!(fs::read(found.dir.path().join(name)).unwrap(), DATA);
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+        // Sent as a set: the same, without any working copy.
+        let spec = media_spec(&[archive], MediaPolicy::WorkingCopy);
+        let ready = media_of(prepare_spec(&bench, spec, exts));
+        assert_eq!(ready.media.work_dir, None);
+        assert!(ready.media.content.starts_with(&bench.tmp));
+        assert_eq!(fs::read(&ready.media.content).unwrap(), DATA);
+        drop(ready);
+        assert!(!bench.root.path().join("saves").exists());
+        assert_eq!(names(&bench.tmp), [""; 0]);
+    }
+}
+
+#[test]
+fn a_core_that_reads_7z_keeps_the_other_archives_whole() {
+    let bench = Bench::new();
+    // No cartridge in it, or unreadable: VICE sees for itself.
+    let disk = put(&bench, "Game.7z", &[("Game.d64", DATA)]);
+    let bad = bench.root.path().join("Bad.7z");
+    fs::write(&bad, b"not an archive").unwrap();
+    // DOS and consoles: not even opened.
+    let dos = ["zip", "exe", "com", "bat", "m3u", "7z"];
+    for (path, exts) in [
+        (&disk, &VICE[..]),
+        (&bad, &VICE),
+        (&bad, &dos),
+        (&bad, &["sfc", "7z"]),
+    ] {
+        let spec = ContentSpec::File(path.clone());
+        assert_eq!(
+            needs_preparation(&spec, &strings(exts)),
+            exts.contains(&"crt")
+        );
+        match prepare_spec(&bench, spec.clone(), exts).unwrap() {
+            Ready::Spec(same) => assert_eq!(same, spec),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(names(&bench.tmp), [""; 0]);
+}
+
+#[test]
+fn a_dos_playlist_takes_no_7z() {
+    let bench = Bench::new();
+    put(&bench, "Game.7z", &[("a.iso", DATA)]);
+    let playlist = bench.root.path().join("List.m3u");
+    fs::write(&playlist, "Game.7z\n").unwrap();
+    let spec = media_spec(std::slice::from_ref(&playlist), MediaPolicy::Direct);
+    let result = prepare_spec(&bench, spec.clone(), &["zip", "exe", "bat", "iso", "m3u"]);
+    assert!(matches!(result, Err(RuntimeError::InvalidMediaSet(_))));
+    // The core reads it: handed over as it is, in the playlist of the user.
+    let extensions = ["zip", "7z", "exe", "bat", "iso", "m3u"];
+    match prepare_spec(&bench, spec, &extensions).unwrap() {
+        Ready::Media(ready) => assert_eq!(ready.media.content, playlist),
+        Ready::Spec(ContentSpec::Media { set, .. }) => assert_eq!(set.images, [playlist]),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(names(&bench.tmp), [""; 0], "nothing extracted");
+}
+
+/// The playlist of the user cannot be given as it is: the core would be handed the archive.
+#[test]
+fn a_7z_cited_by_a_playlist_is_extracted_at_its_place() {
+    let bench = Bench::new();
+    let root = bench.root.path().to_path_buf();
+    put(&bench, "Two.7z", &[("Two.adf", b"two")]);
+    fs::write(root.join("One.adf"), b"one").unwrap();
+    let playlist = root.join("List.m3u");
+    let text = "#EXTM3U\nOne.adf|First\nTwo.7z|Second\n";
+    fs::write(&playlist, text).unwrap();
+    let exts = ["adf", "m3u"];
+    let ready = media_of(prepare_spec(
+        &bench,
+        media_spec(std::slice::from_ref(&playlist), MediaPolicy::Direct),
+        &exts,
+    ));
+    let dir = ready.media.temp_dir().unwrap().to_path_buf();
+    assert_eq!(
+        fs::read_to_string(&ready.media.content).unwrap(),
+        format!(
+            "{}|First\n{}|Second\n",
+            root.join("One.adf").display(),
+            dir.join("Two.adf").display()
+        )
+    );
+    drop(ready);
+    let spec = media_spec(std::slice::from_ref(&playlist), MediaPolicy::WorkingCopy);
+    let ready = media_of(prepare_spec(&bench, spec, &exts));
+    assert_eq!(
+        fs::read_to_string(&ready.media.content).unwrap(),
+        "One.adf|First\nTwo.adf|Second\n"
+    );
+    assert!(!ready.locks.is_empty());
+    assert_eq!(fs::read_to_string(&playlist).unwrap(), text);
+}
+
+/// Not a reason to hand the whole archive over: the next try may read it.
+#[test]
+fn a_list_too_long_to_read_is_said_even_when_the_core_reads_7z() {
+    let bench = Bench::new();
+    let archive = put(&bench, "Game.7z", TWO_DISKS);
+    test_point::LIST_TIME.set(Duration::ZERO);
+    let result = prepare_spec(&bench, ContentSpec::File(archive), &VICE);
+    test_point::LIST_TIME.set(MAX_7Z_LIST_TIME);
+    assert!(
+        matches!(
+            result,
+            Err(RuntimeError::Extraction {
+                source: ArchiveError::ListTooLong,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
 }
