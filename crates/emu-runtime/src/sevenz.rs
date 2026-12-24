@@ -716,7 +716,7 @@ pub(crate) mod test_point {
     use std::time::Duration;
 
     #[cfg(not(test))]
-    pub(super) fn reached(_: &AtomicBool) {}
+    pub(crate) fn reached(_: &AtomicBool) {}
 
     #[cfg(not(test))]
     pub(super) fn opened() {}
@@ -760,7 +760,7 @@ pub(crate) mod test_point {
     }
 
     #[cfg(test)]
-    pub(super) fn reached(cancel: &AtomicBool) {
+    pub(crate) fn reached(cancel: &AtomicBool) {
         let n = COUNT.get() + 1;
         COUNT.set(n);
         if n == CANCEL_AT.get() {

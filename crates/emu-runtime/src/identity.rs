@@ -795,6 +795,15 @@ fn read_registry(path: &Path) -> Result<Registry, RuntimeError> {
     ))
 }
 
+/// Whether the game of this save name would get it again without its working copies: only a folder tells the name of a
+/// game the registry has lost (rule 3). `false` when the registry cannot be used.
+pub(crate) fn is_registered(saves_core_dir: &Path, save_name: &str) -> bool {
+    matches!(
+        read_registry(&saves_core_dir.join(REGISTRY_NAME)),
+        Ok(Registry::Entries(entries)) if entries.iter().any(|e| same_name(&e.save_name, save_name))
+    )
+}
+
 /// `.emu-rust-games.corrupt-<unix>` next to the registry (never a link, never twice for the same size).
 fn keep_corrupt_copy(path: &Path) {
     let Ok(meta) = fs::symlink_metadata(path) else {

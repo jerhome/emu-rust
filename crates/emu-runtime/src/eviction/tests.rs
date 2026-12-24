@@ -8,8 +8,10 @@ use std::time::{Duration, SystemTime};
 
 use super::*;
 use crate::RuntimeError;
-use crate::crash::{REFUSED_RENAMES, stopped_at};
-use crate::identity::{GameIdentity, identity_request_for, resolve_game_identity};
+use crate::crash::{BETWEEN_LOCKS, REFUSED_RENAMES, stopped_at};
+use crate::identity::{
+    GameIdentity, identity_request_for, relocate_identities, resolve_game_identity,
+};
 use crate::media::{
     ContentSpec, MediaPolicy, MediaRules, MediaSet, is_disk_file_name, prepare_media,
 };
@@ -18,6 +20,7 @@ use crate::prepare::tests::support::{self, Method};
 use crate::prepare::tests::test_dir::TestDir;
 use crate::prepare::{PrepareOptions, PreparedLaunch, Ready, UnprotectedCopy, prepare_launch};
 use crate::saves::{StateHeader, encode_state};
+use crate::sevenz::test_point;
 use crate::work_note::WorkNote;
 use crate::zip_copy::{clear_zip_copies, zip_copy_path};
 
@@ -79,6 +82,16 @@ impl Bench {
     }
 
     fn try_launch(&self, core: &str, images: &[PathBuf]) -> Result<PreparedLaunch, RuntimeError> {
+        self.try_launch_as(core, images, None)
+    }
+
+    /// `save_name`: instead of the one the registry gives.
+    fn try_launch_as(
+        &self,
+        core: &str,
+        images: &[PathBuf],
+        save_name: Option<&str>,
+    ) -> Result<PreparedLaunch, RuntimeError> {
         let spec = if core == DOS {
             ContentSpec::ZipCopy {
                 archive: images[0].clone(),
@@ -94,7 +107,10 @@ impl Bench {
                 rules: MediaRules::new(MediaPolicy::WorkingCopy),
             }
         };
-        let identity = self.identity(core, &spec);
+        let identity = match save_name {
+            Some(name) => GameIdentity::legacy(name, &self.saves(core)),
+            None => self.identity(core, &spec),
+        };
         let options = PrepareOptions {
             save_dir: self.root.path().join("saves"),
             cache_dir: self.root.path().join("cache"),
@@ -376,6 +392,132 @@ fn a_game_being_played_is_never_deleted() {
     assert!(!kept.exists());
 }
 
+/// `Game (2).disks` may be the second folder of « Game » and be played as « Game (2) ».
+#[test]
+fn a_folder_played_under_another_name_than_its_own_is_never_deleted() {
+    let mut bench = Bench::new();
+    let game = bench.game("Game", 1);
+    let first = bench.played(ST, &game, 1000);
+    bench.game("Game", 2);
+    let second = bench.played(ST, &game, 900);
+    let playing = bench.try_launch_as(ST, &[game], Some("Game (2)"));
+    // With its locks.
+    let Ready::Media(playing) = playing.unwrap().into_ready() else {
+        panic!("no copies");
+    };
+    assert_eq!(playing.media.work_dir.as_ref(), Some(&second));
+    bench.used_at(&second, 1);
+    let recent = bench.played(AMIGA, &bench.game("Recent", 3), 10);
+    bench.one_too_many();
+    bench.played(AMIGA, &bench.game("New", 4), 0);
+    assert!(second.is_dir() && !recent.exists());
+    drop(playing);
+    bench.bytes = DISK as u64 * 3 / 2;
+    bench.played(AMIGA, &bench.game("Next", 5), 0);
+    assert!(!second.exists() && !first.exists());
+}
+
+/// Without the registry, the folder alone tells under which name the game has its saves.
+#[test]
+fn copies_whose_name_is_not_in_the_registry_are_kept() {
+    let games = |bench: &Bench| {
+        let [one, two] = [("one", 1), ("two", 2)].map(|(dir, n)| bench.game_in(dir, "Game", n));
+        bench.played(ST, &one, 1000);
+        (two.clone(), bench.played(ST, &two, 900))
+    };
+    type Lose = fn(&Path);
+    let lose: [(&str, Lose); 4] = [
+        ("lost", |r| fs::remove_file(r).unwrap()),
+        ("damaged", |r| fs::write(r, b"x").unwrap()),
+        ("unreadable", |r| {
+            fs::remove_file(r).unwrap();
+            fs::create_dir(r).unwrap();
+        }),
+        ("without this game", |r| {
+            let text = fs::read(r).unwrap();
+            let end = text.len() - 1;
+            let last = text[..end].iter().rposition(|b| *b == b'\n').unwrap();
+            fs::write(r, &text[..=last]).unwrap();
+        }),
+    ];
+    for (what, lose) in lose {
+        let mut bench = Bench::new();
+        let (game, copies) = games(&bench);
+        assert_eq!(copies, bench.saves(ST).join("Game (2).disks"));
+        lose(&bench.saves(ST).join(".emu-rust-games"));
+        bench.bytes = bench.used() + DISK as u64 - 1;
+        bench.played(AMIGA, &bench.game("New", 3), 0);
+        bench.bytes = DISK as u64;
+        bench.played(AMIGA, &bench.game("Next", 4), 0);
+        assert!(copies.is_dir(), "{what}");
+        if what == "lost" {
+            let spec = ContentSpec::File(game);
+            assert_eq!(bench.identity(ST, &spec).save_name, "Game (2)");
+            bench.one_too_many();
+            bench.played(AMIGA, &bench.game("Last", 5), 0);
+            assert!(!copies.exists(), "known again");
+        }
+    }
+}
+
+/// macOS gives a program 256 open files.
+#[test]
+fn hundreds_of_games_go_with_few_files_open_and_those_let_go_are_checked_again() {
+    const GAMES: usize = 300;
+    let mut bench = Bench::new();
+    let template = bench.played(ST, &bench.game("G000", 1), 5000);
+    bench.used_at(&template, 1000);
+    let manifest = fs::read_to_string(template.join(workcopy::MANIFEST_NAME)).unwrap();
+    let registry = bench.saves(ST).join(".emu-rust-games");
+    let mut games = fs::read_to_string(&registry).unwrap();
+    let line = games.lines().last().unwrap().to_owned();
+    let mut dirs = vec![template];
+    // The others are written here: launching hundreds of games takes long.
+    for n in 1..GAMES + 3 {
+        let name = format!("G{n:03}");
+        let dir = bench.saves(ST).join(format!("{name}.disks"));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("Disk.st"), [1; DISK]).unwrap();
+        let text = manifest
+            .replace("G000", &name)
+            .replace("\t1000\n", &format!("\t{}\n", 1000 + n));
+        fs::write(dir.join(workcopy::MANIFEST_NAME), text).unwrap();
+        games.push_str(&line.replace("G000", &name));
+        games.push('\n');
+        dirs.push(dir);
+    }
+    fs::write(&registry, games).unwrap();
+    let first = dirs[..GAMES]
+        .iter()
+        .map(|d| size_of(d.clone()))
+        .sum::<u64>();
+    // The size of a manifest changes by a few bytes.
+    bench.bytes = bench.used() + DISK as u64 - first + 1000;
+    let new = bench.game("New", 1);
+    let bench = std::rc::Rc::new(bench);
+    let held = std::rc::Rc::new(std::cell::Cell::new(None));
+    BETWEEN_LOCKS.set(Some(Box::new({
+        let (bench, held, dirs) = (bench.clone(), held.clone(), dirs.clone());
+        move || {
+            assert!(dirs.iter().all(|dir| dir.is_dir()), "nothing is gone yet");
+            let locked = |n: &usize| {
+                let lock = work_lock::lock_path(&bench.saves(ST), &format!("G{n:03}"));
+                let attempt = GameLocks::try_acquire_files([lock], Mode::Exclusive);
+                matches!(attempt, Attempt::Busy)
+            };
+            held.set(Some((0..GAMES).filter(locked).count()));
+            // Played in another window since they were checked: one was written, the other has a state.
+            fs::write(dirs[200].join("Disk.st"), [255; DISK]).unwrap();
+            bench.state(ST, "G250.state0", None);
+        }
+    })));
+    bench.launch(AMIGA, &new);
+    let held = held.get().expect("not reached");
+    assert!((1..=64).contains(&held), "{held} locks");
+    let left: Vec<usize> = (0..dirs.len()).filter(|n| dirs[*n].exists()).collect();
+    assert_eq!(left, [200, 250, GAMES + 2]);
+}
+
 /// Only what is written counts, and the folder being completed is not deleted for its own sake.
 #[test]
 fn a_missing_copy_counts_for_itself() {
@@ -442,6 +584,11 @@ fn the_advice_gives_megabytes_and_no_path_is_logged() {
     bench.bytes = bench.used();
     lines.extend(logged(|| {
         bench.played(ST, &bench.game("Small", 6), 0);
+    }));
+    // The one to blame, by its name, once for the two games it protects.
+    let blamed = lines.iter().filter(|l| l.contains("Bad.state0")).count();
+    assert_eq!(blamed, 1, "{lines:?}");
+    lines.extend(logged(|| {
         REFUSED_RENAMES.set(1);
         bench.bytes = DISK as u64;
         bench.played(ST, &bench.game("Smaller", 7), 0);
@@ -473,10 +620,38 @@ fn a_folder_that_cannot_be_renamed_is_untouched_and_the_next_one_goes() {
     }
 }
 
+/// The folder is hidden, but its files cannot be removed.
+#[cfg(unix)]
+#[test]
+fn what_stays_on_the_disk_is_not_counted_as_freed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut bench = Bench::new();
+    let stuck = bench.played(ST, &bench.game("Stuck", 1), 1000);
+    let next = bench.played(ST, &bench.game("Next", 2), 500);
+    let mode = |dir: &Path, mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode));
+    mode(&stuck, 0o555).unwrap();
+    if fs::write(stuck.join("probe"), b"").is_ok() {
+        // An administrator.
+        return;
+    }
+    bench.one_too_many();
+    bench.played(ST, &bench.game("New", 3), 0);
+    let left = bench.listed(ST);
+    let hidden = left.iter().find(|n| work_lock::is_evicted_dir(n)).cloned();
+    if let Some(hidden) = &hidden {
+        mode(&bench.saves(ST).join(hidden), 0o755).unwrap();
+    }
+    assert!(hidden.is_some() && !stuck.exists(), "{left:?}");
+    assert!(!next.exists());
+}
+
 #[test]
 fn a_cancellation_deletes_nothing() {
     let bench = Bench::new();
-    let old = bench.played(ST, &bench.game("Old", 1), 1000);
+    // Two blocks to read again.
+    let bytes = support::write(Method::Lzma2, true, &[("A.st", &[1; 1_500_000])], &[]);
+    let large = bench.played(ST, &bench.rom("roms", "Large.7z", &bytes), 1000);
+    let old = bench.played(ST, &bench.game("Old", 1), 900);
     let room = Room {
         save_dir: &bench.root.path().join("saves"),
         cache_dir: &bench.root.path().join("cache"),
@@ -486,27 +661,39 @@ fn a_cancellation_deletes_nothing() {
     let cancel = AtomicBool::new(true);
     let cancelled = room.make(DISK as u64, 0, None, &cancel);
     assert!(matches!(cancelled, Err(ArchiveError::Cancelled)));
-    assert!(old.is_dir());
-    room.make(DISK as u64, 0, None, &AtomicBool::new(false))
-        .unwrap();
-    assert!(!old.exists());
+    // While each of them is read, then once all are chosen.
+    let mut at = 1;
+    loop {
+        test_point::COUNT.set(0);
+        test_point::CANCEL_AT.set(at);
+        let made = room.make(DISK as u64, 0, None, &AtomicBool::new(false));
+        test_point::CANCEL_AT.set(0);
+        if test_point::COUNT.get() < at {
+            made.unwrap();
+            break;
+        }
+        assert!(matches!(made, Err(ArchiveError::Cancelled)));
+        assert!(large.is_dir() && old.is_dir(), "cancelled at {at}");
+        assert_eq!(test_point::COUNT.get(), at, "at once");
+        at += 1;
+    }
+    assert!(at > 5, "{at}");
+    assert!(!large.exists() && !old.exists());
 }
 
 // ---- killed ----------------------------------------------------------------------------------------------------
 
-/// `Game (2).disks` holds the progress of another game: whatever is left of `Game.disks`, it must be found.
+/// `Game (2).disks` holds the progress of the game: whatever is left of `Game.disks`, it must be found.
 #[test]
 fn a_kill_at_any_step_hides_no_progress_and_leaves_nothing_for_good() {
     let mut at = 1;
     loop {
         let mut bench = Bench::new();
-        let game = bench.game_in("one", "Game", 1);
-        let other = bench.game_in("two", "Game", 2);
+        let game = bench.game("Game", 1);
         let evicted = bench.played(ST, &game, 1000);
-        // Same save name, from the time without registry.
-        fs::remove_file(bench.saves(ST).join(".emu-rust-games")).unwrap();
-        fs::rename(&game, game.with_extension("away")).unwrap();
-        let second = bench.played(ST, &other, 900);
+        // Another content at the same place: same save name.
+        bench.game("Game", 2);
+        let second = bench.played(ST, &game, 900);
         assert_eq!(second, bench.saves(ST).join("Game (2).disks"));
         fs::write(second.join("Disk.st"), b"progress!!").unwrap();
         let dos = bench.played(DOS, &bench.game("Dos", 3), 800);
@@ -538,9 +725,9 @@ fn a_kill_at_any_step_hides_no_progress_and_leaves_nothing_for_good() {
             "{context} {left:?}"
         );
         assert_eq!(bench.listed(AMIGA), ["New.disks"], "{context}");
-        assert_eq!(bench.played(ST, &other, 0), second, "{context}");
+        assert_eq!(bench.played(ST, &game, 0), second, "{context}");
         assert_eq!(fs::read(second.join("Disk.st")).unwrap(), b"progress!!");
-        fs::rename(game.with_extension("away"), &game).unwrap();
+        bench.game("Game", 1);
         let back = bench.played(ST, &game, 0);
         assert_eq!(fs::read(back.join("Disk.st")).unwrap(), [1; DISK]);
         if done.is_some() {
@@ -734,6 +921,36 @@ fn a_dos_copy_being_played_is_kept_and_one_without_manifest_has_the_age_of_its_f
     bench.played(ST, &bench.game("D", 4), 0);
     assert!(in_use.is_file() && !orphan.exists() && floppy.is_dir());
     drop(playing);
+}
+
+/// « Ranger », then « Annuler »: the copy knows the archive by its content, its age stays.
+#[test]
+fn a_dos_copy_does_not_change_when_its_archive_is_tidied() {
+    let bench = Bench::new();
+    let here = bench.game("Dos", 1);
+    let copy = bench.played(DOS, &here, 1000);
+    let there = bench.root.path().join("tidy").join("Dos.7z");
+    fs::create_dir(there.parent().unwrap()).unwrap();
+    let read = || {
+        (
+            fs::read(dos_manifest(&copy)).unwrap(),
+            fs::metadata(&copy).unwrap().modified().unwrap(),
+        )
+    };
+    let before = read();
+    assert_eq!(names(copy.parent().unwrap()).len(), 3);
+    for (from, to) in [(&here, &there), (&there, &here)] {
+        fs::rename(from, to).unwrap();
+        let moves = [(from.clone(), to.clone())];
+        let report = relocate_identities(&bench.root.path().join("saves"), &moves).unwrap();
+        assert_eq!((report.entries, report.skipped.len()), (1, 0));
+        assert_eq!(read(), before);
+        // Found again where the archive now is, not converted again.
+        assert_eq!(bench.played(DOS, to, 1000), copy);
+        assert_eq!(read().1, before.1);
+        fs::write(dos_manifest(&copy), &before.0).unwrap();
+    }
+    assert_eq!(names(copy.parent().unwrap()).len(), 3);
 }
 
 #[test]
