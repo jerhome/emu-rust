@@ -5,14 +5,19 @@
 //! --ignored --nocapture`
 //!
 //! Both folders are only read. Synthetic contents only, never a ROM.
+//!
+//! The kind of an archive is the second word of its name (`new-cart-mx9.7z`) and says what the scan must answer. Fails
+//! if the folder lacks what the ticket asks for: see `tests/support/real_7z.rs`.
 
 mod common;
+#[path = "../../../tests/support/real_7z.rs"]
+mod real_7z;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{Base, never};
-use emu_library::{Dat, DatEntry, ScanOptions, hash_reader};
+use emu_library::{Dat, DatEntry, Identification, ScanOptions, hash_reader};
 
 fn folder(variable: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(variable).unwrap_or_else(|| panic!("{variable} is not set")))
@@ -44,18 +49,13 @@ fn import(base: &mut Base, system: &str, source: &Path) -> u32 {
 #[ignore = "needs real archives and their sources (EMU_7Z_DIR, EMU_7Z_DATA)"]
 fn real_archives_are_recognised_by_the_scan() {
     let (dir, data) = (folder("EMU_7Z_DIR"), folder("EMU_7Z_DATA"));
-    let mut archives: Vec<_> = fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "7z"))
-        .collect();
-    archives.sort();
-    assert!(!archives.is_empty());
+    let archives = real_7z::archives(&dir);
     let mut failures = Vec::new();
     for archive in &archives {
         let name = archive.file_name().unwrap().to_string_lossy().into_owned();
-        // What the DAT lists, after the kind in the name of the archive.
-        let listed = match name.split('-').nth(1).unwrap_or_default() {
+        let kind = name.split('-').nth(1).unwrap_or_default();
+        // What the DAT lists.
+        let listed = match kind {
             "cart" => Some(("megadrive", "cart.md")),
             "big256" => Some(("megadrive", "big256.md")),
             "disks" => Some(("amiga", "Game (Disk 1 of 3).adf")),
@@ -79,16 +79,27 @@ fn real_archives_are_recognised_by_the_scan() {
                 )
             })
             .collect();
-        let errors: Vec<_> = report.errors.iter().map(|(_, message)| message).collect();
+        let errors: Vec<&str> = report.errors.iter().map(|(_, m)| m.as_str()).collect();
         println!("{name}: games {seen:?}, errors {errors:?}");
-        if let Some((system, _)) = listed {
-            let right = matches!(
-                &games[..],
-                [g] if g.system == system && g.title.starts_with("Known") && g.crc32 == crc
-            );
-            if !right || !errors.is_empty() {
-                failures.push(format!("{name}: {seen:?} {errors:?}"));
+        let right = match (kind, &games[..], &errors[..]) {
+            ("cart" | "big256" | "disks", [g], []) => listed.is_some_and(|(system, _)| {
+                g.system == system && g.title.starts_with("Known") && g.crc32 == crc
+            }),
+            // A program alone: a DOS game, named after the archive, never decoded.
+            ("exe" | "bigexe", [g], []) => {
+                g.system == "dos"
+                    && Some(g.title.as_str()) == name.strip_suffix(".7z")
+                    && g.entry.is_none()
+                    && g.identification == Identification::Unknown
             }
+            // 4000 files of an extension no system has.
+            ("many", [], [message]) => *message == "aucun jeu reconnu dans l'archive",
+            // Over the bound of 4096 entries, as for a `.zip`.
+            ("dos60k", [], [message]) => *message == "archive illisible : trop d'entrées (60241)",
+            _ => false,
+        };
+        if !right {
+            failures.push(format!("{name}: {seen:?} {errors:?}"));
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");

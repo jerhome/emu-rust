@@ -7,11 +7,19 @@
 //! `EMU_7Z_DATA` is the folder the archives were made from: an entry `a/b` is compared with `<folder>/a/b`.
 //! Both folders are only read. Synthetic contents only, never a ROM. An archive is treated after its entries: one
 //! `.md`, `.exe` or `.bin` file is also a cartridge, `.adf` files are also floppies.
+//!
+//! Fails if the folder lacks what the ticket asks for: see `tests/support/real_7z.rs`.
 
+// `EnvGuard` calls `std::env::set_var`, which is `unsafe` (edition 2024).
+#![allow(unsafe_code)]
+
+#[path = "../../../tests/support/env_guard.rs"]
+mod env_guard;
+#[path = "../../../tests/support/real_7z.rs"]
+mod real_7z;
 #[path = "../../../tests/support/test_dir.rs"]
 mod test_dir;
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -23,7 +31,8 @@ use emu_runtime::{
     ContentSpec, GameIdentity, MediaPolicy, MediaRules, MediaSet, PrepareOptions, PreparedLaunch,
     RuntimeError, UnprotectedCopy, prepare_launch, zip_copy_path,
 };
-use test_dir::TestDir;
+use env_guard::EnvGuard;
+use test_dir::{TestDir, tmp_vars};
 
 const CORE: &str = "real_7z_core";
 
@@ -41,8 +50,8 @@ fn file_name(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
 }
 
-fn content_dirs() -> BTreeSet<PathBuf> {
-    fs::read_dir(std::env::temp_dir())
+fn content_dirs(tmp: &Path) -> Vec<PathBuf> {
+    fs::read_dir(tmp)
         .unwrap()
         .filter_map(Result::ok)
         .filter(|e| {
@@ -109,15 +118,15 @@ fn as_dos(archive: &Path, data: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-fn as_cartridge(archive: &Path, data: &Path, name: &str) -> Result<(), String> {
+/// `tmp`: the temporary directory of the process, private to this test.
+fn as_cartridge(archive: &Path, data: &Path, tmp: &Path, name: &str) -> Result<(), String> {
     let root = TestDir::new();
-    let before = content_dirs();
     let spec = ContentSpec::File(archive.to_path_buf());
     let prepared =
         prepare(root.path(), spec, &["md", "exe", "bin"]).map_err(|e| format!("cartridge: {e}"))?;
-    let new: Vec<_> = content_dirs().difference(&before).cloned().collect();
+    let new = content_dirs(tmp);
     let [dir] = &new[..] else {
-        return Err(format!("cartridge: {} new folders", new.len()));
+        return Err(format!("cartridge: {} folders", new.len()));
     };
     let read = fs::read(dir.join(file_name(name))).map_err(|e| format!("cartridge: {e}"))?;
     if read != fs::read(source(data, name)).map_err(|e| e.to_string())? {
@@ -166,13 +175,11 @@ fn as_floppies(archive: &Path, data: &Path, names: &[String]) -> Result<(), Stri
 #[ignore = "needs real archives and their sources (EMU_7Z_DIR, EMU_7Z_DATA)"]
 fn real_archives_are_extracted_byte_for_byte() {
     let (dir, data) = (folder("EMU_7Z_DIR"), folder("EMU_7Z_DATA"));
-    let mut archives: Vec<_> = fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "7z"))
-        .collect();
-    archives.sort();
-    assert!(!archives.is_empty());
+    let archives = real_7z::archives(&dir);
+    // Locals drop in reverse order: the environment is restored before the folder goes.
+    let private = TestDir::new();
+    let tmp = private.private_tmp();
+    let _env = EnvGuard::set(&tmp_vars(&tmp));
     let mut failures = Vec::new();
     for archive in &archives {
         let name = archive.file_name().unwrap().to_string_lossy().into_owned();
@@ -183,7 +190,7 @@ fn real_archives_are_extracted_byte_for_byte() {
             if let [one] = &names[..]
                 && [".md", ".exe", ".bin"].iter().any(|e| one.ends_with(e))
             {
-                as_cartridge(archive, &data, one)?;
+                as_cartridge(archive, &data, &tmp, one)?;
                 done.push("cartridge".into());
             }
             if names.iter().all(|n| n.ends_with(".adf")) {

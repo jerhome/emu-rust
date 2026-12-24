@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,8 +31,8 @@ use emu_runtime::{
     ContentSpec, GameIdentity, MediaPolicy, MediaRules, MediaSet, PrepareOptions, RuntimeError,
     UnprotectedCopy, prepare_launch,
 };
-use sevenz::{Folder, Method, RawArchive};
-use test_dir::TestDir;
+use sevenz::{Folder, Method, RawArchive, Rng};
+use test_dir::{TestDir, tmp_vars};
 
 const TEST: &str = "damaged_archives_campaign";
 const CORE: &str = "campaign_core";
@@ -44,6 +44,19 @@ const STUCK: Duration = Duration::from_secs(90);
 /// Set for a child only: its folder, and its place among the workers.
 const CHILD: &str = "EMU_FUZZ_CHILD";
 const WORKER: &str = "EMU_FUZZ_WORKER";
+
+// What a child leaves in its folder for the parent: the seed it is running, its output, and its report.
+const STATE_FILE: &str = "state";
+const LOG_FILE: &str = "log";
+const REPORT_FILE: &str = "report";
+// First field of a line of the report; the fields are separated by tabs.
+const SUM: &str = "sum";
+const MAX: &str = "max";
+const FAILURE: &str = "failure";
+const NOTE: &str = "note";
+const PANIC: &str = "panic";
+/// Key of the count of cases run.
+const CASES_KEY: &str = "cases";
 
 fn env_number(name: &str) -> Option<u64> {
     std::env::var(name).ok().map(|v| v.parse().unwrap())
@@ -81,6 +94,17 @@ fn damaged_archives_campaign() {
 
 // ------------------------------------------------------------------------------------------------------------ parent
 
+/// A child process, as the parent follows it.
+struct Worker {
+    dir: PathBuf,
+    process: Child,
+    /// Last content of its state file, and since when it has not changed.
+    seed: String,
+    since: Instant,
+    /// Set once the process has ended: empty if it ran to its end.
+    end: Option<String>,
+}
+
 fn parent(plan: &Plan) {
     let root = TestDir::new();
     println!(
@@ -88,54 +112,58 @@ fn parent(plan: &Plan) {
         plan.first, plan.cases, plan.seconds, plan.workers
     );
     let start = Instant::now();
-    let mut children: Vec<_> = (0..plan.workers)
+    let mut children: Vec<Worker> = (0..plan.workers)
         .map(|worker| {
             let dir = root.path().join(format!("w{worker}"));
             let tmp = dir.join("box").join("a").join("b").join("tmp");
             fs::create_dir_all(&tmp).unwrap();
-            let log = fs::File::create(dir.join("log")).unwrap();
-            let child = Command::new(std::env::current_exe().unwrap())
+            let log = fs::File::create(dir.join(LOG_FILE)).unwrap();
+            let process = Command::new(std::env::current_exe().unwrap())
                 .args([TEST, "--exact", "--ignored", "--nocapture"])
                 .current_dir(dir.join("box"))
                 .env(CHILD, &dir)
                 .env(WORKER, worker.to_string())
-                .env("TMPDIR", &tmp)
-                .env("TMP", &tmp)
-                .env("TEMP", &tmp)
+                .envs(tmp_vars(&tmp))
                 .stdin(Stdio::null())
                 .stdout(log.try_clone().unwrap())
                 .stderr(log)
                 .spawn()
                 .unwrap();
-            (dir, child, String::new(), Instant::now(), None::<String>)
+            Worker {
+                dir,
+                process,
+                seed: String::new(),
+                since: Instant::now(),
+                end: None,
+            }
         })
         .collect();
     let mut told = Instant::now();
-    while children.iter().any(|c| c.4.is_none()) {
-        for (dir, child, seen, at, end) in &mut children {
-            if end.is_some() {
+    while children.iter().any(|c| c.end.is_none()) {
+        for worker in &mut children {
+            if worker.end.is_some() {
                 continue;
             }
-            if let Some(status) = child.try_wait().unwrap() {
-                *end = Some(if status.success() {
+            if let Some(status) = worker.process.try_wait().unwrap() {
+                worker.end = Some(if status.success() {
                     String::new()
                 } else {
                     status.to_string()
                 });
                 continue;
             }
-            let state = fs::read_to_string(dir.join("state")).unwrap_or_default();
-            if state != *seen {
-                (*seen, *at) = (state, Instant::now());
-            } else if at.elapsed() > STUCK {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                *end = Some("stuck".into());
+            let state = fs::read_to_string(worker.dir.join(STATE_FILE)).unwrap_or_default();
+            if state != worker.seed {
+                (worker.seed, worker.since) = (state, Instant::now());
+            } else if worker.since.elapsed() > STUCK {
+                worker.process.kill().unwrap();
+                worker.process.wait().unwrap();
+                worker.end = Some("stuck".into());
             }
         }
         if told.elapsed() > Duration::from_secs(60) {
             told = Instant::now();
-            let seeds: Vec<_> = children.iter().map(|c| c.2.clone()).collect();
+            let seeds: Vec<_> = children.iter().map(|c| c.seed.clone()).collect();
             println!("{:?}: running seeds {seeds:?}", start.elapsed());
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -144,31 +172,29 @@ fn parent(plan: &Plan) {
     let mut sums: BTreeMap<String, u64> = BTreeMap::new();
     let mut maxima: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     let mut failures = Vec::new();
-    for (dir, _, _, _, end) in &children {
-        let seed = fs::read_to_string(dir.join("state")).unwrap_or_default();
+    for Worker { dir, end, .. } in &children {
+        let seed = fs::read_to_string(dir.join(STATE_FILE)).unwrap_or_default();
         let end = end.as_deref().unwrap_or_default();
         if !end.is_empty() {
-            let log = fs::read_to_string(dir.join("log")).unwrap_or_default();
+            let log = fs::read_to_string(dir.join(LOG_FILE)).unwrap_or_default();
             let tail: Vec<_> = log.lines().rev().take(30).collect();
             failures.push(format!("seed {seed}: {end}\n{tail:#?}"));
         }
-        for line in fs::read_to_string(dir.join("report"))
+        for line in fs::read_to_string(dir.join(REPORT_FILE))
             .unwrap_or_default()
             .lines()
         {
             let fields: Vec<_> = line.split('\t').collect();
             match fields[..] {
-                ["sum", key, n] => {
-                    *sums.entry(key.into()).or_default() += n.parse::<u64>().unwrap()
-                }
-                ["max", key, value, seed] => {
+                [SUM, key, n] => *sums.entry(key.into()).or_default() += n.parse::<u64>().unwrap(),
+                [MAX, key, value, seed] => {
                     let value = (value.parse().unwrap(), seed.parse().unwrap());
                     let slot = maxima.entry(key.into()).or_default();
                     *slot = (*slot).max(value);
                 }
-                ["failure", text] => failures.push(text.into()),
-                ["note", text] => println!("note: {text}"),
-                ["panic", text] => println!("panic caught inside the library: {text}"),
+                [FAILURE, text] => failures.push(text.into()),
+                [NOTE, text] => println!("note: {text}"),
+                [PANIC, text] => println!("panic caught inside the library: {text}"),
                 _ => panic!("report line: {line}"),
             }
         }
@@ -181,7 +207,7 @@ fn parent(plan: &Plan) {
         println!("max {key}: {value} (seed {seed})");
     }
     assert!(failures.is_empty(), "{failures:#?}");
-    assert!(sums.get("cases").copied().unwrap_or(0) > 0, "no case ran");
+    assert!(sums.get(CASES_KEY).copied().unwrap_or(0) > 0, "no case ran");
 }
 
 // ------------------------------------------------------------------------------------------------------------- child
@@ -209,17 +235,17 @@ impl Report {
         println!("FAILURE {text}");
         if self.lines.len() < 40 {
             self.lines
-                .push(format!("failure\t{}", text.replace(['\n', '\t'], " ")));
+                .push(format!("{FAILURE}\t{}", text.replace(['\n', '\t'], " ")));
         }
     }
 
     fn save(&self, path: &Path) {
         let mut out = String::new();
         for (key, n) in &self.sums {
-            out += &format!("sum\t{key}\t{n}\n");
+            out += &format!("{SUM}\t{key}\t{n}\n");
         }
         for (key, (value, seed)) in &self.maxima {
-            out += &format!("max\t{key}\t{value}\t{seed}\n");
+            out += &format!("{MAX}\t{key}\t{value}\t{seed}\n");
         }
         for line in &self.lines {
             out += line;
@@ -250,12 +276,12 @@ fn child(dir: &Path, plan: &Plan) {
             .is_none_or(|s| start.elapsed() < Duration::from_secs(s))
     {
         let seed = plan.first + index;
-        fs::write(dir.join("state"), seed.to_string()).unwrap();
+        fs::write(dir.join(STATE_FILE), seed.to_string()).unwrap();
         run_case(seed, &sources, &sandbox, &base, &mut report);
         index += plan.workers;
         if saved.elapsed() > Duration::from_secs(2) {
             saved = Instant::now();
-            report.save(&dir.join("report"));
+            report.save(&dir.join(REPORT_FILE));
         }
     }
     #[cfg(target_os = "linux")]
@@ -265,7 +291,7 @@ fn child(dir: &Path, plan: &Plan) {
     }) {
         report.max("resident memory of a worker, KiB", kib, 0);
     }
-    report.save(&dir.join("report"));
+    report.save(&dir.join(REPORT_FILE));
 }
 
 fn run_case(seed: u64, sources: &[Source], sandbox: &Path, base: &Path, report: &mut Report) {
@@ -275,7 +301,7 @@ fn run_case(seed: u64, sources: &[Source], sandbox: &Path, base: &Path, report: 
     reset(&input);
     let path = input.join("Game.7z");
     fs::write(&path, &bytes).unwrap();
-    report.count("cases");
+    report.count(CASES_KEY);
     report.count(format!("case: {kind}"));
     let panics = PANICS.load(Ordering::SeqCst);
     let start = Instant::now();
@@ -304,7 +330,7 @@ fn run_case(seed: u64, sources: &[Source], sandbox: &Path, base: &Path, report: 
                     report.count("scan: no game, no message");
                     if report.sums["scan: no game, no message"] <= 3 {
                         report.lines.push(format!(
-                            "note\tseed {seed}: scan: no game, no message, entries {}",
+                            "{NOTE}\tseed {seed}: scan: no game, no message, entries {}",
                             described(&path)
                         ));
                     }
@@ -396,7 +422,7 @@ fn run_case(seed: u64, sources: &[Source], sandbox: &Path, base: &Path, report: 
         if report.lines.len() < 60 {
             report
                 .lines
-                .push(format!("panic\tseed {seed} ({kind}), {caught} panic(s)"));
+                .push(format!("{PANIC}\tseed {seed} ({kind}), {caught} panic(s)"));
         }
     }
 }
@@ -744,24 +770,4 @@ fn cut_data(bytes: &[u8], rng: &mut Rng) -> Vec<u8> {
     out[12..20].copy_from_slice(&((packed - cut) as u64).to_le_bytes());
     sevenz::repair_crcs(&mut out);
     out
-}
-
-/// xorshift64*.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
 }
