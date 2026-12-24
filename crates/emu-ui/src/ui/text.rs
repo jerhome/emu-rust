@@ -798,6 +798,11 @@ pub const LAUNCH_7Z_DISKS: &str = "ce jeu utilise une archive .7z, dont emu-rust
                                    disquettes ni les jeux DOS. Décompressez-la ou refaites-la en .zip (puis rescannez \
                                    la bibliothèque).";
 
+/// A working copy that cannot be locked, on the command line: the confirmation only exists in the library.
+pub const LAUNCH_UNPROTECTED: &str = "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit serait \
+                                      perdu en quittant. Lancez ce jeu depuis la bibliothèque, qui propose de jouer \
+                                      quand même.";
+
 /// « Jeu.7z : why », for a refusal of the command line (no title there).
 pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String {
     let name = files

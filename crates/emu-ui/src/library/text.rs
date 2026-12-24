@@ -749,6 +749,20 @@ pub const PREPARE_STOPPED: &str = "la préparation s'est arrêtée sans résulta
 pub const PREPARE_EXIT_UNFINISHED: &str = "extraction encore en cours à la fermeture : ses fichiers temporaires seront \
                                            supprimés à un prochain démarrage";
 
+/// Confirmation of a working copy that cannot be locked (design v8.1 §3.2).
+pub const UNPROTECTED_TITLE: &str = "Copie de travail non protégée";
+pub const UNPROTECTED_ANYWAY: &str = "Jouer quand même";
+pub const UNPROTECTED_SAVED_KEPT: &str =
+    "Les disquettes déjà enregistrées sont gardées, mais cette partie ne les utilisera pas.";
+
+pub fn unprotected_body(game: &str) -> String {
+    format!(
+        "emu-rust ne peut pas protéger la copie de travail de « {} ». Tu peux jouer quand même, mais ce que le jeu \
+         écrira sur ses disquettes sera perdu en quittant.",
+        clean(game)
+    )
+}
+
 pub fn prepare_body(game: &str) -> String {
     format!("Extraction de « {} » avant le lancement.", clean(game))
 }

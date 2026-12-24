@@ -324,3 +324,16 @@ fn a_launch_that_needs_nothing_is_not_resolved() {
     let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
     assert!(resolved.options_inherited, "the notice was used up");
 }
+
+/// No confirmation on the command line: refused, with the way to the library.
+#[test]
+fn the_command_line_refuses_an_unprotected_copy_and_points_to_the_library() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Zelda.7z", "Zelda.sfc");
+    let options = options(&dir, "snes9x", file);
+    write_info(&options, "snes9x", "smc|sfc");
+    let preparer = fake(|| Err(RuntimeError::UnprotectedCopy));
+    let error =
+        prepare_with(&preparer, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    assert_eq!(error, format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED));
+}

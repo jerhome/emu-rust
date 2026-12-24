@@ -136,7 +136,7 @@ pub struct PreparedGame {
 }
 
 /// Input of one preparation, owned by its thread.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct PrepareInput {
     pub core_id: String,
     pub spec: ContentSpec,
@@ -223,7 +223,7 @@ pub(crate) fn plan(
                 save_dir: input.dirs.saves.clone(),
                 cache_dir: input.dirs.cache_dir(),
                 archive_cache_bytes: ARCHIVE_CACHE_BYTES,
-                // TODO(#17): « Jouer quand même » for the floppies.
+                // The library asks, then prepares again with `UseTemporary`; the command line only refuses.
                 unprotected: UnprotectedCopy::Refuse,
                 decode_gate: crate::library::decode_gate(),
             },
@@ -355,6 +355,9 @@ fn prepare_with(
             resolved,
         }))),
         Err(e) if e.is_cancelled() => Ok(GamePreparation::Cancelled),
+        Err(RuntimeError::UnprotectedCopy) => {
+            Err(say(&text::archive_refused(files, text::LAUNCH_UNPROTECTED)))
+        }
         Err(e) => Err(say(&text::preparation_error(&e))),
     }
 }

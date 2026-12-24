@@ -3,6 +3,8 @@
 //! extracted game. The archive is listed first, also off the interface thread: the choice of the content and of the
 //! BIOS needs to know what it holds.
 //!
+//! When the runtime cannot lock the working copy, this window asks before playing on a temporary one (design §3.2).
+//!
 //! This gate is the last one: BIOS, DOS and custom system dialogs are over, and only `App::build` (which writes the
 //! launch witness) follows.
 
@@ -12,15 +14,15 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use egui::{Event, Key, Label, ProgressBar, RichText};
-use emu_runtime::{PreparedLaunch, RuntimeError};
+use emu_runtime::{PreparedLaunch, RuntimeError, UnprotectedCopy};
 
 use super::worker::Task;
 use super::{Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, notify, text};
 use crate::GameContent;
 use crate::cores_ui;
 use crate::launch_prepare::{
-    ContentInput, Plan, PreparedGame, ResolvedLaunch, core_extensions, may_need_preparation,
-    needs_plan, plan, throttled,
+    ContentInput, Plan, PrepareInput, PreparedGame, ResolvedLaunch, core_extensions,
+    may_need_preparation, needs_plan, plan, throttled,
 };
 use crate::sevenz_names;
 
@@ -65,8 +67,18 @@ enum Stage {
     Extracting {
         request: Box<LaunchRequest>,
         resolved: Box<ResolvedLaunch>,
+        /// Kept to prepare again after « Jouer quand même ».
+        input: Box<PrepareInput>,
         task: Task<Progress, Result<PreparedLaunch, RuntimeError>>,
         progress: Option<Progress>,
+    },
+    /// The working copy cannot be locked: nothing runs until the player answers.
+    Unprotected {
+        request: Box<LaunchRequest>,
+        resolved: Box<ResolvedLaunch>,
+        input: Box<PrepareInput>,
+        /// Disks are already saved for this game. TODO(#17): `RuntimeError::UnprotectedCopy` does not say it yet.
+        saved_disks: bool,
     },
 }
 
@@ -74,8 +86,20 @@ enum Stage {
 pub(super) struct Preparation {
     stage: Stage,
     focus: bool,
-    /// Enter and Space are ignored until released: held since the launch, their repetition would press « Annuler ».
+    /// Enter and Space are ignored until released: held since the launch, their repetition would press a button.
     keys_held: bool,
+}
+
+/// Removes the presses of Enter and Space as long as one of them is still down since the window opened.
+fn swallow_held_keys(ctx: &egui::Context, keys_held: &mut bool) {
+    if *keys_held {
+        let press = [Key::Enter, Key::Space];
+        *keys_held = ctx.input_mut(|i| {
+            i.events
+                .retain(|e| !matches!(e, Event::Key { key, .. } if press.contains(key)));
+            press.iter().any(|k| i.key_down(*k))
+        });
+    }
 }
 
 fn files_of(content: &GameContent) -> &[PathBuf] {
@@ -88,6 +112,17 @@ fn files_of(content: &GameContent) -> &[PathBuf] {
 impl LibraryUi {
     pub(super) fn preparing(&self) -> bool {
         self.preparation.is_some() || self.to_list.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn asking_unprotected(&self) -> bool {
+        matches!(
+            self.preparation,
+            Some(Preparation {
+                stage: Stage::Unprotected { .. },
+                ..
+            })
+        )
     }
 
     /// `true`: the launch of `args` waits for its archive to be listed, then comes back through `launch_listed`.
@@ -181,7 +216,19 @@ impl LibraryUi {
                     return None;
                 }
             };
+        self.start_extraction(Box::new(request), Box::new(resolved), Box::new(input), ctx);
+        None
+    }
+
+    fn start_extraction(
+        &mut self,
+        request: Box<LaunchRequest>,
+        resolved: Box<ResolvedLaunch>,
+        input: Box<PrepareInput>,
+        ctx: &egui::Context,
+    ) {
         let run = Arc::clone(&self.preparer.run);
+        let given = PrepareInput::clone(&input);
         let task = Task::spawn("prepare", notify(ctx), move |cancel, progress| {
             let mut report = throttled(|p| {
                 progress(Progress {
@@ -190,18 +237,18 @@ impl LibraryUi {
                     entry: p.entry.to_owned(),
                 });
             });
-            run(input, &mut report, cancel)
+            run(given, &mut report, cancel)
         });
         self.start_stage(
             Stage::Extracting {
-                request: Box::new(request),
-                resolved: Box::new(resolved),
+                request,
+                resolved,
+                input,
                 task,
                 progress: None,
             },
             ctx,
         );
-        None
     }
 
     fn start_listing(&mut self, next: Next, ctx: &egui::Context) {
@@ -227,7 +274,7 @@ impl LibraryUi {
         ctx.request_repaint();
     }
 
-    /// « Préparation du jeu… », and what follows once the task is over.
+    /// « Préparation du jeu… » or the question about the working copy, and what follows.
     pub(super) fn prepare_dialog(&mut self, ctx: &egui::Context) {
         let Some(preparation) = &mut self.preparation else {
             return;
@@ -240,10 +287,18 @@ impl LibraryUi {
                     *progress = Some(last);
                 }
                 if let Some(result) = done {
-                    self.finish_extraction(result);
+                    self.finish_extraction(result, ctx);
                     return;
                 }
                 false
+            }
+            Stage::Unprotected { .. } => {
+                match self.draw_unprotected(ctx) {
+                    Some(true) => self.play_unprotected(ctx),
+                    Some(false) => self.cancel_preparation(),
+                    None => {}
+                }
+                return;
             }
         };
         if over {
@@ -276,14 +331,7 @@ impl LibraryUi {
         else {
             return false;
         };
-        if *keys_held {
-            let press = [Key::Enter, Key::Space];
-            *keys_held = ctx.input_mut(|i| {
-                i.events
-                    .retain(|e| !matches!(e, Event::Key { key, .. } if press.contains(key)));
-                press.iter().any(|k| i.key_down(*k))
-            });
-        }
+        swallow_held_keys(ctx, keys_held);
         let (title, progress, cancelling) = match stage {
             Stage::Listing { next, .. } => (next.title(), None, false),
             Stage::Extracting {
@@ -296,6 +344,7 @@ impl LibraryUi {
                 progress.as_ref(),
                 task.is_cancelled(),
             ),
+            Stage::Unprotected { .. } => return false,
         };
         let focus = std::mem::take(focus);
         let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -336,6 +385,67 @@ impl LibraryUi {
         cancel
     }
 
+    /// `Some(true)`: « Jouer quand même ». `Some(false)`: « Annuler » (button or Échap), which has the focus.
+    fn draw_unprotected(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let Some(Preparation {
+            stage:
+                Stage::Unprotected {
+                    request,
+                    saved_disks,
+                    ..
+                },
+            focus,
+            keys_held,
+        }) = &mut self.preparation
+        else {
+            return None;
+        };
+        swallow_held_keys(ctx, keys_held);
+        let focus = std::mem::take(focus);
+        let mut answer = ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false);
+        egui::Modal::new(egui::Id::unique("library-unprotected")).show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.heading(text::UNPROTECTED_TITLE);
+            ui.label(text::unprotected_body(&request.title));
+            if *saved_disks {
+                ui.label(text::UNPROTECTED_SAVED_KEPT);
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(text::UNPROTECTED_ANYWAY).clicked() {
+                    answer = Some(true);
+                }
+                let c = ui.button(text::LAUNCH_CANCEL);
+                if focus {
+                    c.request_focus();
+                }
+                if c.clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        answer
+    }
+
+    /// The same preparation, on a temporary copy.
+    fn play_unprotected(&mut self, ctx: &egui::Context) {
+        let Some(Preparation {
+            stage:
+                Stage::Unprotected {
+                    request,
+                    resolved,
+                    mut input,
+                    ..
+                },
+            ..
+        }) = self.preparation.take()
+        else {
+            return;
+        };
+        input.options.unprotected = UnprotectedCopy::UseTemporary;
+        self.start_extraction(request, resolved, input, ctx);
+    }
+
     pub(super) fn cancel_preparation(&mut self) {
         match &self.preparation {
             // The window stays until the task has removed what it wrote.
@@ -350,12 +460,17 @@ impl LibraryUi {
     }
 
     /// `None`: the task stopped without a result.
-    fn finish_extraction(&mut self, result: Option<Result<PreparedLaunch, RuntimeError>>) {
+    fn finish_extraction(
+        &mut self,
+        result: Option<Result<PreparedLaunch, RuntimeError>>,
+        ctx: &egui::Context,
+    ) {
         let Some(Preparation {
             stage:
                 Stage::Extracting {
                     request,
                     resolved,
+                    input,
                     task,
                     ..
                 },
@@ -376,6 +491,22 @@ impl LibraryUi {
                     .push(LibraryEvent::LaunchPrepared(request, Box::new(game)));
             }
             Some(Err(e)) if e.is_cancelled() => self.end_cancelled(),
+            // Too late for « Annuler » too: no question then.
+            Some(Err(RuntimeError::UnprotectedCopy)) if task.is_cancelled() => self.end_cancelled(),
+            // Asked once: a refusal after the answer is an error.
+            Some(Err(RuntimeError::UnprotectedCopy))
+                if input.options.unprotected == UnprotectedCopy::Refuse =>
+            {
+                self.start_stage(
+                    Stage::Unprotected {
+                        request,
+                        resolved,
+                        input,
+                        saved_disks: false,
+                    },
+                    ctx,
+                );
+            }
             Some(Err(e)) => {
                 let why = crate::ui::text::preparation_error(&e);
                 self.fail_preparation(&request.title, &why);

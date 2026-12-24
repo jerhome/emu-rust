@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use emu_runtime::{ArchiveError, ContentSpec, PrepareProgress, PreparedLaunch, RuntimeError};
+use emu_runtime::{
+    ArchiveError, ContentSpec, PrepareProgress, PreparedLaunch, RuntimeError, UnprotectedCopy,
+};
 
 use super::*;
 use crate::gamepad::NavKey;
@@ -21,6 +23,8 @@ enum Order {
     /// Ends well, even after a cancellation (which then came too late).
     Finish,
     Fail(fn() -> ArchiveError),
+    /// The working copy cannot be locked.
+    Unprotected,
 }
 
 /// Core, content and extensions of a preparation.
@@ -31,6 +35,8 @@ struct Rig {
     orders: mpsc::Sender<Order>,
     /// Each preparation started.
     started: Arc<Mutex<Vec<Started>>>,
+    /// What each of them was told about a copy that cannot be locked.
+    unprotected: Arc<Mutex<Vec<UnprotectedCopy>>>,
     /// Preparations that are over.
     ended: Arc<AtomicUsize>,
 }
@@ -71,6 +77,8 @@ fn rig() -> Rig {
     let rx = Mutex::new(rx);
     let started = Arc::new(Mutex::new(Vec::new()));
     let ended = Arc::new(AtomicUsize::new(0));
+    let unprotected = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::clone(&unprotected);
     let (seen, over) = (Arc::clone(&started), Arc::clone(&ended));
     h.ui.preparer = Preparer {
         needs: is_7z,
@@ -80,6 +88,7 @@ fn rig() -> Rig {
                 input.spec.clone(),
                 input.extensions.clone(),
             ));
+            told.lock().unwrap().push(input.options.unprotected);
             let failed = |source| {
                 Err(RuntimeError::Extraction {
                     archive: "Zelda.7z".to_owned(),
@@ -94,6 +103,7 @@ fn rig() -> Rig {
                     }
                     Ok(Order::Finish) => break Ok(passed_through(&input)),
                     Ok(Order::Fail(why)) => break failed(why()),
+                    Ok(Order::Unprotected) => break Err(RuntimeError::UnprotectedCopy),
                     Err(_) if cancel.load(Ordering::Relaxed) => {
                         break failed(ArchiveError::Cancelled);
                     }
@@ -109,6 +119,7 @@ fn rig() -> Rig {
         h,
         orders,
         started,
+        unprotected,
         ended,
     }
 }
@@ -683,6 +694,163 @@ fn a_key_held_since_the_launch_does_not_cancel() {
         r.h.frame(vec![event(false, false)]);
         r.h.key(key);
         r.until("the end", |r| !r.h.ui.preparing());
+        r.assert_cancelled();
+    }
+}
+
+impl Rig {
+    /// An extraction that ends with « the working copy cannot be locked », its question drawn.
+    fn asked(&mut self) {
+        self.extracting();
+        self.orders.send(Order::Unprotected).unwrap();
+        self.until("the question", |r| r.h.ui.asking_unprotected());
+        self.h.frame(Vec::new());
+        self.h.frame(Vec::new());
+    }
+}
+
+#[test]
+fn a_copy_that_cannot_be_protected_is_asked_about() {
+    let mut r = rig();
+    r.asked();
+    let seen = r.drawn();
+    for wanted in [
+        text::UNPROTECTED_TITLE,
+        &text::unprotected_body("Zelda"),
+        text::UNPROTECTED_ANYWAY,
+        text::LAUNCH_CANCEL,
+    ] {
+        assert!(seen.contains(wanted), "{wanted}: {seen}");
+    }
+    assert!(!seen.contains(text::UNPROTECTED_SAVED_KEPT), "{seen}");
+    assert_eq!(r.message(), None);
+    assert!(r.core_in_use(), "kept for the answer");
+    assert!(r.h.ui.preparing(), "no other launch meanwhile");
+}
+
+/// « Annuler » has the focus: Enter alone cancels.
+#[test]
+fn the_question_is_cancelled_with_the_keyboard_the_pad_or_the_mouse() {
+    let mut r = rig();
+    let keys = [
+        Key::Escape,
+        Key::Enter,
+        Key::Space,
+        egui_key(NavKey::Back),
+        egui_key(NavKey::Activate),
+    ];
+    for key in keys {
+        r.asked();
+        let before = r.started();
+        let events = r.h.key(key);
+        assert!(events.is_empty(), "{key:?}: {events:?}");
+        assert!(!r.h.ui.preparing(), "{key:?}");
+        assert_eq!(r.started(), before, "{key:?}");
+        r.assert_cancelled();
+    }
+    r.asked();
+    let cancel = button_center(&mut r, text::LAUNCH_CANCEL);
+    click_at(&mut r.h, cancel);
+    assert!(!r.h.ui.preparing());
+    r.assert_cancelled();
+}
+
+#[test]
+fn playing_anyway_prepares_again_with_a_temporary_copy() {
+    let mut r = rig();
+    // Mouse, then the arrows (those of the keyboard and of the pad), then Tab backwards.
+    for way in 0..3 {
+        r.asked();
+        let before = r.started();
+        match way {
+            0 => {
+                let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+                click_at(&mut r.h, anyway);
+            }
+            1 => {
+                r.h.key(egui_key(NavKey::Left));
+                r.h.key(egui_key(NavKey::Activate));
+            }
+            _ => {
+                for pressed in [true, false] {
+                    r.h.frame(vec![Event::Key {
+                        key: Key::Tab,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::SHIFT,
+                    }]);
+                }
+                r.h.key(Key::Enter);
+            }
+        }
+        r.until("prepared again", |r| r.started() > before);
+        {
+            let started = r.started.lock().unwrap();
+            assert_eq!(started[before], started[before - 1], "the same preparation");
+            let told = r.unprotected.lock().unwrap();
+            assert_eq!(
+                told[before - 1..],
+                [UnprotectedCopy::Refuse, UnprotectedCopy::UseTemporary]
+            );
+        }
+        r.orders.send(Order::Finish).unwrap();
+        let mut events = r.until("the launch", |r| !r.h.ui.preparing());
+        events.extend(r.h.frame(Vec::new()));
+        assert!(
+            matches!(events.as_slice(), [LibraryEvent::LaunchPrepared(..)]),
+            "way {way}: {events:?}"
+        );
+        assert!(r.core_in_use());
+    }
+}
+
+/// The user already said yes: asking again would loop.
+#[test]
+fn a_refusal_after_the_answer_is_an_error() {
+    let mut r = rig();
+    r.asked();
+    let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+    click_at(&mut r.h, anyway);
+    r.until("prepared again", |r| r.started() == 2);
+    r.orders.send(Order::Unprotected).unwrap();
+    r.until("the end", |r| !r.h.ui.preparing());
+    assert!(r.message().is_some_and(|m| m.contains("Zelda")));
+    assert!(!r.core_in_use(), "core released");
+}
+
+/// Enter launched the game and is still down when the question appears: it answers nothing.
+#[test]
+fn a_key_held_since_the_launch_does_not_answer_the_question() {
+    for key in [Key::Enter, Key::Space] {
+        let mut r = rig();
+        let event = |pressed, repeat| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: Modifiers::NONE,
+        };
+        let path = r.archive("Zelda.7z", "Zelda.sfc");
+        let request = r.request("snes9x", &path);
+        // The press itself acts on the grid; only what it repeats matters here.
+        r.h.frame(vec![event(true, false)]);
+        r.h.ui.dialog = None;
+        r.launch(request);
+        r.orders.send(Order::Unprotected).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut after = 0;
+        while after < 10 {
+            assert!(Instant::now() < deadline, "the question never came");
+            r.h.frame(vec![event(true, true)]);
+            assert!(r.h.ui.preparing(), "{key:?}: answered");
+            after += usize::from(r.h.ui.asking_unprotected());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(r.started(), 1, "{key:?}: answered");
+        r.h.frame(vec![event(false, false)]);
+        r.h.key(key);
+        assert!(!r.h.ui.preparing(), "released, then pressed: « Annuler »");
         r.assert_cancelled();
     }
 }
