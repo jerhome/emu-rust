@@ -12,7 +12,7 @@ MKTIDY = os.path.join(HERE, "mktidy.py")
 STATUSES = {"Sure", "Suggested", "Ambiguous", "Blocked", "Unknown"}
 REASONS = {"Library", "Header", "DatHash", "ArchiveContent", "DatName", "Extension", "DosFolder"}
 BLOCKS = {"Conflict", "Duplicate", "MissingReference", "OutsideReference", "SharedTrack", "UngroupedTracks", "Symlink",
-          "DiscInArchive", "DestinationNotPlainDir", "OtherVolume", "NoHardLinks", "NonUtf8Path", "PathTooLong",
+          "DestinationNotPlainDir", "OtherVolume", "NoHardLinks", "NonUtf8Path", "PathTooLong",
           "FolderNamedLikeSystem", "ChangedSincePlan"}
 
 
