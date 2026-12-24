@@ -4,6 +4,17 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-24 12:40 (Mac) — #17 en cours
+
+- Branches locales, **non poussées** : `wip-8.1-runtime` (worktree `../emu-rust-wt81-rt`) et `wip-8.1-ui`
+  (`../emu-rust-wt81-ui`), à fusionner **ensemble** dans `wip-8.1` : l'interface n'a plus le refus provisoire.
+- Fait : tests du scan, disquettes `.7z`, dossiers de copies créés cachés, verrou par jeu, manifeste v2, « Jouer quand
+  même ». En cours : copie DOS, tests de bout en bout, relecture opus.
+- **puae, puae2021 et hatari retiennent le chemin des disquettes dans les sauvegardes d'état**
+  (`disk_paths_in_states.rs`) : si un autre fichier se trouve à ce chemin, il est modifié (puae) ou écrasé (hatari) ;
+  s'il n'y a rien, hatari perd les écritures. **À trancher avant le #18** : une copie retirée doit revenir au même
+  chemin, jamais donné à un autre jeu. Le risque existe déjà avant la 8.1 après « repartir de zéro ».
+
 ## État au 2026-12-24 11:39 (Mac) — organisation du #17
 
 Accord de l'utilisateur le 2026-12-24 ; remplace l'ordre des agents écrit dans le ticket #17. Rien n'est encore codé.
