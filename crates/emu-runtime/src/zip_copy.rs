@@ -35,10 +35,15 @@ const MAX_MANIFEST_BYTES: usize = 512;
 /// Conversions of one launch, when the archive changes or the copy disappears meanwhile.
 const MAX_BUILDS: u32 = 3;
 
+/// Folder of the copies made from a `.7z` for one core, which may not exist. Only [`clear_zip_copies`] deletes in it.
+pub fn zip_copies_dir(cache_core_dir: &Path) -> PathBuf {
+    cache_core_dir.join(FOLDER)
+}
+
 /// `<cache_core_dir>/from-7z/<save_name>.zip`, with `cache_core_dir` = `<cache_dir>/<core_id>` and `save_name` =
 /// `GameIdentity::save_name`: the core names its `.pure.zip` after this file.
 pub fn zip_copy_path(cache_core_dir: &Path, save_name: &str) -> PathBuf {
-    cache_core_dir.join(FOLDER).join(format!("{save_name}.zip"))
+    zip_copies_dir(cache_core_dir).join(format!("{save_name}.zip"))
 }
 
 /// Result of [`clear_zip_copies`].
@@ -55,7 +60,7 @@ pub struct ZipCopiesCleared {
 /// An error about one copy (its lock cannot be created, for instance: it may be in use) does not stop the others; the
 /// first one is returned at the end.
 pub fn clear_zip_copies(cache_core_dir: &Path) -> io::Result<ZipCopiesCleared> {
-    let dir = cache_core_dir.join(FOLDER);
+    let dir = zip_copies_dir(cache_core_dir);
     match check_folder(&dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(ZipCopiesCleared::default()),
         checked => checked?,
@@ -199,7 +204,7 @@ impl Conversion<'_> {
     /// The copy left by an earlier launch if it is still that of the archive, a new one otherwise. After any error, no
     /// copy or the earlier one.
     pub fn prepare(&self) -> Result<ReadyCopy, RuntimeError> {
-        let dir = self.cache_core_dir.join(FOLDER);
+        let dir = zip_copies_dir(self.cache_core_dir);
         self.make_folder(&dir)
             .map_err(|e| self.error(write_error(e)))?;
         let files = CopyFiles::new(&dir, self.save_name);

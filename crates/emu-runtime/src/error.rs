@@ -118,6 +118,14 @@ impl RuntimeError {
     pub(crate) fn without_path(&self) -> String {
         match self {
             Self::Io { source, .. } => source.to_string(),
+            Self::Archive { message, .. } => format!("cannot read the archive: {message}"),
+            Self::NoContentInArchive(_) => "no loadable content in the archive".into(),
+            Self::ContentTooLarge { size, .. } => format!("content is too large ({size} bytes)"),
+            Self::DiskFull { .. } => "disk full".into(),
+            Self::RemovalRefused { reason, .. } => format!("refused to delete: {reason}"),
+            Self::UnrepresentableName(_) => "file name cannot be stored in a snapshot".into(),
+            // Its text may hold a path.
+            Self::InvalidMediaSet(_) => "invalid disk set".into(),
             other => other.to_string(),
         }
     }
@@ -132,5 +140,42 @@ impl RuntimeError {
                     ..
                 }
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_variant_logs_a_full_path() {
+        let path = || PathBuf::from("private").join("Game.zip");
+        let full = || std::io::Error::other("why");
+        let errors = [
+            RuntimeError::Io {
+                path: path(),
+                source: full(),
+            },
+            RuntimeError::Archive {
+                path: path(),
+                message: "why".into(),
+            },
+            RuntimeError::NoContentInArchive(path()),
+            RuntimeError::ContentTooLarge {
+                path: path(),
+                size: 1,
+            },
+            RuntimeError::DiskFull { path: path() },
+            RuntimeError::RemovalRefused {
+                path: path(),
+                reason: "why".into(),
+            },
+            RuntimeError::UnrepresentableName(path()),
+            RuntimeError::InvalidMediaSet(format!("{} is not a file", path().display())),
+        ];
+        for error in errors {
+            let text = error.without_path();
+            assert!(!text.is_empty() && !text.contains("private"), "{text}");
+        }
     }
 }

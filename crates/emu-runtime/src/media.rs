@@ -31,8 +31,8 @@ use crate::workcopy::{self, Plan, SevenZipEntry};
 
 mod copies;
 
+pub use copies::reset_work_dir;
 pub(crate) use copies::{lock_folder, possible_games};
-pub use copies::{reset_work_dir, reset_working_copies};
 
 /// Most images accepted in one set (generated playlist, zip with several disks, disk menu additions).
 /// Same value as `emu_library::MAX_MEDIA_IMAGES`.
@@ -458,8 +458,8 @@ fn unlocked(media: PreparedMedia) -> (PreparedMedia, GameLocks) {
     (media, GameLocks::default())
 }
 
-/// Cartridges of the computers (C64, MSX, Amstrad Plus), never disks.
-const CARTRIDGE_EXTENSIONS: [&str; 5] = ["crt", "cpr", "mx1", "mx2", "rom"];
+/// Cartridges of the computers (C64, MSX, Amstrad Plus), never disks. In lower case. `rom` is also used by consoles.
+pub const CARTRIDGE_EXTENSIONS: [&str; 5] = ["crt", "cpr", "mx1", "mx2", "rom"];
 
 pub(crate) fn is_computer_cartridge(name: &str) -> bool {
     CARTRIDGE_EXTENSIONS
@@ -3081,8 +3081,8 @@ mod tests {
             .unwrap();
         f.prepare(&set("H", vec![other]), MediaPolicy::WorkingCopy)
             .unwrap();
-        assert!(reset_working_copies(&f.saves(), "G").unwrap());
-        assert!(!reset_working_copies(&f.saves(), "G").unwrap());
+        assert!(reset_work_dir(&f.saves(), &f.saves().join("G.disks")).unwrap());
+        assert!(!reset_work_dir(&f.saves(), &f.saves().join("G.disks")).unwrap());
         assert_eq!(
             f.written(),
             [
@@ -3091,11 +3091,10 @@ mod tests {
             ]
         );
         assert_eq!(fs::read(&d).unwrap(), b"g");
-        // The name is sanitized the same way as at preparation.
         f.prepare(&set("A/B", vec![d]), MediaPolicy::WorkingCopy)
             .unwrap();
         assert!(f.saves().join("A_B.disks").is_dir());
-        assert!(reset_working_copies(&f.saves(), "A/B").unwrap());
+        assert!(reset_work_dir(&f.saves(), &f.saves().join("A_B.disks")).unwrap());
     }
 
     #[cfg(unix)]
@@ -3106,7 +3105,7 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("keep.st"), b"k").unwrap();
         std::os::unix::fs::symlink(&target, f.saves().join("G.disks")).unwrap();
-        assert!(reset_working_copies(&f.saves(), "G").unwrap());
+        assert!(reset_work_dir(&f.saves(), &f.saves().join("G.disks")).unwrap());
         assert!(target.join("keep.st").exists());
     }
 

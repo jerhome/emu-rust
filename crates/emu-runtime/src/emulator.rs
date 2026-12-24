@@ -176,8 +176,8 @@ pub struct Emulator {
     _zip_lock: GameLocks,
     pub(crate) added_disks_not_restored: bool,
     pub(crate) decode_gate: Arc<Mutex<()>>,
-    /// `None` for `File` / `NoGame`: disks added from the menu then get working copies.
     /// Rules of a `ContentSpec::Media` session (disks added from the menu follow them too).
+    /// `None` for `File` / `NoGame`: disks added from the menu then get working copies.
     pub(crate) media_rules: Option<MediaRules>,
     pub(crate) limits: Limits,
     /// The core asked for `RETRO_DEVICE_KEYBOARD` / `RETRO_DEVICE_MOUSE` at least once.

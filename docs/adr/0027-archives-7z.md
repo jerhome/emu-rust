@@ -92,8 +92,9 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
   inchangée). Sinon : extrait comme une cartouche ou des disquettes en zip. Disquettes : un `.7z` qui contient des
   images acceptées est toujours extrait (ordre du design 3.0 §3.5.1, ADR 0017 / 0019).
 - **Cartouches d'ordinateur** (décision de l'utilisateur du 2026-12-24, #17) : une cartouche d'ordinateur en `.7z`
-  (C64 `.crt`, MSX) suit la règle des cartouches de console : extraite dans le dossier temporaire privé, supprimé à la
-  fin de la partie.
+  (C64 `.crt`, CPC `.cpr`, MSX) suit la règle des cartouches de console : extraite dans le dossier temporaire privé,
+  supprimé à la fin de la partie. Seule différence : elle l'est même si le core liste `7z` (le binaire de VICE le liste,
+  pas son `.info`).
 - **DOS** (T2-5, **remplace** la décision du 2026-11-27 « tel quel ou refusé ») : si le core installé liste `7z`, il
   reçoit l'archive telle quelle, **sauf** si le jeu a déjà une progression `<save_name>.pure.zip` : il reste alors
   converti (T2-10) ; sinon emu-rust **convertit l'archive entière** en `.zip` stocké dans le cache DOS au

@@ -74,9 +74,9 @@ pub use crate::input::{
     NullInput, PULSE_FRAMES, PadState, ScriptedInput,
 };
 pub use crate::media::{
-    ContentSpec, DiskSlot, Disks, M3uLaunch, MAX_COPY_BYTES, MAX_MEDIA_IMAGES, MediaPolicy,
-    MediaRules, MediaSet, MultiDisc, NO_GAME_NAME, PreparedMedia, WorkDirNotice, prepare_media,
-    reset_core_game_files, reset_work_dir, reset_working_copies,
+    CARTRIDGE_EXTENSIONS, ContentSpec, DiskSlot, Disks, M3uLaunch, MAX_COPY_BYTES,
+    MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, MediaSet, MultiDisc, NO_GAME_NAME, PreparedMedia,
+    WorkDirNotice, prepare_media, reset_core_game_files, reset_work_dir,
 };
 pub use crate::pacing::{
     AudioLevel, DEFAULT_FAST_FORWARD_RATIO, MAX_BURST, PaceDecision, Pacer, Speed, SyncMode,
@@ -97,4 +97,4 @@ pub use crate::snapshot::{
     SnapshotLimits, SnapshotReport, SnapshotStatus, snapshot_folder, snapshot_path, snapshot_status,
 };
 pub use crate::timing::FramePacer;
-pub use crate::zip_copy::{ZipCopiesCleared, clear_zip_copies, zip_copy_path};
+pub use crate::zip_copy::{ZipCopiesCleared, clear_zip_copies, zip_copies_dir, zip_copy_path};
