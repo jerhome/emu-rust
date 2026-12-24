@@ -30,6 +30,7 @@ mod sevenz;
 mod snapshot;
 mod timing;
 mod workcopy;
+mod zip_copy;
 
 pub use emu_libretro::{
     AvInfo, ControllerType, CoreMessage, CoreOption, CoreOptionCategory, CoreOptionValue,
@@ -93,3 +94,4 @@ pub use crate::snapshot::{
     SnapshotLimits, SnapshotReport, SnapshotStatus, snapshot_folder, snapshot_path, snapshot_status,
 };
 pub use crate::timing::FramePacer;
+pub use crate::zip_copy::{ZipCopiesCleared, clear_zip_copies, zip_copy_path};

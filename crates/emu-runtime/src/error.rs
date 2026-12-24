@@ -81,9 +81,24 @@ pub enum RuntimeError {
         name: String,
     },
     /// The working copy cannot be locked and [`crate::UnprotectedCopy::Refuse`] was given: ask the user, then call
-    /// [`crate::prepare_launch`] again with [`crate::UnprotectedCopy::UseTemporary`].
+    /// [`crate::prepare_launch`] again with [`crate::UnprotectedCopy::UseTemporary`]. The game has no copies yet.
     #[error("the working copy of the game cannot be protected")]
     UnprotectedCopy,
+    /// Same as [`Self::UnprotectedCopy`] for a game whose floppies were already copied, with what it wrote on them: they
+    /// are kept, but this session would not use them.
+    #[error("the working copy of the game cannot be protected, and earlier copies exist")]
+    UnprotectedSavedCopy,
+    /// A copy made from a `.7z` (DOS) would not fit in the whole cache; nothing was decoded.
+    #[error(
+        "{archive} : une fois décompressé ({needed} octets), il dépasse le cache ({limit} octets) ; augmentez le cache dans les Réglages"
+    )]
+    CacheTooSmall {
+        /// File name of the archive, never its path. Untrusted text: clean it before display.
+        archive: String,
+        needed: u64,
+        /// `PrepareOptions::archive_cache_bytes`.
+        limit: u64,
+    },
 }
 
 impl RuntimeError {

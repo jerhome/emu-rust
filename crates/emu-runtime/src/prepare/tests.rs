@@ -556,3 +556,14 @@ fn damaged_archives_never_panic_nor_write_elsewhere() {
     assert!(read > 50 && refused > 500, "{read} read, {refused} refused");
     assert_eq!(names(bench.root.path()), ["Game.7z", "private-tmp"]);
 }
+
+/// Whatever the extensions, an empty list included: the interface already decided to convert.
+#[test]
+fn a_zip_copy_is_always_prepared() {
+    let spec = ContentSpec::ZipCopy {
+        archive: PathBuf::from("Game.7z"),
+    };
+    for extensions in [&["zip", "exe", "bat"][..], &["7z"], &[]] {
+        assert!(needs_preparation(&spec, &strings(extensions)));
+    }
+}

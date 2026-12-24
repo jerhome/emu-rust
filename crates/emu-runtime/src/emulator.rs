@@ -505,6 +505,9 @@ impl Emulator {
                 Some(source)
             }
             Ready::Spec(ContentSpec::NoGame) => None,
+            Ready::Spec(ContentSpec::ZipCopy { .. }) => {
+                return Err(crate::zip_copy::not_supported_yet());
+            }
             Ready::Spec(ContentSpec::Folder { dir, start, .. }) => {
                 let snapshot = snapshot_path(&options.cache_dir.join(&core_id), &game_name);
                 let path = prepare_folder(&dir, &snapshot, start.as_deref())?;

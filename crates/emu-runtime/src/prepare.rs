@@ -105,7 +105,7 @@ impl Extracted {
 /// binary. Always `false` for a `.zip`. Never opens an archive, so it can be called from the interface thread; it may
 /// read a short `.m3u`.
 pub fn needs_preparation(spec: &ContentSpec, extensions: &[String]) -> bool {
-    cartridge(spec, extensions).is_some()
+    matches!(spec, ContentSpec::ZipCopy { .. }) || cartridge(spec, extensions).is_some()
 }
 
 /// The `.7z` to extract, if `spec` is one: not when the core reads `.7z` itself (`block_extract` does not count, it is
@@ -144,6 +144,9 @@ pub fn prepare_launch(
     progress: &mut dyn FnMut(PrepareProgress<'_>),
     cancel: &AtomicBool,
 ) -> Result<PreparedLaunch, RuntimeError> {
+    if matches!(spec, ContentSpec::ZipCopy { .. }) {
+        return Err(crate::zip_copy::not_supported_yet());
+    }
     // For the working copies and the DOS cache (#17).
     let _ = (core_id, identity);
     let work = Work {
@@ -275,7 +278,7 @@ fn wait_for<'a>(work: &Work<'a>) -> Result<MutexGuard<'a, ()>, ArchiveError> {
 /// File name of the content, for messages.
 fn archive_name(spec: &ContentSpec) -> String {
     let path = match spec {
-        ContentSpec::File(path) => Some(path),
+        ContentSpec::File(path) | ContentSpec::ZipCopy { archive: path } => Some(path),
         ContentSpec::Media { set, .. } => set.images.first().or(set.playlist.as_ref()),
         ContentSpec::Folder { dir, .. } => Some(dir),
         ContentSpec::NoGame => None,

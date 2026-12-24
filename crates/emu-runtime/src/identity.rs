@@ -180,6 +180,8 @@ pub fn identity_request_for<'a>(
             ),
             Some(dir.as_path()),
         ),
+        // The `.7z`, never the copy.
+        ContentSpec::ZipCopy { archive } => (game_name_from_path(archive), Some(archive.as_path())),
     };
     IdentityRequest {
         saves_core_dir,

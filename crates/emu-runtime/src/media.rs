@@ -53,6 +53,10 @@ pub enum ContentSpec {
         name: String,
         start: Option<String>,
     },
+    /// `.7z` handed over as a stored `.zip` copy of all its entries (DOS, design v8.1 §3.3):
+    /// `zip_copy_path(<cache_dir>/<core_id>, GameIdentity::save_name)`, made by [`crate::prepare_launch`] when it is
+    /// absent or out of date. Saves and states follow `archive`.
+    ZipCopy { archive: PathBuf },
 }
 
 /// Game name (saves, states, working copies of disks added from the menu) of a `ContentSpec::NoGame` session.
