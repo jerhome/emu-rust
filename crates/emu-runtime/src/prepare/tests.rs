@@ -109,6 +109,17 @@ impl Bench {
     }
 }
 
+/// Writes a source file with a date no other one has. Two files written one after the other may have the same date (the
+/// clock of Windows is coarse): with the same size and path, they pass for one file.
+pub(crate) fn write_dated(path: &Path, bytes: &[u8]) {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    fs::write(path, bytes).unwrap();
+    let days = 10_000 + COUNT.fetch_add(1, Ordering::Relaxed);
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(days * 86_400))
+        .unwrap();
+}
+
 fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()

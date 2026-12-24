@@ -138,11 +138,15 @@ fn two_windows_share_the_copies_and_neither_deletes_those_of_the_other() {
     let disks = [("A.st", &b"disk a"[..]), ("B.st", b"disk b")];
     let archive = sevenz::write(sevenz::Method::Lzma2, true, &disks, &[]);
     fs::write(root.join("Game.7z"), archive).unwrap();
-    let put_dos = |program: &[u8]| {
+    // Dates of their own: the versions have the same size.
+    let put_dos = |program: &[u8], day: u64| {
         let bytes = sevenz::write(sevenz::Method::Copy, true, &[("GAME.EXE", program)], &[]);
         fs::write(root.join("Dos.7z"), bytes).unwrap();
+        let file = fs::File::options().write(true).open(root.join("Dos.7z"));
+        let date = std::time::UNIX_EPOCH + std::time::Duration::from_secs(day * 86_400);
+        file.unwrap().set_modified(date).unwrap();
     };
-    put_dos(b"version 1");
+    put_dos(b"version 1", 1);
     let (saves, cache) = (root.join("saves").join(CORE), root.join("cache").join(CORE));
     let work = saves.join("Game.disks");
     let copy = zip_copy_path(&cache, "Dos");
@@ -159,7 +163,7 @@ fn two_windows_share_the_copies_and_neither_deletes_those_of_the_other() {
     // Both play the same games.
     drop([floppies(root), dos(root)].map(|spec| launch(root, spec).unwrap()));
     // The archive changes: its copy is not replaced under the feet of the other window.
-    put_dos(b"version 2");
+    put_dos(b"version 2", 2);
     assert!(matches!(
         launch(root, dos(root)),
         Err(RuntimeError::WorkingCopiesInUse { .. })

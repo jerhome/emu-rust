@@ -13,6 +13,7 @@ use crate::media::{MediaSet, prepare_media_with};
 use crate::prepare::tests::log::logged;
 use crate::prepare::tests::support::{self, Method};
 use crate::prepare::tests::test_dir::TestDir;
+use crate::prepare::tests::write_dated;
 use crate::sevenz::test_point;
 use crate::work_note::{self, WorkNote};
 
@@ -69,7 +70,7 @@ impl Bench {
     fn rom(&self, dir: &str, name: &str, data: &[u8]) -> PathBuf {
         let dir = self.root.path().join("roms").join(dir);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(name), data).unwrap();
+        write_dated(&dir.join(name), data);
         dir.join(name)
     }
 

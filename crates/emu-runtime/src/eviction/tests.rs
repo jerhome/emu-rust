@@ -18,6 +18,7 @@ use crate::media::{
 use crate::prepare::tests::log::logged;
 use crate::prepare::tests::support::{self, Method};
 use crate::prepare::tests::test_dir::TestDir;
+use crate::prepare::tests::write_dated;
 use crate::prepare::{PrepareOptions, PreparedLaunch, Ready, UnprotectedCopy, prepare_launch};
 use crate::saves::{StateHeader, encode_state};
 use crate::sevenz::test_point;
@@ -72,7 +73,7 @@ impl Bench {
     fn rom(&self, dir: &str, name: &str, bytes: &[u8]) -> PathBuf {
         let dir = self.root.path().join(dir);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(name), bytes).unwrap();
+        write_dated(&dir.join(name), bytes);
         dir.join(name)
     }
 
@@ -620,8 +621,8 @@ fn a_folder_that_cannot_be_renamed_is_untouched_and_the_next_one_goes() {
     }
 }
 
-/// The folder is hidden, but its files cannot be removed.
-#[cfg(unix)]
+/// The folder is hidden, but its files cannot be removed. macOS does not rename a read-only folder.
+#[cfg(target_os = "linux")]
 #[test]
 fn what_stays_on_the_disk_is_not_counted_as_freed() {
     use std::os::unix::fs::PermissionsExt;
