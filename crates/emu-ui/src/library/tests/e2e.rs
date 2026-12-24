@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use emu_runtime::{Emulator, zip_copy_path};
+use emu_runtime::{Emulator, zip_copies_dir, zip_copy_path};
 
 use super::*;
 use crate::app::{App, CoreGameFiles, Restart};
@@ -256,14 +256,16 @@ fn a_reset_waits_for_the_other_window_and_says_so() {
             }),
         };
         // This session plays the role of another window.
-        let why = reset.reset_refusal("Game").expect("refused");
+        let why = reset
+            .reset_and_report("Game", str::to_owned)
+            .expect("refused");
         assert!(why.contains("utilisées par une autre fenêtre"), "{why}");
         let folder = bench.saves().join("Game.disks");
         assert!(folder.is_dir() && save.is_file(), "nothing deleted");
         assert!(!marker.exists());
         // The order of the menu: the game is closed, then reset.
         drop(app);
-        assert_eq!(reset.reset_refusal("Game"), None);
+        assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
         assert!(!folder.exists() && !save.exists());
     }
 }
@@ -377,10 +379,7 @@ fn keen(bench: &Bench, name: &str) -> PathBuf {
 
 /// `<cache>/<core>/from-7z/`.
 fn copies(dirs: &DataDirs) -> PathBuf {
-    zip_copy_path(&dirs.cache_dir().join("dosbox_pure"), "any")
-        .parent()
-        .unwrap()
-        .to_owned()
+    zip_copies_dir(&dirs.cache_dir().join("dosbox_pure"))
 }
 
 /// Names in `dir`, without the lock files.
@@ -680,7 +679,7 @@ fn added_disks_of(bench: &Bench, content: GameContent, extra: &str, offered: boo
     assert!(!app.messages().iter().any(|m| m == why));
     drop(app);
 
-    assert_eq!(reset.reset_refusal("Game"), None);
+    assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
     assert!(!folder.exists());
 }
 
@@ -767,5 +766,84 @@ fn an_archive_changed_during_the_conversion_is_said_in_the_library() {
             ),
             "{message}"
         );
+    }
+}
+
+/// Archives a DOS game cannot be made of, and what is said of each.
+fn unconvertible() -> [(&'static str, Vec<String>, String); 3] {
+    let deep = format!("{}X.EXE", "d/".repeat(17));
+    let why = |a: &str, rest: &str| format!("{a} : {rest} Rien n'a été converti.");
+    [
+        (
+            "Double.7z",
+            vec!["A.DAT".to_owned(), "a.dat".to_owned()],
+            why(
+                "Double.7z",
+                "le fichier « a.dat » a le même nom qu'un autre, aux majuscules près.",
+            ),
+        ),
+        (
+            "Colon.7z",
+            vec!["C:KEEN.EXE".to_owned()],
+            why(
+                "Colon.7z",
+                "le fichier « C:KEEN.EXE » a un nom impossible (caractère comme « : »).",
+            ),
+        ),
+        (
+            "Deep.7z",
+            vec![deep],
+            why(
+                "Deep.7z",
+                "dossiers imbriqués trop profondément (16 niveaux au plus).",
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn a_dos_archive_that_cannot_be_converted_is_explained_in_the_library() {
+    if in_child(
+        "a_dos_archive_that_cannot_be_converted_is_explained_in_the_library",
+        DOS,
+    ) {
+        let bench = Bench::new("dosbox_pure", DOS);
+        for (name, entries, expected) in unconvertible() {
+            let entries: Vec<(&str, &[u8])> =
+                entries.iter().map(|e| (e.as_str(), &b"MZ"[..])).collect();
+            let file = bench.archive(name, &entries);
+            let mut h = dos_library(&bench, Preparer::default());
+            launch_dos(&mut h, &bench, &file);
+            until(&mut h, "the refusal", |h| !h.ui.preparing());
+            let Some(Dialog::Message(message)) = &h.ui.dialog else {
+                panic!("a message expected");
+            };
+            assert!(
+                message.contains(&format!("« Keen » : {expected}")),
+                "{message}"
+            );
+            assert_eq!(left(&copies(&bench.dirs)), Vec::<String>::new());
+
+            // The command line.
+            let options = options(&bench.dirs, &bench.core, &file);
+            let error = prepare_game(&options, &mut |_, _| {}).unwrap_err();
+            assert_eq!(error, expected);
+        }
+    }
+}
+
+/// A state that cannot be written or read is told without the folders of the player.
+#[test]
+fn a_state_error_shows_no_folder() {
+    if in_child("a_state_error_shows_no_folder", "st|m3u") {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        // A file where the states folder should be.
+        let _ = std::fs::remove_dir_all(&bench.dirs.states);
+        std::fs::write(&bench.dirs.states, b"x").unwrap();
+        let said = app.try_states();
+        let root = bench.dirs.root.to_string_lossy().into_owned();
+        assert!(said.iter().any(|m| m.contains("impossible")), "{said:?}");
+        assert!(!said.iter().any(|m| m.contains(&root)), "{said:?}");
     }
 }

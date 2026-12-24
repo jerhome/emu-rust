@@ -135,10 +135,22 @@ pub(crate) struct CoreGameFiles {
     pub adopt_marker: Option<PathBuf>,
 }
 
+/// A reset that stopped.
+#[derive(Debug)]
+pub(crate) struct ResetFailed {
+    /// The floppies were already reset.
+    pub disks_reset: bool,
+    pub error: emu_runtime::RuntimeError,
+}
+
 impl Restart {
-    /// [`Self::apply`] for the host: `Some` with what to tell the player when the reset failed. The game is then not
-    /// started again.
-    pub(crate) fn reset_refusal(&self, title: &str) -> Option<String> {
+    /// [`Self::apply`] for the host: deletes, then `Some` with what to tell the player, through `clean`, when the
+    /// reset failed. The game is then not started again.
+    pub(crate) fn reset_and_report(
+        &self,
+        title: &str,
+        clean: impl Fn(&str) -> String,
+    ) -> Option<String> {
         let reset = matches!(self, Self::ResetDisks { .. });
         match self.apply() {
             Ok(_) => {
@@ -147,13 +159,13 @@ impl Restart {
                 }
                 None
             }
-            Err((disks_reset, e)) => {
-                let why = crate::ui::text::preparation_error(&e);
-                let message = if disks_reset {
+            Err(ResetFailed { disks_reset, error }) => {
+                let why = crate::ui::text::preparation_error(&error);
+                let message = clean(&if disks_reset {
                     text::reset_partly_failed(title, &why)
                 } else {
                     text::reset_failed(title, &why)
-                };
+                });
                 tracing::warn!("{message}");
                 Some(message)
             }
@@ -162,8 +174,7 @@ impl Restart {
 
     /// Deletes the working copies of the game and the save files the core wrote for it (`ResetDisks` only). The
     /// core must be unloaded. `true` when something was deleted.
-    /// The error says whether the floppies had been reset before it.
-    pub(crate) fn apply(&self) -> Result<bool, (bool, emu_runtime::RuntimeError)> {
+    pub(crate) fn apply(&self) -> Result<bool, ResetFailed> {
         match self {
             Restart::Plain => Ok(false),
             Restart::ResetDisks {
@@ -174,7 +185,12 @@ impl Restart {
                 // First: a refusal (another window) must leave everything in place.
                 let copies = match work_dir {
                     Some(dir) => {
-                        emu_runtime::reset_work_dir(saves_core_dir, dir).map_err(|e| (false, e))?
+                        emu_runtime::reset_work_dir(saves_core_dir, dir).map_err(|error| {
+                            ResetFailed {
+                                disks_reset: false,
+                                error,
+                            }
+                        })?
                     }
                     None => false,
                 };
@@ -195,7 +211,12 @@ impl Restart {
                         tracing::warn!("marqueur de non-reprise non écrit : {e}");
                     }
                 }
-                let deleted_files = !files.map_err(|e| (copies, e))?.is_empty();
+                let deleted_files = !files
+                    .map_err(|error| ResetFailed {
+                        disks_reset: copies,
+                        error,
+                    })?
+                    .is_empty();
                 Ok(copies || deleted_files)
             }
         }
@@ -1303,7 +1324,7 @@ impl App {
             Err(e) => {
                 tracing::warn!("nettoyage des copies : {e}");
                 self.overlay
-                    .set_notice(self.for_user(&text::clean_failed(&e)));
+                    .set_notice(self.for_user(&text::clean_failed(&text::runtime_reason(&e))));
             }
         }
         self.refresh_disks();
@@ -1350,7 +1371,7 @@ impl App {
                 }
             }
             Err(e) => {
-                let shown = self.for_user(&text::disk_failed(&e));
+                let shown = self.for_user(&text::disk_error(&e));
                 self.overlay.osd.error(shown, now);
             }
         }
@@ -1394,9 +1415,8 @@ impl App {
         }
         let next = toggle_joyport(if joy.port == 1 { "1" } else { "2" });
         if let Err(e) = self.emulator.set_option(JOYPORT_OPTION, next) {
-            self.overlay
-                .osd
-                .error(text::option_failed(&e), Instant::now());
+            let shown = self.for_user(&text::option_failed(&e));
+            self.overlay.osd.error(shown, Instant::now());
             return;
         }
         joy.port = if next == "1" { 1 } else { 2 };
@@ -1781,9 +1801,8 @@ impl App {
             }
             Err(emu_runtime::RuntimeError::UnprotectedSession) => self.refuse_states(),
             Err(e) => {
-                self.overlay
-                    .osd
-                    .error(text::state_save_failed(self.slot, &e), now);
+                let shown = self.for_user(&text::state_save_failed(self.slot, &e));
+                self.overlay.osd.error(shown, now);
             }
         }
         if self.overlay.is_open() {
@@ -1847,9 +1866,8 @@ impl App {
                 true
             }
             Err(e) => {
-                self.overlay
-                    .osd
-                    .error(text::state_load_failed(self.slot, &e), now);
+                let shown = self.for_user(&text::state_load_failed(self.slot, &e));
+                self.overlay.osd.error(shown, now);
                 false
             }
         }
@@ -1879,9 +1897,8 @@ impl App {
 
     fn set_option(&mut self, key: &str, value: &str) {
         if let Err(e) = self.emulator.set_option(key, value) {
-            self.overlay
-                .osd
-                .error(text::option_failed(&e), Instant::now());
+            let shown = self.for_user(&text::option_failed(&e));
+            self.overlay.osd.error(shown, Instant::now());
             return;
         }
         if self.game_scope {
@@ -2009,7 +2026,7 @@ impl App {
                     if let Some(mut d) = self.emulator.disks()
                         && let Err(e) = d.eject()
                     {
-                        let shown = self.for_user(&text::disk_failed(&e));
+                        let shown = self.for_user(&text::disk_error(&e));
                         self.overlay.osd.error(shown, Instant::now());
                     }
                     self.refresh_disks();
@@ -3085,7 +3102,10 @@ mod tests {
                 adopt_marker: None,
             }),
         };
-        let why = restart.reset_refusal("Jeu").expect("failed");
+        let why = restart
+            .reset_and_report("Jeu", |m| format!("{m} [net]"))
+            .expect("failed");
+        assert!(why.ends_with(" [net]"), "{why}");
         assert!(!folder.exists());
         assert!(
             why.starts_with("Les disquettes de « Jeu » ont bien été réinitialisées"),
@@ -3112,7 +3132,9 @@ mod tests {
                 adopt_marker: Some(marker.clone()),
             }),
         };
-        let why = restart.reset_refusal("Jeu\u{202E}x").expect("refused");
+        let why = restart
+            .reset_and_report("Jeu\u{202E}x", str::to_owned)
+            .expect("refused");
         assert!(
             why.starts_with("La réinitialisation de « Jeu x » a échoué : "),
             "{why}"

@@ -330,17 +330,7 @@ pub(crate) fn extraction_error(path: &Path, source: ArchiveError) -> RuntimeErro
 pub(crate) fn must_stop(error: &RuntimeError) -> bool {
     matches!(
         error,
-        RuntimeError::Extraction { source, .. } if passing(source)
-    )
-}
-
-fn passing(error: &ArchiveError) -> bool {
-    matches!(
-        error,
-        ArchiveError::Cancelled
-            | ArchiveError::Busy
-            | ArchiveError::ListTooLong
-            | ArchiveError::Io(_)
+        RuntimeError::Extraction { source, .. } if source.is_transient()
     )
 }
 
@@ -448,7 +438,7 @@ fn extract(means: &Means<'_>, path: &Path, extensions: &[String]) -> Result<Take
     let _held = means.hold_gate()?;
     let reads_7z = media::accepts_ext(extensions, "7z");
     let mut archive = match SevenZ::open(path, means.cancel) {
-        Err(e) if reads_7z && !passing(&e) => {
+        Err(e) if reads_7z && !e.is_transient() => {
             tracing::warn!("archive not inspected ({e}): handed over whole, the core reads it");
             return Ok(Taken::Whole);
         }

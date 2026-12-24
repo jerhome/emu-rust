@@ -100,16 +100,13 @@ pub(crate) fn playlist_lists_7z(path: &Path) -> bool {
         })
 }
 
-/// Cartridges of computers (C64, CPC, MSX): read only, like those of consoles.
-const COMPUTER_CARTRIDGES: &[&str] = &["crt", "cpr", "rom", "mx1", "mx2"];
-
 /// A `.7z` holding a computer cartridge and no floppy, tape nor program: handled like a console cartridge (ADR 0027).
 fn is_computer_cartridge_archive(path: &Path) -> bool {
     if !has_7z_ext(path) {
         return false;
     }
     let extensions = crate::sevenz_names::extensions(path);
-    let cartridge = |e: &String| COMPUTER_CARTRIDGES.contains(&e.as_str());
+    let cartridge = |e: &String| emu_runtime::CARTRIDGE_EXTENSIONS.contains(&e.as_str());
     extensions.with_data.iter().any(cartridge)
         && !extensions
             .with_data
@@ -135,9 +132,9 @@ fn is_console_archive(path: &Path) -> bool {
     !names.is_empty() && names.iter().all(|n| is_console_file(Path::new(n)))
 }
 
-/// `direct` computer cores that declare `zip` (or read no `.7z`) but insert no floppy from the archive (« Drive A: disc missing », checked
-/// with the real core): a zip is handed to them as a media set so the runtime extracts the images. No
-/// `cores.toml` key says this yet, hence the local list. hatarib is left out on purpose: it reads zips itself
+/// `direct` computer cores that declare `zip` (or read no `.7z`) but insert no floppy from the archive (« Drive A:
+/// disc missing », checked with the real core): the archive is handed to them as a media set so the runtime extracts
+/// the images. No `cores.toml` key says this yet, hence the local list. hatarib is left out on purpose: it reads zips itself
 /// (Hatari), not checked with the real core, and the name of the modified floppy it writes to saves/ would change.
 /// Working-copy cores (hatari, puae, vice) always get media sets; dosbox_pure reads zips (`media_direct`).
 const NO_FLOPPY_FROM_ARCHIVE: &[&str] = &["cap32"];
@@ -163,8 +160,8 @@ pub fn media_set_name(files: &[PathBuf]) -> String {
 /// one as soon as a file is a floppy image (prudent default); everything else is `Direct`.
 /// `File` for a single file of a `direct` core (1.0 behaviour, console zips included); `Media` for several disks, a
 /// `.m3u`, any content of a `working_copy` core (hatari writes into its disks: the user's file must never be
-/// handed over, even alone), or a `.zip` for a core of [`NO_FLOPPY_FROM_ZIP`] (cap32: the runtime extracts the
-/// images instead); `NoGame` without files.
+/// handed over, even alone), or a `.zip` or `.7z` for a core of [`NO_FLOPPY_FROM_ARCHIVE`] (cap32: the runtime
+/// extracts the images instead); `NoGame` without files.
 pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreferences) -> ContentSpec {
     let files = match content {
         GameContent::NoGame => return ContentSpec::NoGame,

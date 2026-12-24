@@ -18,9 +18,11 @@ use crate::sevenz::test_point;
 enum Kind {
     Zip,
     SevenZ,
+    /// The images themselves, in a folder that stands for them.
+    Plain,
 }
 
-const KINDS: [Kind; 2] = [Kind::Zip, Kind::SevenZ];
+const KINDS: [Kind; 3] = [Kind::Zip, Kind::SevenZ, Kind::Plain];
 
 type Files<'a> = &'a [(&'a str, &'a [u8])];
 
@@ -82,6 +84,12 @@ impl Bench {
                 let bytes = support::write(Method::Lzma2, true, files, &[]);
                 self.rom(dir, "Game.7z", &bytes)
             }
+            Kind::Plain => {
+                for (name, data) in files {
+                    self.rom(dir, name.rsplit('/').next().unwrap(), data);
+                }
+                self.root.path().join("roms").join(dir)
+            }
         }
     }
 
@@ -108,9 +116,13 @@ impl Bench {
         images: &[PathBuf],
         means: &Means<'_>,
     ) -> Result<(PreparedMedia, GameLocks), RuntimeError> {
+        let images = images.iter().flat_map(|image| match image.is_dir() {
+            true => names(image).iter().map(|n| image.join(n)).collect(),
+            false => vec![image.clone()],
+        });
         let set = MediaSet {
             name: game.into(),
-            images: images.to_vec(),
+            images: images.collect(),
             playlist: None,
             launch: None,
         };
@@ -524,12 +536,12 @@ fn a_reset_killed_at_any_step_hides_no_progress() {
                 (second, game)
             },
             |bench, _| {
-                assert!(reset_working_copies(&bench.saves(), "Game").unwrap());
+                assert!(reset_work_dir(&bench.saves(), &bench.folder("Game.disks")).unwrap());
             },
             |bench, (second, game), context| {
                 let context = format!("{kind:?} {context}");
                 bench.assert_second_kept(second, &context);
-                reset_working_copies(&bench.saves(), "Game").unwrap();
+                reset_work_dir(&bench.saves(), &bench.folder("Game.disks")).unwrap();
                 assert_eq!(bench.listed(), ["Game (2).disks"], "{context}");
                 assert_eq!(
                     contents(&bench.launch(game).unwrap()),
@@ -601,7 +613,7 @@ fn a_refused_renaming_is_tried_again_then_leaves_nothing() {
         // A reset touches nothing.
         let before = names(&bench.folder("Game.disks"));
         REFUSED_RENAMES.set(1);
-        assert!(reset_working_copies(&bench.saves(), "Game").is_err());
+        assert!(reset_work_dir(&bench.saves(), &bench.folder("Game.disks")).is_err());
         REFUSED_RENAMES.set(0);
         assert_eq!(names(&bench.folder("Game.disks")), before);
     }
@@ -755,7 +767,7 @@ fn without_a_lock_the_first_format_works_as_before() {
         [b"SAVED!", b"disk b"]
     );
     assert!(leftover.exists(), "maybe being made by another window");
-    assert!(reset_working_copies(&bench.saves(), "Game").unwrap());
+    assert!(reset_work_dir(&bench.saves(), &bench.folder("Game.disks")).unwrap());
 }
 
 #[test]
@@ -776,7 +788,7 @@ fn without_a_lock_a_7z_is_refused_or_played_from_a_temporary_folder() {
         bench.launch(&game),
         Err(RuntimeError::UnprotectedSavedCopy)
     ));
-    assert!(reset_working_copies(&bench.saves(), "Game").is_err());
+    assert!(reset_work_dir(&bench.saves(), &bench.folder("Game.disks")).is_err());
     let manifest = bench.manifest_text("Game.disks");
     bench.unprotected = UnprotectedCopy::UseTemporary;
     let (temporary, locks) = bench
@@ -830,7 +842,7 @@ fn leftovers_go_only_when_they_are_ours() {
     );
     assert_eq!(names(&strange), ["a.st", "folder"]);
     // What a reset could not finish is finished by the next one.
-    assert!(!reset_working_copies(&bench.saves(), "None").unwrap());
+    assert!(!reset_work_dir(&bench.saves(), &bench.folder("None.disks")).unwrap());
     assert!(
         !bench
             .listed()
@@ -1237,7 +1249,9 @@ impl tracing::Subscriber for Log {
 
 #[test]
 fn no_full_path_in_the_log() {
-    let bench = Bench::new();
+    let mut bench = Bench::new();
+    // A core that reads archives gets the damaged ones whole.
+    bench.exts.push("zip".into());
     let log = std::sync::Arc::new(Log(Mutex::default()));
     tracing::subscriber::with_default(std::sync::Arc::clone(&log), || {
         // What cannot be removed: leftovers holding a folder.
@@ -1254,6 +1268,8 @@ fn no_full_path_in_the_log() {
         bench.add(&folder, &extra).unwrap();
         fs::create_dir_all(folder.join("folder").join("full")).unwrap();
         reset_work_dir(&bench.saves(), &folder).unwrap();
+        let damaged = bench.rom("3", "Game.zip", b"not a zip");
+        bench.launch(&damaged).unwrap();
     });
     let lines = log.0.lock().unwrap();
     assert!(lines.len() >= 4, "{lines:?}");

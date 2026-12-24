@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use emu_runtime::{
     CollectSink, ContentSpec, DiskControlKind, Emulator, EmulatorOptions, InputBackend,
     MediaPolicy, MediaRules, MediaSet, MouseButton, NO_GAME_NAME, NullInput, RetroKey,
-    RuntimeError, ScriptedInput, reset_working_copies,
+    RuntimeError, ScriptedInput, reset_work_dir,
 };
 
 const VARS: [&str; 5] = [
@@ -244,7 +244,7 @@ fn disks_working_copy(lib: &Path) {
     assert_eq!(fs::read(&d2).unwrap(), b"disk two");
     assert_eq!(fs::read(&d3).unwrap(), b"disk three");
     assert_eq!(fs::read(work.join("Extra.bin")).unwrap(), b"disk three");
-    assert!(reset_working_copies(&saves_core, "Game").unwrap());
+    assert!(reset_work_dir(&saves_core, &work).unwrap());
     assert!(!work.exists());
 }
 

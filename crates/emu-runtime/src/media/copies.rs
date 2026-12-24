@@ -946,14 +946,6 @@ pub(crate) fn lock_folder(
     }
 }
 
-/// Deletes `<saves_core_dir>/<game>.disks` (menu « Réinitialiser les disquettes »); the core must not be running
-/// that game. Returns `false` when there was nothing to delete. A game whose copies live in a suffixed
-/// `<game> (n).disks` folder ([`PreparedMedia::work_dir`]) must be reset with [`reset_work_dir`]: this function
-/// would delete the copies of the other game owning `<game>.disks`. Same errors as [`reset_work_dir`].
-pub fn reset_working_copies(saves_core_dir: &Path, game: &str) -> Result<bool, RuntimeError> {
-    reset(saves_core_dir, &work_dir_for(saves_core_dir, game))
-}
-
 /// Deletes one working-copy folder, normally [`PreparedMedia::work_dir`] of the game (the core must not be
 /// running it, nor a [`crate::PreparedLaunch`] of it be alive). Refused unless `work_dir` is a `*.disks` entry directly
 /// inside `saves_core_dir`. Returns `false` when there was nothing to delete.

@@ -444,3 +444,26 @@ fn the_command_line_says_a_read_that_failed_for_now() {
     );
     assert!(error.ends_with(": réessayez."), "{error}");
 }
+
+#[test]
+fn an_error_of_a_direct_launch_shows_no_folder() {
+    let dir = TestDir::new();
+    let file = dir.path().join("roms-elsewhere").join("Game.st");
+    let options = options(&dir, "hatari", file.clone());
+    let message = format!(
+        "cannot read {} nor {}",
+        options.dirs.saves.join("a.srm").display(),
+        file.display()
+    );
+    let shown = crate::user_message(&options.dirs, &options.config, &options.content, &message);
+    let folder = dir
+        .path()
+        .join("roms-elsewhere")
+        .to_string_lossy()
+        .into_owned();
+    let data = options.dirs.root.to_string_lossy().into_owned();
+    assert!(
+        !shown.contains(&folder) && !shown.contains(&data),
+        "{shown}"
+    );
+}
