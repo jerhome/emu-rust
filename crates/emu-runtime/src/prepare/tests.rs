@@ -812,3 +812,23 @@ fn a_7z_cited_by_a_playlist_is_extracted_at_its_place() {
     assert!(!ready.locks.is_empty());
     assert_eq!(fs::read_to_string(&playlist).unwrap(), text);
 }
+
+/// Not a reason to hand the whole archive over: the next try may read it.
+#[test]
+fn a_list_too_long_to_read_is_said_even_when_the_core_reads_7z() {
+    let bench = Bench::new();
+    let archive = put(&bench, "Game.7z", TWO_DISKS);
+    test_point::LIST_TIME.set(Duration::ZERO);
+    let result = prepare_spec(&bench, ContentSpec::File(archive), &VICE);
+    test_point::LIST_TIME.set(MAX_7Z_LIST_TIME);
+    assert!(
+        matches!(
+            result,
+            Err(RuntimeError::Extraction {
+                source: ArchiveError::ListTooLong,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+}

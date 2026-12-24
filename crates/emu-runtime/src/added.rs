@@ -76,6 +76,11 @@ pub(crate) fn session_work_dir(emu: &Emulator) -> Option<PathBuf> {
     )
 }
 
+/// For the log: no full path.
+fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or_default().to_string_lossy()
+}
+
 fn read_manifest(dir: &Path) -> Result<Option<Manifest>, RuntimeError> {
     Ok(match workcopy::inspect(dir, is_disk_file_name)? {
         DirState::Manifest(manifest) => Some(manifest),
@@ -125,7 +130,8 @@ pub(crate) fn restore_added(emu: &mut Emulator) {
         Ok(Some(manifest)) => manifest.entries,
         Ok(None) => return,
         Err(e) => {
-            tracing::warn!("added disks not restored: {e}");
+            tracing::warn!("added disks not restored: {}", e.without_path());
+            emu.added_disks_not_restored = true;
             return;
         }
     };
@@ -139,8 +145,12 @@ pub(crate) fn restore_added(emu: &mut Emulator) {
             continue;
         }
         match disks.append(&copy) {
-            Ok(index) => tracing::info!(index, "added disk {} restored", copy.display()),
-            Err(e) => tracing::warn!("added disk {} not restored: {e}", copy.display()),
+            Ok(index) => tracing::info!(index, "added disk {} restored", entry.copy),
+            Err(e) => tracing::warn!(
+                "added disk {} not restored: {}",
+                entry.copy,
+                e.without_path()
+            ),
         }
     }
 }
@@ -250,12 +260,12 @@ impl Disks<'_> {
         workcopy::write(&dir, &manifest)?;
         if delete_copy {
             match fs::remove_file(copy) {
-                Ok(()) => tracing::info!("added disk {} deleted", copy.display()),
+                Ok(()) => tracing::info!("added disk {} deleted", file_name(copy)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(io_error(copy, e)),
             }
         }
-        tracing::info!("added disk {} forgotten", copy.display());
+        tracing::info!("added disk {} forgotten", file_name(copy));
         Ok(())
     }
 
@@ -313,6 +323,8 @@ impl Disks<'_> {
             return Err(list_full());
         }
         let index = self.append(&dir.join(name))?;
+        // The list had another file of this name, lost since.
+        entries.retain(|e| !e.is_named(name));
         entries.push(ManifestEntry::adopted(name.to_owned(), orphan.size));
         // With an added disk, the folder is no longer one that only holds files of a `.7z`.
         let manifest = Manifest {
@@ -445,7 +457,7 @@ fn scan(
                 .is_some_and(|age| age > STALE_TEMP_AGE);
             if clean_temps && stale {
                 match fs::remove_file(&path) {
-                    Ok(()) => tracing::info!("stale temporary file {} removed", path.display()),
+                    Ok(()) => tracing::info!("stale temporary file {} removed", file_name(&path)),
                     Err(e) => tracing::warn!("cannot remove {}: {e}", path.display()),
                 }
             }
@@ -560,7 +572,7 @@ pub fn remove_orphan_copies(
     let mut freed = 0;
     for (path, size) in selected {
         fs::remove_file(&path).map_err(|e| io_error(&path, e))?;
-        tracing::info!("orphan copy {} deleted", path.display());
+        tracing::info!("orphan copy {} deleted", file_name(&path));
         freed += size;
     }
     Ok(freed)

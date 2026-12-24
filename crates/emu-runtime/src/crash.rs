@@ -19,6 +19,17 @@ pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
+/// The moment another process may take a lock that goes from exclusive to shared.
+#[cfg(not(test))]
+pub(crate) fn between_locks() {}
+
+#[cfg(test)]
+pub(crate) fn between_locks() {
+    if let Some(other) = BETWEEN_LOCKS.take() {
+        other();
+    }
+}
+
 #[cfg(test)]
 pub(crate) struct Stopped;
 
@@ -26,6 +37,9 @@ pub(crate) struct Stopped;
 thread_local! {
     static STEPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static STOP_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// What another process does, once, at [`between_locks`].
+    pub(crate) static BETWEEN_LOCKS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
     /// Renames still to refuse.
     pub(crate) static REFUSED_RENAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }

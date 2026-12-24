@@ -10,7 +10,7 @@
 //! mix-up between two images, not a forged one.
 
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -69,6 +69,18 @@ pub(crate) struct SevenZipEntry {
 }
 
 impl Manifest {
+    /// Same folder, used at another time.
+    pub fn is_but_for_its_use(&self, other: &Self) -> bool {
+        let without = |m: &Self| {
+            let mut m = m.clone();
+            if let Some(folder) = &mut m.seven_zip {
+                folder.last_used = 0;
+            }
+            encode(&m)
+        };
+        without(self) == without(other)
+    }
+
     /// Whether the entries allow the format v2.
     pub fn only_seven_zip(entries: &[ManifestEntry]) -> bool {
         !entries.is_empty()
@@ -135,6 +147,11 @@ impl ManifestEntry {
         }
     }
 
+    /// Same file, as on a file system that ignores the case.
+    pub fn is_named(&self, copy: &str) -> bool {
+        self.copy.eq_ignore_ascii_case(copy)
+    }
+
     /// Recorded source path; `None` for an adopted orphan.
     pub fn source_path(&self) -> Option<PathBuf> {
         (!self.path.is_empty()).then(|| path_from_key(&self.path))
@@ -175,6 +192,8 @@ pub(crate) struct Source<'c> {
     mtime: Option<u128>,
     crc: Option<u32>,
     max_read: u64,
+    /// Read instead of `path`, which another file may have taken since.
+    file: Option<File>,
     cancel: &'c AtomicBool,
 }
 
@@ -187,10 +206,31 @@ impl<'c> Source<'c> {
                 path.display()
             )));
         }
+        Ok(Self::new(path, &meta, None, max_read, cancel))
+    }
+
+    /// The source is `file`, open since before anything was read in it.
+    fn opened(
+        path: &Path,
+        file: File,
+        max_read: u64,
+        cancel: &'c AtomicBool,
+    ) -> Result<Self, RuntimeError> {
+        let meta = file.metadata().map_err(|e| io_error(path, e))?;
+        Ok(Self::new(path, &meta, Some(file), max_read, cancel))
+    }
+
+    fn new(
+        path: &Path,
+        meta: &fs::Metadata,
+        file: Option<File>,
+        max_read: u64,
+        cancel: &'c AtomicBool,
+    ) -> Self {
         let canonical = fs::canonicalize(path)
             .or_else(|_| std::path::absolute(path))
             .unwrap_or_else(|_| path.to_path_buf());
-        Ok(Self {
+        Self {
             path: path.to_path_buf(),
             key: path_key(&canonical),
             size: meta.len(),
@@ -201,15 +241,23 @@ impl<'c> Source<'c> {
                 .map(|d| d.as_nanos()),
             crc: None,
             max_read,
+            file,
             cancel,
-        })
+        }
     }
 
     fn crc(&mut self) -> Result<u32, RuntimeError> {
         if let Some(crc) = self.crc {
             return Ok(crc);
         }
-        let file = File::open(&self.path).map_err(|e| io_error(&self.path, e))?;
+        let file = match &self.file {
+            Some(file) => file.try_clone().and_then(|mut file| {
+                file.rewind()?;
+                Ok(file)
+            }),
+            None => File::open(&self.path),
+        }
+        .map_err(|e| io_error(&self.path, e))?;
         let mut reader = file.take(self.max_read);
         let mut hasher = crc32fast::Hasher::new();
         let mut buf = vec![0u8; 64 * 1024];
@@ -276,6 +324,8 @@ pub(crate) struct PlanItem {
 pub(crate) struct Plan<'c> {
     pub sources: Vec<Source<'c>>,
     pub archives: Vec<Option<OpenArchive<'c>>>,
+    /// Why each source, an archive, could not be opened and is copied whole.
+    unopened: Vec<Option<RuntimeError>>,
     pub items: Vec<PlanItem>,
 }
 
@@ -308,9 +358,11 @@ impl<'c> Plan<'c> {
         let mut plan = Self {
             sources: Vec::new(),
             archives: Vec::new(),
+            unopened: Vec::new(),
             items: Vec::new(),
         };
         for path in paths {
+            let mut unopened = None;
             let src = plan.sources.len();
             if let Some(kind) = archive_kind(path) {
                 let room = MAX_MEDIA_IMAGES
@@ -321,12 +373,16 @@ impl<'c> Plan<'c> {
                         if entries.len() > room && max_per_archive == MAX_MEDIA_IMAGES {
                             return Err(too_many());
                         }
-                        plan.sources.push(Source::open(
-                            path,
-                            limits.max_archive_size,
-                            means.cancel,
-                        )?);
+                        let max = limits.max_archive_size;
+                        plan.sources.push(match &archive {
+                            OpenArchive::SevenZ(archive) => {
+                                let file = archive.file().map_err(|e| io_error(path, e))?;
+                                Source::opened(path, file, max, means.cancel)?
+                            }
+                            OpenArchive::Zip(_) => Source::open(path, max, means.cancel)?,
+                        });
                         plan.archives.push(Some(archive));
+                        plan.unopened.push(None);
                         plan.items
                             .extend(entries.into_iter().take(room).map(|entry| PlanItem {
                                 src,
@@ -341,9 +397,10 @@ impl<'c> Plan<'c> {
                     // large, corrupt) is still copied whole when the core reads its format.
                     Err(e) if accepts_ext(exts, kind) => {
                         tracing::warn!(
-                            "archive {} not inspected ({e}): copied whole, the core reads it",
-                            path.display()
+                            "archive not inspected ({}): copied whole, the core reads it",
+                            e.without_path()
                         );
+                        unopened = Some(e);
                     }
                     Err(e) => return Err(e),
                 }
@@ -361,9 +418,30 @@ impl<'c> Plan<'c> {
             }
             plan.sources.push(source);
             plan.archives.push(None);
+            plan.unopened.push(unopened);
             plan.items.push(PlanItem { src, entry: None });
         }
         Ok(plan)
+    }
+
+    pub fn has_unopened(&self) -> bool {
+        self.unopened.iter().any(Option::is_some)
+    }
+
+    /// An archive that could not be opened, although `entries` holds what an earlier launch extracted from it: a whole
+    /// copy beside would hide that progress, so the launch stops with the error of the archive.
+    pub fn check_unopened(&mut self, entries: &[ManifestEntry]) -> Result<(), RuntimeError> {
+        for (source, error) in self.sources.iter_mut().zip(&mut self.unopened) {
+            if error.is_none() {
+                continue;
+            }
+            for entry in entries.iter().filter(|e| e.entry.is_some()) {
+                if entry.path == source.key || source.matches(entry)? {
+                    return error.take().map_or(Ok(()), Err);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Every image comes out of a `.7z`: a new folder for them is a v2 one.
@@ -524,9 +602,10 @@ pub(crate) fn inspect(
 }
 
 fn unreadable(path: &Path) -> DirState {
+    let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
     tracing::warn!(
-        "{} is not a valid manifest: folder left alone",
-        path.display()
+        "no valid manifest in {}: folder left alone",
+        folder.to_string_lossy()
     );
     DirState::Unreadable
 }
@@ -554,9 +633,19 @@ pub(crate) fn write(dir: &Path, manifest: &Manifest) -> Result<(), RuntimeError>
     let bytes = encode(manifest).ok_or_else(|| {
         io_error(
             &path,
-            io::Error::new(io::ErrorKind::InvalidInput, "not a .7z folder"),
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "manifest that cannot be read back",
+            ),
         )
     })?;
+    // Never made again here: without its copies, the folder would only hide the next ones.
+    if !fs::symlink_metadata(dir)
+        .map_err(|e| io_error(dir, e))?
+        .is_dir()
+    {
+        return Err(io_error(dir, io::ErrorKind::NotADirectory.into()));
+    }
     if read_bounded(&path, bytes.len()).is_ok_and(|old| old == bytes) {
         return Ok(());
     }
@@ -572,9 +661,15 @@ pub(crate) fn write(dir: &Path, manifest: &Manifest) -> Result<(), RuntimeError>
 // size, crc32 of the `.7z` entry (after the source path).
 // Text fields escape `%`, control bytes and DEL as `%XX`; the path is kept byte-exact (Unix paths need not be UTF-8).
 
-/// `None`: marked v2 with an entry that forbids it. Writing it would let a folder holding something else than intact
-/// `.7z` files be deleted later.
+/// `None`: marked v2 with an entry that forbids it (writing it would let a folder holding something else than intact
+/// `.7z` files be deleted later), or two copies of one name, which the reader refuses.
 pub(crate) fn encode(manifest: &Manifest) -> Option<Vec<u8>> {
+    let entries = &manifest.entries;
+    let repeated =
+        |(i, e): (usize, &ManifestEntry)| entries[..i].iter().any(|o| o.is_named(&e.copy));
+    if entries.iter().enumerate().any(repeated) {
+        return None;
+    }
     let mut out = Vec::new();
     match &manifest.seven_zip {
         Some(_) if !Manifest::only_seven_zip(&manifest.entries) => return None,
@@ -695,7 +790,7 @@ pub(crate) fn decode(bytes: &[u8], is_copy_name: fn(&str) -> bool) -> Option<Man
         if !is_copy_name(&copy)
             || copy == MANIFEST_NAME
             || has_ext(Path::new(&copy), "m3u")
-            || out.iter().any(|e| e.copy.eq_ignore_ascii_case(&copy))
+            || out.iter().any(|e| e.is_named(&copy))
         {
             return None;
         }
@@ -764,6 +859,30 @@ mod tests {
 
     const V2: &str = "emu-rust working copies 2\nfolder\tFoo (2)\t1800000000\n\
         set\ta.adf\ta%09b.adf\t7\t-\t000000cd\t/roms/G.7z\t901120\t000000ab\n";
+
+    /// The reader refuses it: every copy of the folder would be out of reach.
+    #[test]
+    fn two_copies_of_one_name_are_not_written() {
+        let entry = |copy: &str| ManifestEntry::adopted(copy.to_owned(), 1);
+        let manifest = |copies: [&str; 2]| Manifest {
+            entries: copies.map(entry).to_vec(),
+            seven_zip: None,
+        };
+        assert!(encode(&manifest(["a.st", "b.st"])).is_some());
+        assert!(encode(&manifest(["a.st", "A.ST"])).is_none());
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_not_made_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Game.disks");
+        let manifest = Manifest {
+            entries: vec![ManifestEntry::adopted("a.st".into(), 1)],
+            seven_zip: None,
+        };
+        assert!(write(&dir, &manifest).is_err());
+        assert!(!dir.exists());
+    }
 
     #[test]
     fn a_folder_made_from_7z_only_has_its_own_format() {

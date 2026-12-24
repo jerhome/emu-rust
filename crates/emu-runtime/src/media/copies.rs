@@ -114,6 +114,14 @@ impl Wanted<'_> {
             self.means,
         )?;
         fs::create_dir_all(self.saves_core_dir).map_err(|e| io_error(self.saves_core_dir, e))?;
+        if plan.has_unopened() {
+            for n in 1..=MAX_WORK_DIRS {
+                let dir = work_dir_candidate(self.saves_core_dir, self.game, n);
+                if let DirState::Manifest(manifest) = workcopy::inspect(&dir, is_disk_file_name)? {
+                    plan.check_unopened(&manifest.entries)?;
+                }
+            }
+        }
         let deadline = Instant::now() + self.means.copies_wait;
         let mut games = vec![self.game.to_owned()];
         let mut notice = None;
@@ -377,7 +385,18 @@ impl Wanted<'_> {
                         game: f.game.clone(),
                         last_used: workcopy::now_seconds(),
                     });
-                workcopy::write(&folder.dir, &Manifest { entries, seven_zip })
+                let manifest = Manifest { entries, seven_zip };
+                let only_use = folder
+                    .manifest
+                    .as_ref()
+                    .is_some_and(|old| old.is_but_for_its_use(&manifest));
+                match workcopy::write(&folder.dir, &manifest) {
+                    Err(e) if only_use => {
+                        tracing::warn!("use of working copies not noted: {}", e.without_path());
+                        Ok(())
+                    }
+                    written => written,
+                }
             });
         if done.is_err() {
             remove_made(&stage.made);
@@ -406,7 +425,8 @@ impl Wanted<'_> {
             None => WorkDirNotice::SameName,
         });
         if let Some(notice) = &notice {
-            tracing::warn!(?notice, "new working copies in {}", dir.display());
+            let changed = matches!(notice, WorkDirNotice::SourceChanged { .. });
+            tracing::warn!(changed, "new working copies in {}", copy_name(&dir));
         }
         Ok(notice)
     }
@@ -625,7 +645,7 @@ fn remove_made(made: &[PathBuf]) {
         if let Err(e) = fs::remove_file(path)
             && e.kind() != io::ErrorKind::NotFound
         {
-            tracing::warn!("cannot remove {}: {e}", path.display());
+            tracing::warn!("cannot remove {}: {e}", copy_name(path));
         }
     }
 }
@@ -640,7 +660,7 @@ fn sweep(saves_core_dir: &Path, ours: impl Fn(&str) -> bool) {
             && item.file_type().is_ok_and(|t| t.is_dir())
             && let Err(e) = remove_plain_dir(&item.path())
         {
-            tracing::warn!("{} kept: {e}", item.path().display());
+            tracing::warn!("{} kept: {e}", copy_name(&item.path()));
         }
     }
 }
@@ -705,11 +725,12 @@ impl Added<'_> {
         )
     }
 
-    /// Writes the copy in `dir` under a free name; the entry to record.
+    /// Writes the copy in `dir` under a free name, none of `reserved`; the entry to record.
     fn write(
         &self,
         dir: &Path,
         plan: &mut Plan<'_>,
+        reserved: &[String],
     ) -> Result<(PathBuf, ManifestEntry), RuntimeError> {
         let mut stage = Stage::new(
             MediaPolicy::WorkingCopy,
@@ -724,6 +745,7 @@ impl Added<'_> {
         for name in self.known.iter().filter_map(|k| k.file_name()) {
             stage.used.insert(name.to_string_lossy().to_lowercase());
         }
+        stage.used.extend(reserved.iter().map(|n| n.to_lowercase()));
         let entry = plan.items[0].entry.clone();
         let (copy, _) = stage.allocate(0, self.image, entry.as_ref())?;
         stage.run(&mut plan.archives)?;
@@ -778,19 +800,31 @@ impl Added<'_> {
                 },
             )
         };
+        let mut reserved = Vec::new();
         if let Some(entries) = &mut entries {
+            plan.check_unopened(entries)?;
             let present = workcopy::present(dir, entries)?;
+            // The next launch makes the lost copies of the set again, under their names. A lost added disk is only
+            // forgotten when this one takes its name.
+            reserved.extend(
+                entries
+                    .iter()
+                    .zip(&present)
+                    .filter(|(e, present)| !**present && e.origin == Origin::Set)
+                    .map(|(e, _)| e.copy.clone()),
+            );
             let given = |e: &ManifestEntry| self.known.iter().any(|k| *k == dir.join(&e.copy));
             if let Some(j) = workcopy::find_added(entries, &present, &mut plan, given)? {
                 entries[j].refresh(&plan.sources[0]);
                 let path = dir.join(&entries[j].copy);
                 record(std::mem::take(entries))?;
-                tracing::info!("working copy {} reused", path.display());
+                tracing::info!("working copy {} reused", copy_name(&path));
                 return Ok(path);
             }
         }
-        let (path, entry) = self.write(dir, &mut plan)?;
+        let (path, entry) = self.write(dir, &mut plan, &reserved)?;
         if let Some(mut entries) = entries {
+            entries.retain(|e| !e.is_named(&entry.copy));
             entries.push(entry);
             if let Err(e) = record(entries) {
                 remove_made(std::slice::from_ref(&path));
@@ -812,7 +846,7 @@ impl Added<'_> {
         let mut plan = self.plan()?;
         let mut name = None;
         make(saves_core_dir, game, 1, |hidden| {
-            let (copy, entry) = self.write(hidden, &mut plan)?;
+            let (copy, entry) = self.write(hidden, &mut plan, &[])?;
             name = Some(copy_name(&copy));
             Ok(Manifest {
                 entries: vec![entry],
@@ -989,7 +1023,7 @@ fn owner_of(dir: &Path) -> Result<Option<String>, RuntimeError> {
 }
 
 /// `Foo (2).disks` is the folder of « Foo (2) », or the second one of « Foo ».
-fn possible_games(stem: &str) -> Vec<String> {
+pub(crate) fn possible_games(stem: &str) -> Vec<String> {
     let mut games = vec![stem.to_owned()];
     if let Some((base, n)) = stem.strip_suffix(')').and_then(|s| s.rsplit_once(" ("))
         && !base.is_empty()
@@ -1024,10 +1058,10 @@ fn remove_folder(saves_core_dir: &Path, dir: &Path, name: &str) -> Result<bool, 
     sync_dir(saves_core_dir);
     // The progress is gone for the player from here on: what cannot be removed waits for the next reset.
     if let Err(e) = empty(&hidden) {
-        tracing::warn!("{} not completely removed: {e}", hidden.display());
+        tracing::warn!("{} not completely removed: {e}", copy_name(&hidden));
     }
     sweep(saves_core_dir, work_lock::is_evicted_dir);
-    tracing::info!("working copies removed: {}", dir.display());
+    tracing::info!("working copies removed: {name}");
     Ok(true)
 }
 

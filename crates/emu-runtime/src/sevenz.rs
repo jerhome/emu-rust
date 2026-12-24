@@ -100,8 +100,10 @@ impl<'c> SevenZ<'c> {
             return Err(ArchiveError::FileTooLarge);
         }
         // An unwinding panic of the parser condemns the archive, not the application.
-        catch_unwind(AssertUnwindSafe(|| Self::list(file, size, cancel, bounds)))
-            .unwrap_or(Err(ArchiveError::Corrupt))
+        let opened = catch_unwind(AssertUnwindSafe(|| Self::list(file, size, cancel, bounds)))
+            .unwrap_or(Err(ArchiveError::Corrupt));
+        test_point::opened();
+        opened
     }
 
     fn list(
@@ -134,6 +136,12 @@ impl<'c> SevenZ<'c> {
             bounds,
             cancel,
         })
+    }
+
+    /// Another handle on the file being decoded, which may no longer be the one at its path. Its position is shared, which
+    /// the decoding does not mind.
+    pub fn file(&self) -> io::Result<File> {
+        self.source.file.try_clone()
     }
 
     /// The whole list, in archive order.
@@ -711,6 +719,16 @@ pub(crate) mod test_point {
     pub(super) fn reached(_: &AtomicBool) {}
 
     #[cfg(not(test))]
+    pub(super) fn opened() {}
+
+    #[cfg(test)]
+    pub(super) fn opened() {
+        if let Some(other) = OPENED.take() {
+            other();
+        }
+    }
+
+    #[cfg(not(test))]
     pub(super) fn written() -> io::Result<()> {
         Ok(())
     }
@@ -727,6 +745,9 @@ pub(crate) mod test_point {
 
     #[cfg(test)]
     thread_local! {
+        /// What another program does, once, when an archive has just been opened.
+        pub(crate) static OPENED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
         pub(crate) static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         pub(crate) static CANCEL_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         pub(crate) static PANIC_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };

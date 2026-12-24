@@ -325,14 +325,22 @@ pub(crate) fn extraction_error(path: &Path, source: ArchiveError) -> RuntimeErro
     }
 }
 
-/// An error that says nothing about the archive: no other way to hand it over must be tried.
+/// An error that says nothing lasting about the archive: no other way to hand it over must be tried, the next launch
+/// may read it.
 pub(crate) fn must_stop(error: &RuntimeError) -> bool {
     matches!(
         error,
-        RuntimeError::Extraction {
-            source: ArchiveError::Cancelled | ArchiveError::Busy,
-            ..
-        }
+        RuntimeError::Extraction { source, .. } if passing(source)
+    )
+}
+
+fn passing(error: &ArchiveError) -> bool {
+    matches!(
+        error,
+        ArchiveError::Cancelled
+            | ArchiveError::Busy
+            | ArchiveError::ListTooLong
+            | ArchiveError::Io(_)
     )
 }
 
@@ -440,7 +448,7 @@ fn extract(means: &Means<'_>, path: &Path, extensions: &[String]) -> Result<Take
     let _held = means.hold_gate()?;
     let reads_7z = media::accepts_ext(extensions, "7z");
     let mut archive = match SevenZ::open(path, means.cancel) {
-        Err(e) if reads_7z && !matches!(e, ArchiveError::Cancelled) => {
+        Err(e) if reads_7z && !passing(&e) => {
             tracing::warn!("archive not inspected ({e}): handed over whole, the core reads it");
             return Ok(Taken::Whole);
         }
