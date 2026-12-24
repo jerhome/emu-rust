@@ -413,6 +413,18 @@ fn plan_matches_the_manifest_unit_by_unit() {
                 m.get("reason").str().map(str::to_owned),
             ),
         };
+        // Since 8.1 a CD in an archive is a choice (ADR 0027); the generator still says the rule of 7.1.
+        let zipped_cd = id == "zip-cd";
+        let (want_status, want_reason) = if zipped_cd {
+            ("Ambiguous", None)
+        } else {
+            (want_status, want_reason)
+        };
+        let want_candidates = if zipped_cd {
+            ["megacd", "dos", "psx", "3do"].map(str::to_owned).to_vec()
+        } else {
+            m.get("candidates").strs()
+        };
         if (status, &reason) != (want_status, &want_reason) {
             problems.push(format!(
                 "{id}: status {status}/{reason:?}, manifest {want_status}/{want_reason:?}"
@@ -425,11 +437,10 @@ fn plan_matches_the_manifest_unit_by_unit() {
                 m.get("system").str()
             ));
         }
-        if u.candidates != m.get("candidates").strs() {
+        if u.candidates != want_candidates {
             problems.push(format!(
-                "{id}: candidates {:?}, manifest {:?}",
-                u.candidates,
-                m.get("candidates").strs()
+                "{id}: candidates {:?}, manifest {want_candidates:?}",
+                u.candidates
             ));
         }
         let moves: BTreeSet<(String, String)> = u

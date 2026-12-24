@@ -1783,3 +1783,50 @@ fn a_cancel_between_two_units_then_a_cut_before_e_leaves_no_end_due() {
         }
     }
 }
+
+#[test]
+fn a_cd_in_an_archive_follows_a_switch_only_when_a_dat_knows_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let roms = fs::canonicalize(tmp.path()).unwrap().join("roms");
+    let own = roms.join("mycd");
+    let track = noise(3000, 1);
+    let mut lib = Library::open_in_memory().unwrap();
+    let dat = crate::Dat {
+        name: "test".into(),
+        version: None,
+        entries: vec![crate::DatEntry {
+            game: "Known (USA)".into(),
+            rom_name: "Known (USA).bin".into(),
+            size: 3000,
+            crc32: crc32fast::hash(&track),
+            sha1: None,
+            serial: None,
+            region: None,
+        }],
+    };
+    lib.import_dat("psx", &dat, None).unwrap();
+    for (name, data) in [("known.zip", &track), ("unknown.zip", &noise(3000, 2))] {
+        let files = [("a.cue", &b"x"[..]), ("a.bin", &data[..])];
+        write(&own.join(name), &zip_of(&files));
+    }
+    let switch = SwitchMove {
+        custom_id: "mycd".into(),
+        official_id: "psx".into(),
+    };
+    let plan = super::plan::run_in(
+        &lib.conn,
+        leak(Catalog::official()),
+        &TidyOptions::new(&roms, &tmp.path().join("rangement")).unwrap(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+        Some("mycd"),
+        Some(&switch),
+    )
+    .unwrap();
+    assert_eq!(unit_titles(&plan), ["known.zip"], "{:#?}", plan.units);
+    assert_eq!(plan.units[0].system.as_deref(), Some("psx"));
+    assert_eq!(
+        plan.ignored_paths,
+        [PathBuf::from("mycd").join("unknown.zip")]
+    );
+}

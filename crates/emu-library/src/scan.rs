@@ -12,7 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) use crate::archive::is_cancelled;
 use crate::archive::{
-    ArchiveReader, CancelRead, Fault, Format, format_of, is_archive_ext, open_regular,
+    ArchiveReader, CancelRead, Fault, Format, Listed, format_of, is_archive_ext, open_regular,
 };
 use crate::catalog::{Catalog, catalog};
 use crate::db::{
@@ -123,7 +123,7 @@ pub struct ScanReport {
 pub const MAX_UNCLASSIFIED_PATHS: usize = 200;
 
 /// Twice the hash limit: a stored entry right at the limit, plus headers, still fits (same rule as emu-runtime).
-const MAX_ARCHIVE_SIZE: u64 = 2 * MAX_HASH_SIZE;
+pub(crate) const MAX_ARCHIVE_SIZE: u64 = 2 * MAX_HASH_SIZE;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// Files hashed before their results are written. Hashing happens outside any transaction; the write transaction
 /// only stores the results, so the UI connection is never blocked for the duration of a hash.
@@ -292,8 +292,9 @@ pub(crate) struct Analysis {
 /// Whether the entries of a `.7z` may be decoded (a zip always is).
 #[derive(Clone, Copy)]
 pub(crate) enum Decode<'g> {
-    /// The tidy: header only (ADR 0027, "Rangement").
-    Never,
+    /// The tidy: header only (ADR 0027, "Rangement"). The function tells from the listing whether the `.bin` files of
+    /// an archive are the tracks of a known CD: such an archive is refused like any disc, even a zip, undecoded.
+    Never(&'g dyn Fn(&[Listed]) -> bool),
     /// The scan, holding `ScanOptions::decode_gate`.
     Gated(Option<&'g Mutex<()>>),
 }
@@ -1165,7 +1166,7 @@ fn analyze_archive(
     if computers.len() > 1 {
         return Err(Failure::MixedArchive);
     }
-    if saw_disc {
+    if saw_disc || matches!(decode, Decode::Never(is_disc) if is_disc(&archive.entries)) {
         return Err(ZIPPED_DISC.to_owned().into());
     }
     let mut zip_disks = false;
@@ -1207,7 +1208,7 @@ fn analyze_archive(
     let mut hashes = from_header.filter(|_| declared <= max);
     let (may_decode, gate) = match decode {
         Decode::Gated(gate) => (true, gate),
-        Decode::Never => (!archive.is_7z(), None),
+        Decode::Never(_) => (!archive.is_7z(), None),
     };
     let unprobed = is_bin && !may_decode;
     if may_decode && (is_bin || to_hash) {

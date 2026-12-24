@@ -6,8 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use super::tests::{noise, write};
+use super::tests::{noise, write, zip_of};
 use super::*;
+use crate::archive::tests::sevenz;
 use crate::catalog::Catalog;
 use crate::custom::{CustomSystemDraft, DefinitionOrigin, Retirement, retire_custom, write_custom};
 use crate::{DatSource, Library};
@@ -133,6 +134,65 @@ fn an_extension_shared_by_two_custom_systems_is_never_proposed() {
     let u = unit(&plan, "Shared.shr");
     assert_eq!(u.status, TidyStatus::Unknown);
     assert!(u.moves.is_empty() && u.system.is_none() && u.candidates.is_empty());
+}
+
+/// The rule of a loose file, on what the archive holds: suggested when every game file in it is of one custom system
+/// and of no other.
+#[test]
+fn an_archive_of_a_custom_system_is_suggested_in_the_same_conditions() {
+    let fx = fx();
+    let rom = noise(2048, 1);
+    let cases: [(&str, &[&str], Option<&str>); 6] = [
+        ("own", &["a.dmo", "readme.txt"], Some("dmoone")),
+        ("shared", &["a.shr"], None),
+        ("two", &["a.dmo", "a.dm2"], None),
+        // `.sfc` and `.bin` are official extensions, the second one also of `dmoone`.
+        ("mixed", &["a.dmo", "b.sfc"], None),
+        ("both", &["a.dmo", "b.bin"], None),
+        ("folder", &["a.hdf"], None),
+    ];
+    for (name, entries, _) in &cases {
+        let files: Vec<(&str, &[u8])> = entries.iter().map(|e| (*e, &rom[..])).collect();
+        write(&fx.roms.join(format!("{name}.zip")), &zip_of(&files));
+        let packed = sevenz::write(sevenz::Method::Lzma2, true, &files, &[]);
+        write(&fx.roms.join(format!("{name}.7z")), &packed);
+    }
+    let locked = sevenz::encrypted_data("a.dmo", &rom).build();
+    write(&fx.roms.join("locked.7z"), &locked);
+    let mut lib = Library::open_in_memory().unwrap();
+    let plan = fx.plan_in(&lib, fx.cat);
+    assert_eq!(unit(&plan, "locked.7z").status, TidyStatus::Unknown);
+    for format in ["zip", "7z"] {
+        for (name, _, system) in &cases {
+            let file = format!("{name}.{format}");
+            let u = unit(&plan, &file);
+            assert_eq!(u.system.as_deref(), *system, "{file}");
+            let status = match system {
+                Some(_) => TidyStatus::Suggested(TidyReason::ArchiveContent),
+                None => TidyStatus::Unknown,
+            };
+            assert_eq!(u.status, status, "{file}");
+        }
+    }
+
+    // There, then back.
+    let chosen: Vec<u32> = ["own.zip", "own.7z"].map(|n| unit(&plan, n).id).to_vec();
+    let never = AtomicBool::new(false);
+    let options = fx.options();
+    let report = lib
+        .apply_tidy(&options, &plan, &chosen, &never, &mut |_| {})
+        .unwrap();
+    assert!(report.left.is_empty(), "{report:?}");
+    for name in ["own.zip", "own.7z"] {
+        assert!(fx.roms.join("dmoone").join(name).is_file());
+        assert!(!fx.roms.join(name).exists());
+    }
+    let journal = report.journal.unwrap();
+    lib.undo_tidy(&options, &journal, &never, &mut |_| {})
+        .unwrap();
+    for name in ["own.zip", "own.7z"] {
+        assert!(fx.roms.join(name).is_file());
+    }
 }
 
 /// One loose file per extension of the official systems, a pair of ST disks and a CD.

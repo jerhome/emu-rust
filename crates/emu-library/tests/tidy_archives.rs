@@ -1,0 +1,523 @@
+//! Archives in the tidy (ADR 0027 « Rangement », ADR 0023 §4.3): the same tests on `.zip` and `.7z`, through the plan,
+//! the run and the undo. Archives are generated, never a ROM.
+
+mod common;
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::*;
+use emu_library::{
+    CoverKind, CoverState, Dat, DatEntry, DatSource, Library, TidyBlock, TidyPlan, TidyReason,
+    TidyStatus, TidyUnit, last_tidy,
+};
+use sevenz::{Method, RawArchive};
+
+type File<'a> = (&'a str, &'a [u8]);
+type Files<'a> = &'a [File<'a>];
+/// What it holds, and the systems offered.
+type Doubt<'a> = (&'a str, Vec<File<'a>>, &'a [&'a str]);
+
+const BOTH: [&str; 2] = ["zip", "7z"];
+/// Official systems accepting a `.cue` or an `.iso`, in catalog order.
+const DISC_SYSTEMS: [&str; 4] = ["megacd", "dos", "psx", "3do"];
+const EUROPE: &str = "Foo - The Game (Europe)";
+
+fn pack(format: &str, files: Files<'_>) -> Vec<u8> {
+    if format == "zip" {
+        zip_bytes(files)
+    } else {
+        sevenz::write(Method::Copy, true, files, &["folder"])
+    }
+}
+
+/// The archive with the content of its files destroyed: only its header still tells what they were.
+fn damaged(format: &str, files: Files<'_>) -> Vec<u8> {
+    let mut bytes = pack(format, files);
+    for (_, data) in files.iter().filter(|(_, d)| d.len() >= 32) {
+        let at = bytes
+            .windows(data.len())
+            .position(|w| w == *data)
+            .expect("stored as is");
+        bytes[at..at + data.len()].fill(0xA5);
+    }
+    bytes
+}
+
+/// One DAT of `system`: `(game, tracks)`.
+fn import(lib: &mut Library, system: &str, games: &[(&str, &[&[u8]])]) {
+    let entries = games
+        .iter()
+        .flat_map(|(game, tracks)| {
+            tracks.iter().enumerate().map(move |(i, data)| DatEntry {
+                game: (*game).to_owned(),
+                rom_name: format!("{game} (Track {}).bin", i + 1),
+                size: data.len() as u64,
+                crc32: crc32fast::hash(data),
+                sha1: None,
+                serial: None,
+                region: None,
+            })
+        })
+        .collect();
+    let dat = Dat {
+        name: "test".into(),
+        version: None,
+        entries,
+    };
+    let source = if system == "dos" {
+        emu_library::system(system).unwrap().dats[0]
+    } else {
+        DatSource::Redump
+    };
+    lib.import_dat_source(system, source, &dat, None).unwrap();
+}
+
+struct Case {
+    fx: Fx,
+    lib: Library,
+}
+
+impl Case {
+    fn new() -> Self {
+        Case {
+            fx: Fx::new(),
+            lib: Library::open_in_memory().unwrap(),
+        }
+    }
+
+    fn put(&self, name: &str, bytes: &[u8]) {
+        write(&self.fx.roms.join(name), bytes);
+    }
+
+    fn plan(&self) -> TidyPlan {
+        self.fx.plan(&self.lib)
+    }
+
+    /// The only unit of the plan.
+    fn only(&self) -> TidyUnit {
+        let plan = self.plan();
+        assert_eq!(plan.units.len(), 1, "{:#?}", plan.units);
+        plan.units[0].clone()
+    }
+}
+
+/// Status, system and title of `<name>.<format>` holding `files`, their content destroyed.
+fn planned(case: &Case, format: &str, name: &str, files: Files<'_>) -> TidyUnit {
+    let file = format!("{name}.{format}");
+    case.put(&file, &damaged(format, files));
+    let unit = case.only();
+    fs::remove_file(case.fx.roms.join(file)).unwrap();
+    unit
+}
+
+#[track_caller]
+fn assert_sure(unit: &TidyUnit, system: &str, reason: TidyReason, title: &str, what: &str) {
+    assert_eq!(unit.status, TidyStatus::Sure(reason), "{what}: {unit:#?}");
+    assert_eq!(unit.system.as_deref(), Some(system), "{what}");
+    assert_eq!(unit.title, title, "{what}");
+    assert_eq!(unit.moves.len(), 1, "{what}");
+    let from = &unit.moves[0].from;
+    assert_eq!(unit.moves[0].to, PathBuf::from(system).join(from), "{what}");
+}
+
+#[track_caller]
+fn assert_ambiguous(unit: &TidyUnit, candidates: &[&str], what: &str) {
+    assert_eq!(unit.status, TidyStatus::Ambiguous, "{what}: {unit:#?}");
+    assert_eq!(unit.candidates, candidates, "{what}");
+    assert!(unit.system.is_none() && unit.moves.is_empty(), "{what}");
+}
+
+// ------------------------------------------------------------------------------------------------ CD in an archive
+
+#[test]
+fn a_cd_whose_tracks_are_all_of_one_dat_game_is_sure() {
+    let (t1, t2, iso) = (noise(9000, 1), noise(5000, 2), noise(7000, 3));
+    for format in BOTH {
+        for system in ["megacd", "psx", "3do"] {
+            let mut case = Case::new();
+            import(
+                &mut case.lib,
+                system,
+                &[(EUROPE, &[&t1, &t2]), ("Image (USA)", &[&iso])],
+            );
+            let check = |files: Files<'_>, title: &str| {
+                let unit = planned(&case, format, "whatever", files);
+                let what = format!("{format} {system} {title}");
+                assert_sure(&unit, system, TidyReason::DatHash, title, &what);
+            };
+            check(
+                &[
+                    ("d/a.cue", b"any text"),
+                    ("d/a1.bin", &t1),
+                    ("d/A2.BIN", &t2),
+                ],
+                EUROPE,
+            );
+            check(&[("a.iso", &iso), ("readme.txt", b"hello")], "Image (USA)");
+            // Without its `.cue`, still that disc and not a Mega Drive cartridge.
+            check(&[("a1.bin", &t1), ("a2.bin", &t2)], EUROPE);
+        }
+    }
+}
+
+#[test]
+fn a_track_shared_by_several_games_only_counts_with_the_others() {
+    let (own, silence) = (noise(9000, 1), vec![0; 4704]);
+    let (eu, us) = ("Foo (Europe)", "Foo (USA)");
+    for format in BOTH {
+        let mut case = Case::new();
+        import(&mut case.lib, "psx", &[(eu, &[&own, &silence])]);
+        import(&mut case.lib, "megacd", &[("Bar (Japan)", &[&silence])]);
+        let sheet: File<'_> = ("a.cue", b"x");
+        let both = [sheet, ("1.bin", &own), ("2.bin", &silence)];
+        let unit = planned(&case, format, "x", &both);
+        assert_sure(&unit, "psx", TidyReason::DatHash, eu, format);
+        // Alone it says nothing: two systems have it.
+        let unit = planned(&case, format, "x", &[sheet, ("2.bin", &silence)]);
+        assert_ambiguous(&unit, &DISC_SYSTEMS, format);
+
+        // Two editions with the same tracks: they do not name one game.
+        let mut case = Case::new();
+        import(&mut case.lib, "psx", &[(eu, &[&own]), (us, &[&own])]);
+        let unit = planned(&case, format, "x", &[sheet, ("1.bin", &own)]);
+        assert_ambiguous(&unit, &DISC_SYSTEMS, format);
+    }
+}
+
+#[test]
+fn any_doubt_about_a_cd_leaves_the_choice_to_the_user() {
+    let (t1, t2) = (noise(9000, 1), noise(5000, 2));
+    let (other, rom, foreign) = (noise(8000, 3), noise(4096, 4), noise(6000, 5));
+    let sheet: File<'_> = ("a.cue", b"x");
+    let (one, two): (File<'_>, File<'_>) = (("1.bin", &t1), ("2.bin", &t2));
+    let with_md = ["megadrive", "megacd", "dos", "psx", "3do"];
+    let cases: Vec<Doubt<'_>> = vec![
+        ("no track", vec![sheet], &DISC_SYSTEMS),
+        (
+            "unknown track",
+            vec![sheet, one, ("3.bin", &rom)],
+            &DISC_SYSTEMS,
+        ),
+        (
+            "two discs",
+            vec![sheet, one, ("b.cue", b"x"), ("b.bin", &other)],
+            &DISC_SYSTEMS,
+        ),
+        (
+            "two systems",
+            vec![sheet, one, ("b.iso", &foreign)],
+            &DISC_SYSTEMS,
+        ),
+        (
+            "audio file",
+            vec![sheet, one, ("2.wav", &t2)],
+            &DISC_SYSTEMS,
+        ),
+        ("chd", vec![("a.chd", &t1)], &DISC_SYSTEMS),
+        (
+            "cartridge",
+            vec![sheet, one, two, ("rom.md", &rom)],
+            &with_md,
+        ),
+        ("nested", vec![sheet, one, ("in.zip", &rom)], &DISC_SYSTEMS),
+        (
+            "empty track",
+            vec![sheet, one, ("2.bin", b"")],
+            &DISC_SYSTEMS,
+        ),
+        // One system takes a `.pbp`: its extension is no proof.
+        ("pbp", vec![("a.pbp", &t1)], &["psx"]),
+    ];
+    for format in BOTH {
+        let mut case = Case::new();
+        import(
+            &mut case.lib,
+            "psx",
+            &[(EUROPE, &[&t1, &t2]), ("Bar (USA)", &[&other])],
+        );
+        import(&mut case.lib, "3do", &[("Baz (USA)", &[&foreign])]);
+        for (what, files, candidates) in &cases {
+            let unit = planned(&case, format, "x", files);
+            assert_ambiguous(&unit, candidates, &format!("{format}: {what}"));
+        }
+        // The user's choice then moves it like any other file.
+        let name = format!("Choice.{format}");
+        case.put(&name, &pack(format, &[sheet]));
+        let mut plan = case.plan();
+        plan.choose_system(plan.units[0].id, "megacd").unwrap();
+        assert_eq!(
+            plan.units[0].moves[0].to,
+            PathBuf::from("megacd").join(&name)
+        );
+        assert!(plan.choose_system(plan.units[0].id, "snes").is_err());
+    }
+}
+
+/// Only a `.7z` can lack a CRC32. Nothing is decoded to make up for it.
+#[test]
+fn a_track_without_crc_is_an_unknown_track() {
+    let track = noise(9000, 1);
+    let mut case = Case::new();
+    import(&mut case.lib, "psx", &[(EUROPE, &[&track])]);
+    let mut archive = RawArchive::stored(&[("a.cue", b"x"), ("a.bin", &track)]);
+    archive.entries[1].crc = None;
+    case.put("x.7z", &archive.build());
+    assert_ambiguous(&case.only(), &DISC_SYSTEMS, "no crc");
+    fs::rename(
+        case.fx.roms.join("x.7z"),
+        case.fx.roms.join(format!("{EUROPE}.7z")),
+    )
+    .unwrap();
+    assert_sure(&case.only(), "psx", TidyReason::DatName, EUROPE, "by name");
+}
+
+#[test]
+fn the_exact_name_of_one_dat_game_is_sure_when_the_tracks_do_not_contradict_it() {
+    let (t1, foreign, rom) = (noise(9000, 1), noise(8000, 2), noise(4096, 3));
+    let sheet: File<'_> = ("a.cue", b"x");
+    for format in BOTH {
+        let mut case = Case::new();
+        import(
+            &mut case.lib,
+            "psx",
+            &[(EUROPE, &[&t1]), ("Twice (USA)", &[&noise(10, 9)])],
+        );
+        import(
+            &mut case.lib,
+            "3do",
+            &[
+                ("Bar (USA)", &[&foreign]),
+                ("Twice (USA)", &[&noise(11, 9)]),
+            ],
+        );
+        import(&mut case.lib, "dos", &[("Port (1994)", &[&noise(12, 9)])]);
+        for files in [
+            &[sheet, ("a.bin", &rom)][..],
+            &[sheet, ("1.bin", &t1), ("2.bin", &rom)],
+            &[("a.chd", &rom)],
+        ] {
+            let unit = planned(&case, format, EUROPE, files);
+            assert_sure(&unit, "psx", TidyReason::DatName, EUROPE, format);
+        }
+        let unknown = [sheet, ("a.bin", &rom[..])];
+        for name in [
+            "Foo - The Game",
+            "Foo The Game (Europe)",
+            "foo - the game (europe)",
+            "Foo - The Game (Europe) [b]",
+            "Twice (USA)",
+            // The DOS DAT is not one of discs.
+            "Port (1994)",
+        ] {
+            let unit = planned(&case, format, name, &unknown);
+            assert_ambiguous(&unit, &DISC_SYSTEMS, &format!("{format}: {name}"));
+        }
+        // The name says PlayStation, the tracks 3DO: they win when all are known, else nothing is sure.
+        let track: File<'_> = ("a.bin", &foreign);
+        let unit = planned(&case, format, EUROPE, &[sheet, track]);
+        assert_sure(&unit, "3do", TidyReason::DatHash, "Bar (USA)", format);
+        let unit = planned(&case, format, EUROPE, &[sheet, track, ("b.bin", &rom)]);
+        assert_ambiguous(&unit, &DISC_SYSTEMS, format);
+        let unit = planned(&case, format, EUROPE, &[sheet, ("a.md", &rom)]);
+        assert_ambiguous(&unit, &["megadrive", "megacd", "dos", "psx", "3do"], format);
+    }
+}
+
+/// A program makes it a DOS game, as before; a `.bin` no Redump DAT knows stays a cartridge.
+#[test]
+fn what_is_not_a_cd_keeps_its_rule() {
+    let (track, rom) = (noise(9000, 1), noise(4096, 2));
+    for format in BOTH {
+        let mut case = Case::new();
+        import(&mut case.lib, "psx", &[(EUROPE, &[&track])]);
+        let files: Files<'_> = &[("a.cue", b"x"), ("a.bin", &track), ("SETUP.EXE", b"MZ")];
+        case.put(&format!("x.{format}"), &pack(format, files));
+        let unit = case.only();
+        let suggested = TidyStatus::Suggested(TidyReason::ArchiveContent);
+        assert_eq!(unit.status, suggested, "{format}");
+        assert_eq!(unit.system.as_deref(), Some("dos"), "{format}");
+
+        case.put(&format!("x.{format}"), &pack(format, &[("a.bin", &rom)]));
+        assert_eq!(case.only().system.as_deref(), Some("megadrive"), "{format}");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ run and undo
+
+fn assert_clean(report: &emu_library::TidyReport) {
+    assert!(
+        report.left.is_empty() && report.errors.is_empty(),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn archives_are_moved_whole_and_the_undo_brings_everything_back() {
+    let (t1, rom) = (noise(9000, 1), noise(40 * 1024, 2));
+    for format in BOTH {
+        let mut case = Case::new();
+        import(&mut case.lib, "psx", &[(EUROPE, &[&t1])]);
+        let cart = format!("Alpha.{format}");
+        let disks = format!("Disks.{format}");
+        let disc = format!("My disc.{format}");
+        case.put(&cart, &pack(format, &[("Alpha.sfc", &rom)]));
+        let two: Files<'_> = &[
+            ("D (Disk 1).adf", &noise(3000, 3)),
+            ("D (Disk 2).adf", &noise(3000, 4)),
+        ];
+        case.put(&disks, &pack(format, two));
+        // Its content is destroyed: it could not have been moved by way of a decompression.
+        let bytes = damaged(format, &[("a.cue", b"x"), ("a.bin", &t1)]);
+        case.put(&disc, &bytes);
+        let Case { fx, lib } = &mut case;
+        fx.scan(lib);
+        let root = fx.roms.canonicalize().unwrap();
+        let games = lib.games().unwrap();
+        assert_eq!(games.len(), 2, "{format}: the CD is not a game yet");
+        let alpha = games.iter().find(|g| g.system == "snes").unwrap().id;
+        lib.set_favorite(alpha, true).unwrap();
+        lib.record_played(alpha, 1_700_000_000).unwrap();
+        let cover = CoverState::Cached {
+            path: PathBuf::from("snes").join("alpha.png"),
+            source: "libretro".to_owned(),
+        };
+        lib.set_cover(alpha, CoverKind::Boxart, &cover).unwrap();
+        let cover_of = |lib: &Library| {
+            let record = lib.cover(alpha, CoverKind::Boxart).unwrap();
+            record.map(|c| c.state)
+        };
+        let (tree_before, rows_before) = (tree(&fx.roms), rows(lib, &root));
+
+        let plan = fx.plan(lib);
+        let ids = sure_ids(&plan);
+        assert_eq!(ids.len(), 3, "{:#?}", plan.units);
+        let report = apply(lib, fx, &plan, &ids);
+        assert_clean(&report);
+        for (system, name) in [("snes", &cart), ("amiga", &disks), ("psx", &disc)] {
+            let to = root.join(system).join(name);
+            assert_eq!(fs::read(&to).unwrap(), tree_before[name], "{to:?}");
+            assert!(!root.join(name).exists());
+            assert!(report.moved.contains(&(root.join(name), to)));
+        }
+        let journal = report.journal.unwrap();
+        let text = fs::read_to_string(&journal).unwrap();
+        assert!(text.starts_with("emu-rust tidy 1\n"), "{text}");
+        let after = rows(lib, &root);
+        let ids = |rows: &[Row]| rows.iter().map(|r| (r.0, r.2, r.3)).collect::<Vec<_>>();
+        assert_eq!(ids(&after), ids(&rows_before), "{format}");
+        assert_eq!(cover_of(lib), Some(cover.clone()));
+        assert_rows_exist(lib);
+
+        // The tidied CD is still refused by the scan, the games keep their rows.
+        let scanned = scan(lib, &fx.roms);
+        assert_eq!(rows(lib, &root), after);
+        let refused: Vec<_> = scanned
+            .errors
+            .iter()
+            .filter(|(p, m)| p.ends_with(Path::new(&disc)) && m.starts_with("Les CD ne se lisent"))
+            .collect();
+        assert_eq!(refused.len(), 1, "{:?}", scanned.errors);
+
+        assert_clean(&undo(lib, fx, &journal));
+        assert_eq!(tree(&fx.roms), tree_before, "{format}");
+        assert_eq!(rows(lib, &root), rows_before, "{format}");
+        assert_eq!(cover_of(lib), Some(cover));
+        assert!(last_tidy(&fx.options()).unwrap().unwrap().undone);
+        fx.scan(lib);
+        assert_eq!(rows(lib, &root), rows_before);
+    }
+}
+
+#[test]
+fn an_archive_already_there_is_compared_as_a_whole_file() {
+    let rom = noise(4096, 1);
+    let files: Files<'_> = &[("a.gba", &rom)];
+    for format in BOTH {
+        let mut case = Case::new();
+        let bytes = pack(format, files);
+        let there = PathBuf::from("gba").join(format!("GAME.{format}"));
+        // The same game once damaged: same size, other bytes.
+        for (existing, same) in [(bytes.clone(), true), (damaged(format, files), false)] {
+            case.put(&format!("Game.{format}"), &bytes);
+            write(&case.fx.roms.join(&there), &existing);
+            let plan = case.plan();
+            let existing = there.clone();
+            let block = if same {
+                TidyBlock::Duplicate { existing }
+            } else {
+                TidyBlock::Conflict { existing }
+            };
+            assert_eq!(plan.units[0].status, TidyStatus::Blocked(block), "{format}");
+            let before = tree(&case.fx.roms);
+            let report = apply(&mut case.lib, &case.fx, &plan, &[plan.units[0].id]);
+            assert!(report.moved.is_empty(), "{report:?}");
+            assert_eq!(tree(&case.fx.roms), before);
+        }
+    }
+}
+
+#[test]
+fn an_archive_that_cannot_be_read_stays_where_it_is() {
+    let (rom, track) = (noise(4096, 1), noise(9000, 2));
+    let sheet: File<'_> = ("a.cue", b"x");
+    let mut case = Case::new();
+    import(&mut case.lib, "psx", &[(EUROPE, &[&track])]);
+    // A CD whose track is behind `folder`, its `.cue` readable.
+    let disc = |track: RawArchive| {
+        let mut archive = RawArchive::stored(&[sheet]);
+        archive.folders.extend(track.folders);
+        archive.entries.extend(track.entries);
+        archive.build()
+    };
+    let mut locked_zip = zip_bytes(&[sheet, ("a.bin", &track)]);
+    // The encryption flag, in the local headers and in the central directory.
+    for (signature, flags) in [(b"PK\x03\x04", 6), (b"PK\x01\x02", 8)] {
+        let found: Vec<usize> = (0..locked_zip.len() - 4)
+            .filter(|&i| &locked_zip[i..i + 4] == signature)
+            .collect();
+        assert_eq!(found.len(), 2);
+        for at in found {
+            locked_zip[at + flags] |= 1;
+        }
+    }
+    let good = pack("7z", &[("a.gba", &rom)]);
+    let archives = [
+        ("header.7z", sevenz::encrypted_header("a.gba", &rom).build()),
+        ("data.7z", sevenz::encrypted_data("a.gba", &rom).build()),
+        ("method.7z", sevenz::zstd_method("a.gba", &rom).build()),
+        (
+            "memory.7z",
+            sevenz::declared_dictionary("a.gba", &rom, sevenz::LZMA2_384_MIB).build(),
+        ),
+        ("cut.7z", good[..good.len() / 2].to_vec()),
+        ("text.7z", b"not an archive".to_vec()),
+        ("text.zip", b"not an archive".to_vec()),
+        ("cd-data.7z", disc(sevenz::encrypted_data("a.bin", &track))),
+        ("cd-method.7z", disc(sevenz::zstd_method("a.bin", &track))),
+        (
+            "track-data.7z",
+            sevenz::encrypted_data("a.bin", &track).build(),
+        ),
+        ("cd-data.zip", locked_zip),
+    ];
+    for (name, bytes) in &archives {
+        case.put(name, bytes);
+    }
+    // Not even its name makes a locked CD sure.
+    let named = format!("{EUROPE}.7z");
+    case.put(&named, &disc(sevenz::encrypted_data("a.bin", &track)));
+    let plan = case.plan();
+    assert_eq!(plan.units.len(), archives.len() + 1);
+    for u in &plan.units {
+        assert_eq!(u.status, TidyStatus::Unknown, "{}", u.title);
+        assert!(u.moves.is_empty() && u.candidates.is_empty(), "{u:?}");
+    }
+    let before = tree(&case.fx.roms);
+    let all: Vec<u32> = plan.units.iter().map(|u| u.id).collect();
+    let report = apply(&mut case.lib, &case.fx, &plan, &all);
+    assert!(report.moved.is_empty(), "{report:?}");
+    assert_eq!(tree(&case.fx.roms), before);
+}

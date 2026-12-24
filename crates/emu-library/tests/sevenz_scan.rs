@@ -15,7 +15,7 @@ use common::{Base, noise, set_mtime, write, zip_bytes};
 use emu_library::archive::{MAX_7Z_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_SCAN_DECODE};
 use emu_library::{
     CoverKind, CoverState, Dat, DatEntry, Identification, Library, LibraryError, ScanOptions,
-    ScanReport, TidyBlock, TidyReason, TidyStatus, hash_reader,
+    ScanReport, TidyReason, TidyStatus, hash_reader,
 };
 use sevenz::{Method, RawArchive};
 
@@ -930,10 +930,7 @@ fn the_tidy_never_decodes_and_ticks_only_what_the_header_proves() {
     assert_eq!(status("known"), sure(TidyReason::DatHash, "megadrive"));
     assert_eq!(status("binary"), suggested("megadrive"));
     assert_eq!(status("program"), suggested("dos"));
-    assert_eq!(
-        status("disc").0,
-        TidyStatus::Blocked(TidyBlock::DiscInArchive)
-    );
+    assert_eq!(status("disc").0, TidyStatus::Ambiguous);
     assert_eq!(status("secret").0, TidyStatus::Unknown);
     assert_eq!(status("cut").0, TidyStatus::Unknown);
 }

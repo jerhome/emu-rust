@@ -53,7 +53,7 @@ pub(super) fn cd(dir: &Path, name: &str, audio: usize, data: fn() -> Vec<u8>) {
     }
 }
 
-fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -282,10 +282,9 @@ fn messy_root_plan_is_complete_and_writes_nothing() {
     );
     assert_eq!(doom.system.as_deref(), Some("dos"));
 
-    assert_eq!(
-        unit(&plan, "Disc.zip").status,
-        TidyStatus::Blocked(TidyBlock::DiscInArchive)
-    );
+    let disc = unit(&plan, "Disc.zip");
+    assert_eq!(disc.status, TidyStatus::Ambiguous);
+    assert_eq!(disc.candidates, ["megacd", "dos", "psx", "3do"]);
 
     // A CD alone in its folder: moved whole, under the folder's name.
     let ff = unit(&plan, "FF (Europe)");
