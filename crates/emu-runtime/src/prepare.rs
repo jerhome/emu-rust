@@ -16,6 +16,7 @@ use crate::content::{Limits, accepts};
 use crate::content_dir::ContentDir;
 use crate::diskorder::is_disk;
 use crate::error::RuntimeError;
+use crate::eviction::Room;
 use crate::identity::GameIdentity;
 use crate::media::{
     self, ContentSpec, MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, MediaSet, PreparedMedia, has_ext,
@@ -42,6 +43,8 @@ pub struct PrepareOptions {
     pub save_dir: PathBuf,
     /// Same as `EmulatorOptions::cache_dir`.
     pub cache_dir: PathBuf,
+    /// Same as `EmulatorOptions::state_dir`: the copies of a game that has a savestate are never deleted to make room.
+    pub state_dir: PathBuf,
     /// `[library] archive_cache_mb` x 1_000_000.
     pub archive_cache_bytes: u64,
     pub unprotected: UnprotectedCopy,
@@ -187,6 +190,11 @@ pub(crate) fn is_dos(extensions: &[String]) -> bool {
 /// extracted. Another window making the copies of the same game is waited for, 10 s at most
 /// ([`RuntimeError::WorkingCopiesInUse`]). Without any lock possible: `options.unprotected`.
 ///
+/// Before anything comes out of a `.7z`, older copies made from other ones are deleted, the least recently used first, if
+/// `options.archive_cache_bytes` would be exceeded: only those that can be made again as they were, never those of a
+/// game being played or that has a savestate. When that would not be enough, none is deleted, the game is prepared all
+/// the same and the log says so once.
+///
 /// Set `cancel` from any thread; it is looked at between two chunks and while waiting. The call then returns an error
 /// for which [`RuntimeError::is_cancelled`] is true. A cancellation that comes too late returns `Ok`: drop the result.
 /// After any error, what this call wrote has been removed.
@@ -206,9 +214,16 @@ pub fn prepare_launch(
     let saves_core_dir = options.save_dir.join(core_id);
     let cache_core_dir = options.cache_dir.join(core_id);
     let progress = RefCell::new(progress);
+    let room = Room {
+        save_dir: &options.save_dir,
+        cache_dir: &options.cache_dir,
+        state_dir: &options.state_dir,
+        bytes: options.archive_cache_bytes,
+    };
     let work = Work {
         means: Means {
             temp_root: &temp_root,
+            room: Some(room),
             gate: &options.decode_gate,
             gate_wait: None,
             copies_wait: COPIES_WAIT,
@@ -221,7 +236,7 @@ pub fn prepare_launch(
         saves_core_dir: &saves_core_dir,
         cache: Cache {
             core_dir: &cache_core_dir,
-            bytes: options.archive_cache_bytes,
+            room,
         },
         limits: Limits::DEFAULT,
     };
@@ -241,7 +256,10 @@ pub(crate) fn prepare_unprepared(
 ) -> Result<Ready, RuntimeError> {
     let temp_root = std::env::temp_dir();
     let work = Work {
-        means: Means::direct(&temp_root, gate),
+        means: Means {
+            room: Some(cache.room),
+            ..Means::direct(&temp_root, gate)
+        },
         extensions,
         save_name,
         saves_core_dir,
@@ -258,6 +276,8 @@ pub(crate) fn prepare_unprepared(
 #[derive(Clone, Copy)]
 pub(crate) struct Means<'a> {
     pub temp_root: &'a Path,
+    /// Where older copies may be deleted before new ones are made; `None`: nowhere.
+    pub room: Option<Room<'a>>,
     pub gate: &'a Mutex<()>,
     /// `None`: as long as it takes, until `cancel`.
     pub gate_wait: Option<Duration>,
@@ -275,6 +295,7 @@ impl<'a> Means<'a> {
     pub fn direct(temp_root: &'a Path, gate: &'a Mutex<()>) -> Self {
         Self {
             temp_root,
+            room: None,
             gate,
             gate_wait: Some(DIRECT_GATE_WAIT),
             copies_wait: DIRECT_COPIES_WAIT,
@@ -349,7 +370,7 @@ struct Work<'a> {
 pub(crate) struct Cache<'a> {
     /// `<cache_dir>/<core_id>`.
     pub core_dir: &'a Path,
-    pub bytes: u64,
+    pub room: Room<'a>,
 }
 
 fn prepare_in(work: &Work<'_>, spec: ContentSpec) -> Result<Ready, RuntimeError> {
@@ -367,7 +388,7 @@ fn prepare_in(work: &Work<'_>, spec: ContentSpec) -> Result<Ready, RuntimeError>
             archive: &archive,
             cache_core_dir: work.cache.core_dir,
             save_name: work.save_name,
-            cache_bytes: work.cache.bytes,
+            cache_bytes: work.cache.room.bytes,
             limits: SnapshotLimits::DEFAULT,
             means: &work.means,
         }

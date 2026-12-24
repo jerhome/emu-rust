@@ -172,12 +172,15 @@ Contrats de référence : ADR 0025 (systèmes personnalisés, catalogue), ADR 00
    déplacée telle quelle, jamais décompressée ; son système vient de la liste d'extensions de l'en-tête (même fonction
    que le scan). Un `.7z` chiffré (en-tête ou données), de méthode non prise en charge ou illisible : unité
    **inconnue**, laissée en place. **CD dans une archive** (grill Z1, T1-1 ; `.zip` et `.7z`, confirmé par
-   l'utilisateur le 2026-11-27) : « Sûre » seulement si les CRC32 + tailles des pistes `.bin` (le `.cue` est ignoré),
-   lus dans l'en-tête, désignent un jeu du DAT (Redump) d'un seul système, ou si le nom exact de l'archive est celui
-   d'un jeu du DAT d'un seul système ; sinon « ambiguë » (l'utilisateur choisit) ; jamais « Sûre » par extension
+   l'utilisateur le 2026-11-27, **règles revues par l'utilisateur le 2026-12-24**, #18) : CRC32 + tailles des pistes
+   `.bin` (le `.cue` est ignoré) lus dans l'en-tête. « Sûre » si la **piste 1** désigne un seul jeu du DAT (Redump) d'un
+   seul système et qu'aucune autre piste n'en désigne un autre ; les pistes inconnues sont admises, car les DAT de
+   libretro ne décrivent que la première. Nom exact de l'archive dans le DAT d'un seul système : « Sûre » si une piste
+   reconnue correspond à ce jeu, « **Suggérée** » (décochée) si aucune piste n'est reconnue, car un même titre existe
+   sur plusieurs consoles. Sinon « ambiguë » (l'utilisateur choisit) ; jamais « Sûre » par extension
    seule. Cette règle **amende ADR 0023 §4.3** (étape 3, « une image CD dans un zip reste refusée ») et ajoute
-   l'exception « nom exact ⇒ Sûre » pour un CD archivé (amendement écrit le 2026-12-22). Collisions : taille et CRC32
-   du fichier entier. **Journal inchangé** : le rangement ordinaire écrit toujours la version 1, la bascule la version
+   l'exception du nom exact pour un CD archivé (amendement écrit le 2026-12-22, revu le 2026-12-24).
+   Collisions : taille et CRC32 du fichier entier. **Journal inchangé** : le rangement ordinaire écrit toujours la version 1, la bascule la version
    2 (ADR 0023, amendement du 2026-11-27), sans ligne nouvelle dans l'une ou l'autre ; les copies extraites suivent
    par `relocate_identities` (aller et annulation), qui doit garder le format du manifeste (v1 ou v2) et `last_used` ;
    une copie DOS ne dépend pas du chemin source ; l'éviction LRU n'est jamais écrite au journal. Extraction et
@@ -210,7 +213,7 @@ Conception : design §9.3 (borne de taille d'archive à revoir pour les gros CD)
 | cpc | change : `.7z` extrait par emu-rust (cap32 ne lit pas d'archive) |
 | c64 | change : `.7z` extrait par emu-rust (plus par VICE dans `TEMP`) ; table de l'ADR 0019 mise à jour |
 | dos | change : un `.7z` de jeu DOS suit la règle du zip au scan et au rangement (« suggérée », contenu) ; au lancement, passé tel quel si `dosbox_pure` liste `7z`, sinon converti en entier en `.zip` dans le cache DOS ; table de l'ADR 0018 mise à jour |
-| megacd | inchangé au lancement : CD archivé (zip ou `.7z`) **refusé** comme aujourd'hui, extraction en **8.1.1** ; change au rangement : CD dans une archive « Sûre » si pistes `.bin` ou nom reconnus par le DAT, sinon « ambiguë » |
+| megacd | inchangé au lancement : CD archivé (zip ou `.7z`) **refusé** comme aujourd'hui, extraction en **8.1.1** ; change au rangement : CD dans une archive « Sûre » si la piste 1 est reconnue par le DAT, « Suggérée » si seul le nom l'est, sinon « ambiguë » |
 | psx | idem megacd (8.1.1 : gros CD, place annoncée) |
 | 3do | idem megacd |
 | systèmes personnalisés (8.0 : Atari Lynx, PC Engine, Atari 2600…) | change : `.7z` sous `roms/<id>/` identifié et lancé comme un `.zip` du système (passé tel quel seulement si le core liste `7z`, `need_fullpath` respecté) ; aucun réglage par système |

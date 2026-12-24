@@ -382,6 +382,9 @@ pub struct StateHeader {
     /// `game_fp=<size>:<crc32>` (2.1): fingerprint of the game's primary source at save time. `None`: 1.0 / 2.0
     /// state, or no fingerprint known (the line is then not written).
     pub game_fp: Option<String>,
+    /// `work_dir=` (8.1, ADR 0027): which working copies the core may remember in the payload, as a fingerprint that
+    /// only `emu-runtime` compares (`work_note.rs`); `none`: a session without any. `None`: made before 8.1.
+    pub work_dir: Option<String>,
 }
 
 /// Where a savestate comes from, relative to the running game (`Emulator::state_origin`).
@@ -416,7 +419,8 @@ pub enum StateFileError {
 
 /// Little-endian container:
 /// `STATE_MAGIC` | `u32` version | `u32` header length | header (UTF-8 `key=value\n` lines: `core_id`,
-/// `core_version`, `game`, `created_unix`, optional `game_fp`; unknown keys ignored) | `u64` payload length | payload |
+/// `core_version`, `game`, `created_unix`, optional `game_fp`, optional `work_dir`; unknown keys
+/// ignored) | `u64` payload length | payload |
 /// `u64` FNV-1a 64 of the payload.
 pub fn encode_state(header: &StateHeader, payload: &[u8]) -> Vec<u8> {
     // Line breaks in a value would split it into bogus keys, and the length cap keeps the header under
@@ -438,7 +442,10 @@ pub fn encode_state(header: &StateHeader, payload: &[u8]) -> Vec<u8> {
     if let Some(fp) = &header.game_fp {
         text.push_str(&format!("game_fp={}\n", clean(fp)));
     }
-    // At most 5 × MAX_VALUE_CHARS × 4 bytes + keys, well below `MAX_HEADER_LEN`.
+    if let Some(note) = &header.work_dir {
+        text.push_str(&format!("work_dir={}\n", clean(note)));
+    }
+    // At most 6 × MAX_VALUE_CHARS × 4 bytes + keys, well below `MAX_HEADER_LEN`.
     let header_len = text.len() as u32;
     let mut out = Vec::with_capacity(8 + 4 + 4 + text.len() + 8 + payload.len() + 8);
     out.extend_from_slice(&STATE_MAGIC);
@@ -455,7 +462,7 @@ pub fn encode_state(header: &StateHeader, payload: &[u8]) -> Vec<u8> {
 const MAX_HEADER_LEN: usize = 64 * 1024;
 const MAX_VALUE_CHARS: usize = 1024;
 
-fn fnv1a64(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     })
@@ -488,8 +495,8 @@ impl<'a> Cursor<'a> {
 
 fn parse_header(bytes: &[u8]) -> Result<StateHeader, StateFileError> {
     let text = std::str::from_utf8(bytes).map_err(|_| StateFileError::BadHeader)?;
-    let (mut core_id, mut core_version, mut game, mut created, mut game_fp) =
-        (None, None, None, None, None);
+    let (mut core_id, mut core_version, mut game, mut created) = (None, None, None, None);
+    let (mut game_fp, mut work_dir) = (None, None);
     for line in text.split('\n').filter(|l| !l.is_empty()) {
         let (key, value) = line.split_once('=').ok_or(StateFileError::BadHeader)?;
         let slot = match key {
@@ -498,6 +505,7 @@ fn parse_header(bytes: &[u8]) -> Result<StateHeader, StateFileError> {
             "game" => &mut game,
             "created_unix" => &mut created,
             "game_fp" => &mut game_fp,
+            "work_dir" => &mut work_dir,
             _ => continue,
         };
         if slot.replace(value).is_some() {
@@ -515,6 +523,7 @@ fn parse_header(bytes: &[u8]) -> Result<StateHeader, StateFileError> {
         game: game.to_owned(),
         created_unix: created.parse().map_err(|_| StateFileError::BadHeader)?,
         game_fp: game_fp.map(str::to_owned),
+        work_dir: work_dir.map(str::to_owned),
     })
 }
 
@@ -891,6 +900,7 @@ mod tests {
             game: "Sonic = (World)".into(),
             created_unix: 1_763_500_000,
             game_fp: None,
+            work_dir: None,
         }
     }
 
@@ -931,6 +941,7 @@ mod tests {
             game: "G (2)".into(),
             created_unix: 1_763_700_000,
             game_fp: Some("737280:0a1b2c3d".into()),
+            work_dir: None,
         };
         let bytes = encode_state(&h, &[0xAA, 0xBB]);
         let text = b"core_id=hatari\ncore_version=1.4\ngame=G (2)\ncreated_unix=1763700000\ngame_fp=737280:0a1b2c3d\n";
@@ -948,6 +959,23 @@ mod tests {
         let (decoded, payload) = decode_state(&as_2_0).unwrap();
         assert_eq!((decoded.game.as_str(), decoded.game_fp), ("G (2)", None));
         assert_eq!(payload, [0xAA, 0xBB]);
+    }
+
+    /// Appended after the keys of 2.1, which skips it; a header without it is the one frozen above.
+    #[test]
+    fn the_note_of_the_working_copies_is_the_last_line() {
+        let mut h = header();
+        h.game_fp = Some("1:00000000".into());
+        let before = encode_state(&h, b"p");
+        h.work_dir = Some("none".into());
+        let bytes = encode_state(&h, b"p");
+        assert_eq!(decode_state(&bytes).unwrap().0, h);
+        let len = |b: &[u8]| u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
+        assert_eq!(bytes[16..16 + len(&before)], before[16..16 + len(&before)]);
+        assert_eq!(
+            &bytes[16 + len(&before)..16 + len(&bytes)],
+            b"work_dir=none\n"
+        );
     }
 
     #[test]

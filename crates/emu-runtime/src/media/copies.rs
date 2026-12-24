@@ -25,6 +25,7 @@ use crate::error::RuntimeError;
 use crate::prepare::{Means, UnprotectedCopy, extraction_error};
 use crate::saves::sync_dir;
 use crate::work_lock::{self, Attempt, GameLocks, Mode};
+use crate::work_note::ResetMark;
 use crate::workcopy::{
     self, DirState, MANIFEST_NAME, Manifest, ManifestEntry, Origin, Plan, SevenZipFolder,
 };
@@ -334,6 +335,10 @@ impl Wanted<'_> {
             slots.push(Slot::Written { copy, job });
             Ok(())
         })?;
+        // Not for the temporary folder of an unprotected session.
+        if stage.work_dir.parent() == Some(self.saves_core_dir) {
+            stage.make_room(&plan.archives)?;
+        }
         let extracted = stage.run(&mut plan.archives)?;
         let content = stage.content(self.game, self.shape, &ranges)?;
         let mut recorded = Vec::with_capacity(slots.len());
@@ -651,7 +656,7 @@ fn remove_made(made: &[PathBuf]) {
 }
 
 /// Removes the hidden folders of `saves_core_dir` whose name satisfies `ours`; best effort.
-fn sweep(saves_core_dir: &Path, ours: impl Fn(&str) -> bool) {
+pub(crate) fn sweep(saves_core_dir: &Path, ours: impl Fn(&str) -> bool) {
     let Ok(list) = fs::read_dir(saves_core_dir) else {
         return;
     };
@@ -748,6 +753,7 @@ impl Added<'_> {
         stage.used.extend(reserved.iter().map(|n| n.to_lowercase()));
         let entry = plan.items[0].entry.clone();
         let (copy, _) = stage.allocate(0, self.image, entry.as_ref())?;
+        stage.make_room(&plan.archives)?;
         stage.run(&mut plan.archives)?;
         let entry = ManifestEntry::new(
             Origin::Added,
@@ -946,6 +952,9 @@ pub(crate) fn lock_folder(
     }
 }
 
+/// « Repartir de zéro »: the savestates made with these copies are refused from then on
+/// ([`RuntimeError::StateOfOtherWorkDir`]), although the new ones may take the same path.
+///
 /// Deletes one working-copy folder, normally [`PreparedMedia::work_dir`] of the game (the core must not be
 /// running it, nor a [`crate::PreparedLaunch`] of it be alive). Refused unless `work_dir` is a `*.disks` entry directly
 /// inside `saves_core_dir`. Returns `false` when there was nothing to delete.
@@ -986,14 +995,14 @@ fn reset(saves_core_dir: &Path, dir: &Path) -> Result<bool, RuntimeError> {
             Attempt::Held(_locks) => {
                 // The folder of the lock, not another one made meanwhile.
                 if owner_of(dir)? == owner {
-                    return remove_folder(saves_core_dir, dir, &folder);
+                    return start_over(saves_core_dir, dir, &folder);
                 }
             }
             Attempt::Busy => {}
             Attempt::Impossible(e) => {
                 let Some(game) = owner else {
                     tracing::warn!("working copies deleted without a lock: {}", e.kind());
-                    return remove_folder(saves_core_dir, dir, &folder);
+                    return start_over(saves_core_dir, dir, &folder);
                 };
                 return Err(io_error(&work_lock::lock_path(saves_core_dir, &game), e));
             }
@@ -1005,6 +1014,18 @@ fn reset(saves_core_dir: &Path, dir: &Path) -> Result<bool, RuntimeError> {
             return Err(in_use(stem));
         }
     }
+}
+
+/// The mark goes first: a folder deleted without it would be made again at the same path, and the states of before
+/// would pass for those of the new copies. Killed in between, the copies are kept but these states are refused.
+fn start_over(saves_core_dir: &Path, dir: &Path, folder: &str) -> Result<bool, RuntimeError> {
+    let mark = ResetMark::renew(saves_core_dir, folder)?;
+    crash::step();
+    let removed = remove_folder(saves_core_dir, dir, folder);
+    if removed.is_err() {
+        mark.put_back();
+    }
+    removed
 }
 
 fn owner_of(dir: &Path) -> Result<Option<String>, RuntimeError> {
@@ -1026,7 +1047,12 @@ pub(crate) fn possible_games(stem: &str) -> Vec<String> {
     games
 }
 
-fn remove_folder(saves_core_dir: &Path, dir: &Path, name: &str) -> Result<bool, RuntimeError> {
+/// Under the exclusive lock of the folder. An error means that it is untouched.
+pub(crate) fn remove_folder(
+    saves_core_dir: &Path,
+    dir: &Path,
+    name: &str,
+) -> Result<bool, RuntimeError> {
     let meta = match fs::symlink_metadata(dir) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),

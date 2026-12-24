@@ -10,9 +10,11 @@ use crate::archive::ArchiveError;
 use crate::content::tests::build_zip;
 use crate::crash::{BETWEEN_LOCKS, REFUSED_RENAMES, stopped_at};
 use crate::media::{MediaSet, prepare_media_with};
+use crate::prepare::tests::log::logged;
 use crate::prepare::tests::support::{self, Method};
 use crate::prepare::tests::test_dir::TestDir;
 use crate::sevenz::test_point;
+use crate::work_note::{self, WorkNote};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -151,10 +153,10 @@ impl Bench {
         })
     }
 
-    /// Names in the folder of saves, except the locks.
+    /// Names in the folder of saves, except the locks and the marks.
     fn listed(&self) -> Vec<String> {
         let mut names = names(&self.saves());
-        names.retain(|n| !n.ends_with(".lock"));
+        names.retain(|n| !n.ends_with(".lock") && !n.contains(".disks.reset"));
         names
     }
 
@@ -550,6 +552,64 @@ fn a_reset_killed_at_any_step_hides_no_progress() {
             },
         );
     }
+}
+
+/// Otherwise they would pass for those of the new copies, made at the same path.
+#[test]
+fn states_of_before_are_refused_as_soon_as_a_reset_deletes_the_copies() {
+    at_every_step(
+        |bench| {
+            let folder = bench.folder("Game.disks");
+            let game = bench.archive(Kind::SevenZ, "game", GAME);
+            // The second time, there is a mark to replace.
+            bench.launch(&game).unwrap();
+            assert!(reset_work_dir(&bench.saves(), &folder).unwrap());
+            bench.launch(&game).unwrap();
+            WorkNote::of(&folder)
+        },
+        |bench, _| {
+            assert!(reset_work_dir(&bench.saves(), &bench.folder("Game.disks")).unwrap());
+        },
+        |bench, before, context| {
+            let folder = bench.folder("Game.disks");
+            if !folder.exists() {
+                assert_ne!(WorkNote::of(&folder), *before, "{context}");
+            }
+            assert!(work_note::designates(before.as_str(), &folder));
+            assert!(work_note::designates(
+                WorkNote::of(&folder).as_str(),
+                &folder
+            ));
+        },
+    );
+}
+
+#[test]
+fn a_refused_reset_keeps_the_states_good() {
+    let bench = Bench::new();
+    let game = bench.archive(Kind::Zip, "game", GAME);
+    let folder = bench.folder("Game.disks");
+    bench.launch(&game).unwrap();
+    let mark = bench.folder(&work_lock::reset_mark_name("Game.disks"));
+    for reset_before in [false, true] {
+        if reset_before {
+            assert!(reset_work_dir(&bench.saves(), &folder).unwrap());
+            bench.launch(&game).unwrap();
+        }
+        let note = WorkNote::of(&folder);
+        assert_eq!(mark.is_file(), reset_before);
+        REFUSED_RENAMES.set(1);
+        assert!(reset_work_dir(&bench.saves(), &folder).is_err());
+        assert_eq!(WorkNote::of(&folder), note);
+        assert_eq!(mark.is_file(), reset_before);
+    }
+    // No mark can be written: nothing is deleted.
+    fs::remove_file(&mark).unwrap();
+    fs::create_dir(&mark).unwrap();
+    assert!(reset_work_dir(&bench.saves(), &folder).is_err());
+    assert_eq!(names(&folder).len(), 4);
+    // Unreadable: no note is ever the same again.
+    assert_ne!(WorkNote::of(&folder), WorkNote::of(&folder));
 }
 
 #[test]
@@ -1219,41 +1279,12 @@ fn a_7z_replaced_once_opened_does_not_pass_for_the_new_one() {
 
 // ---- log ------------------------------------------------------------------------------------------------------
 
-struct Log(Mutex<Vec<String>>);
-
-impl tracing::field::Visit for Log {
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        let lines = self.0.get_mut().unwrap();
-        lines.push(format!("{}={value:?}", field.name()));
-    }
-}
-
-impl tracing::Subscriber for Log {
-    fn enabled(&self, m: &tracing::Metadata<'_>) -> bool {
-        m.target().starts_with("emu_runtime")
-    }
-    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        tracing::span::Id::from_u64(1)
-    }
-    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-    fn event(&self, event: &tracing::Event<'_>) {
-        let mut fields = Log(Mutex::default());
-        event.record(&mut fields);
-        let line = fields.0.into_inner().unwrap().join(" ");
-        self.0.lock().unwrap().push(line);
-    }
-    fn enter(&self, _: &tracing::span::Id) {}
-    fn exit(&self, _: &tracing::span::Id) {}
-}
-
 #[test]
 fn no_full_path_in_the_log() {
     let mut bench = Bench::new();
     // A core that reads archives gets the damaged ones whole.
     bench.exts.push("zip".into());
-    let log = std::sync::Arc::new(Log(Mutex::default()));
-    tracing::subscriber::with_default(std::sync::Arc::clone(&log), || {
+    let lines = logged(|| {
         // What cannot be removed: leftovers holding a folder.
         for name in [".Game.new-1", ".Game.disks.evicted-1-0"] {
             fs::create_dir_all(bench.folder(name).join("folder").join("full")).unwrap();
@@ -1271,7 +1302,6 @@ fn no_full_path_in_the_log() {
         let damaged = bench.rom("3", "Game.zip", b"not a zip");
         bench.launch(&damaged).unwrap();
     });
-    let lines = log.0.lock().unwrap();
     assert!(lines.len() >= 4, "{lines:?}");
     let root = bench.root.path().to_string_lossy().into_owned();
     for line in lines.iter() {

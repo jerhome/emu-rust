@@ -16,6 +16,7 @@ mod diskorder;
 mod dry_run;
 mod emulator;
 mod error;
+mod eviction;
 mod exit;
 mod frame;
 mod fsname;
@@ -32,6 +33,7 @@ mod snapshot;
 mod stored_zip;
 mod timing;
 mod work_lock;
+mod work_note;
 mod workcopy;
 mod zip_copy;
 
@@ -61,7 +63,7 @@ pub use crate::dialog::fatal_dialog;
 pub use crate::dry_run::{
     DryRunOutcome, DryRunReport, DryRunRequest, dry_run, suppress_crash_dialogs,
 };
-pub use crate::emulator::{Emulator, EmulatorOptions, FrameStatus, MAX_CONTENT_SIZE};
+pub use crate::emulator::{Emulator, EmulatorOptions, FrameStatus, MAX_CONTENT_SIZE, StateWorkDir};
 pub use crate::error::RuntimeError;
 pub use crate::exit::exit_immediately;
 pub use crate::frame::{FrameRgba, convert_frame};

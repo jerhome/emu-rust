@@ -14,6 +14,7 @@ use emu_libretro::{
 use crate::audio::{AudioSink, NullSink};
 use crate::content::{self, Limits};
 use crate::error::RuntimeError;
+use crate::eviction::Room;
 use crate::frame::{FrameRgba, convert_frame};
 use std::collections::VecDeque;
 
@@ -30,6 +31,7 @@ use crate::snapshot::{
     SnapshotLimits, SnapshotStatus, snapshot_folder, snapshot_path, snapshot_status, validate_start,
 };
 use crate::work_lock::GameLocks;
+use crate::work_note::WorkNote;
 
 /// Largest content accepted from an archive (declared or actually decompressed size): 512 MiB.
 pub const MAX_CONTENT_SIZE: u64 = 512 * 1024 * 1024;
@@ -146,6 +148,17 @@ pub struct FrameStatus {
     pub fastforward_changed: bool,
 }
 
+/// The working copies a savestate was made with, relative to those of the session ([`Emulator::state_work_dir`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateWorkDir {
+    /// The same ones, or none on both sides.
+    Same,
+    /// Others: [`Emulator::load_state`] refuses it.
+    Changed,
+    /// Made before 8.1: nobody knows.
+    Unrecorded,
+}
+
 /// Headless emulation session: one core, one game. Same threading rules as `emu_libretro::Core` (!Send).
 pub struct Emulator {
     pub(crate) core: Core,
@@ -161,7 +174,9 @@ pub struct Emulator {
     /// Stem of the `GameSource::Path` handed to `retro_load_game`.
     content_name: Option<String>,
     pub(crate) save_root: PathBuf,
-    state_root: PathBuf,
+    pub(crate) state_root: PathBuf,
+    pub(crate) cache_root: PathBuf,
+    pub(crate) archive_cache_bytes: u64,
     /// SRAM as last restored or written; `flush_sram` writes only when the core's copy differs.
     sram_snapshot: Vec<u8>,
     /// Holds the file extracted from an archive. Never read: its drop removes the folder. Declared after `core`, so
@@ -175,6 +190,8 @@ pub struct Emulator {
     /// Lock of the copy a DOS core reads in place of a `.7z`.
     _zip_lock: GameLocks,
     pub(crate) added_disks_not_restored: bool,
+    /// The working copies the core knows, for the savestates.
+    pub(crate) work_note: WorkNote,
     pub(crate) decode_gate: Arc<Mutex<()>>,
     /// Rules of a `ContentSpec::Media` session (disks added from the menu follow them too).
     /// `None` for `File` / `NoGame`: disks added from the menu then get working copies.
@@ -485,7 +502,12 @@ impl Emulator {
                 &saves_core_dir,
                 prepare::Cache {
                     core_dir: &options.cache_dir.join(&core_id),
-                    bytes: options.archive_cache_bytes,
+                    room: Room {
+                        save_dir: &options.save_dir,
+                        cache_dir: &options.cache_dir,
+                        state_dir: &options.state_dir,
+                        bytes: options.archive_cache_bytes,
+                    },
                 },
                 limits,
                 &options.decode_gate,
@@ -608,6 +630,11 @@ impl Emulator {
             sample_rate = av_info.timing.sample_rate,
             "game loaded"
         );
+        // The lock is held: nobody starts over meanwhile.
+        let work_note = prepared
+            .as_ref()
+            .and_then(|p| p.work_dir.as_deref())
+            .map_or_else(WorkNote::none, WorkNote::of);
         let mut emulator = Self {
             core,
             av_info,
@@ -620,12 +647,15 @@ impl Emulator {
             content_name,
             save_root: options.save_dir,
             state_root: options.state_dir,
+            cache_root: options.cache_dir,
+            archive_cache_bytes: options.archive_cache_bytes,
             sram_snapshot,
             _content_dir: content_dir,
             prepared,
             copy_locks,
             _zip_lock: zip_lock,
             added_disks_not_restored: false,
+            work_note,
             decode_gate: options.decode_gate,
             media_rules,
             limits,
@@ -890,6 +920,29 @@ impl Emulator {
         })
     }
 
+    /// Whether slot `slot` was made with the working copies of this session. `None`: empty, unreadable or invalid slot
+    /// ([`Self::load_state`] says why).
+    ///
+    /// The runtime loads an [`StateWorkDir::Unrecorded`] state when asked to: only the caller knows whether the core of
+    /// this game keeps the paths of its floppies, hence whether to ask the player first.
+    pub fn state_work_dir(&self, slot: u8) -> Option<StateWorkDir> {
+        let (header, _) = self.state_info(slot)?;
+        Some(self.compare_work_dir(&header))
+    }
+
+    fn compare_work_dir(&self, header: &StateHeader) -> StateWorkDir {
+        let Some(saved) = header.work_dir.as_deref() else {
+            return StateWorkDir::Unrecorded;
+        };
+        // A session that got its first copy from the disk menu: a state from before it knows no copy.
+        let had_none = self.prepared.as_ref().is_none_or(|p| p.work_dir.is_none());
+        if saved == self.work_note.as_str() || (had_none && saved == WorkNote::none().as_str()) {
+            StateWorkDir::Same
+        } else {
+            StateWorkDir::Changed
+        }
+    }
+
     /// Where SRAM is persisted (whether or not the core exposes any).
     pub fn sram_path(&self) -> PathBuf {
         crate::saves::sram_path(&self.save_root, &self.core_id, &self.game_name)
@@ -955,6 +1008,7 @@ impl Emulator {
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
             game_fp: self.identity.game_fp(),
+            work_dir: Some(self.work_note.as_str().to_owned()),
         };
         write_atomic(&path, &encode_state(&header, &payload), FileMode::Default)
             .map_err(io_err(&path))?;
@@ -962,7 +1016,8 @@ impl Emulator {
         Ok(path)
     }
 
-    /// Reads, `decode_state`s (`WrongCore` if another core id), warns on core version mismatch, then
+    /// Reads, `decode_state`s (`WrongCore` if another core id), refuses a state made with other working copies
+    /// ([`RuntimeError::StateOfOtherWorkDir`]; one that does not say is loaded, see [`Self::state_work_dir`]), warns on core version mismatch, then
     /// unserializes. On any error the running game is left untouched.
     pub fn load_state(&mut self, slot: u8) -> Result<(), RuntimeError> {
         self.check_protected()?;
@@ -979,6 +1034,9 @@ impl Emulator {
                 found: header.core_id,
             }
             .into());
+        }
+        if self.compare_work_dir(&header) == StateWorkDir::Changed {
+            return Err(RuntimeError::StateOfOtherWorkDir);
         }
         let version = &self.system_info().library_version;
         if header.core_version != *version {

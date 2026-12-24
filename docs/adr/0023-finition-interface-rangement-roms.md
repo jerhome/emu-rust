@@ -406,6 +406,10 @@ système). Sinon, même ordre que le scan, appliqué « comme si aucun dossier n
 (CRC32 / SHA1, série, piste 01) ; (3) contenu de l'archive (`.zip`, et `.7z` en 8.1 : extensions des entrées ; CD
 archivé : règle ci-dessous) ; (4) nom présent dans **un seul** DAT ; (5) extension propre à un seul système.
 
+**Règles revues par l'utilisateur le 2026-12-24** (priment sur le paragraphe suivant) : piste 1 reconnue, sans autre
+piste qui la contredise ⇒ « Sûre » ; nom exact sans aucune piste reconnue ⇒ « Suggérée ». Détail : ADR 0027, « Recalage
+sur la 8.0 », point 3.
+
 **CD dans une archive** (amendement du 2026-12-22 pour la 8.1, ADR 0027 ; `.zip` et `.7z`) : remplace « une image CD
 dans un zip reste refusée ». « Sûre » si les CRC32 et tailles des pistes `.bin` (ou de l'`.iso` seule), lus dans
 l'en-tête, désignent un jeu du DAT d'un seul système, ou si le nom exact de l'archive est celui d'un jeu du DAT d'un
