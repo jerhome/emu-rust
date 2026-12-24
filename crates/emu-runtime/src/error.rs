@@ -88,6 +88,12 @@ pub enum RuntimeError {
     /// are kept, but this session would not use them.
     #[error("the working copy of the game cannot be protected, and earlier copies exist")]
     UnprotectedSavedCopy,
+    /// The working copies of the game are being made, or deleted, by another window; nothing was done.
+    #[error("copies de travail de {game} utilisées par une autre fenêtre : réessayez")]
+    WorkingCopiesInUse {
+        /// `GameIdentity::save_name`.
+        game: String,
+    },
     /// A copy made from a `.7z` (DOS) would not fit in the whole cache; nothing was decoded.
     #[error(
         "{archive} : une fois décompressé ({needed} octets), il dépasse le cache ({limit} octets) ; augmentez le cache dans les Réglages"

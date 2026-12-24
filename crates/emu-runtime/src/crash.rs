@@ -1,0 +1,73 @@
+//! Where unit tests stop the process, refuse a rename or count the steps. Nothing outside tests.
+
+use std::any::Any;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+/// A point where a killed process could stop.
+#[cfg(not(test))]
+pub(crate) fn step() {}
+
+/// To be given what `catch_unwind` caught: a simulated stop goes on.
+#[cfg(not(test))]
+pub(crate) fn go_on(_: Box<dyn Any + Send>) {}
+
+/// `fs::rename` of a folder of working copies.
+#[cfg(not(test))]
+pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+#[cfg(test)]
+pub(crate) struct Stopped;
+
+#[cfg(test)]
+thread_local! {
+    static STEPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static STOP_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Renames still to refuse.
+    pub(crate) static REFUSED_RENAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn step() {
+    let n = STEPS.get() + 1;
+    STEPS.set(n);
+    if n == STOP_AT.get() {
+        // Without the panic hook. Nothing cleans up on the way: only the locks are released, as by a dead process.
+        std::panic::resume_unwind(Box::new(Stopped));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn go_on(payload: Box<dyn Any + Send>) {
+    if payload.is::<Stopped>() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    step();
+    if REFUSED_RENAMES.get() > 0 {
+        REFUSED_RENAMES.set(REFUSED_RENAMES.get() - 1);
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    fs::rename(from, to)
+}
+
+/// Runs `f`, killed at its `at`-th step (0: never). `None` when it was; then the steps reached.
+#[cfg(test)]
+pub(crate) fn stopped_at<T>(at: u32, f: impl FnOnce() -> T) -> (Option<T>, u32) {
+    STEPS.set(0);
+    STOP_AT.set(at);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    STOP_AT.set(0);
+    let result = match result {
+        Ok(value) => Some(value),
+        Err(payload) if payload.is::<Stopped>() => None,
+        Err(payload) => std::panic::resume_unwind(payload),
+    };
+    (result, STEPS.get())
+}

@@ -1,0 +1,972 @@
+//! Making, completing and deleting the folders of working copies, killed at every step, for `.zip` and `.7z`; locks of
+//! two windows (two handles on one lock file exclude each other, even in one process).
+
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::*;
+use crate::archive::ArchiveError;
+use crate::content::tests::build_zip;
+use crate::crash::{REFUSED_RENAMES, stopped_at};
+use crate::media::{MediaSet, prepare_media_with};
+use crate::prepare::tests::support::{self, Method};
+use crate::prepare::tests::test_dir::TestDir;
+use crate::sevenz::test_point;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Zip,
+    SevenZ,
+}
+
+const KINDS: [Kind; 2] = [Kind::Zip, Kind::SevenZ];
+
+type Files<'a> = &'a [(&'a str, &'a [u8])];
+
+/// Two disks, stored out of order.
+const GAME: Files<'_> = &[("d/Game B.st", b"disk b"), ("d/Game A.st", b"disk a")];
+const OTHER: Files<'_> = &[("Other.st", b"other game")];
+
+struct Bench {
+    root: TestDir,
+    tmp: PathBuf,
+    gate: Mutex<()>,
+    cancel: AtomicBool,
+    wait: Duration,
+    unprotected: UnprotectedCopy,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let root = TestDir::new();
+        let bench = Self {
+            tmp: root.private_tmp(),
+            root,
+            gate: Mutex::new(()),
+            cancel: AtomicBool::new(false),
+            wait: Duration::from_millis(250),
+            unprotected: UnprotectedCopy::Refuse,
+        };
+        fs::create_dir_all(bench.saves()).unwrap();
+        bench
+    }
+
+    fn saves(&self) -> PathBuf {
+        self.root.path().join("saves").join("hatari")
+    }
+
+    fn folder(&self, name: &str) -> PathBuf {
+        self.saves().join(name)
+    }
+
+    fn rom(&self, dir: &str, name: &str, data: &[u8]) -> PathBuf {
+        let dir = self.root.path().join("roms").join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(name), data).unwrap();
+        dir.join(name)
+    }
+
+    fn archive(&self, kind: Kind, dir: &str, files: Files<'_>) -> PathBuf {
+        match kind {
+            Kind::Zip => {
+                let entries: Vec<_> = files
+                    .iter()
+                    .map(|(n, d)| (n.as_bytes(), *d, None))
+                    .collect();
+                self.rom(dir, "Game.zip", &build_zip(&entries))
+            }
+            Kind::SevenZ => {
+                let bytes = support::write(Method::Lzma2, true, files, &[]);
+                self.rom(dir, "Game.7z", &bytes)
+            }
+        }
+    }
+
+    fn means(&self) -> Means<'_> {
+        Means {
+            copies_wait: self.wait,
+            unprotected: self.unprotected,
+            cancel: &self.cancel,
+            ..Means::direct(&self.tmp, &self.gate)
+        }
+    }
+
+    fn launch_as(
+        &self,
+        game: &str,
+        images: &[PathBuf],
+    ) -> Result<(PreparedMedia, GameLocks), RuntimeError> {
+        self.launch_with(game, images, &self.means())
+    }
+
+    fn launch_with(
+        &self,
+        game: &str,
+        images: &[PathBuf],
+        means: &Means<'_>,
+    ) -> Result<(PreparedMedia, GameLocks), RuntimeError> {
+        let set = MediaSet {
+            name: game.into(),
+            images: images.to_vec(),
+            playlist: None,
+            launch: None,
+        };
+        let rules = MediaRules::new(MediaPolicy::WorkingCopy);
+        let saves = self.saves();
+        prepare_media_with(&set, &rules, &exts(), &saves, Limits::DEFAULT, means)
+    }
+
+    fn launch(&self, image: &Path) -> Result<PreparedMedia, RuntimeError> {
+        self.launch_as("Game", &[image.to_path_buf()])
+            .map(|(media, _)| media)
+    }
+
+    fn add(&self, dir: &Path, image: &Path) -> Result<PathBuf, RuntimeError> {
+        self.added(image, |added| added.copy_to(dir))
+    }
+
+    fn added<T>(&self, image: &Path, f: impl FnOnce(&Added<'_>) -> T) -> T {
+        f(&Added {
+            image,
+            rules: &MediaRules::new(MediaPolicy::WorkingCopy),
+            exts: &exts(),
+            limits: Limits::DEFAULT,
+            known: &[],
+            means: &self.means(),
+        })
+    }
+
+    /// Names in the folder of saves, except the locks.
+    fn listed(&self) -> Vec<String> {
+        let mut names = names(&self.saves());
+        names.retain(|n| !n.ends_with(".lock"));
+        names
+    }
+
+    fn hold(&self, game: &str, mode: Mode) -> GameLocks {
+        match GameLocks::try_acquire(&self.saves(), &[game.to_owned()], mode) {
+            Attempt::Held(locks) => locks,
+            _ => panic!("{game} not locked"),
+        }
+    }
+
+    /// `Game (2).disks` with the progress of another game of the same name, `Game.disks` being free.
+    fn second_with_progress(&self, kind: Kind) -> PathBuf {
+        let first = self.archive(kind, "first", &[("First.st", b"first")]);
+        let second = self.archive(kind, "second", OTHER);
+        self.launch(&first).unwrap();
+        let media = self.launch(&second).unwrap();
+        assert_eq!(media.work_dir, Some(self.folder("Game (2).disks")));
+        fs::write(&media.images[0], b"progress!!").unwrap();
+        assert!(reset_work_dir(&self.saves(), &self.folder("Game.disks")).unwrap());
+        second
+    }
+
+    fn assert_second_kept(&self, second: &Path, context: &str) {
+        let media = self.launch(second).unwrap();
+        assert_eq!(
+            media.work_dir,
+            Some(self.folder("Game (2).disks")),
+            "{context}"
+        );
+        assert_eq!(
+            fs::read(&media.images[0]).unwrap(),
+            b"progress!!",
+            "{context}"
+        );
+    }
+
+    /// Every visible folder can be read back.
+    fn assert_no_folder_without_manifest(&self, context: &str) {
+        for name in self.listed().iter().filter(|n| n.ends_with(".disks")) {
+            assert!(
+                matches!(
+                    workcopy::inspect(&self.folder(name), is_disk_file_name),
+                    Ok(DirState::Manifest(_))
+                ),
+                "{context}: {name}"
+            );
+        }
+    }
+
+    fn manifest(&self, folder: &str) -> Manifest {
+        match workcopy::inspect(&self.folder(folder), is_disk_file_name).unwrap() {
+            DirState::Manifest(manifest) => manifest,
+            _ => panic!("no manifest in {folder}"),
+        }
+    }
+
+    fn manifest_text(&self, folder: &str) -> String {
+        fs::read_to_string(self.folder(folder).join(MANIFEST_NAME)).unwrap()
+    }
+}
+
+fn exts() -> Vec<String> {
+    ["st", "msa", "m3u"].map(str::to_owned).to_vec()
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn contents(media: &PreparedMedia) -> Vec<Vec<u8>> {
+    media.images.iter().map(|p| fs::read(p).unwrap()).collect()
+}
+
+fn is_busy(result: &Result<PreparedMedia, RuntimeError>) -> bool {
+    matches!(result, Err(RuntimeError::WorkingCopiesInUse { game }) if game == "Game")
+}
+
+/// The line 8.0 wrote for a copy (first format).
+fn v1_line(copy: &str, entry: &str, source: &Path) -> String {
+    let meta = fs::metadata(source).unwrap();
+    let mtime = meta
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let crc = crc32fast::hash(&fs::read(source).unwrap());
+    let path = fs::canonicalize(source).unwrap();
+    format!(
+        "set\t{copy}\t{entry}\t{}\t{mtime}\t{crc:08x}\t{}\n",
+        meta.len(),
+        path.display()
+    )
+}
+
+#[test]
+fn folders_of_zips_and_plain_images_are_those_of_the_8_0() {
+    let bench = Bench::new();
+    let zip = bench.archive(Kind::Zip, "z", GAME);
+    let plain = bench.rom("p", "Plain.st", b"plain");
+    let media = bench
+        .launch_as("Game", &[zip.clone(), plain.clone()])
+        .unwrap()
+        .0;
+    let folder = bench.folder("Game.disks");
+    assert_eq!(media.work_dir.as_deref(), Some(folder.as_path()));
+    assert_eq!(
+        bench.manifest_text("Game.disks"),
+        format!(
+            "emu-rust working copies 1\n{}{}{}",
+            v1_line("Game A.st", "Game A.st", &zip),
+            v1_line("Game B.st", "Game B.st", &zip),
+            v1_line("Plain.st", "", &plain)
+        )
+    );
+    assert_eq!(
+        names(&folder),
+        [
+            MANIFEST_NAME,
+            "Game A.st",
+            "Game B.st",
+            "Game.m3u",
+            "Plain.st"
+        ]
+    );
+    assert_eq!(media.content, folder.join("Game.m3u"));
+    assert_eq!(
+        fs::read(&media.content).unwrap(),
+        b"Game A.st\nGame B.st\nPlain.st\n"
+    );
+    assert_eq!(bench.listed(), ["Game.disks"]);
+}
+
+#[test]
+fn disks_of_a_7z_are_extracted_once_and_keep_what_is_written() {
+    let bench = Bench::new();
+    let archive = bench.archive(Kind::SevenZ, "a", GAME);
+    let seen = RefCell::new(Vec::new());
+    let progress = |p: crate::PrepareProgress<'_>| {
+        assert!(bench.gate.try_lock().is_err(), "gate held");
+        seen.borrow_mut()
+            .push((p.done, p.total, p.entry.to_owned()));
+    };
+    let means = Means {
+        progress: &progress,
+        ..bench.means()
+    };
+    let (media, locks) = bench
+        .launch_with("Game", std::slice::from_ref(&archive), &means)
+        .unwrap();
+    assert!(!locks.is_empty());
+    assert_eq!(contents(&media), [b"disk a", b"disk b"], "logical order");
+    assert_eq!(fs::read(&media.content).unwrap(), b"Game A.st\nGame B.st\n");
+    let seen = seen.into_inner();
+    // One pass: every byte counted once although both entries are in one block.
+    assert_eq!(seen.last().map(|(d, t, _)| (*d, *t)), Some((12, 12)));
+    assert!(seen.is_sorted_by_key(|(done, ..)| *done));
+    let manifest = bench.manifest("Game.disks");
+    let folder = manifest.seven_zip.as_ref().unwrap();
+    assert_eq!(folder.game, "Game");
+    assert!(folder.last_used > 1_700_000_000);
+    let marks: Vec<_> = manifest
+        .entries
+        .iter()
+        .map(|e| e.seven_zip.map(|z| (z.size, z.crc32)))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            Some((6, crc32fast::hash(b"disk a"))),
+            Some((6, crc32fast::hash(b"disk b")))
+        ]
+    );
+    assert_eq!(
+        names(&bench.tmp),
+        [""; 0],
+        "nothing in the temporary folder"
+    );
+
+    fs::write(&media.images[1], b"SAVED!").unwrap();
+    drop(locks);
+    // The last use is recorded again.
+    let old = Manifest {
+        seven_zip: Some(SevenZipFolder {
+            game: "Game".into(),
+            last_used: 5,
+        }),
+        ..manifest
+    };
+    workcopy::write(&bench.folder("Game.disks"), &old).unwrap();
+    let again = bench.launch(&archive).unwrap();
+    assert_eq!(contents(&again), [b"disk a", b"SAVED!"]);
+    assert_eq!(again.notice, None);
+    let manifest = bench.manifest("Game.disks");
+    assert!(manifest.seven_zip.unwrap().last_used > 1_700_000_000);
+}
+
+#[test]
+fn a_missing_crc_is_computed_and_a_wrong_one_leaves_nothing() {
+    let bench = Bench::new();
+    let good = support::missing_crc("a.st", b"content").build();
+    let bad = support::wrong_crc("a.st", b"content").build();
+    let bad = bench.rom("b", "Game.7z", &bad);
+    assert!(matches!(
+        bench.launch(&bad),
+        Err(RuntimeError::Extraction { archive, .. }) if archive == "Game.7z"
+    ));
+    assert_eq!(bench.listed(), [""; 0]);
+    bench.launch(&bench.rom("g", "Game.7z", &good)).unwrap();
+    let mark = bench.manifest("Game.disks").entries[0].seven_zip.unwrap();
+    assert_eq!((mark.size, mark.crc32), (7, crc32fast::hash(b"content")));
+}
+
+#[test]
+fn only_a_new_folder_of_7z_files_gets_the_second_format() {
+    let bench = Bench::new();
+    let archive = bench.archive(Kind::SevenZ, "a", OTHER);
+    let extra = bench.archive(Kind::SevenZ, "extra", &[("Extra.st", b"extra")]);
+    let plain = bench.rom("p", "Plain.st", b"plain");
+    // Mixed set.
+    bench.launch_as("Mixed", &[archive.clone(), plain]).unwrap();
+    assert_eq!(bench.manifest("Mixed.disks").seven_zip, None);
+    // A disk added from the menu, from a `.7z` too.
+    bench.launch(&archive).unwrap();
+    assert!(bench.manifest("Game.disks").seven_zip.is_some());
+    let added = bench.add(&bench.folder("Game.disks"), &extra).unwrap();
+    assert_eq!(fs::read(&added).unwrap(), b"extra");
+    let text = bench.manifest_text("Game.disks");
+    assert!(
+        text.starts_with("emu-rust working copies 1\nset\t"),
+        "{text}"
+    );
+    // Added again: the same copy.
+    assert_eq!(
+        bench.add(&bench.folder("Game.disks"), &extra).unwrap(),
+        added
+    );
+    bench.launch(&archive).unwrap();
+    assert_eq!(bench.manifest_text("Game.disks"), text);
+    // Never promoted, even once every entry comes from a `.7z` again.
+    let mut manifest = bench.manifest("Game.disks");
+    manifest.entries.truncate(1);
+    workcopy::write(&bench.folder("Game.disks"), &manifest).unwrap();
+    fs::remove_file(bench.folder("Game.disks").join("Other.st")).unwrap();
+    assert_eq!(contents(&bench.launch(&archive).unwrap()), [b"other game"]);
+    assert_eq!(bench.manifest("Game.disks").seven_zip, None);
+}
+
+/// The 8.0 copied a `.7z` as it was, for a core that reads them: the images go to a new folder, the old one stays.
+#[test]
+fn a_7z_copied_whole_by_the_8_0_is_kept_beside() {
+    let bench = Bench::new();
+    let archive = bench.archive(Kind::SevenZ, "a", OTHER);
+    let old = bench.folder("Game.disks");
+    fs::create_dir(&old).unwrap();
+    fs::copy(&archive, old.join("Game.7z")).unwrap();
+    let manifest = format!(
+        "emu-rust working copies 1\n{}",
+        v1_line("Game.7z", "", &archive)
+    );
+    fs::write(old.join(MANIFEST_NAME), &manifest).unwrap();
+    let media = bench.launch(&archive).unwrap();
+    assert_eq!(contents(&media), [b"other game"]);
+    assert_eq!(media.work_dir, Some(bench.folder("Game (2).disks")));
+    assert_eq!(
+        media.notice,
+        Some(WorkDirNotice::SourceChanged {
+            previous: old.clone()
+        })
+    );
+    assert_eq!(bench.manifest_text("Game.disks"), manifest);
+    assert_eq!(names(&old), [MANIFEST_NAME, "Game.7z"]);
+    let again = bench.launch(&archive).unwrap();
+    assert_eq!((again.work_dir, again.notice), (media.work_dir, None));
+}
+
+/// Kills `action` at each of its steps in turn, in a new folder of saves each time; `check` then looks at what is left.
+fn at_every_step<S>(
+    prepare: impl Fn(&Bench) -> S,
+    action: impl Fn(&Bench, &S),
+    check: impl Fn(&Bench, &S, &str),
+) {
+    let mut at = 1;
+    loop {
+        let bench = Bench::new();
+        let state = prepare(&bench);
+        let (finished, steps) = stopped_at(at, || action(&bench, &state));
+        let context = format!("stopped at {at} of {steps}");
+        bench.assert_no_folder_without_manifest(&context);
+        check(&bench, &state, &context);
+        if finished.is_some() {
+            assert!(at > 3, "{at} steps only");
+            return;
+        }
+        at += 1;
+    }
+}
+
+#[test]
+fn a_creation_killed_at_any_step_hides_no_progress() {
+    for kind in KINDS {
+        at_every_step(
+            |bench| {
+                (
+                    bench.second_with_progress(kind),
+                    bench.archive(kind, "game", GAME),
+                )
+            },
+            |bench, (_, game)| {
+                bench.launch(game).unwrap();
+            },
+            |bench, (second, game), context| {
+                let context = format!("{kind:?} {context}");
+                bench.assert_second_kept(second, &context);
+                let media = bench.launch(game).unwrap();
+                assert_eq!(
+                    media.work_dir,
+                    Some(bench.folder("Game.disks")),
+                    "{context}"
+                );
+                assert_eq!(contents(&media), [b"disk a", b"disk b"], "{context}");
+                assert_eq!(
+                    bench.listed(),
+                    ["Game (2).disks", "Game.disks"],
+                    "{context}"
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn a_missing_copy_is_made_again_whatever_step_it_is_killed_at() {
+    for kind in KINDS {
+        at_every_step(
+            |bench| {
+                let second = bench.second_with_progress(kind);
+                let game = bench.archive(kind, "game", GAME);
+                let media = bench.launch(&game).unwrap();
+                fs::write(&media.images[0], b"SAVED!").unwrap();
+                fs::remove_file(&media.images[1]).unwrap();
+                (second, game)
+            },
+            |bench, (_, game)| {
+                bench.launch(game).unwrap();
+            },
+            |bench, (second, game), context| {
+                let context = format!("{kind:?} {context}");
+                bench.assert_second_kept(second, &context);
+                let media = bench.launch(game).unwrap();
+                assert_eq!(
+                    media.work_dir,
+                    Some(bench.folder("Game.disks")),
+                    "{context}"
+                );
+                assert_eq!(contents(&media), [b"SAVED!", b"disk b"], "{context}");
+                assert_eq!(
+                    bench.manifest("Game.disks").seven_zip.is_some(),
+                    kind == Kind::SevenZ
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn a_reset_killed_at_any_step_hides_no_progress() {
+    for kind in KINDS {
+        at_every_step(
+            |bench| {
+                let second = bench.second_with_progress(kind);
+                let game = bench.archive(kind, "game", GAME);
+                bench.launch(&game).unwrap();
+                (second, game)
+            },
+            |bench, _| {
+                assert!(reset_working_copies(&bench.saves(), "Game").unwrap());
+            },
+            |bench, (second, game), context| {
+                let context = format!("{kind:?} {context}");
+                bench.assert_second_kept(second, &context);
+                reset_working_copies(&bench.saves(), "Game").unwrap();
+                assert_eq!(bench.listed(), ["Game (2).disks"], "{context}");
+                assert_eq!(
+                    contents(&bench.launch(game).unwrap()),
+                    [b"disk a", b"disk b"]
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn cancelling_leaves_what_was_there() {
+    for missing in [false, true] {
+        let mut at = 1;
+        loop {
+            let bench = Bench::new();
+            let second = bench.second_with_progress(Kind::SevenZ);
+            let game = bench.archive(Kind::SevenZ, "game", GAME);
+            if missing {
+                let media = bench.launch(&game).unwrap();
+                fs::write(&media.images[0], b"SAVED!").unwrap();
+                fs::remove_file(&media.images[1]).unwrap();
+            }
+            let before: Vec<_> = bench
+                .listed()
+                .iter()
+                .map(|n| names(&bench.folder(n)))
+                .collect();
+            test_point::COUNT.set(0);
+            test_point::CANCEL_AT.set(at);
+            let result = bench.launch(&game);
+            test_point::CANCEL_AT.set(0);
+            bench.cancel.store(false, Ordering::Relaxed);
+            let cancelled = match result {
+                Ok(_) => false,
+                Err(e) => {
+                    assert!(e.is_cancelled(), "{e}");
+                    let after: Vec<_> = bench
+                        .listed()
+                        .iter()
+                        .map(|n| names(&bench.folder(n)))
+                        .collect();
+                    assert_eq!(after, before, "cancelled at {at}");
+                    true
+                }
+            };
+            bench.assert_second_kept(&second, "cancelled");
+            if !cancelled {
+                assert!(at > 3, "{at}");
+                break;
+            }
+            at += 1;
+        }
+    }
+}
+
+#[test]
+fn a_refused_renaming_is_tried_again_then_leaves_nothing() {
+    for kind in KINDS {
+        let bench = Bench::new();
+        let second = bench.second_with_progress(kind);
+        let game = bench.archive(kind, "game", GAME);
+        REFUSED_RENAMES.set(RENAME_TRIES);
+        assert!(matches!(bench.launch(&game), Err(RuntimeError::Io { .. })));
+        assert_eq!(bench.listed(), ["Game (2).disks"]);
+        REFUSED_RENAMES.set(2);
+        bench.launch(&game).unwrap();
+        bench.assert_second_kept(&second, "renamed");
+        // A reset touches nothing.
+        let before = names(&bench.folder("Game.disks"));
+        REFUSED_RENAMES.set(1);
+        assert!(reset_working_copies(&bench.saves(), "Game").is_err());
+        REFUSED_RENAMES.set(0);
+        assert_eq!(names(&bench.folder("Game.disks")), before);
+    }
+}
+
+#[test]
+fn a_name_taken_meanwhile_is_not_replaced() {
+    let bench = Bench::new();
+    let hidden = bench.folder(".Game.new-1");
+    fs::create_dir(&hidden).unwrap();
+    fs::create_dir(bench.folder("Game.disks")).unwrap();
+    fs::write(bench.folder("Game (2).disks"), b"a file").unwrap();
+    let (dir, n) = place(&hidden, &bench.saves(), "Game", 64).unwrap().unwrap();
+    assert_eq!((dir, n), (bench.folder("Game (3).disks"), 3));
+}
+
+#[test]
+fn two_windows_share_complete_copies() {
+    for kind in KINDS {
+        let bench = Bench::new();
+        let game = bench.archive(kind, "game", GAME);
+        let (media, first) = bench
+            .launch_as("Game", std::slice::from_ref(&game))
+            .unwrap();
+        let manifest = bench.manifest_text("Game.disks");
+        let (again, second) = bench
+            .launch_as("Game", std::slice::from_ref(&game))
+            .unwrap();
+        assert_eq!(again, media);
+        assert_eq!(bench.manifest_text("Game.disks"), manifest);
+        // Something to write: not under the feet of the others.
+        fs::remove_file(&media.images[1]).unwrap();
+        assert!(is_busy(&bench.launch(&game)));
+        assert!(matches!(
+            reset_work_dir(&bench.saves(), &bench.folder("Game.disks")),
+            Err(RuntimeError::WorkingCopiesInUse { .. })
+        ));
+        drop(first);
+        assert!(is_busy(&bench.launch(&game)));
+        drop(second);
+        assert_eq!(
+            contents(&bench.launch(&game).unwrap()),
+            [b"disk a", b"disk b"]
+        );
+        assert!(reset_work_dir(&bench.saves(), &bench.folder("Game.disks")).unwrap());
+    }
+}
+
+#[test]
+fn a_window_waits_for_the_one_preparing() {
+    for kind in KINDS {
+        let mut bench = Bench::new();
+        let game = bench.archive(kind, "game", GAME);
+        let making = bench.hold("Game", Mode::Exclusive);
+        let start = Instant::now();
+        let result = bench.launch(&game);
+        assert!(is_busy(&result), "{result:?}");
+        assert!(start.elapsed() >= bench.wait);
+        assert!(!result.unwrap_err().to_string().contains("saves"));
+        assert_eq!(bench.listed(), [""; 0]);
+        bench.wait = Duration::from_secs(30);
+        std::thread::scope(|scope| {
+            // One gives up while the other one works.
+            let waiting = scope.spawn(|| bench.launch(&game).map(drop));
+            std::thread::sleep(Duration::from_millis(150));
+            bench.cancel.store(true, Ordering::Relaxed);
+            assert!(waiting.join().unwrap().unwrap_err().is_cancelled());
+            bench.cancel.store(false, Ordering::Relaxed);
+            // Then waits until it is done.
+            let waiting = scope.spawn(|| bench.launch(&game).map(|m| contents(&m)));
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(!waiting.is_finished());
+            drop(making);
+            assert_eq!(waiting.join().unwrap().unwrap(), [b"disk a", b"disk b"]);
+        });
+    }
+}
+
+#[test]
+fn a_game_named_like_a_second_folder_has_its_own_lock() {
+    let bench = Bench::new();
+    let second = bench.second_with_progress(Kind::SevenZ);
+    let game = bench.archive(Kind::SevenZ, "named", GAME);
+    let lock = bench.hold("Game", Mode::Shared);
+    // « Game (2) » finds its first folder taken by « Game », and does not wait for it.
+    let (media, _locks) = bench.launch_as("Game (2)", &[game]).unwrap();
+    assert_eq!(media.work_dir, Some(bench.folder("Game (2) (2).disks")));
+    drop(lock);
+    bench.assert_second_kept(&second, "named");
+}
+
+/// The registry of names was lost: the folder is still found by its content, under the lock it was made with.
+#[test]
+fn a_folder_made_for_another_name_is_used_with_its_own_lock() {
+    let bench = Bench::new();
+    let second = bench.second_with_progress(Kind::SevenZ);
+    let launch = || bench.launch_as("Game (2)", std::slice::from_ref(&second));
+    let owner = bench.hold("Game", Mode::Exclusive);
+    assert!(matches!(
+        launch(),
+        Err(RuntimeError::WorkingCopiesInUse { .. })
+    ));
+    drop(owner);
+    let (media, locks) = launch().unwrap();
+    assert_eq!(media.work_dir, Some(bench.folder("Game (2).disks")));
+    assert_eq!(fs::read(&media.images[0]).unwrap(), b"progress!!");
+    let folder = bench.manifest("Game (2).disks").seven_zip.unwrap();
+    assert_eq!(folder.game, "Game", "the lock does not change");
+    // Both names are held.
+    for game in ["Game", "Game (2)"] {
+        assert!(matches!(
+            GameLocks::try_acquire(&bench.saves(), &[game.to_owned()], Mode::Exclusive),
+            Attempt::Busy
+        ));
+    }
+    drop(locks);
+    let owner = bench.hold("Game", Mode::Shared);
+    let reset = || reset_work_dir(&bench.saves(), &bench.folder("Game (2).disks"));
+    assert!(matches!(
+        reset(),
+        Err(RuntimeError::WorkingCopiesInUse { .. })
+    ));
+    drop(owner);
+    assert!(reset().unwrap());
+}
+
+/// A folder in place of the lock file: no lock possible, on every system.
+fn without_lock(bench: &Bench) {
+    let lock = work_lock::lock_path(&bench.saves(), "Game");
+    if lock.is_file() {
+        fs::remove_file(&lock).unwrap();
+    }
+    fs::create_dir(lock).unwrap();
+}
+
+#[test]
+fn without_a_lock_the_first_format_works_as_before() {
+    let bench = Bench::new();
+    without_lock(&bench);
+    let leftover = bench.folder(".Game.new-1");
+    fs::create_dir(&leftover).unwrap();
+    let game = bench.archive(Kind::Zip, "game", GAME);
+    let (media, locks) = bench
+        .launch_as("Game", std::slice::from_ref(&game))
+        .unwrap();
+    assert!(locks.is_empty() && !media.unprotected);
+    fs::write(&media.images[0], b"SAVED!").unwrap();
+    fs::remove_file(&media.images[1]).unwrap();
+    assert_eq!(
+        contents(&bench.launch(&game).unwrap()),
+        [b"SAVED!", b"disk b"]
+    );
+    assert!(leftover.exists(), "maybe being made by another window");
+    assert!(reset_working_copies(&bench.saves(), "Game").unwrap());
+}
+
+#[test]
+fn without_a_lock_a_7z_is_refused_or_played_from_a_temporary_folder() {
+    let mut bench = Bench::new();
+    let game = bench.archive(Kind::SevenZ, "game", GAME);
+    without_lock(&bench);
+    assert!(matches!(
+        bench.launch(&game),
+        Err(RuntimeError::UnprotectedCopy)
+    ));
+    assert_eq!(bench.listed(), [""; 0]);
+    fs::remove_dir(work_lock::lock_path(&bench.saves(), "Game")).unwrap();
+    let media = bench.launch(&game).unwrap();
+    fs::write(&media.images[0], b"SAVED!").unwrap();
+    without_lock(&bench);
+    assert!(matches!(
+        bench.launch(&game),
+        Err(RuntimeError::UnprotectedSavedCopy)
+    ));
+    assert!(reset_working_copies(&bench.saves(), "Game").is_err());
+    let manifest = bench.manifest_text("Game.disks");
+    bench.unprotected = UnprotectedCopy::UseTemporary;
+    let (temporary, locks) = bench
+        .launch_as("Game", std::slice::from_ref(&game))
+        .unwrap();
+    assert!(locks.is_empty() && temporary.unprotected);
+    assert_eq!(temporary.work_dir, None);
+    let dir = temporary.temp_dir().unwrap().to_path_buf();
+    assert!(dir.starts_with(&bench.tmp));
+    assert!(
+        temporary
+            .images
+            .iter()
+            .chain([&temporary.content])
+            .all(|p| p.starts_with(&dir))
+    );
+    assert_eq!(contents(&temporary), [b"disk a", b"disk b"]);
+    drop(temporary);
+    assert_eq!(names(&bench.tmp), [""; 0]);
+    assert_eq!(bench.manifest_text("Game.disks"), manifest);
+    assert_eq!(fs::read(&media.images[0]).unwrap(), b"SAVED!");
+}
+
+#[test]
+fn leftovers_go_only_when_they_are_ours() {
+    let bench = Bench::new();
+    let game = bench.archive(Kind::Zip, "game", GAME);
+    let make = |name: &str| {
+        let dir = bench.folder(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("a.st"), b"half a cop").unwrap();
+        dir
+    };
+    make(".Game.new-1");
+    make(".Game.new-1-2");
+    let strange = make(".Game.new-3");
+    fs::create_dir(strange.join("folder")).unwrap();
+    make(".Game (2).new-4");
+    make(".Other.new-5");
+    make(".Game.disks.evicted-6-0");
+    bench.launch(&game).unwrap();
+    assert_eq!(
+        bench.listed(),
+        [
+            ".Game (2).new-4",
+            ".Game.disks.evicted-6-0",
+            ".Game.new-3",
+            ".Other.new-5",
+            "Game.disks"
+        ]
+    );
+    assert_eq!(names(&strange), ["a.st", "folder"]);
+    // What a reset could not finish is finished by the next one.
+    assert!(!reset_working_copies(&bench.saves(), "None").unwrap());
+    assert!(
+        !bench
+            .listed()
+            .contains(&".Game.disks.evicted-6-0".to_owned())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reset_removes_links_themselves() {
+    let bench = Bench::new();
+    let game = bench.archive(Kind::Zip, "game", GAME);
+    let media = bench.launch(&game).unwrap();
+    let outside = bench.root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep.st"), b"keep").unwrap();
+    let work = media.work_dir.unwrap();
+    std::os::unix::fs::symlink(&outside, work.join("link")).unwrap();
+    std::os::unix::fs::symlink(outside.join("keep.st"), work.join("link.st")).unwrap();
+    assert!(reset_work_dir(&bench.saves(), &work).unwrap());
+    assert_eq!(bench.listed(), [""; 0]);
+    assert_eq!(names(&outside), ["keep.st"]);
+}
+
+/// A session without disks of its own (`File`, `NoGame`) makes its folder the same way.
+#[test]
+fn a_disk_added_alone_makes_a_folder_and_takes_its_lock() {
+    at_every_step(
+        |bench| {
+            let second = bench.second_with_progress(Kind::Zip);
+            (
+                second,
+                bench.archive(Kind::SevenZ, "extra", &[("Extra.st", b"extra")]),
+            )
+        },
+        |bench, (_, extra)| {
+            let mut locks = GameLocks::default();
+            let copy = bench
+                .added(extra, |a| a.copy_alone(&bench.saves(), "Game", &mut locks))
+                .unwrap();
+            assert_eq!(copy, bench.folder("Game.disks").join("Extra.st"));
+            assert!(!locks.is_empty());
+            assert_eq!(bench.manifest("Game.disks").seven_zip, None);
+        },
+        |bench, (second, extra), context| {
+            bench.assert_second_kept(second, context);
+            let mut locks = GameLocks::default();
+            let copy = bench
+                .added(extra, |a| a.copy_alone(&bench.saves(), "Game", &mut locks))
+                .unwrap();
+            assert_eq!(fs::read(copy).unwrap(), b"extra");
+            assert!(!locks.is_empty());
+        },
+    );
+}
+
+#[test]
+fn a_disk_added_while_another_7z_is_decoded_is_refused_without_a_trace() {
+    let bench = Bench::new();
+    let game = bench.archive(Kind::SevenZ, "game", OTHER);
+    let (_, _locks) = bench.launch_as("Game", &[game]).unwrap();
+    let before = bench.manifest_text("Game.disks");
+    let files = names(&bench.folder("Game.disks"));
+    let extra = bench.archive(Kind::SevenZ, "extra", &[("Extra.st", b"extra")]);
+    let held = bench.gate.lock().unwrap();
+    let result = bench.add(&bench.folder("Game.disks"), &extra);
+    assert!(matches!(
+        result,
+        Err(RuntimeError::Extraction {
+            source: ArchiveError::Busy,
+            ..
+        })
+    ));
+    drop(held);
+    assert_eq!(bench.manifest_text("Game.disks"), before);
+    assert_eq!(names(&bench.folder("Game.disks")), files);
+}
+
+/// Copies all lost, but another folder still holds something of this set.
+#[test]
+fn an_emptied_folder_does_not_hide_the_progress_of_the_next_one() {
+    let bench = Bench::new();
+    let first = bench.rom("1", "Game.st", b"first");
+    let second = bench.rom("2", "Game.st", b"second");
+    let lost = bench.launch(&first).unwrap();
+    let kept = bench.launch(&second).unwrap();
+    fs::write(&kept.images[0], b"progress").unwrap();
+    fs::remove_file(&lost.images[0]).unwrap();
+    // Copied elsewhere: neither the path nor the date is the recorded one.
+    let moved = bench.rom("3", "Game.st", b"second");
+    let media = bench.launch(&moved).unwrap();
+    assert_eq!(media.work_dir, kept.work_dir);
+    assert_eq!(contents(&media), [b"progress"]);
+}
+
+#[test]
+fn the_exact_steps_are_counted() {
+    // Guards the tests above: without steps they would prove nothing.
+    let bench = Bench::new();
+    let game = bench.archive(Kind::SevenZ, "game", GAME);
+    let calls = Cell::new(0);
+    let (_, steps) = stopped_at(0, || {
+        calls.set(calls.get() + 1);
+        bench.launch(&game).unwrap();
+    });
+    assert_eq!(calls.get(), 1);
+    assert!(steps >= 12, "{steps}");
+}
+
+#[test]
+fn a_failed_completion_takes_back_only_its_own_copies() {
+    let bench = Bench::new();
+    let files: Files<'_> = &[("A.st", b"a"), ("B.st", b"b"), ("C.st", b"c")];
+    let game = bench.archive(Kind::SevenZ, "game", files);
+    let media = bench.launch(&game).unwrap();
+    fs::write(&media.images[0], b"SAVED!").unwrap();
+    for lost in &media.images[1..] {
+        fs::remove_file(lost).unwrap();
+    }
+    let (before, manifest) = (
+        names(&bench.folder("Game.disks")),
+        bench.manifest_text("Game.disks"),
+    );
+    // The disk is full at the second copy.
+    test_point::WRITES.set(0);
+    test_point::WRITE_ERROR.set(Some(io::ErrorKind::StorageFull));
+    let result = bench.launch(&game);
+    test_point::WRITE_ERROR.set(None);
+    assert!(matches!(
+        result,
+        Err(RuntimeError::Extraction {
+            source: ArchiveError::DiskFull,
+            ..
+        })
+    ));
+    assert_eq!(names(&bench.folder("Game.disks")), before);
+    assert_eq!(bench.manifest_text("Game.disks"), manifest);
+    assert_eq!(
+        contents(&bench.launch(&game).unwrap()),
+        [&b"SAVED!"[..], b"b", b"c"]
+    );
+}

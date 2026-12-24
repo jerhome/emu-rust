@@ -23,9 +23,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use emu_runtime::{
-    CollectSink, ContentSpec, Emulator, EmulatorOptions, GameIdentity, JoypadButton, MemoryKind,
-    NullInput, PrepareOptions, PreparedLaunch, RuntimeError, ScriptedInput, UnprotectedCopy,
-    identity_request_for, needs_preparation, prepare_launch, resolve_game_identity, sweep_stale_in,
+    ArchiveError, CollectSink, ContentSpec, Emulator, EmulatorOptions, GameIdentity, JoypadButton,
+    MediaPolicy, MediaRules, MediaSet, MemoryKind, NullInput, PrepareOptions, PreparedLaunch,
+    RuntimeError, ScriptedInput, UnprotectedCopy, identity_request_for, needs_preparation,
+    prepare_launch, reset_work_dir, resolve_game_identity, sweep_stale_in,
 };
 use env_guard::EnvGuard;
 use mock_core::Variant;
@@ -108,13 +109,23 @@ impl Bench {
         extensions: &[&str],
     ) -> (Result<PreparedLaunch, RuntimeError>, GameIdentity) {
         let spec = ContentSpec::File(rom.to_path_buf());
+        self.prepare_spec(core, spec, extensions, UnprotectedCopy::Refuse)
+    }
+
+    fn prepare_spec(
+        &self,
+        core: &Path,
+        spec: ContentSpec,
+        extensions: &[&str],
+        unprotected: UnprotectedCopy,
+    ) -> (Result<PreparedLaunch, RuntimeError>, GameIdentity) {
         let identity = self.identity(core, &spec);
         let options = self.options();
         let options = PrepareOptions {
             save_dir: options.save_dir,
             cache_dir: options.cache_dir,
             archive_cache_bytes: options.archive_cache_bytes,
-            unprotected: UnprotectedCopy::Refuse,
+            unprotected,
             decode_gate: options.decode_gate,
         };
         let id = emu_runtime::core_id_from_path(core);
@@ -524,4 +535,159 @@ fn the_sweep_spares_a_game_being_played() {
         assert_eq!(sweep_stale_in(&bench.tmp, tomorrow()), 0, "{rom:?}");
         play(&bench, emu);
     }
+}
+
+const DISKS: [(&str, &str); 2] = [("MOCK_DISK", "ext"), ("MOCK_EXTENSIONS", "st|m3u")];
+
+/// `Game.7z`: two disks, in one solid block.
+fn disks(bench: &Bench) -> ContentSpec {
+    let files = [("Game A.st", &b"disk a"[..]), ("Game B.st", b"disk b")];
+    let bytes = sevenz::write(Method::Lzma2, true, &files, &[]);
+    ContentSpec::Media {
+        set: MediaSet {
+            name: "Game".into(),
+            images: vec![bench.put("Game.7z", &bytes)],
+            playlist: None,
+            launch: None,
+        },
+        rules: MediaRules::new(MediaPolicy::WorkingCopy),
+    }
+}
+
+fn saves(bench: &Bench, core: &Path) -> PathBuf {
+    let id = emu_runtime::core_id_from_path(core);
+    bench.options().save_dir.join(id)
+}
+
+fn in_use(result: Result<bool, RuntimeError>) -> bool {
+    matches!(result, Err(RuntimeError::WorkingCopiesInUse { game }) if game == "Game")
+}
+
+#[test]
+fn disks_of_a_7z_are_locked_until_the_core_is_gone() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    assert!(needs_preparation(&spec, &strings(&["st", "m3u"])));
+    let (prepared, identity) =
+        bench.prepare_spec(&core, spec.clone(), &["st", "m3u"], UnprotectedCopy::Refuse);
+    let work = saves(&bench, &core).join("Game.disks");
+    // Held from the preparation, whatever thread it ran on.
+    assert!(in_use(reset_work_dir(&saves(&bench, &core), &work)));
+    let options = bench.options();
+    let emu = Emulator::load_prepared(&core, prepared.unwrap(), identity, options).unwrap();
+    assert_eq!(emu.work_dir().as_deref(), Some(work.as_path()));
+    let images = emu.prepared_media().unwrap().images.clone();
+    assert_eq!(images, [work.join("Game A.st"), work.join("Game B.st")]);
+    assert!(in_use(reset_work_dir(&saves(&bench, &core), &work)));
+    fs::write(&images[1], b"SAVED!").unwrap();
+    drop(emu);
+    // Without preparation, from the same copies.
+    let identity = bench.identity(&core, &spec);
+    let emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
+    assert_eq!(fs::read(&images[1]).unwrap(), b"SAVED!");
+    drop(emu);
+    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+    assert!(bench.content_dirs().is_empty());
+}
+
+#[test]
+fn a_refused_load_releases_the_copies() {
+    let bench = Bench::new(&[DISKS[0], DISKS[1], ("MOCK_LOAD_ERROR", "1")]);
+    let core = mock_core::build(Variant::Default);
+    let (prepared, identity) = bench.prepare_spec(
+        &core,
+        disks(&bench),
+        &["st", "m3u"],
+        UnprotectedCopy::Refuse,
+    );
+    let options = bench.options();
+    assert!(Emulator::load_prepared(&core, prepared.unwrap(), identity, options).is_err());
+    let work = saves(&bench, &core).join("Game.disks");
+    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+}
+
+/// The `.info` said `dim`, the binary does not.
+#[test]
+fn disks_the_binary_does_not_take_are_refused() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let mut spec = disks(&bench);
+    if let ContentSpec::Media { set, .. } = &mut spec {
+        let bytes = sevenz::write(Method::Lzma2, true, &[("Game.dim", ROM)], &[]);
+        set.images = vec![bench.put("Dim.7z", &bytes)];
+    }
+    let (prepared, identity) =
+        bench.prepare_spec(&core, spec, &["dim", "m3u"], UnprotectedCopy::Refuse);
+    let error = Emulator::load_prepared(&core, prepared.unwrap(), identity, bench.options())
+        .err()
+        .expect("refused");
+    assert!(
+        matches!(&error, RuntimeError::PreparedFileRefused { name } if name == "Game.dim"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_7z_added_from_the_menu_waits_two_seconds_for_the_gate() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    let identity = bench.identity(&core, &spec);
+    let options = bench.options();
+    let gate = Arc::clone(&options.decode_gate);
+    let mut emu = Emulator::load_content_as(&core, spec, identity, options).unwrap();
+    let extra = sevenz::write(Method::Lzma2, true, &[("Extra.st", b"extra")], &[]);
+    let extra = bench.put("Extra.7z", &extra);
+    let before = emu.disks().unwrap().slots();
+    let held = gate.lock().unwrap();
+    let start = std::time::Instant::now();
+    let error = emu.disks().unwrap().add(&extra).unwrap_err();
+    assert!(start.elapsed() >= Duration::from_secs(2));
+    assert!(
+        matches!(
+            &error,
+            RuntimeError::Extraction {
+                source: ArchiveError::Busy,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    drop(held);
+    assert_eq!(emu.disks().unwrap().slots(), before);
+    assert_eq!(emu.disks().unwrap().added(), []);
+    let index = emu.disks().unwrap().add(&extra).unwrap();
+    let added = emu.disks().unwrap().added();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].index, Some(index));
+    assert_eq!(fs::read(&added[0].copy).unwrap(), b"extra");
+}
+
+/// The user accepted to lose what is written: nothing goes to the folder of saves, the disks of the menu neither.
+#[test]
+fn an_unprotected_session_stays_in_its_temporary_folder() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    let folder = saves(&bench, &core);
+    fs::create_dir_all(folder.join(".Game.disks.lock")).unwrap();
+    let exts = ["st", "m3u"];
+    let (refused, _) = bench.prepare_spec(&core, spec.clone(), &exts, UnprotectedCopy::Refuse);
+    assert!(matches!(refused, Err(RuntimeError::UnprotectedCopy)));
+    let (prepared, identity) =
+        bench.prepare_spec(&core, spec, &exts, UnprotectedCopy::UseTemporary);
+    let options = bench.options();
+    let mut emu = Emulator::load_prepared(&core, prepared.unwrap(), identity, options).unwrap();
+    assert_eq!(emu.work_dir(), None);
+    let extra = bench.put("Extra.st", b"extra");
+    emu.disks().unwrap().add(&extra).unwrap();
+    let slots = emu.disks().unwrap().slots();
+    let last = slots.last().unwrap().path.clone().unwrap();
+    assert_ne!(last, extra);
+    assert!(last.starts_with(&bench.tmp), "{last:?}");
+    assert_eq!(fs::read(&last).unwrap(), b"extra");
+    drop(emu);
+    assert!(bench.content_dirs().is_empty());
+    assert!(!folder.join("Game.disks").exists());
 }

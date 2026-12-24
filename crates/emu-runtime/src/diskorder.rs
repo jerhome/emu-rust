@@ -51,7 +51,7 @@ pub(crate) fn sort_zip_disks(entries: &mut [ArchiveEntry]) {
     entries.sort_by_key(|e| e.name.to_lowercase());
 }
 
-fn is_disk(name: &str) -> bool {
+pub(crate) fn is_disk(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, ext)| DISK_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
 }
