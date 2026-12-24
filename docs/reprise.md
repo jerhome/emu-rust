@@ -4,6 +4,24 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-24 11:39 (Mac) — organisation du #17
+
+Accord de l'utilisateur le 2026-12-24 ; remplace l'ordre des agents écrit dans le ticket #17. Rien n'est encore codé.
+
+- **`library-assets` : presque rien à faire.** Le scan d'un `.7z` regroupe et ordonne déjà les disquettes et reconnaît
+  un jeu DOS (`sevenz_scan.rs`, `both_formats_follow_the_same_rules`, fait en #15). Ce test ne couvre que le CPC :
+  ajouter Amiga, Atari ST et C64.
+- **`runtime-av` et `ui` en parallèle**, un worktree et un dossier de compilation chacun :
+  1. `runtime-av` fixe d'abord les signatures pour le DOS (design §3.3), commitées avant que `ui` s'en serve ;
+  2. `ui` commence par « Jouer quand même » : `UnprotectedCopy` existe déjà (`TODO(#17)` de `launch_prepare.rs`).
+- **`runtime-av` en opus** pour la création sûre des copies, les verrous et le manifeste (sonnet par défaut), ce lot
+  seulement. Sa première tâche : vérifier avec puae et hatari, sur OVH, si les sauvegardes d'état retiennent le chemin
+  des disquettes ; la réponse peut changer la conception du #18.
+- Inchangé : une seule vérification complète à la fois sur OVH, `reviewer` opus avant le #18.
+- **Décision de l'utilisateur (2026-12-24)** : les cartouches d'ordinateur en `.7z` (C64 `.crt`, MSX) suivent la règle
+  des cartouches de console : extraites dans un dossier temporaire, supprimé à la fin de la partie. À porter à
+  l'ADR 0027 pendant le #17.
+
 ## État au 2026-12-23 au soir — branche `wip-8.1`
 
 - **#15 et #16 faits** (cartouches `.7z` reconnues, puis lancées). Worktree `../emu-rust-wt81`. **Suite** : `/clear`, puis
@@ -19,7 +37,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
   - retirer le refus provisoire des disquettes et du DOS (`TODO(#17)`, `text::LAUNCH_7Z_DISKS`), `.m3u` citant un `.7z`
     compris, en bibliothèque et en ligne de commande. **Ne pas livrer sans #17** : VICE, dont le `.info` omet `7z`,
     recevait l'archive en 8.0 ;
-  - trancher les cartouches d'ordinateur en `.7z` (C64 `.crt`, MSX), refusées avec les disquettes ;
+  - cartouches d'ordinateur en `.7z` (C64 `.crt`, MSX), refusées avec les disquettes : tranché le 2026-12-24, voir
+    plus haut ;
   - `cap32` en `ContentSpec::File` ne recevrait que la première disquette ;
   - disque ajouté du menu : attente du verrou de 2 s, `ArchiveError::Busy` déjà là.
 - **À voir en #18** : `archive_cache_bytes` est une constante de 2 Go (`TODO(#18)`) ; une archive sans jeu avec un
