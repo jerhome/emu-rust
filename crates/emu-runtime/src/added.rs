@@ -6,14 +6,18 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::content::io_error;
 use crate::emulator::Emulator;
 use crate::error::RuntimeError;
-use crate::media::{Disks, MediaPolicy, has_ext, is_disk_file_name, list_full};
-use crate::saves::read_bounded;
-use crate::workcopy::{self, DirState, MANIFEST_NAME, ManifestEntry, Origin, is_regular_file};
+use crate::media::{Disks, MediaPolicy, has_ext, is_disk_file_name, list_full, lock_folder};
+use crate::prepare::Means;
+use crate::saves::{game_name_from_str, read_bounded};
+use crate::work_lock::Mode;
+use crate::workcopy::{
+    self, DirState, MANIFEST_NAME, Manifest, ManifestEntry, Origin, is_regular_file,
+};
 
 /// One disk added from the menu (manifest entry `Origin::Added`) of the running game's working-copy folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,11 +76,26 @@ pub(crate) fn session_work_dir(emu: &Emulator) -> Option<PathBuf> {
     )
 }
 
-fn manifest_entries(dir: &Path) -> Result<Option<Vec<ManifestEntry>>, RuntimeError> {
+fn read_manifest(dir: &Path) -> Result<Option<Manifest>, RuntimeError> {
     Ok(match workcopy::inspect(dir, is_disk_file_name)? {
-        DirState::Manifest(entries) => Some(entries),
+        DirState::Manifest(manifest) => Some(manifest),
         _ => None,
     })
+}
+
+/// Before the core gets a copy of `dir` in a session that did not prepare it (`File`, `NoGame`): the lock against its
+/// deletion by another window. Nothing to do in the other sessions, which hold it since their launch.
+fn hold_folder(emu: &mut Emulator, dir: &Path) -> Result<(), RuntimeError> {
+    let prepared = emu.prepared.as_ref().is_some_and(|p| p.work_dir.is_some());
+    if prepared || !emu.copy_locks.is_empty() {
+        return Ok(());
+    }
+    let means = Means::direct(Path::new(""), &emu.decode_gate);
+    let deadline = Instant::now() + means.copies_wait;
+    let saves_core_dir = emu.save_root.join(&emu.core_id);
+    let game = game_name_from_str(&emu.game_name);
+    emu.copy_locks = lock_folder(&saves_core_dir, &game, dir, Mode::Shared, &means, deadline)?;
+    Ok(())
 }
 
 fn refused(path: &Path, reason: &str) -> RuntimeError {
@@ -92,16 +111,26 @@ pub(crate) fn restore_added(emu: &mut Emulator) {
     let Some(dir) = session_work_dir(emu) else {
         return;
     };
-    let Some(mut disks) = emu.disks() else {
+    if emu.disks().is_none() {
         return;
-    };
-    let entries = match manifest_entries(&dir) {
-        Ok(Some(entries)) => entries,
+    }
+    // Read again under the lock.
+    let entries = match read_manifest(&dir).and_then(|found| {
+        if !found.is_some_and(|m| m.entries.iter().any(|e| e.origin == Origin::Added)) {
+            return Ok(None);
+        }
+        hold_folder(emu, &dir)?;
+        read_manifest(&dir)
+    }) {
+        Ok(Some(manifest)) => manifest.entries,
         Ok(None) => return,
         Err(e) => {
             tracing::warn!("added disks not restored: {e}");
             return;
         }
+    };
+    let Some(mut disks) = emu.disks() else {
+        return;
     };
     let known: Vec<PathBuf> = disks.slots().into_iter().filter_map(|s| s.path).collect();
     for entry in entries.iter().filter(|e| e.origin == Origin::Added) {
@@ -141,8 +170,8 @@ impl Disks<'_> {
         let Some(dir) = session_work_dir(self.emulator) else {
             return Vec::new();
         };
-        let entries = match manifest_entries(&dir) {
-            Ok(Some(entries)) => entries,
+        let entries = match read_manifest(&dir) {
+            Ok(Some(manifest)) => manifest.entries,
             Ok(None) => return Vec::new(),
             Err(e) => {
                 tracing::warn!("added disks not listed: {e}");
@@ -183,9 +212,11 @@ impl Disks<'_> {
             .and_then(|n| n.to_str())
             .filter(|_| copy.parent() == Some(dir.as_path()))
             .ok_or_else(|| refused(copy, "not in the working-copy folder"))?;
-        let mut entries =
-            manifest_entries(&dir)?.ok_or_else(|| refused(copy, "no readable manifest"))?;
-        let pos = entries
+        hold_folder(self.emulator, &dir)?;
+        let mut manifest =
+            read_manifest(&dir)?.ok_or_else(|| refused(copy, "no readable manifest"))?;
+        let pos = manifest
+            .entries
             .iter()
             .position(|e| e.origin == Origin::Added && e.copy == name)
             .ok_or_else(|| refused(copy, "not an added disk"))?;
@@ -215,8 +246,8 @@ impl Disks<'_> {
                 prepared.images.remove(index as usize);
             }
         }
-        entries.remove(pos);
-        workcopy::write(&dir, &entries)?;
+        manifest.entries.remove(pos);
+        workcopy::write(&dir, &manifest)?;
         if delete_copy {
             match fs::remove_file(copy) {
                 Ok(()) => tracing::info!("added disk {} deleted", copy.display()),
@@ -274,14 +305,21 @@ impl Disks<'_> {
                 "`{name}` cannot be a disk copy"
             )));
         }
-        let mut entries = manifest_entries(&dir)?
-            .ok_or_else(|| RuntimeError::InvalidMediaSet("no readable manifest".into()))?;
+        hold_folder(self.emulator, &dir)?;
+        let mut entries = read_manifest(&dir)?
+            .ok_or_else(|| RuntimeError::InvalidMediaSet("no readable manifest".into()))?
+            .entries;
         if entries.len() >= workcopy::MAX_MANIFEST_ENTRIES {
             return Err(list_full());
         }
         let index = self.append(&dir.join(name))?;
         entries.push(ManifestEntry::adopted(name.to_owned(), orphan.size));
-        workcopy::write(&dir, &entries)?;
+        // With an added disk, the folder is no longer one that only holds files of a `.7z`.
+        let manifest = Manifest {
+            entries,
+            seven_zip: None,
+        };
+        workcopy::write(&dir, &manifest)?;
         tracing::info!(index, "orphan copy {name} adopted");
         Ok(index)
     }
@@ -383,7 +421,7 @@ fn scan(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(io_error(work_dir, e)),
     }
-    let Some(entries) = manifest_entries(work_dir)? else {
+    let Some(Manifest { entries, .. }) = read_manifest(work_dir)? else {
         return Ok(Vec::new());
     };
     let referenced = Referenced::new(work_dir, &entries);
@@ -487,7 +525,7 @@ pub fn remove_orphan_copies(
 ) -> Result<u64, RuntimeError> {
     check_work_dir(saves_core_dir, work_dir)?;
     let orphans = scan(saves_core_dir, work_dir, false)?;
-    let entries = manifest_entries(work_dir)?.unwrap_or_default();
+    let entries = read_manifest(work_dir)?.unwrap_or_default().entries;
     let referenced = Referenced::new(work_dir, &entries);
     // Every name is checked before the first deletion.
     let mut selected = Vec::with_capacity(names.len());

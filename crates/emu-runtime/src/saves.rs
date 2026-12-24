@@ -5,6 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::crash;
 use crate::error::RuntimeError;
 use crate::fsname::sanitize_component;
 
@@ -67,14 +68,17 @@ pub(crate) fn write_atomic_with(
         }
         other => other?,
     };
+    crash::step();
     let synced = fill(&mut file).and_then(|()| file.sync_all());
     // Closed before the rename: Windows cannot rename an open file.
     drop(file);
+    crash::step();
     let written = synced.and_then(|()| fs::rename(&tmp, path));
     if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
+    crash::step();
     sync_dir(dir);
     Ok(())
 }
@@ -95,14 +99,14 @@ fn create_new(path: &Path, mode: FileMode) -> io::Result<File> {
 /// Makes the rename durable. Best effort: some filesystems (9p/drvfs under WSL, FUSE) reject fsync on a
 /// directory, and the data itself is already synced, so a failure is only logged.
 #[cfg(unix)]
-fn sync_dir(dir: &Path) {
+pub(crate) fn sync_dir(dir: &Path) {
     if let Err(e) = File::open(dir).and_then(|d| d.sync_all()) {
         tracing::debug!("cannot fsync directory {}: {e}", dir.display());
     }
 }
 
 #[cfg(not(unix))]
-fn sync_dir(_dir: &Path) {}
+pub(crate) fn sync_dir(_dir: &Path) {}
 
 /// Copies the newest `<saves>/<other>/<save_rel>` among the cores of `family` (other than `core_id`) to
 /// `<saves>/<core_id>/<save_rel>` when the latter does not exist (design v7.0 §3.2): `create_new`, never

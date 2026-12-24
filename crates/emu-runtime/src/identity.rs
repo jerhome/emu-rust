@@ -20,6 +20,7 @@ use crate::saves::{
     write_atomic_with,
 };
 use crate::snapshot::{SnapshotLimits, folder_fingerprint};
+use crate::work_lock::is_hidden_work_name;
 use crate::workcopy::{self, DirState, Origin, escape, path_from_key, path_key, unescape};
 
 /// Who this game is for saves: resolved before loading (the UI needs it for per-game options), then handed to
@@ -557,7 +558,7 @@ fn rule_disks_folder(
             continue;
         };
         let mut found = false;
-        'set: for e in recorded.iter().filter(|e| e.origin == Origin::Set) {
+        'set: for e in recorded.entries.iter().filter(|e| e.origin == Origin::Set) {
             for file in &mut files {
                 if registry_key(e.source_key()) == file.key {
                     found = true;
@@ -667,6 +668,7 @@ fn disks_owner(saves: &Path, name: &str) -> Option<PathBuf> {
         return None;
     };
     recorded
+        .entries
         .iter()
         .filter(|e| e.origin == Origin::Set)
         .filter(|e| workcopy::is_regular_file(&dir.join(&e.copy)).unwrap_or(false))
@@ -688,7 +690,11 @@ impl Radicals {
             };
             for entry in read {
                 let entry = entry.map_err(|e| io_error(dir, e))?;
-                names.push(entry.file_name().to_string_lossy().to_lowercase());
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !is_hidden_work_name(&name) {
+                    names.push(name.to_lowercase());
+                }
             }
         }
         Ok(Self(names))
@@ -738,8 +744,8 @@ fn has_states(states: &Path, base: &str) -> bool {
 
 /// Exclusive lock on `.emu-rust-games.lock`, released on drop. A file system without locks (some network
 /// mounts) works unprotected rather than not at all, as for `cores/.lock`: two launches at the same instant may
-/// then both attribute a name (the last registry write wins; nothing is deleted). The working-copy manifests
-/// (`workcopy::write`) take no inter-process lock either: two instances of the same game are not guarded.
+/// then both attribute a name (the last registry write wins; nothing is deleted). The working copies have
+/// locks of their own (`work_lock.rs`).
 struct RegistryLock {
     _file: Option<File>,
 }
@@ -1137,7 +1143,10 @@ fn relocate_core_dir(
         .map_err(|e| io_error(dir, e))?
         .flatten()
         .filter(|e| {
-            e.file_name().to_string_lossy().ends_with(".disks")
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.ends_with(".disks")
+                && !is_hidden_work_name(&name)
                 && e.file_type().is_ok_and(|t| t.is_dir())
         })
         .map(|e| e.path())
@@ -1183,7 +1192,8 @@ fn relocate_core_dir(
     }
     for folder in disks {
         match workcopy::inspect(&folder, any_name)? {
-            DirState::Manifest(mut entries) => {
+            DirState::Manifest(mut manifest) => {
+                let entries = &mut manifest.entries;
                 let mut changed = false;
                 let news: Vec<Option<Vec<u8>>> = entries
                     .iter()
@@ -1207,7 +1217,7 @@ fn relocate_core_dir(
                     }
                 }
                 if changed {
-                    workcopy::write(&folder, &entries)?;
+                    workcopy::write(&folder, &manifest)?;
                     report.manifests += 1;
                 }
             }

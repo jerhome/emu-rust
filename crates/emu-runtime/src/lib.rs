@@ -10,6 +10,7 @@ mod audio_reopen;
 mod audio_ring;
 mod content;
 mod content_dir;
+mod crash;
 mod dialog;
 mod diskorder;
 mod dry_run;
@@ -29,6 +30,7 @@ mod saves;
 mod sevenz;
 mod snapshot;
 mod timing;
+mod work_lock;
 mod workcopy;
 mod zip_copy;
 

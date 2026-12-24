@@ -1,5 +1,6 @@
 use super::*;
 use crate::media::MediaSet;
+use crate::workcopy::Manifest;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
 
@@ -908,7 +909,7 @@ fn relocation_follows_a_moved_folder_and_rewrites_manifests() {
         (1, 1, 1)
     );
     let want = path_key(&fs::canonicalize(moved.join("Game.st")).unwrap());
-    let DirState::Manifest(entries) =
+    let DirState::Manifest(Manifest { entries, .. }) =
         workcopy::inspect(&fx.saves().join("Game.disks"), |_| true).unwrap()
     else {
         panic!("manifest");
@@ -920,6 +921,44 @@ fn relocation_follows_a_moved_folder_and_rewrites_manifests() {
         relocate_identities(&top_saves(&fx), &moves).unwrap(),
         RelocateReport::default()
     );
+}
+
+/// There and back: only the paths change in the manifest of a folder made from a `.7z`.
+#[test]
+fn relocation_keeps_the_format_of_a_7z_folder() {
+    let fx = Fx::new();
+    let rom = fx.rom("old/Game.st", b"disk a");
+    let folder = fx.saves().join("Game.disks");
+    rc2_manifest(&folder, &rom, b"disk a");
+    let path = folder.join(workcopy::MANIFEST_NAME);
+    let first = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+    let (_, line) = first.trim_end().split_once('\n').unwrap();
+    let before = format!("emu-rust working copies 2\nfolder\tOld name\t42\n{line}\t6\t0000002a\n");
+    fs::write(&path, &before).unwrap();
+    let (old, new) = (
+        fx.tmp.path().join("roms").join("old"),
+        fx.tmp.path().join("roms").join("new"),
+    );
+    fs::rename(&old, &new).unwrap();
+    relocate_identities(&top_saves(&fx), &[(old.clone(), new.clone())]).unwrap();
+    let moved = fs::read_to_string(&path).unwrap();
+    assert_ne!(moved, before);
+    assert!(moved.starts_with("emu-rust working copies 2\nfolder\tOld name\t42\nset\t"));
+    assert!(moved.ends_with("\t6\t0000002a\n"));
+    fs::rename(&new, &old).unwrap();
+    relocate_identities(&top_saves(&fx), &[(new, old)]).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+}
+
+#[test]
+fn hidden_names_of_the_working_copies_take_no_game_name() {
+    let fx = Fx::new();
+    for name in [".G.disks.lock", ".G.new-12", ".G.disks.evicted-12-0"] {
+        fs::create_dir(fx.saves().join(name)).unwrap();
+    }
+    fs::create_dir(fx.saves().join(".H.disks")).unwrap();
+    let radicals = Radicals::list(&fx.saves(), &fx.states()).unwrap();
+    assert_eq!(radicals.0, [".h.disks"]);
 }
 
 #[test]
@@ -993,7 +1032,8 @@ fn zip_members_manifest(work: &Path, sources: &[(&str, &str, &Path)]) {
 }
 
 fn manifest_sources(work: &Path) -> Vec<Vec<u8>> {
-    let DirState::Manifest(entries) = workcopy::inspect(work, |_| true).unwrap() else {
+    let DirState::Manifest(Manifest { entries, .. }) = workcopy::inspect(work, |_| true).unwrap()
+    else {
         panic!("manifest");
     };
     entries.iter().map(|e| e.source_key().to_vec()).collect()
