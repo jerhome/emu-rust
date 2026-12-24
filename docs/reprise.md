@@ -7,16 +7,12 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 ## État au 2026-12-24 (Mac) — #17 fait sur `wip-8.1`
 
 - **#15, #16, #17 faits.** Disquettes et jeux DOS en `.7z`, verrou par jeu, dossiers de copies créés cachés, manifeste
-  v2, « Jouer quand même », refus provisoire retiré. **Suite** : trancher le point ci-dessous, puis `/clear` et
+  v2, « Jouer quand même », refus provisoire retiré. **Suite** : `/clear`, puis
   `/mattpocock-skills:implement #18`, ensuite #19.
-- **À trancher par l'utilisateur AVANT le #18.** puae, puae2021 et hatari retiennent le chemin des disquettes dans les
-  sauvegardes d'état (`disk_paths_in_states.rs`) : un autre fichier à ce chemin est modifié (puae) ou écrasé (hatari) ;
-  s'il n'y a rien, hatari perd les écritures. Le risque existe déjà en 8.0 après « repartir de zéro ». Recommandation
-  du `reviewer`, partagée par la session principale :
-  1. ne jamais retirer la copie d'un jeu qui a une sauvegarde d'état (`PrepareOptions` devra connaître ce dossier) ;
-  2. noter le dossier de travail dans l'en-tête de l'état, et refuser le chargement s'il a changé ;
-  3. reste à décider : états d'avant cette règle (proposé : confirmation, « Non » par défaut, puae et hatari seulement)
-     et dossier de sauvegardes déplacé (proposé : refus expliqué).
+- **Tranché le 2026-12-24 pour le #18** (ADR 0027) : puae et hatari retiennent le chemin des disquettes dans les
+  sauvegardes d'état. Donc : jamais d'éviction pour un jeu qui a un état ; dossier de travail noté dans l'état et
+  chargement refusé s'il a changé ; états plus anciens : confirmation, « Non » par défaut, Amiga et Atari ST seulement.
+  `PrepareOptions` devra connaître le dossier des états.
 - **Session « Jouer quand même »** : ni sauvegarde d'état ni réinitialisation (elles viseraient les vraies copies).
 - **Dettes du #17** :
   - deux fenêtres qui ajoutent une disquette au même jeu au même instant (antérieur, correction non simple) ;

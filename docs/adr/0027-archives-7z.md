@@ -127,6 +127,14 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
   Si les copies non évinçables et la taille à extraire dépassent à elles seules le plafond, **rien n'est évincé** :
   l'extraction a lieu quand même et le Journal conseille d'augmenter le cache (T2-11). Critère et suppression :
   relecture `reviewer` **opus** (données de l'utilisateur).
+- **Sauvegardes d'état et chemin des disquettes** (décision de l'utilisateur du 2026-12-24, à faire au #18) : puae et
+  hatari retiennent le chemin des copies dans l'état et y écrivent après son chargement, même si un autre jeu l'occupe.
+  1. Une copie dont le jeu a une sauvegarde d'état n'est **jamais évincée** (vérifié sous le verrou exclusif ; dossier
+     d'états illisible : copie gardée).
+  2. L'état note le dossier de travail dans son en-tête ; chargement **refusé**, avec une explication, si ce n'est pas
+     celui de la session, dossier de sauvegardes déplacé compris.
+  3. État sans cette note (fait avant la règle) : **confirmation**, « Non » par défaut, pour l'Amiga et l'Atari ST
+     seulement.
 - **Un dossier `.disks` n'est jamais visible sans son manifeste** (relecture du 2026-12-22, bloquant B1) : sans lui, le
   code le prend pour un dossier ancien et ne voit plus les `(n).disks` suivants ni leur progression. Création, sous
   verrou exclusif : dossier caché, copies, manifeste, puis renommage. Suppression : renommage en dossier caché, puis
