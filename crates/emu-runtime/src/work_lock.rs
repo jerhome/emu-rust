@@ -150,6 +150,29 @@ pub(crate) fn is_evicted_dir(name: &str) -> bool {
             .is_some_and(|(_, tail)| is_numbers(tail))
 }
 
+/// The game of a folder being made: the one whose lock says whether it still is.
+pub(crate) fn game_of_new_dir(name: &str) -> Option<&str> {
+    let (game, tail) = name.strip_prefix('.')?.rsplit_once(".new-")?;
+    (!game.is_empty() && is_numbers(tail)).then_some(game)
+}
+
+/// `.<folder>.reset`: written each time the player starts over (`work_note.rs`).
+pub(crate) fn reset_mark_name(folder: &str) -> String {
+    format!(".{folder}{RESET_SUFFIX}")
+}
+
+const RESET_SUFFIX: &str = ".reset";
+
+/// The mark, or the temporary file it is written to.
+fn is_reset_mark(name: &str) -> bool {
+    let name = match name.rsplit_once(".tmp-") {
+        Some((name, tail)) if is_numbers(tail) => name,
+        _ => name,
+    };
+    name.strip_suffix(RESET_SUFFIX)
+        .is_some_and(|folder| folder.ends_with(".disks"))
+}
+
 /// `<pid>` or `<pid>-<n>`.
 fn is_numbers(text: &str) -> bool {
     let number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
@@ -164,6 +187,7 @@ pub(crate) fn is_hidden_work_name(name: &str) -> bool {
     name.starts_with('.')
         && (name.ends_with(LOCK_SUFFIX)
             || is_evicted_dir(name)
+            || is_reset_mark(name)
             || name
                 .rsplit_once(".new-")
                 .is_some_and(|(_, tail)| is_numbers(tail)))
@@ -253,7 +277,13 @@ mod tests {
             }
             let evicted = evicted_dir_name(&format!("{game}.disks"), 1);
             assert!(is_evicted_dir(&evicted) && is_hidden_work_name(&evicted));
+            let mark = reset_mark_name(&format!("{game}.disks"));
+            assert!(is_hidden_work_name(&mark));
+            assert!(is_hidden_work_name(&format!(".{mark}.tmp-12")));
+            assert_eq!(game_of_new_dir(&new_dir_name(game, 0)), Some(game));
+            assert_eq!(game_of_new_dir(&new_dir_name(game, 3)), Some(game));
         }
+        assert_eq!(game_of_new_dir(".new-12"), None);
         assert!(!is_new_dir_of(".Foo (2).new-12", "Foo"));
         assert!(!is_new_dir_of(".a.new-5.new-12", "a"));
         for name in [
@@ -265,6 +295,8 @@ mod tests {
             "Foo.new-12",
             ".emu-rust-games",
             ".emu-rust-games.lock",
+            "Foo.disks.reset",
+            ".Foo.reset",
         ] {
             assert!(!is_hidden_work_name(name), "{name}");
         }
