@@ -959,7 +959,13 @@ fn relocation_keeps_the_format_of_a_7z_folder() {
 #[test]
 fn hidden_names_of_the_working_copies_take_no_game_name() {
     let fx = Fx::new();
-    for name in [".G.disks.lock", ".G.new-12", ".G.disks.evicted-12-0"] {
+    for name in [
+        ".G.disks.lock",
+        ".G.new-12",
+        ".G.disks.evicted-12-0",
+        ".G.disks.reset",
+        "..G.disks.reset.tmp-12",
+    ] {
         fs::create_dir(fx.saves().join(name)).unwrap();
     }
     fs::create_dir(fx.saves().join(".H.disks")).unwrap();

@@ -27,6 +27,7 @@ use crate::prepare::{Means, PrepareProgress, extraction_error, is_dos, must_stop
 use crate::saves::{FileMode, game_name_from_str, read_bounded, write_atomic_with};
 use crate::sevenz::{Fill, SevenZ, is_cancelled, write_error};
 use crate::work_lock::GameLocks;
+use crate::work_note::WorkNote;
 use crate::workcopy::{self, Plan, SevenZipEntry};
 
 mod copies;
@@ -1864,6 +1865,7 @@ impl Disks<'_> {
         };
         added?;
         reinserted?;
+        self.emulator.note_added_copy(path);
         if let Some(prepared) = self.emulator.prepared.as_mut() {
             prepared.images.push(path.to_path_buf());
         }
@@ -1881,6 +1883,19 @@ pub(crate) fn list_full() -> RuntimeError {
 }
 
 impl Emulator {
+    /// The core now knows `path`: a session without copies of its own may have got its first one.
+    fn note_added_copy(&mut self, path: &Path) {
+        let prepared = self.prepared.as_ref().and_then(|p| p.work_dir.as_ref());
+        let saves_core_dir = self.save_root.join(&self.core_id);
+        if prepared.is_none()
+            && self.work_note.is_none()
+            && let Some(dir) = path.parent()
+            && dir.parent() == Some(saves_core_dir.as_path())
+        {
+            self.work_note = WorkNote::of(dir);
+        }
+    }
+
     /// Copy / extraction of an image added from the disk menu, as `prepare_media` would do it.
     fn stage_added_image(&mut self, image: &Path) -> Result<PathBuf, RuntimeError> {
         self.stage_added_image_inner(image).map_err(disk_full)
@@ -3086,6 +3101,7 @@ mod tests {
         assert_eq!(
             f.written(),
             [
+                "saves/hatari/.G.disks.reset",
                 "saves/hatari/H.disks/.emu-rust-disks",
                 "saves/hatari/H.disks/H.st"
             ]

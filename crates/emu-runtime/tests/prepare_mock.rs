@@ -25,9 +25,9 @@ use std::time::{Duration, SystemTime};
 use emu_runtime::{
     ArchiveError, CollectSink, ContentSpec, Emulator, EmulatorOptions, GameIdentity, JoypadButton,
     MediaPolicy, MediaRules, MediaSet, MemoryKind, NullInput, PrepareOptions, PreparedLaunch,
-    RuntimeError, ScriptedInput, UnprotectedCopy, clear_zip_copies, identity_request_for,
-    needs_preparation, prepare_launch, reset_work_dir, resolve_game_identity, sweep_stale_in,
-    zip_copy_path,
+    RuntimeError, ScriptedInput, StateWorkDir, UnprotectedCopy, clear_zip_copies, decode_state,
+    encode_state, identity_request_for, needs_preparation, prepare_launch, reset_work_dir,
+    resolve_game_identity, sweep_stale_in, zip_copy_path,
 };
 use env_guard::EnvGuard;
 use mock_core::Variant;
@@ -794,6 +794,141 @@ fn added_disks_that_cannot_be_restored_are_said() {
     let mut emu = load();
     assert!(!emu.added_disks_not_restored());
     assert_eq!(emu.disks().unwrap().slots().len(), slots);
+}
+
+// ---- savestates and working copies ---------------------------------------------------------------------------
+
+/// Loads `spec` without preparation, with `data` as the folder of the application.
+fn load_in(bench: &Bench, core: &Path, spec: &ContentSpec, data: &Path, restore: bool) -> Emulator {
+    let options = EmulatorOptions {
+        save_dir: data.join("saves"),
+        state_dir: data.join("states"),
+        restore_added_disks: restore,
+        ..bench.options()
+    };
+    let id = emu_runtime::core_id_from_path(core);
+    let (saves, states) = (options.save_dir.join(&id), options.state_dir.join(&id));
+    let identity = resolve_game_identity(&identity_request_for(spec, &saves, &states)).unwrap();
+    Emulator::load_content_as(core, spec.clone(), identity, options).unwrap()
+}
+
+/// Puts in `slot` the state of slot 0 with another note.
+fn put_state(emu: &Emulator, slot: u8, work_dir: Option<&str>) {
+    let bytes = fs::read(emu.state_path(0).unwrap()).unwrap();
+    let (mut header, payload) = decode_state(&bytes).unwrap();
+    header.work_dir = work_dir.map(str::to_owned);
+    fs::write(
+        emu.state_path(slot).unwrap(),
+        encode_state(&header, payload),
+    )
+    .unwrap();
+}
+
+fn assert_refused(emu: &mut Emulator, slot: u8) {
+    assert_eq!(emu.state_work_dir(slot), Some(StateWorkDir::Changed));
+    let before = emu.serialize_state().unwrap();
+    let error = emu.load_state(slot).unwrap_err();
+    assert!(
+        matches!(error, RuntimeError::StateOfOtherWorkDir),
+        "{error}"
+    );
+    assert!(!error.to_string().contains(std::path::MAIN_SEPARATOR));
+    assert_eq!(emu.serialize_state().unwrap(), before, "the game goes on");
+}
+
+fn assert_accepted(emu: &mut Emulator, slot: u8) {
+    assert_eq!(emu.state_work_dir(slot), Some(StateWorkDir::Same));
+    emu.load_state(slot).unwrap();
+}
+
+#[test]
+fn a_state_is_only_loaded_with_the_disks_it_was_made_with() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = disks(&bench);
+    let data = bench.root.path().join("data");
+    let mut emu = load_in(&bench, &core, &spec, &data, true);
+    let work = emu.work_dir().unwrap();
+    emu.save_state(0).unwrap();
+    assert_accepted(&mut emu, 0);
+    assert_eq!(emu.state_work_dir(5), None, "empty");
+    fs::write(emu.state_path(6).unwrap(), b"not a state").unwrap();
+    assert_eq!(emu.state_work_dir(6), None);
+    // Made before 8.1: loaded when the caller says so.
+    put_state(&emu, 1, None);
+    assert_eq!(emu.state_work_dir(1), Some(StateWorkDir::Unrecorded));
+    emu.load_state(1).unwrap();
+    // Made without working copies.
+    put_state(&emu, 2, Some("none"));
+    assert_refused(&mut emu, 2);
+    drop(emu);
+    assert_accepted(&mut load_in(&bench, &core, &spec, &data, true), 0);
+
+    // Started over: other copies, at the same path.
+    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+    let mut emu = load_in(&bench, &core, &spec, &data, true);
+    assert_eq!(emu.work_dir().as_deref(), Some(work.as_path()));
+    assert_refused(&mut emu, 0);
+    assert_eq!(emu.state_work_dir(1), Some(StateWorkDir::Unrecorded));
+    emu.save_state(3).unwrap();
+    drop(emu);
+    let mut emu = load_in(&bench, &core, &spec, &data, true);
+    assert_accepted(&mut emu, 3);
+    drop(emu);
+
+    // The folder of the saves goes elsewhere, with the states.
+    let moved = bench.root.path().join("moved");
+    fs::rename(&data, &moved).unwrap();
+    let mut emu = load_in(&bench, &core, &spec, &moved, true);
+    assert_eq!(emu.game_name(), "Game");
+    assert_refused(&mut emu, 3);
+}
+
+/// A cartridge has no copies: nothing it saves depends on where the saves are.
+#[test]
+fn states_of_a_cartridge_follow_the_saves_anywhere() {
+    let bench = Bench::new(&[]);
+    let core = mock_core::build(Variant::Default);
+    let spec = ContentSpec::File(bench.archive());
+    let data = bench.root.path().join("data");
+    let mut emu = load_in(&bench, &core, &spec, &data, true);
+    emu.save_state(0).unwrap();
+    put_state(&emu, 1, Some("0123456789abcdef"));
+    drop(emu);
+    let moved = bench.root.path().join("moved");
+    fs::rename(&data, &moved).unwrap();
+    let mut emu = load_in(&bench, &core, &spec, &moved, true);
+    assert_accepted(&mut emu, 0);
+    assert_refused(&mut emu, 1);
+}
+
+#[test]
+fn a_disk_added_from_the_menu_is_part_of_the_later_states() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let spec = ContentSpec::File(bench.put("Solo.st", b"solo"));
+    let data = bench.root.path().join("data");
+    let mut emu = load_in(&bench, &core, &spec, &data, true);
+    emu.save_state(0).unwrap();
+    let extra = bench.put("Extra.st", b"extra");
+    emu.disks().unwrap().add(&extra).unwrap();
+    // From before: it knows no copy, it cannot write to one.
+    assert_accepted(&mut emu, 0);
+    emu.save_state(1).unwrap();
+    assert_accepted(&mut emu, 1);
+    drop(emu);
+    let mut emu = load_in(&bench, &core, &spec, &data, true);
+    assert_accepted(&mut emu, 0);
+    assert_accepted(&mut emu, 1);
+    drop(emu);
+    // The copy is not the session's.
+    assert_refused(&mut load_in(&bench, &core, &spec, &data, false), 1);
+    let work = saves(&bench, &core).join("Solo.disks");
+    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+    let mut emu = load_in(&bench, &core, &spec, &data, true);
+    emu.disks().unwrap().add(&extra).unwrap();
+    assert_accepted(&mut emu, 0);
+    assert_refused(&mut emu, 1);
 }
 
 // ---- DOS -----------------------------------------------------------------------------------------------------
