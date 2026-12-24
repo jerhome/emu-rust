@@ -98,7 +98,7 @@ pub enum RuntimeError {
     /// since, or none on one side. The core would write to the files whose path the state holds. The game goes on
     /// untouched. Asked beforehand: [`crate::Emulator::state_work_dir`].
     #[error(
-        "sauvegarde d'état refusée : elle a été faite avec d'autres copies des disquettes (jeu repris de zéro ou dossier de sauvegardes déplacé depuis)"
+        "sauvegarde d'état refusée : elle a été faite avec d'autres copies des disquettes (disquettes réinitialisées ou dossier de sauvegardes déplacé depuis)"
     )]
     StateOfOtherWorkDir,
     /// The working copies of the game are being made, or deleted, by another window; nothing was done.

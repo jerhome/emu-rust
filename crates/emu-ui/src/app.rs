@@ -310,7 +310,7 @@ pub(crate) struct App {
     slot: u8,
     next_flush: Instant,
     fullscreen: bool,
-    overlay: Overlay,
+    pub(crate) overlay: Overlay,
     /// `created_unix` per slot; refreshed when the menu opens and after a save (reading a slot verifies the file).
     slots: Vec<Option<u64>>,
     core_options: Vec<CoreOption>,
@@ -344,6 +344,9 @@ pub(crate) struct App {
     /// Save files of the core deleted with the working copies (« Réinitialiser »).
     core_files: Option<CoreGameFiles>,
     states_warned: bool,
+    /// Tests: the overlay opens although nothing can draw it here.
+    #[cfg(test)]
+    pub(crate) menu_without_window: bool,
     /// Core reading DOS game folders (dosbox_pure): boot program and reset entries of the menu.
     dos: bool,
     /// The core reads the sticks (`cores.toml` `analog`, ADR 0016 amended; DualShock mode for `pad_devices`).
@@ -976,6 +979,8 @@ impl App {
             content_files,
             core_files,
             states_warned: false,
+            #[cfg(test)]
+            menu_without_window: false,
             dos: dos_core,
             // A core with `pad_devices` reads the sticks in DualShock mode only (design v7.0 §3.5).
             analog: match pad_mode {
@@ -1696,8 +1701,17 @@ impl App {
         self.categories = self.emulator.option_categories();
     }
 
+    /// Without egui (GL too old for it), no screen can be opened.
+    fn has_menu(&self) -> bool {
+        #[cfg(test)]
+        if self.menu_without_window {
+            return true;
+        }
+        self.egui.is_some()
+    }
+
     fn open_screen(&mut self, screen: Screen) {
-        if self.egui.is_none() {
+        if !self.has_menu() {
             return;
         }
         if screen == Screen::VirtualKeyboard {
@@ -1734,7 +1748,7 @@ impl App {
         self.request_redraw();
     }
 
-    fn close_overlay(&mut self) {
+    pub(crate) fn close_overlay(&mut self) {
         self.overlay.close();
         self.save_config();
         self.save_game_options();
@@ -1836,7 +1850,7 @@ impl App {
             StateLoad::Now => return self.load_state(),
             StateLoad::Ask(doubts) => doubts,
         };
-        if self.egui.is_none() {
+        if !self.has_menu() {
             // No menu to ask in (GL too old for egui): the safe answer.
             self.overlay
                 .osd
@@ -1857,8 +1871,18 @@ impl App {
         false
     }
 
+    /// « Oui, charger ».
+    pub(crate) fn confirm_load_state(&mut self, slot: u8) {
+        self.slot = slot;
+        if self.load_state() {
+            self.close_overlay();
+        } else {
+            self.refresh_slots();
+        }
+    }
+
     /// The save and load shortcuts, from the keyboard or the pad.
-    fn state_hotkey(&mut self, action: HotkeyAction) {
+    pub(crate) fn state_hotkey(&mut self, action: HotkeyAction) {
         match action {
             HotkeyAction::SaveState => self.save_state(),
             HotkeyAction::LoadState => {
@@ -1982,12 +2006,7 @@ impl App {
                     }
                 }
                 UiAction::ConfirmLoadState(slot) => {
-                    self.slot = slot;
-                    if self.load_state() {
-                        self.close_overlay();
-                    } else {
-                        self.refresh_slots();
-                    }
+                    self.confirm_load_state(slot);
                 }
                 UiAction::Open(screen) => self.open_screen(screen),
                 UiAction::Back => self.go_back(),
