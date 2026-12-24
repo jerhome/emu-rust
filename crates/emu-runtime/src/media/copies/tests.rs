@@ -936,3 +936,37 @@ fn the_exact_steps_are_counted() {
     assert_eq!(calls.get(), 1);
     assert!(steps >= 12, "{steps}");
 }
+
+#[test]
+fn a_failed_completion_takes_back_only_its_own_copies() {
+    let bench = Bench::new();
+    let files: Files<'_> = &[("A.st", b"a"), ("B.st", b"b"), ("C.st", b"c")];
+    let game = bench.archive(Kind::SevenZ, "game", files);
+    let media = bench.launch(&game).unwrap();
+    fs::write(&media.images[0], b"SAVED!").unwrap();
+    for lost in &media.images[1..] {
+        fs::remove_file(lost).unwrap();
+    }
+    let (before, manifest) = (
+        names(&bench.folder("Game.disks")),
+        bench.manifest_text("Game.disks"),
+    );
+    // The disk is full at the second copy.
+    test_point::WRITES.set(0);
+    test_point::WRITE_ERROR.set(Some(io::ErrorKind::StorageFull));
+    let result = bench.launch(&game);
+    test_point::WRITE_ERROR.set(None);
+    assert!(matches!(
+        result,
+        Err(RuntimeError::Extraction {
+            source: ArchiveError::DiskFull,
+            ..
+        })
+    ));
+    assert_eq!(names(&bench.folder("Game.disks")), before);
+    assert_eq!(bench.manifest_text("Game.disks"), manifest);
+    assert_eq!(
+        contents(&bench.launch(&game).unwrap()),
+        [&b"SAVED!"[..], b"b", b"c"]
+    );
+}
