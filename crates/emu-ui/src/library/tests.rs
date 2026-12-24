@@ -2280,3 +2280,4 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
 #[cfg(unix)]
 mod e2e;
 mod prepare;
+mod tidy_7z;

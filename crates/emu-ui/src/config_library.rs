@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 /// Current purge generation: a config below it (a missing field reads 0) is purged once at start.
 pub const COVERS_MISSING_RESET: u32 = 2;
 
+/// `[library] archive_cache_mb` when absent.
+pub const DEFAULT_ARCHIVE_CACHE_MB: u64 = 2000;
+/// A lower value is raised to this one.
+pub const MIN_ARCHIVE_CACHE_MB: u64 = 1000;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LibraryConfig {
@@ -23,6 +28,9 @@ pub struct LibraryConfig {
     /// Unicode lower case on both sides.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cd32x: Vec<String>,
+    /// Room for the copies made from `.7z` archives (ADR 0027), in millions of bytes.
+    #[serde(deserialize_with = "archive_cache_mb")]
+    pub archive_cache_mb: u64,
     #[serde(flatten)]
     pub extra: toml::Table,
 }
@@ -34,9 +42,24 @@ impl Default for LibraryConfig {
             scan_on_start: true,
             covers_missing_reset: 0,
             cd32x: Vec::new(),
+            archive_cache_mb: DEFAULT_ARCHIVE_CACHE_MB,
             extra: toml::Table::new(),
         }
     }
+}
+
+impl LibraryConfig {
+    /// Room for the copies, for the runtime.
+    pub(crate) fn archive_cache_bytes(&self) -> u64 {
+        self.archive_cache_mb
+            .max(MIN_ARCHIVE_CACHE_MB)
+            .saturating_mul(1_000_000)
+    }
+}
+
+/// A negative number is only too low: it must not lock the whole file. The bounds are those of `Config::sanitize`.
+fn archive_cache_mb<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    Ok(u64::try_from(i64::deserialize(d)?).unwrap_or(0))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -26,10 +26,7 @@ pub(super) fn show(
 
         if let Some(confirm) = overlay.confirm_load {
             ui.label(RichText::new(text::STATE_CONFIRM_TITLE).strong());
-            ui.colored_label(
-                crate::theme::WARN,
-                text::state_confirm(confirm.slot, confirm.has_disks),
-            );
+            ui.colored_label(crate::theme::WARN, text::state_confirm(&confirm));
             // The safe answer comes first and has the focus.
             if button(ui, text::NO, true, &mut overlay.focus_first) {
                 overlay.confirm_load = None;

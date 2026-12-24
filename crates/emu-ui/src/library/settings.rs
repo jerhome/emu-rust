@@ -9,7 +9,7 @@ use emu_assets::Secret;
 use emu_library::systems;
 
 use super::{Level, LibraryUi, Page, text, weak};
-use crate::config_library::{IgdbConfig, ScreenScraperConfig};
+use crate::config_library::{IgdbConfig, MIN_ARCHIVE_CACHE_MB, ScreenScraperConfig};
 
 const KNOWN_SOURCES: [&str; 3] = ["libretro", "screenscraper", "igdb"];
 
@@ -245,6 +245,8 @@ impl LibraryUi {
                     self.gamepad_section(ui);
                     ui.separator();
                     self.computers_section(ui);
+                    ui.separator();
+                    self.archive_cache_section(ui);
                     ui.separator();
                     self.dos_cache_section(ui);
                     ui.separator();
@@ -565,6 +567,29 @@ impl LibraryUi {
         weak(ui, text::AUTO_FAST_LOAD_NOTE);
     }
 
+    /// `[library] archive_cache_mb` (ADR 0027). Two buttons, never disabled: a field to type in, or a button that
+    /// loses the focus at the minimum, would stop a pad.
+    fn archive_cache_section(&mut self, ui: &mut Ui) {
+        self.section_title(ui, text::ARCHIVE_CACHE_SECTION, help_anchor::SETTINGS);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(text::ARCHIVE_CACHE_LABEL);
+            let mb = self.config.library.archive_cache_mb;
+            let mut wanted = mb;
+            if ui.button("-").clicked() {
+                wanted = less_cache(mb);
+            }
+            ui.label(text::archive_cache_size(mb));
+            if ui.button("+").clicked() {
+                wanted = more_cache(mb);
+            }
+            if wanted != mb {
+                self.config.library.archive_cache_mb = wanted;
+                self.settings.dirty = true;
+            }
+        });
+        weak(ui, text::ARCHIVE_CACHE_NOTE);
+    }
+
     fn credentials_section(&mut self, ui: &mut Ui) {
         self.section_title(ui, text::CREDENTIALS_TITLE, help_anchor::SETTINGS);
         weak(ui, text::CREDENTIALS_NOTE);
@@ -669,6 +694,20 @@ impl LibraryUi {
     }
 }
 
+/// Step of the buttons: a value typed in `config.toml` goes to the nearest multiple on its way.
+const CACHE_STEP_MB: u64 = 500;
+
+fn less_cache(mb: u64) -> u64 {
+    (mb.saturating_sub(1) / CACHE_STEP_MB * CACHE_STEP_MB).max(MIN_ARCHIVE_CACHE_MB)
+}
+
+fn more_cache(mb: u64) -> u64 {
+    // A TOML integer is signed.
+    (mb / CACHE_STEP_MB * CACHE_STEP_MB)
+        .saturating_add(CACHE_STEP_MB)
+        .min(i64::MAX.unsigned_abs())
+}
+
 fn plain_field(ui: &mut Ui, label: &str, value: &mut String) -> bool {
     ui.horizontal(|ui| {
         ui.label(format!("{label} :"));
@@ -690,5 +729,19 @@ mod help_tests {
                 "ancre absente : {a}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::{less_cache, more_cache};
+
+    #[test]
+    fn the_room_goes_by_steps_from_any_value() {
+        assert_eq!((less_cache(2000), more_cache(2000)), (1500, 2500));
+        assert_eq!((less_cache(1234), more_cache(1234)), (1000, 1500));
+        assert_eq!(less_cache(1000), 1000);
+        let most = i64::MAX.unsigned_abs();
+        assert_eq!(more_cache(most), most, "still writable in the file");
     }
 }

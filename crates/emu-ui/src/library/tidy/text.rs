@@ -60,6 +60,8 @@ pub const HINT: &str =
 pub const REFUSED_SCAN: &str = "Rangement impossible pendant un scan : attendez la fin du scan.";
 pub const REFUSED_DOWNLOAD: &str =
     "Rangement impossible pendant un téléchargement : attendez qu'il se termine.";
+pub const REFUSED_EXTRACTION: &str = "Rangement impossible, tâche en cours : un jeu est tiré de son archive. \
+                                      Attendez la fin.";
 pub const REFUSED_GAME: &str = "Rangement impossible pendant une partie.";
 pub const REFUSED_NO_DB: &str = "Rangement impossible : la bibliothèque est indisponible.";
 
@@ -135,12 +137,14 @@ pub fn destination(to: &Path) -> String {
     format!("vers roms/{}", path(to))
 }
 
-pub fn reason(r: TidyReason) -> &'static str {
+/// `sure`: nothing is left for the user to check.
+pub fn reason(r: TidyReason, sure: bool) -> &'static str {
     match r {
         TidyReason::Library => "déjà dans la bibliothèque",
         TidyReason::Header => "reconnu par son en-tête",
         TidyReason::DatHash => "reconnu par son empreinte (DAT)",
         TidyReason::ArchiveContent => "d'après le contenu de l'archive",
+        TidyReason::DatName if sure => "reconnu par son nom exact (DAT)",
         TidyReason::DatName => "d'après son nom (DAT) : à vérifier",
         TidyReason::Extension => "d'après son extension",
         TidyReason::DosFolder => "dossier avec un programme : jeu DOS probable, à vérifier",
@@ -155,6 +159,10 @@ pub const UNKNOWN: &str = "système inconnu : laissé en place";
 pub fn resolved(system: &str) -> String {
     format!("résolu : {}", system_name(system))
 }
+
+/// Second line of a CD inside a `.zip` or `.7z`, which emu-rust tidies but does not extract yet (ADR 0027, 8.1.1).
+pub const ARCHIVED_DISC: &str = "CD dans une archive : le ranger ne suffit pas, ce jeu reste refusé au lancement en \
+                                 8.1. Décompressez-le pour y jouer.";
 
 pub const OTHER_SYSTEM: &str = "Autre système…";
 
@@ -189,7 +197,6 @@ pub fn block(b: &TidyBlock) -> String {
         }
         TidyBlock::UngroupedTracks => "pistes sans fichier .cue impossibles à regrouper".to_owned(),
         TidyBlock::Symlink => "lien symbolique : jamais suivi".to_owned(),
-        TidyBlock::DiscInArchive => "image de CD dans une archive : non prise en charge".to_owned(),
         TidyBlock::DestinationNotPlainDir { dir } => format!(
             "roms/{} n'est pas un vrai dossier (lien ou fichier)",
             path(dir)

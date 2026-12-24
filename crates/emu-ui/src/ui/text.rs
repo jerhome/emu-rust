@@ -2,6 +2,7 @@
 
 use emu_runtime::{AudioStatus, JoypadButton};
 
+use crate::game_identity::StateDoubts;
 use crate::keyboard::PadStyle;
 use winit::keyboard::KeyCode;
 
@@ -483,7 +484,8 @@ pub const DISKS_RESET: &str = "Réinitialiser les disquettes…";
 pub const DISKS_RESET_CONFIRM: &str = "Les copies de travail (avec la progression enregistrée sur les \
                                        disquettes), disquettes ajoutées comprises, ainsi que les disquettes de \
                                        sauvegarde créées par le core, seront effacées et le jeu redémarré depuis \
-                                       vos fichiers d'origine, qui ne sont jamais modifiés. Confirmer ?";
+                                       vos fichiers d'origine, qui ne sont jamais modifiés. Les sauvegardes d'état faites avant \
+                                       ne pourront plus être chargées. Confirmer ?";
 pub const DISKS_RESET_YES: &str = "Oui, réinitialiser";
 pub const DISKS_HINT: &str =
     "Entrée sur une disquette : l'insérer. Raccourci : touche hôte + D (suivante).";
@@ -868,8 +870,8 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> 
             "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
              Réglages.",
             sanitize_core_line(archive),
-            format_size(*needed),
-            format_size(*limit)
+            in_mo(*needed),
+            in_mo(*limit)
         )),
         E::PreparedFileRefused { name } => Some(format!(
             "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
@@ -1074,16 +1076,30 @@ pub const STATE_OTHER_CONTENT_DISKS: &str = "Cet état peut venir d'un autre fic
                                              modifier les disquettes de ce jeu.";
 pub const STATE_OTHER_CONTENT: &str = "Cet état peut venir d'un autre fichier du même nom.";
 pub const STATE_LOAD_YES: &str = "Oui, charger";
-pub const STATE_LOAD_UNCONFIRMED: &str = "Cet état peut venir d'un autre fichier du même nom : chargement \
-                                          annulé (menu indisponible pour confirmer).";
+/// Made before 8.1 by a core that writes to the paths kept in the state (ADR 0027).
+pub const STATE_OTHER_DISKS: &str = "Cet état a été fait avant la version 8.1 : le charger peut faire écrire le jeu \
+                                     sur d'autres disquettes que celles de la partie, même celles d'un autre jeu.";
 
-pub fn state_confirm(slot: u8, has_disks: bool) -> String {
-    let what = if has_disks {
+fn state_doubts(doubts: StateDoubts, has_disks: bool) -> String {
+    let content = doubts.other_content.then_some(if has_disks {
         STATE_OTHER_CONTENT_DISKS
     } else {
         STATE_OTHER_CONTENT
-    };
-    format!("État {slot} : {what}")
+    });
+    let disks = doubts.other_disks.then_some(STATE_OTHER_DISKS);
+    let said: Vec<&str> = content.into_iter().chain(disks).collect();
+    said.join(" ")
+}
+
+pub fn state_confirm(confirm: &super::ConfirmLoad) -> String {
+    let why = state_doubts(confirm.doubts, confirm.has_disks);
+    format!("État {} : {why}", confirm.slot)
+}
+
+/// No menu to ask in: the state is not loaded.
+pub fn state_unconfirmed(doubts: StateDoubts) -> String {
+    let why = state_doubts(doubts, false);
+    format!("{why} Chargement annulé (menu indisponible pour confirmer).")
 }
 
 pub const DISKS_ADDED: &str = "Disquettes ajoutées (Entrée : retirer…) :";
@@ -1103,6 +1119,11 @@ pub const DISKS_CLEAN_NONE: &str = "Aucune copie inutilisée.";
 pub const DISKS_ADOPT: &str = "Reprendre";
 pub const DISKS_CLEAN_YES: &str = "Oui, supprimer";
 pub const STALE_PLAYLIST: &str = "ancienne liste .m3u";
+
+/// Millions of bytes, rounded up: the unit of the setting `[library] archive_cache_mb`.
+fn in_mo(bytes: u64) -> String {
+    format!("{} Mo", bytes.div_ceil(1_000_000))
+}
 
 /// `1,4 Mo`, `720 Ko`, `12 octets`.
 pub fn format_size(bytes: u64) -> String {
@@ -1527,13 +1548,18 @@ mod tests {
     fn a_cache_too_small_is_explained_in_french_and_clean() {
         let e = emu_runtime::RuntimeError::CacheTooSmall {
             archive: "Ke\u{202E}en\n.7z".to_owned(),
-            needed: 3 << 30,
-            limit: 2 << 30,
+            needed: 3_221_225_473,
+            limit: 2_000_000_000,
         };
         let shown = preparation_error(&e);
         assert!(shown.starts_with("Ke en .7z : "), "{shown}");
         assert!(
             shown.contains("augmentez le cache dans les Réglages"),
+            "{shown}"
+        );
+        // The figure of the settings, which are in Mo too.
+        assert!(
+            shown.contains("occupe 3222 Mo, plus que le cache (2000 Mo)"),
             "{shown}"
         );
         assert_eq!(extraction_error(&e), Some(shown));

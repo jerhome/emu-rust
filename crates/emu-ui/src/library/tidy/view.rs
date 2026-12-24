@@ -54,6 +54,7 @@ impl LibraryUi {
             download: self.dat.is_some() || self.dat_download.is_some() || self.cores.installing(),
             game: self.cores.in_use().is_some(),
             no_db: self.db.is_none(),
+            extraction: self.preparing(),
         }
     }
 
@@ -561,10 +562,13 @@ fn unit_row(ui: &mut Ui, p: &Preview, index: usize, actions: &mut Vec<Action>) {
         }
         match (&u.status, kind) {
             (emu_library::TidyStatus::Sure(r), _) => {
-                weak(ui, format!("{} · {}", text::SURE, text::reason(*r)))
+                weak(ui, format!("{} · {}", text::SURE, text::reason(*r, true)))
             }
             (emu_library::TidyStatus::Suggested(r), _) => {
-                ui.colored_label(INFO, format!("{} · {}", text::SUGGESTED, text::reason(*r)));
+                ui.colored_label(
+                    INFO,
+                    format!("{} · {}", text::SUGGESTED, text::reason(*r, false)),
+                );
             }
             (_, RowKind::Resolved) => {
                 ui.colored_label(
@@ -583,6 +587,9 @@ fn unit_row(ui: &mut Ui, p: &Preview, index: usize, actions: &mut Vec<Action>) {
     });
     if p.is_bios_unit(u.id) {
         ui.colored_label(INFO, RichText::new(text::BIOS_UNIT).small());
+    }
+    if super::is_archived_disc(u) {
+        ui.colored_label(INFO, RichText::new(text::ARCHIVED_DISC).small());
     }
     if let Some((from, to)) = &u.system_change {
         ui.colored_label(ERROR, RichText::new(text::system_change(from, to)).small());
