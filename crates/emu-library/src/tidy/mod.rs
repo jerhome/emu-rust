@@ -131,11 +131,12 @@ pub enum TidyReason {
     Library,
     /// Header probe (`disc_info`, `probe_bin`, iNES, Mega Drive / 32X…).
     Header,
-    /// CRC32 / SHA1 (or serial, track 01) in an imported DAT; every track of a CD in a `.zip` or `.7z`.
+    /// CRC32 / SHA1 (or serial, track 01) in an imported DAT; also the first track of a CD in a `.zip` or `.7z`.
     DatHash,
     /// Extensions of the entries of a `.zip` or `.7z`.
     ArchiveContent,
-    /// Name present in exactly one DAT (`Suggested`; `Sure` for a CD in a `.zip` or `.7z` of exactly that name).
+    /// Name present in exactly one DAT (`Suggested`); `Sure` for a CD in a `.zip` or `.7z` one
+    /// track of which is of that very game.
     DatName,
     /// Extension of exactly one system.
     Extension,

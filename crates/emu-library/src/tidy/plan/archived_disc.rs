@@ -1,6 +1,6 @@
 //! System of a CD inside a `.zip` or `.7z` (ADR 0027 « Rangement », ADR 0023 §4.3), from the header of the archive
-//! alone: nothing is decoded. The libretro Redump DATs list the first track of a disc, so a CD of several tracks is
-//! mostly recognised by its name.
+//! alone: nothing is decoded. The libretro Redump DATs list one file per disc, its first track: the other tracks are
+//! always unknown.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -13,15 +13,15 @@ use rusqlite::Connection;
 use super::{Classified, stem};
 use crate::archive::{Listed, is_archive_ext};
 use crate::catalog::Catalog;
-use crate::db::{dat_lines, db_error};
-use crate::scan::{is_cancelled, is_disc_image, is_m3u, lower_ext};
+use crate::db::{SEGA_32X, dat_lines, db_error};
+use crate::scan::{audio_track_name, is_cancelled, is_disc_image, is_m3u, lower_ext};
 use crate::tidy::{TidyReason, TidyStatus};
 use crate::{LibraryError, SystemInfo};
 
-/// Files that may be a part of the disc and that no DAT line can vouch for (`.chd` and `.pbp` too).
-const UNCHECKED: &[&str] = &[
-    "wav", "mp3", "ogg", "flac", "ape", "raw", "img", "mdf", "nrg", "cdi", "ecm",
-];
+/// Audio tracks of a `.cue`, in no DAT.
+const AUDIO: &[&str] = &["wav", "mp3", "ogg", "flac", "ape", "raw"];
+/// Images that emu-rust does not check: maybe another disc (`.chd` and `.pbp` too).
+const UNCHECKED: &[&str] = &["img", "mdf", "nrg", "cdi", "ecm"];
 
 /// `(system id, game)` of the DAT lines of one track.
 type Lines = BTreeSet<(String, String)>;
@@ -68,17 +68,19 @@ impl<'c> Dats<'c> {
         Ok(found)
     }
 
-    /// Lines of each distinct track; none for a track without CRC32.
+    /// Lines of each track; none for a track without CRC32.
     fn lines_of(
         &self,
         contents: &Contents,
         cancel: &AtomicBool,
     ) -> Result<Vec<Rc<Lines>>, LibraryError> {
-        let lines = |track: &Option<(u32, u64)>| {
+        let lines = |track: &Track| {
             if is_cancelled(cancel) {
                 return Err(LibraryError::Cancelled);
             }
-            track.map_or_else(|| Ok(Rc::default()), |(crc, size)| self.lines(crc, size))
+            track
+                .id
+                .map_or_else(|| Ok(Rc::default()), |(crc, size)| self.lines(crc, size))
         };
         contents.tracks.iter().map(lines).collect()
     }
@@ -99,14 +101,23 @@ impl<'c> Dats<'c> {
     }
 }
 
+/// A `.bin` or `.iso`.
+struct Track {
+    /// `(crc32, size)`; `None`: the header has no CRC32.
+    id: Option<(u32, u64)>,
+    iso: bool,
+    /// Named `(Track 02)` or more.
+    secondary: bool,
+}
+
 #[derive(Default)]
 struct Contents {
-    /// Number of `.bin` and `.iso`.
-    files: usize,
-    /// Their distinct `(crc32, size)`; `None`: the header has no CRC32.
-    tracks: BTreeSet<Option<(u32, u64)>>,
+    tracks: Vec<Track>,
+    /// Number of `.cue`.
+    sheets: usize,
     /// Extensions of an official system, `.bin` and playlists excepted: what the user's choices come from.
     extensions: BTreeSet<String>,
+    /// [`UNCHECKED`], `.chd` or `.pbp`.
     unchecked: bool,
     /// A game file that is not of a disc, or an archive.
     other_game: bool,
@@ -125,11 +136,16 @@ impl Contents {
             };
             let size = entry.info.size;
             if ext == "bin" || ext == "iso" {
-                c.files += 1;
-                c.tracks.insert(entry.info.crc32.map(|crc| (crc, size)));
-            } else if UNCHECKED.contains(&ext.as_str()) || (is_disc_image(&ext) && ext != "cue") {
+                c.tracks.push(Track {
+                    id: entry.info.crc32.map(|crc| (crc, size)),
+                    iso: ext == "iso",
+                    secondary: audio_track_name(Path::new(name)),
+                });
+            } else if ext == "cue" {
+                c.sheets += 1;
+            } else if UNCHECKED.contains(&ext.as_str()) || is_disc_image(&ext) {
                 c.unchecked = true;
-            } else if ext != "cue" && !is_m3u(&ext) {
+            } else if !AUDIO.contains(&ext.as_str()) && !is_m3u(&ext) {
                 if size == 0 || !(is_archive_ext(&ext) || !cat.for_extension(&ext).is_empty()) {
                     continue;
                 }
@@ -143,18 +159,11 @@ impl Contents {
         c
     }
 
-    /// The one game listing every track, if it is of a disc system; `None` at the least doubt, two editions with the
-    /// same tracks included.
-    fn game(&self, dats: &Dats<'_>, lines: &[Rc<Lines>]) -> Option<(String, String)> {
-        if self.unchecked || self.other_game || self.locked {
-            return None;
-        }
-        let (first, others) = lines.split_first()?;
-        let mut common = first
-            .iter()
-            .filter(|line| others.iter().all(|l| l.contains(line)));
-        let game = common.next()?;
-        (common.next().is_none() && dats.is_disc(&game.0)).then(|| game.clone())
+    /// Whether a file beside the recognised tracks may be another disc.
+    fn another_disc(&self, lines: &[Rc<Lines>]) -> bool {
+        let stray = |t: &Track| t.iso || self.sheets > 1 || (self.sheets == 0 && !t.secondary);
+        let mut unknown = self.tracks.iter().zip(lines).filter(|(_, l)| l.is_empty());
+        self.unchecked || unknown.any(|(t, _)| stray(t))
     }
 }
 
@@ -166,18 +175,18 @@ pub(super) fn may_be_disc(
     cancel: &AtomicBool,
 ) -> Result<bool, LibraryError> {
     let contents = Contents::of(dats.cat, entries);
-    if contents.files == 0 || contents.other_game {
+    if contents.tracks.is_empty() || contents.other_game {
         return Ok(false);
     }
     let lines = dats.lines_of(&contents, cancel)?;
     let of_disc = lines
         .iter()
         .any(|l| l.iter().any(|(system, _)| dats.is_disc(system)));
-    Ok(of_disc || (contents.files > 1 && lines.iter().any(|l| l.is_empty())))
+    Ok(of_disc || (contents.tracks.len() > 1 && lines.iter().any(|l| l.is_empty())))
 }
 
-/// The archive at `path` holds a CD, or a `.bin` that nothing identifies: sure by its tracks, else by its exact name,
-/// else the user's choice.
+/// The archive at `path` holds a CD, or a `.bin` that nothing identifies. Sure when the recognised tracks are of one
+/// game, by themselves or with the exact name of the file; suggested by that name alone; else the user's choice.
 pub(super) fn classify(
     dats: &Dats<'_>,
     path: &Path,
@@ -188,39 +197,55 @@ pub(super) fn classify(
     if contents.locked {
         return Ok(Classified::status(TidyStatus::Unknown));
     }
-    let name = stem(path);
-    let lines = dats.lines_of(&contents, cancel)?;
-    if let Some((system, game)) = contents.game(dats, &lines) {
-        return Ok(Classified::sure(&system, TidyReason::DatHash, game));
-    }
     // Without a disc image, a `.bin` may be a track of any disc as well as a cartridge.
     let bare = !contents.extensions.iter().any(|e| is_disc_image(e));
-    let choices: Vec<&SystemInfo> = dats
-        .official()
-        .filter(|s| {
-            let takes = |e: &String| contents.extensions.contains(e) || (bare && e == "bin");
-            (bare && s.disc) || s.extensions.iter().any(takes)
-        })
-        .collect();
-    if !contents.other_game {
-        let mut named = Vec::new();
-        for system in &choices {
-            if dats.has_game(&system.id, &name)? {
-                named.push(*system);
-            }
-        }
-        if let [one] = named.as_slice() {
-            let contradicted = lines
-                .iter()
-                .any(|l| !l.is_empty() && l.iter().all(|(s, _)| *s != one.id));
-            if one.disc && !contradicted {
-                return Ok(Classified::sure(&one.id, TidyReason::DatName, name));
-            }
+    let may_hold = |s: &SystemInfo| {
+        let cartridge = || s.id == SEGA_32X || s.extensions.iter().any(|e| e == "bin");
+        (bare && (s.disc || cartridge()))
+            || s.extensions.iter().any(|e| contents.extensions.contains(e))
+    };
+    let choices: Vec<&SystemInfo> = dats.official().filter(|s| may_hold(s)).collect();
+    let ambiguous = Classified::ambiguous(choices.iter().map(|s| s.id.clone()).collect());
+    if contents.other_game {
+        return Ok(ambiguous);
+    }
+    let name = stem(path);
+    let mut named = Vec::new();
+    for system in &choices {
+        if dats.has_game(&system.id, &name)? {
+            named.push(*system);
         }
     }
-    Ok(Classified::ambiguous(
-        choices.iter().map(|s| s.id.clone()).collect(),
-    ))
+    let lines = dats.lines_of(&contents, cancel)?;
+    let known: Vec<&Rc<Lines>> = lines.iter().filter(|l| !l.is_empty()).collect();
+    let Some((first, others)) = known.split_first() else {
+        return Ok(match named.as_slice() {
+            [one] if one.disc => Classified::suggested(&one.id, TidyReason::DatName, name),
+            _ => ambiguous,
+        });
+    };
+    // The games that every recognised track is of.
+    let common: Vec<&(String, String)> = first
+        .iter()
+        .filter(|line| others.iter().all(|l| l.contains(line)))
+        .collect();
+    if let [(system, game)] = common.as_slice()
+        && dats.is_disc(system)
+        && !contents.another_disc(&lines)
+        // A file named like another game contradicts its tracks.
+        && (named.is_empty() || *game == name)
+    {
+        return Ok(Classified::sure(system, TidyReason::DatHash, game.clone()));
+    }
+    let same_name: Vec<&str> = common
+        .iter()
+        .filter(|(_, game)| *game == name)
+        .map(|(system, _)| system.as_str())
+        .collect();
+    Ok(match same_name.as_slice() {
+        [system] if dats.is_disc(system) => Classified::sure(system, TidyReason::DatName, name),
+        _ => ambiguous,
+    })
 }
 
 #[cfg(test)]
@@ -239,8 +264,13 @@ mod tests {
         let cat = Catalog::official();
         let dats = Dats::new(&cat, &lib.conn);
         let contents = Contents {
-            files: 2,
-            tracks: [Some((1, 10)), None].into(),
+            tracks: [Some((1, 10)), None]
+                .map(|id| Track {
+                    id,
+                    iso: false,
+                    secondary: false,
+                })
+                .into(),
             ..Contents::default()
         };
         let cancel = AtomicBool::new(true);

@@ -23,6 +23,8 @@ type Doubt<'a> = (&'a str, Vec<File<'a>>, &'a [&'a str]);
 const BOTH: [&str; 2] = ["zip", "7z"];
 /// Official systems accepting a `.cue` or an `.iso`, in catalog order.
 const DISC_SYSTEMS: [&str; 4] = ["megacd", "dos", "psx", "3do"];
+/// And those a `.bin` alone may be of.
+const LONE: [&str; 5] = ["megadrive", "megacd", "32x", "psx", "3do"];
 const EUROPE: &str = "Foo - The Game (Europe)";
 
 fn pack(format: &str, files: Files<'_>) -> Vec<u8> {
@@ -128,111 +130,105 @@ fn assert_ambiguous(unit: &TidyUnit, candidates: &[&str], what: &str) {
 
 // ------------------------------------------------------------------------------------------------ CD in an archive
 
+#[track_caller]
+fn assert_suggested(unit: &TidyUnit, system: &str, title: &str, what: &str) {
+    let suggested = TidyStatus::Suggested(TidyReason::DatName);
+    assert_eq!(unit.status, suggested, "{what}: {unit:#?}");
+    assert_eq!(unit.system.as_deref(), Some(system), "{what}");
+    assert_eq!(unit.title, title, "{what}");
+}
+
+/// The DATs list the first track only: the others are unknown.
 #[test]
-fn a_cd_whose_tracks_are_all_of_one_dat_game_is_sure() {
+fn a_cd_whose_first_track_is_of_one_dat_game_is_sure() {
     let (t1, t2, iso) = (noise(9000, 1), noise(5000, 2), noise(7000, 3));
+    let sheet: File<'_> = ("d/a.cue", b"any text");
     for format in BOTH {
         for system in ["megacd", "psx", "3do"] {
             let mut case = Case::new();
             import(
                 &mut case.lib,
                 system,
-                &[(EUROPE, &[&t1, &t2]), ("Image (USA)", &[&iso])],
+                &[(EUROPE, &[&t1]), ("Image (USA)", &[&iso])],
             );
             let check = |files: Files<'_>, title: &str| {
                 let unit = planned(&case, format, "whatever", files);
-                let what = format!("{format} {system} {title}");
+                let names: Vec<&str> = files.iter().map(|f| f.0).collect();
+                let what = format!("{format} {system} {names:?}");
                 assert_sure(&unit, system, TidyReason::DatHash, title, &what);
             };
+            check(&[sheet, ("d/a.bin", &t1)], EUROPE);
+            check(&[sheet, ("d/2.bin", &t2), ("d/1.BIN", &t1)], EUROPE);
             check(
-                &[
-                    ("d/a.cue", b"any text"),
-                    ("d/a1.bin", &t1),
-                    ("d/A2.BIN", &t2),
-                ],
+                &[sheet, ("1.bin", &t1), ("2.wav", &t2), ("3.bin", b"")],
                 EUROPE,
             );
             check(&[("a.iso", &iso), ("readme.txt", b"hello")], "Image (USA)");
             // Without its `.cue`, still that disc and not a Mega Drive cartridge.
-            check(&[("a1.bin", &t1), ("a2.bin", &t2)], EUROPE);
+            check(
+                &[("a (Track 1).bin", &t1), ("a (Track 2).bin", &t2)],
+                EUROPE,
+            );
+            check(&[("a.bin", &t1)], EUROPE);
         }
     }
 }
 
 #[test]
-fn a_track_shared_by_several_games_only_counts_with_the_others() {
-    let (own, silence) = (noise(9000, 1), vec![0; 4704]);
-    let (eu, us) = ("Foo (Europe)", "Foo (USA)");
-    for format in BOTH {
-        let mut case = Case::new();
-        import(&mut case.lib, "psx", &[(eu, &[&own, &silence])]);
-        import(&mut case.lib, "megacd", &[("Bar (Japan)", &[&silence])]);
-        let sheet: File<'_> = ("a.cue", b"x");
-        let both = [sheet, ("1.bin", &own), ("2.bin", &silence)];
-        let unit = planned(&case, format, "x", &both);
-        assert_sure(&unit, "psx", TidyReason::DatHash, eu, format);
-        // Alone it says nothing: two systems have it.
-        let unit = planned(&case, format, "x", &[sheet, ("2.bin", &silence)]);
-        assert_ambiguous(&unit, &DISC_SYSTEMS, format);
-
-        // Two editions with the same tracks: they do not name one game.
-        let mut case = Case::new();
-        import(&mut case.lib, "psx", &[(eu, &[&own]), (us, &[&own])]);
-        let unit = planned(&case, format, "x", &[sheet, ("1.bin", &own)]);
-        assert_ambiguous(&unit, &DISC_SYSTEMS, format);
-    }
-}
-
-#[test]
 fn any_doubt_about_a_cd_leaves_the_choice_to_the_user() {
-    let (t1, t2) = (noise(9000, 1), noise(5000, 2));
-    let (other, rom, foreign) = (noise(8000, 3), noise(4096, 4), noise(6000, 5));
+    let (t1, other) = (noise(9000, 1), noise(8000, 3));
+    let (rom, foreign) = (noise(4096, 4), noise(6000, 5));
     let sheet: File<'_> = ("a.cue", b"x");
-    let (one, two): (File<'_>, File<'_>) = (("1.bin", &t1), ("2.bin", &t2));
+    let second: File<'_> = ("b.cue", b"x");
+    let one: File<'_> = ("1.bin", &t1);
     let with_md = ["megadrive", "megacd", "dos", "psx", "3do"];
     let cases: Vec<Doubt<'_>> = vec![
         ("no track", vec![sheet], &DISC_SYSTEMS),
+        ("unknown", vec![sheet, ("a.bin", &rom)], &DISC_SYSTEMS),
         (
-            "unknown track",
-            vec![sheet, one, ("3.bin", &rom)],
+            "two discs",
+            vec![sheet, one, second, ("b.bin", &other)],
             &DISC_SYSTEMS,
         ),
         (
-            "two discs",
-            vec![sheet, one, ("b.cue", b"x"), ("b.bin", &other)],
+            "one disc of two",
+            vec![sheet, one, second, ("b.bin", &rom)],
+            &DISC_SYSTEMS,
+        ),
+        (
+            "another image",
+            vec![sheet, one, ("b.iso", &rom)],
             &DISC_SYSTEMS,
         ),
         (
             "two systems",
-            vec![sheet, one, ("b.iso", &foreign)],
-            &DISC_SYSTEMS,
-        ),
-        (
-            "audio file",
-            vec![sheet, one, ("2.wav", &t2)],
+            vec![sheet, one, ("2.bin", &foreign)],
             &DISC_SYSTEMS,
         ),
         ("chd", vec![("a.chd", &t1)], &DISC_SYSTEMS),
         (
-            "cartridge",
-            vec![sheet, one, two, ("rom.md", &rom)],
-            &with_md,
-        ),
-        ("nested", vec![sheet, one, ("in.zip", &rom)], &DISC_SYSTEMS),
-        (
-            "empty track",
-            vec![sheet, one, ("2.bin", b"")],
+            "chd beside",
+            vec![sheet, one, ("b.chd", &rom)],
             &DISC_SYSTEMS,
         ),
+        ("cartridge", vec![sheet, one, ("rom.md", &rom)], &with_md),
+        ("nested", vec![sheet, one, ("in.zip", &rom)], &DISC_SYSTEMS),
+        ("image", vec![sheet, one, ("b.img", &rom)], &DISC_SYSTEMS),
         // One system takes a `.pbp`: its extension is no proof.
         ("pbp", vec![("a.pbp", &t1)], &["psx"]),
+        // Without a `.cue`, only its name could make the other file a track of the same disc.
+        (
+            "no sheet",
+            vec![("a (Disc 1).bin", &t1), ("a (Disc 2).bin", &rom)],
+            &LONE,
+        ),
     ];
     for format in BOTH {
         let mut case = Case::new();
         import(
             &mut case.lib,
             "psx",
-            &[(EUROPE, &[&t1, &t2]), ("Bar (USA)", &[&other])],
+            &[(EUROPE, &[&t1]), ("Bar (USA)", &[&other])],
         );
         import(&mut case.lib, "3do", &[("Baz (USA)", &[&foreign])]);
         for (what, files, candidates) in &cases {
@@ -262,16 +258,43 @@ fn a_track_without_crc_is_an_unknown_track() {
     archive.entries[1].crc = None;
     case.put("x.7z", &archive.build());
     assert_ambiguous(&case.only(), &DISC_SYSTEMS, "no crc");
-    fs::rename(
-        case.fx.roms.join("x.7z"),
-        case.fx.roms.join(format!("{EUROPE}.7z")),
-    )
-    .unwrap();
-    assert_sure(&case.only(), "psx", TidyReason::DatName, EUROPE, "by name");
+    let named = case.fx.roms.join(format!("{EUROPE}.7z"));
+    fs::rename(case.fx.roms.join("x.7z"), named).unwrap();
+    assert_suggested(&case.only(), "psx", EUROPE, "by name");
+}
+
+/// Two editions often have the same first track: the name tells them apart.
+#[test]
+fn the_exact_name_is_sure_when_a_track_is_of_that_game() {
+    let (t1, rom) = (noise(9000, 1), noise(4096, 3));
+    let (eu, us) = ("Foo (Europe)", "Foo (USA)");
+    let sheet: File<'_> = ("a.cue", b"x");
+    for format in BOTH {
+        let mut case = Case::new();
+        import(&mut case.lib, "psx", &[(eu, &[&t1]), (us, &[&t1])]);
+        // The same name in another DAT: the track decides.
+        import(&mut case.lib, "megacd", &[(us, &[&noise(10, 9)])]);
+        for (files, choices) in [
+            (
+                &[sheet, ("1.bin", &t1[..]), ("2.bin", &rom)][..],
+                &DISC_SYSTEMS[..],
+            ),
+            (&[("1.bin", &t1)], &LONE),
+        ] {
+            for name in [eu, us] {
+                let unit = planned(&case, format, name, files);
+                assert_sure(&unit, "psx", TidyReason::DatName, name, format);
+            }
+            for name in ["Foo", "foo (usa)", "Foo (Japan)"] {
+                let unit = planned(&case, format, name, files);
+                assert_ambiguous(&unit, choices, &format!("{format}: {name}"));
+            }
+        }
+    }
 }
 
 #[test]
-fn the_exact_name_of_one_dat_game_is_sure_when_the_tracks_do_not_contradict_it() {
+fn the_exact_name_alone_is_only_suggested() {
     let (t1, foreign, rom) = (noise(9000, 1), noise(8000, 2), noise(4096, 3));
     let sheet: File<'_> = ("a.cue", b"x");
     for format in BOTH {
@@ -279,7 +302,11 @@ fn the_exact_name_of_one_dat_game_is_sure_when_the_tracks_do_not_contradict_it()
         import(
             &mut case.lib,
             "psx",
-            &[(EUROPE, &[&t1]), ("Twice (USA)", &[&noise(10, 9)])],
+            &[
+                (EUROPE, &[&t1]),
+                ("Twice (USA)", &[&noise(10, 9)]),
+                ("Doom (USA)", &[&noise(13, 9)]),
+            ],
         );
         import(
             &mut case.lib,
@@ -291,12 +318,12 @@ fn the_exact_name_of_one_dat_game_is_sure_when_the_tracks_do_not_contradict_it()
         );
         import(&mut case.lib, "dos", &[("Port (1994)", &[&noise(12, 9)])]);
         for files in [
-            &[sheet, ("a.bin", &rom)][..],
-            &[sheet, ("1.bin", &t1), ("2.bin", &rom)],
+            &[sheet, ("a.bin", &rom[..])][..],
             &[("a.chd", &rom)],
+            &[("a.iso", &rom)],
         ] {
             let unit = planned(&case, format, EUROPE, files);
-            assert_sure(&unit, "psx", TidyReason::DatName, EUROPE, format);
+            assert_suggested(&unit, "psx", EUROPE, format);
         }
         let unknown = [sheet, ("a.bin", &rom[..])];
         for name in [
@@ -311,14 +338,31 @@ fn the_exact_name_of_one_dat_game_is_sure_when_the_tracks_do_not_contradict_it()
             let unit = planned(&case, format, name, &unknown);
             assert_ambiguous(&unit, &DISC_SYSTEMS, &format!("{format}: {name}"));
         }
-        // The name says PlayStation, the tracks 3DO: they win when all are known, else nothing is sure.
+        // The name says PlayStation, a track 3DO.
         let track: File<'_> = ("a.bin", &foreign);
-        let unit = planned(&case, format, EUROPE, &[sheet, track]);
-        assert_sure(&unit, "3do", TidyReason::DatHash, "Bar (USA)", format);
-        let unit = planned(&case, format, EUROPE, &[sheet, track, ("b.bin", &rom)]);
-        assert_ambiguous(&unit, &DISC_SYSTEMS, format);
+        for files in [&[sheet, track][..], &[sheet, track, ("b.bin", &rom)]] {
+            let unit = planned(&case, format, EUROPE, files);
+            assert_ambiguous(&unit, &DISC_SYSTEMS, format);
+        }
         let unit = planned(&case, format, EUROPE, &[sheet, ("a.md", &rom)]);
-        assert_ambiguous(&unit, &["megadrive", "megacd", "dos", "psx", "3do"], format);
+        let with_md = ["megadrive", "megacd", "dos", "psx", "3do"];
+        assert_ambiguous(&unit, &with_md, format);
+
+        // The game of another console, named like the PlayStation one.
+        let doom = "Doom (USA)";
+        case.put(
+            &format!("{doom}.{format}"),
+            &pack(format, &[("doom.bin", &rom)]),
+        );
+        assert_suggested(&case.only(), "psx", doom, format);
+        import(&mut case.lib, "32x", &[(doom, &[&noise(14, 9)])]);
+        assert_ambiguous(&case.only(), &LONE, format);
+        case.put(
+            &format!("{doom}.{format}"),
+            &pack(format, &[("doom.sfc", &rom)]),
+        );
+        let unit = case.only();
+        assert_sure(&unit, "snes", TidyReason::ArchiveContent, doom, format);
     }
 }
 
@@ -382,7 +426,6 @@ fn a_bin_that_nothing_identifies_is_never_sure() {
         ),
         ("cartridge and disc", vec![("a.bin", b"in two DATs")]),
     ];
-    let lone = ["megadrive", "megacd", "psx", "3do"];
     for format in BOTH {
         let mut case = Case::new();
         let games: &[(&str, &[&[u8]])] = &[
@@ -408,11 +451,11 @@ fn a_bin_that_nothing_identifies_is_never_sure() {
             };
             let what = format!("{format}: {what}");
             for name in ["x", "Both (USA)", "Cart only (USA)"] {
-                assert_ambiguous(&planned(name), &lone, &what);
+                assert_ambiguous(&planned(name), &LONE, &what);
             }
-            if !what.ends_with("listed cartridge and another") {
-                let unit = planned(EUROPE);
-                assert_sure(&unit, "megacd", TidyReason::DatName, EUROPE, &what);
+            // A track found in a DAT contradicts the name.
+            if !what.contains("listed") && !what.ends_with("and disc") {
+                assert_suggested(&planned(EUROPE), "megacd", EUROPE, &what);
             }
         }
     }
