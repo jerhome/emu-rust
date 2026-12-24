@@ -4,34 +4,32 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-24 12:40 (Mac) — #17 en cours
+## État au 2026-12-24 (Mac) — #17 fait sur `wip-8.1`
 
-- Branches locales, **non poussées** : `wip-8.1-runtime` (worktree `../emu-rust-wt81-rt`) et `wip-8.1-ui`
-  (`../emu-rust-wt81-ui`), à fusionner **ensemble** dans `wip-8.1` : l'interface n'a plus le refus provisoire.
-- Fait : tests du scan, disquettes `.7z`, dossiers de copies créés cachés, verrou par jeu, manifeste v2, « Jouer quand
-  même ». En cours : copie DOS, tests de bout en bout, relecture opus.
-- **puae, puae2021 et hatari retiennent le chemin des disquettes dans les sauvegardes d'état**
-  (`disk_paths_in_states.rs`) : si un autre fichier se trouve à ce chemin, il est modifié (puae) ou écrasé (hatari) ;
-  s'il n'y a rien, hatari perd les écritures. **À trancher avant le #18** : une copie retirée doit revenir au même
-  chemin, jamais donné à un autre jeu. Le risque existe déjà avant la 8.1 après « repartir de zéro ».
-
-## État au 2026-12-24 11:39 (Mac) — organisation du #17
-
-Accord de l'utilisateur le 2026-12-24 ; remplace l'ordre des agents écrit dans le ticket #17. Rien n'est encore codé.
-
-- **`library-assets` : presque rien à faire.** Le scan d'un `.7z` regroupe et ordonne déjà les disquettes et reconnaît
-  un jeu DOS (`sevenz_scan.rs`, `both_formats_follow_the_same_rules`, fait en #15). Ce test ne couvre que le CPC :
-  ajouter Amiga, Atari ST et C64.
-- **`runtime-av` et `ui` en parallèle**, un worktree et un dossier de compilation chacun :
-  1. `runtime-av` fixe d'abord les signatures pour le DOS (design §3.3), commitées avant que `ui` s'en serve ;
-  2. `ui` commence par « Jouer quand même » : `UnprotectedCopy` existe déjà (`TODO(#17)` de `launch_prepare.rs`).
-- **`runtime-av` en opus** pour la création sûre des copies, les verrous et le manifeste (sonnet par défaut), ce lot
-  seulement. Sa première tâche : vérifier avec puae et hatari, sur OVH, si les sauvegardes d'état retiennent le chemin
-  des disquettes ; la réponse peut changer la conception du #18.
-- Inchangé : une seule vérification complète à la fois sur OVH, `reviewer` opus avant le #18.
-- **Décision de l'utilisateur (2026-12-24)** : les cartouches d'ordinateur en `.7z` (C64 `.crt`, MSX) suivent la règle
-  des cartouches de console : extraites dans un dossier temporaire, supprimé à la fin de la partie. À porter à
-  l'ADR 0027 pendant le #17.
+- **#15, #16, #17 faits.** Disquettes et jeux DOS en `.7z`, verrou par jeu, dossiers de copies créés cachés, manifeste
+  v2, « Jouer quand même », refus provisoire retiré. **Suite** : trancher le point ci-dessous, puis `/clear` et
+  `/mattpocock-skills:implement #18`, ensuite #19.
+- **À trancher par l'utilisateur AVANT le #18.** puae, puae2021 et hatari retiennent le chemin des disquettes dans les
+  sauvegardes d'état (`disk_paths_in_states.rs`) : un autre fichier à ce chemin est modifié (puae) ou écrasé (hatari) ;
+  s'il n'y a rien, hatari perd les écritures. Le risque existe déjà en 8.0 après « repartir de zéro ». Recommandation
+  du `reviewer`, partagée par la session principale :
+  1. ne jamais retirer la copie d'un jeu qui a une sauvegarde d'état (`PrepareOptions` devra connaître ce dossier) ;
+  2. noter le dossier de travail dans l'en-tête de l'état, et refuser le chargement s'il a changé ;
+  3. reste à décider : états d'avant cette règle (proposé : confirmation, « Non » par défaut, puae et hatari seulement)
+     et dossier de sauvegardes déplacé (proposé : refus expliqué).
+- **Session « Jouer quand même »** : ni sauvegarde d'état ni réinitialisation (elles viseraient les vraies copies).
+- **Dettes du #17** :
+  - deux fenêtres qui ajoutent une disquette au même jeu au même instant (antérieur, correction non simple) ;
+  - ajout d'une disquette `.7z` en cours de partie et attente du verrou : sur le fil de l'interface ;
+  - `.cpr` dans une archive : lancé sans le modèle 6128+ (`.zip` aussi) ;
+  - core DOS qui lit `7z` puis perd son `.info` : progression cherchée sous un autre nom, masquée mais pas perdue ;
+  - refontes proposées par le `code-review` : `fill`, `Added::write`, `Plan::new` / `Stage::add_source`, `Means` ;
+  - `.zip` et images nues : source relue par son chemin après l'ouverture (corrigé pour le `.7z`) ;
+  - `.7z` non essayé avec les vrais hatari et puae2021.
+- **À écrire en #19** : un `.7z` dont la liste prend plus de 10 s est refusé ; pas d'états après « Jouer quand même ».
+- **Méthode OVH** : un worktree et une copie `~/src/emu-rust-wt81-<agent>` par agent ; envoi par
+  `rsync -rlpz --checksum` (avec les dates, cargo croit à jour un fichier modifié pendant une compilation), en
+  protégeant `tests/roms` et `tests/cores`. Vrais cores et programmes libres : `~/src/emu-rust-wt81-assets/tests`.
 
 ## État au 2026-12-23 au soir — branche `wip-8.1`
 
@@ -44,17 +42,8 @@ Accord de l'utilisateur le 2026-12-24 ; remplace l'ordre des agents écrit dans 
   correction se fait dans les deux (le test d'égalité ne voit que les constantes).
 - **Décision du 2026-12-23** : un `.7z` lancé après le `.zip` du même nom devient « Jeu (2) » (ADR 0027), à écrire au
   CHANGELOG et au guide d'essai en #19.
-- **À reprendre en #17** :
-  - retirer le refus provisoire des disquettes et du DOS (`TODO(#17)`, `text::LAUNCH_7Z_DISKS`), `.m3u` citant un `.7z`
-    compris, en bibliothèque et en ligne de commande. **Ne pas livrer sans #17** : VICE, dont le `.info` omet `7z`,
-    recevait l'archive en 8.0 ;
-  - cartouches d'ordinateur en `.7z` (C64 `.crt`, MSX), refusées avec les disquettes : tranché le 2026-12-24, voir
-    plus haut ;
-  - `cap32` en `ContentSpec::File` ne recevrait que la première disquette ;
-  - disque ajouté du menu : attente du verrou de 2 s, `ArchiveError::Busy` déjà là.
 - **À voir en #18** : `archive_cache_bytes` est une constante de 2 Go (`TODO(#18)`) ; une archive sans jeu avec un
-  `README.md` est cochée au rangement (`.md` = Mega Drive, `.zip` aussi) ; sauvegardes d'état de puae et hatari :
-  retiennent-elles le chemin des disquettes ?
+  `README.md` est cochée au rangement (`.md` = Mega Drive, `.zip` aussi).
 - **Avant #19** : `cargo about generate --locked --fail`, manuel (`.7z`, « Voir les fichiers non lus »), CHANGELOG.
 - **Dettes** :
   - premier fichier de jeu vide (0 octet) dans une archive : lancé alors que le scan le saute (`.zip` aussi) ;
