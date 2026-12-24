@@ -18,9 +18,11 @@ use crate::sevenz::test_point;
 enum Kind {
     Zip,
     SevenZ,
+    /// The images themselves, in a folder that stands for them.
+    Plain,
 }
 
-const KINDS: [Kind; 2] = [Kind::Zip, Kind::SevenZ];
+const KINDS: [Kind; 3] = [Kind::Zip, Kind::SevenZ, Kind::Plain];
 
 type Files<'a> = &'a [(&'a str, &'a [u8])];
 
@@ -82,6 +84,12 @@ impl Bench {
                 let bytes = support::write(Method::Lzma2, true, files, &[]);
                 self.rom(dir, "Game.7z", &bytes)
             }
+            Kind::Plain => {
+                for (name, data) in files {
+                    self.rom(dir, name.rsplit('/').next().unwrap(), data);
+                }
+                self.root.path().join("roms").join(dir)
+            }
         }
     }
 
@@ -108,9 +116,13 @@ impl Bench {
         images: &[PathBuf],
         means: &Means<'_>,
     ) -> Result<(PreparedMedia, GameLocks), RuntimeError> {
+        let images = images.iter().flat_map(|image| match image.is_dir() {
+            true => names(image).iter().map(|n| image.join(n)).collect(),
+            false => vec![image.clone()],
+        });
         let set = MediaSet {
             name: game.into(),
-            images: images.to_vec(),
+            images: images.collect(),
             playlist: None,
             launch: None,
         };
