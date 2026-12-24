@@ -76,7 +76,7 @@ pub use crate::input::{
 pub use crate::media::{
     ContentSpec, DiskSlot, Disks, M3uLaunch, MAX_COPY_BYTES, MAX_MEDIA_IMAGES, MediaPolicy,
     MediaRules, MediaSet, MultiDisc, NO_GAME_NAME, PreparedMedia, WorkDirNotice, prepare_media,
-    reset_core_game_files, reset_work_dir, reset_working_copies,
+    reset_core_game_files, reset_work_dir,
 };
 pub use crate::pacing::{
     AudioLevel, DEFAULT_FAST_FORWARD_RATIO, MAX_BURST, PaceDecision, Pacer, Speed, SyncMode,
