@@ -18,8 +18,7 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
       options du jeu, ou lire celles de son homonyme (le lancement reste juste) ;
     - quelques accès disque sur le fil de l'interface à chaque sélection d'un jeu Amiga (partage réseau lent) ;
     - `docs/design/v7.5-finition-pc.md` §8 décrit encore l'ancienne règle du bandeau.
-  - **CI rouge sur `05e6197`** (Windows seulement) : `preview_does_not_wait_for_a_launch_in_progress` relit un fichier
-    verrouillé ; correction en cours le 2026-12-25.
+  - **CI rouge sur `05e6197`** (Windows seulement, un test) : corrigée par `bfd6687`, CI verte sur `d04de77`.
   - **À discuter en rétro** (demande de l'utilisateur, 2026-12-25) : trop d'étapes de tests ? Doublons entre
     `check.sh` (OVH) et la CI, et place de la relecture par rapport aux tests. Faits : le job Linux de la CI refait
     fmt, clippy et tests de `check.sh` ; les tests Windows et macOS n'existent que sur la CI (les deux derniers échecs
@@ -29,12 +28,24 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
     L'autre session, sur le #21, attend la fin du #22. Durées des agents du #22 : contrat 7 min, étape 1 29 min,
     3a 9 min, 3b 32 min, 4a 25 min, 5a 10 min, corrections et 6a 36 min, accents 5 puis 24 min, relectures 3 et
     11 min, test Windows 4 min. À mesurer : attente d'une place sur OVH, compilation, tests, écriture.
-  - **#22** : CD archivés, spec et ticket unique (8 étapes à cocher en commentaire). Décisions : ADR 0027, « 8.1.1 »,
-    et grill 8.1, tour 3.
+  - **Veille du Mac** (2026-12-25, 17 h 08 à 18 h 41) : tout s'est arrêté 1 h 30. Réglé par l'utilisateur (plus de veille
+    sur secteur). À compter dans la rétro.
+  - **#22, code terminé le 2026-12-25** : CD Mega CD, PlayStation et 3DO en `.zip` ou `.7z`, reconnus sans extraction puis
+    extraits au lancement. Contrat et décisions de l'utilisateur : `docs/design/v8.1-archives-7z.md` §9.3 (§9.3.13).
+    Relu lot par lot puis en entier (`code-review`, opus), sans bloquant. **Reste** : essai réel
+    (`docs/guide-essai-8.1.1.md`), puis accord de l'utilisateur pour la fusion dans `main` et le tag `v8.1.1`.
+  - **Dettes du #22** :
+    - fichiers cachés du Finder (`__MACOSX/`, `._x`) : ignorés pour les CD seulement ; cartouches, disquettes et jeux DOS
+      archivés peuvent être gênés (vu dans le code, pas essayé) ;
+    - bandeau BIOS de la bibliothèque : région déduite du nom, pas celle lue sur le CD extrait ;
+    - cache des CD : piste remplacée à la main par un nom de casse différente, volume HFS+ aux noms accentués, piste en
+      lecture seule sous Windows (cas rares, relecture de `fc663e5`) ;
+    - style : `emu-library/src/archived_disc.rs` à découper (classement du rangement), `CORE_32X` et le contrôle « autre
+      console » écrits deux fois.
 - « FILE NOT FOUND » sur Maniac Mansion C64 : mauvaise face insérée, pas un défaut (utilisateur, 2026-12-25).
 - Maniac Mansion Amiga ne démarre pas sur le Mac, en `.7z` comme décompressé : pas un défaut du `.7z`.
 - **v8.1.0 publiée** le 2026-12-25 (tag sur 88d1234, posé par l'utilisateur), CI verte ; #19 et #14 fermés.
-- **Suite** : `/clear` et `/mattpocock-skills:implement #22`. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
+- **Suite** : rétro, essai réel de la 8.1.1, puis livraison. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 
