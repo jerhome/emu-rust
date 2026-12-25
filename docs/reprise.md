@@ -45,6 +45,11 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Essai réel de la 8.1.1 fait sur le Mac le 2026-12-25** (build `fded20f`, Dune Mega CD en `.7z`) : extraction, jeu à la
   manette Super Nintendo, deuxième partie sans question, état rechargé après « Supprimer les CD extraits » et réextraction :
   OK. Pas essayé : CD 32X, PlayStation et 3DO archivés, Windows.
+- **CI de `main` rouge le 2026-12-25** (`a6a6372`, tag non posé) : test `a_folder_deleted_between_the_two_locks_is_made_again`
+  trop pressé sous Windows (250 ms), corrigé ; panne réseau de GitHub à l'envoi du fichier macOS.
+  - Noté au passage, non corrigé (lu dans le code, pas reproduit) : au lancement d'un jeu à disquettes en archive, « en cours
+    d'utilisation » peut s'afficher à tort si l'extraction dépasse 10 s **et** qu'une autre fenêtre touche au même jeu à cet
+    instant ; relancer suffit. Piste : faire repartir l'attente après l'extraction, comme `zip_copy.rs` (`MAX_BUILDS`).
 - **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.1`, posé une fois la CI de `main` verte.
 - **Suite** : version suivante, 8.2 (ticket #23, `needs-triage`). `~/7z-essai-81` et les copies `emu-rust-wt81*` d'OVH sont à
   supprimer (garder les jeux et cores de `-assets/tests` s'ils servent encore).
