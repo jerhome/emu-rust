@@ -15,7 +15,8 @@ const IN_USE: &str = ".in-use";
 /// Age after which a folder that nobody holds is taken for the leftover of a dead process.
 const STALE_CONTENT_AGE: Duration = Duration::from_secs(24 * 3600);
 
-/// The system temporary directory, for production code only (tests use a private one).
+/// The system temporary directory: only production code calls this directly. Tests going through
+/// the production API also create folders there, each with a unique name.
 #[expect(
     clippy::disallowed_methods,
     reason = "production places extracted contents in the system temporary directory"
