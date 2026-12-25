@@ -860,12 +860,8 @@ fn firmware_dialog_copies_the_system_path() {
 fn zipped_cd_is_refused_before_loading() {
     let mut h = harness(true);
     h.frame(Vec::new());
-    let mut g = game(
-        99,
-        "megacd",
-        "/r/Dune (Europe).zip",
-        Some("Dune (Europe).cue"),
-    );
+    // Without an entry, the scan did not see a CD there (that of a console is asked for: `archived_disc`).
+    let mut g = game(99, "megacd", "/r/Dune (Europe).zip", None);
     g.title = "Dune".into();
     h.ui.launch_game(g);
     match &h.ui.dialog {
@@ -2277,6 +2273,7 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
 }
 
 // The mock core only builds on Unix.
+mod archived_disc;
 #[cfg(unix)]
 mod e2e;
 mod prepare;

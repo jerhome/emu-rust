@@ -46,7 +46,7 @@ pub(crate) fn resolve_game_with(
     let saves_core_dir = dirs.saves.join(core_id);
     let states_core_dir = dirs.states.join(core_id);
     let mut request = identity_request_for(&spec, &saves_core_dir, &states_core_dir);
-    request.scope = scope;
+    request.widen_scope(scope);
     let (identity, resolution_failed) = match resolve_game_identity(&request) {
         Ok(identity) => (identity, false),
         Err(e) => {

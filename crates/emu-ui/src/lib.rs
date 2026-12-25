@@ -1,6 +1,7 @@
 //! Window, event loop and egui interface. No `unsafe` here: GL lives in emu-runtime (ADR 0008).
 
 mod app;
+mod archived_disc;
 mod bios_import;
 mod computer;
 mod config;
@@ -67,9 +68,7 @@ pub use crate::config_gamepad::{GamepadConfig, GamepadDeviceConfig, HotkeyButton
 pub use crate::config_library::{
     CoresConfig, CoversConfig, CredentialsConfig, IgdbConfig, LibraryConfig, ScreenScraperConfig,
 };
-pub use crate::content::{
-    GameContent, LaunchRefusal, content_spec, media_set_name, plan_disc_launch,
-};
+pub use crate::content::{GameContent, LaunchRefusal, content_spec, media_set_name};
 pub use crate::cores_ui::{open_core_manager, open_free_bios_manager};
 pub use crate::crash_guard::check_previous_launches;
 pub use crate::custom::{AddWarning, Addability, addability, addability_with};

@@ -3,6 +3,9 @@
 //! extracted game. The archive is listed first, also off the interface thread: the choice of the content and of the
 //! BIOS needs to know what it holds.
 //!
+//! The CD of a console in an archive has its own steps before the core is chosen (§9.3.7): looked for in the cache, asked
+//! for when it is not there, extracted.
+//!
 //! When the runtime cannot lock the working copy, this window asks before playing on a temporary one (design §3.2).
 //!
 //! This gate is the last one: BIOS, DOS and custom system dialogs are over, and only `App::build` (which writes the
@@ -14,21 +17,27 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use egui::{Event, Key, Label, ProgressBar, RichText};
-use emu_runtime::{ContentSpec, PreparedLaunch, RuntimeError, UnprotectedCopy};
+use emu_runtime::{
+    ContentSpec, DiscOffer, PrepareProgress, PreparedLaunch, RuntimeError, UnprotectedCopy,
+};
 
 use super::worker::Task;
 use super::{Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, notify, text};
 use crate::GameContent;
-use crate::content::{has_7z_ext, playlist_lists_7z};
+use crate::archived_disc::{DiscFailure, FoundDisc, ProbedDisc};
+use crate::content::{has_7z_ext, has_zip_ext, playlist_lists_7z};
 use crate::cores_ui;
 use crate::launch_prepare::{
     ContentInput, Plan, PrepareInput, PreparedGame, ResolvedLaunch, core_extensions,
-    may_need_preparation, needs_plan, plan, throttled,
+    may_need_preparation, needs_plan, plan, prepare_options, throttled,
 };
 use crate::sevenz_names;
 
 /// Longest wait for a cancelled extraction when the window closes; what it leaves is then swept after 24 h.
 const EXIT_WAIT: Duration = Duration::from_secs(15);
+
+/// Files a launch hands over for a CD, those an archive may hold (not a `.m3u`).
+const DISC_CONTENTS: [&str; 4] = ["cue", "iso", "chd", "pbp"];
 
 /// What waits for the list of an archive.
 pub(super) enum Next {
@@ -60,6 +69,16 @@ struct Progress {
     entry: String,
 }
 
+impl From<PrepareProgress<'_>> for Progress {
+    fn from(p: PrepareProgress<'_>) -> Self {
+        Self {
+            done: p.done,
+            total: p.total,
+            entry: p.entry.to_owned(),
+        }
+    }
+}
+
 enum Stage {
     Listing {
         next: Next,
@@ -80,6 +99,21 @@ enum Stage {
         input: Box<PrepareInput>,
         /// Disks are already saved for this game: kept, but not used by this session.
         saved_disks: bool,
+    },
+    /// The CD of the archive is looked for in the cache.
+    FindingDisc {
+        args: Box<LaunchArgs>,
+        task: Task<(), Result<FoundDisc, DiscFailure>>,
+    },
+    /// It is not there: nothing runs until the player answers.
+    AskingDisc {
+        args: Box<LaunchArgs>,
+        offer: DiscOffer,
+    },
+    ExtractingDisc {
+        args: Box<LaunchArgs>,
+        task: Task<Progress, Result<ProbedDisc, DiscFailure>>,
+        progress: Option<Progress>,
     },
 }
 
@@ -117,6 +151,25 @@ fn plays_7z(content: &GameContent) -> bool {
         .any(|f| has_7z_ext(f) || playlist_lists_7z(f))
 }
 
+/// The archive of a game that has to be the CD of a console (design v8.1 §9.3.7), not extracted yet. Nothing is opened.
+fn archived_disc(args: &LaunchArgs) -> Option<&PathBuf> {
+    let game = args.disc.as_ref()?;
+    let [archive] = files_of(&args.content) else {
+        return None;
+    };
+    let built_in = emu_library::system(&args.system_id).is_some_and(|s| !s.is_custom());
+    let holds_disc = game.entry.is_some()
+        && args
+            .ext
+            .as_deref()
+            .is_some_and(|e| DISC_CONTENTS.contains(&e));
+    (args.extracted.is_none()
+        && built_in
+        && holds_disc
+        && (has_zip_ext(archive) || has_7z_ext(archive)))
+    .then_some(archive)
+}
+
 impl LibraryUi {
     pub(super) fn preparing(&self) -> bool {
         self.preparation.is_some() || self.to_list.is_some()
@@ -133,9 +186,13 @@ impl LibraryUi {
         )
     }
 
-    /// `true`: the launch of `args` waits for its archive to be listed, then comes back through `launch_listed`.
+    /// `true`: the launch of `args` waits for its archive to be read, then comes back through `launch_listed`.
     pub(super) fn list_before_launch(&mut self, args: &LaunchArgs) -> bool {
-        if sevenz_names::to_list(files_of(&args.content)).is_empty() {
+        // Nothing to learn from the list of a CD, which may be larger than the archives listed there.
+        let listed = || {
+            args.extracted.is_some() || sevenz_names::to_list(files_of(&args.content)).is_empty()
+        };
+        if archived_disc(args).is_none() && listed() {
             return false;
         }
         self.to_list = Some(Next::Decide(Box::new(args.clone())));
@@ -144,6 +201,9 @@ impl LibraryUi {
 
     /// Whether starting `request` again needs this gate (the extracted game went away with the core).
     pub(super) fn must_prepare_again(&self, request: &LaunchRequest) -> bool {
+        if let Some(ContentSpec::ArchivedDisc { disc, .. }) = &request.spec {
+            return !disc.content().is_file();
+        }
         !sevenz_names::to_list(files_of(&request.content)).is_empty()
             || self.with_input(request, |input, extensions| {
                 needs_plan(&self.preparer, input, &extensions).unwrap_or(false)
@@ -162,7 +222,12 @@ impl LibraryUi {
             if self.tidy.busy() {
                 self.refuse_during_tidy(next.title());
             } else {
-                self.start_listing(next, ctx);
+                match next {
+                    Next::Decide(args) if archived_disc(&args).is_some() => {
+                        self.start_finding(args, ctx);
+                    }
+                    next => self.start_listing(next, ctx),
+                }
             }
         }
         let mut requests: Vec<LaunchRequest> = self.past_gates.take().into_iter().collect();
@@ -207,6 +272,18 @@ impl LibraryUi {
         request: LaunchRequest,
         ctx: &egui::Context,
     ) -> Option<LaunchRequest> {
+        if let Some(ContentSpec::ArchivedDisc { disc, .. }) = &request.spec {
+            let gone = !disc.content().is_file();
+            let game = self.games.iter().find(|g| Some(g.id) == request.game);
+            let Some(game) = game.filter(|_| gone).cloned() else {
+                return Some(request);
+            };
+            // Deleted by hand. The lock is released first: the extraction waits for it.
+            drop(request);
+            self.launch_game(game);
+            ctx.request_repaint();
+            return None;
+        }
         if !may_need_preparation(&request.content) {
             return Some(request);
         }
@@ -257,13 +334,7 @@ impl LibraryUi {
         let run = Arc::clone(&self.preparer.run);
         let given = PrepareInput::clone(&input);
         let task = Task::spawn("prepare", notify(ctx), move |cancel, progress| {
-            let mut report = throttled(|p| {
-                progress(Progress {
-                    done: p.done,
-                    total: p.total,
-                    entry: p.entry.to_owned(),
-                });
-            });
+            let mut report = throttled(|p| progress(p.into()));
             run(given, &mut report, cancel)
         });
         self.start_stage(
@@ -271,6 +342,48 @@ impl LibraryUi {
                 request,
                 resolved,
                 input,
+                task,
+                progress: None,
+            },
+            ctx,
+        );
+    }
+
+    fn start_finding(&mut self, args: Box<LaunchArgs>, ctx: &egui::Context) {
+        let Some(archive) = archived_disc(&args).cloned() else {
+            return;
+        };
+        let find = Arc::clone(&self.disc_preparer.find);
+        let options = prepare_options(&self.dirs, &self.config);
+        let task = Task::spawn("find-disc", notify(ctx), move |cancel, _| {
+            find(&archive, &options, cancel)
+        });
+        self.start_stage(Stage::FindingDisc { args, task }, ctx);
+    }
+
+    /// « Extraire ».
+    fn start_disc_extraction(&mut self, ctx: &egui::Context) {
+        let Some(Preparation {
+            stage: Stage::AskingDisc { args, .. },
+            ..
+        }) = self.preparation.take()
+        else {
+            return;
+        };
+        let Some(archive) = archived_disc(&args).cloned() else {
+            return;
+        };
+        // It may be the same CD, whose lock would stop the extraction.
+        self.kept_disc = None;
+        let extract = Arc::clone(&self.disc_preparer.extract);
+        let options = prepare_options(&self.dirs, &self.config);
+        let task = Task::spawn("extract-disc", notify(ctx), move |cancel, progress| {
+            let mut report = throttled(|p| progress(p.into()));
+            extract(&archive, &options, &mut report, cancel)
+        });
+        self.start_stage(
+            Stage::ExtractingDisc {
+                args,
                 task,
                 progress: None,
             },
@@ -327,6 +440,32 @@ impl LibraryUi {
                 }
                 return;
             }
+            Stage::FindingDisc { task, .. } => {
+                if let Some(result) = task.poll().1 {
+                    self.finish_finding(result, ctx);
+                    return;
+                }
+                false
+            }
+            Stage::AskingDisc { .. } => {
+                match self.draw_disc_question(ctx) {
+                    Some(true) => self.start_disc_extraction(ctx),
+                    Some(false) => self.cancel_preparation(),
+                    None => {}
+                }
+                return;
+            }
+            Stage::ExtractingDisc { task, progress, .. } => {
+                let (reports, done) = task.poll();
+                if let Some(last) = reports.into_iter().last() {
+                    *progress = Some(last);
+                }
+                if let Some(result) = done {
+                    self.finish_disc_extraction(result);
+                    return;
+                }
+                false
+            }
         };
         if over {
             if let Some(Preparation {
@@ -359,8 +498,25 @@ impl LibraryUi {
             return false;
         };
         swallow_held_keys(ctx, keys_held);
+        let mut note = text::PREPARE_NOTE;
         let (body, progress, cancelling) = match stage {
             Stage::Listing { next, .. } => (text::prepare_body(next.title()), None, false),
+            Stage::FindingDisc { args, .. } => {
+                note = text::DISC_NOTE;
+                (text::prepare_body(&args.title), None, false)
+            }
+            Stage::ExtractingDisc {
+                args,
+                task,
+                progress,
+            } => {
+                note = text::DISC_NOTE;
+                (
+                    text::prepare_body(&args.title),
+                    progress.as_ref(),
+                    task.is_cancelled(),
+                )
+            }
             Stage::Extracting {
                 request,
                 input,
@@ -376,7 +532,7 @@ impl LibraryUi {
                 progress.as_ref(),
                 task.is_cancelled(),
             ),
-            Stage::Unprotected { .. } => return false,
+            Stage::Unprotected { .. } | Stage::AskingDisc { .. } => return false,
         };
         let focus = std::mem::take(focus);
         let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -384,7 +540,8 @@ impl LibraryUi {
             ui.set_max_width(520.0);
             ui.heading(text::PREPARE_TITLE);
             ui.label(body);
-            match progress.filter(|p| p.total > 0 && !cancelling) {
+            // One widget whatever it shows: the id of the button after it, thus its focus, depends on their number.
+            ui.vertical(|ui| match progress.filter(|p| p.total > 0 && !cancelling) {
                 #[allow(clippy::cast_precision_loss)] // display only
                 Some(p) => {
                     ui.add(
@@ -406,13 +563,13 @@ impl LibraryUi {
                         });
                     });
                 }
-            }
+            });
             let c = ui.button(text::LAUNCH_CANCEL);
             if focus {
                 c.request_focus();
             }
             cancel |= c.clicked();
-            ui.label(RichText::new(text::PREPARE_NOTE).small().weak());
+            ui.label(RichText::new(note).small().weak());
         });
         cancel
     }
@@ -460,6 +617,40 @@ impl LibraryUi {
         answer
     }
 
+    /// `Some(true)`: « Extraire », which has the focus. `Some(false)`: « Annuler » (button or Échap).
+    fn draw_disc_question(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let Some(Preparation {
+            stage: Stage::AskingDisc { args, offer },
+            focus,
+            keys_held,
+        }) = &mut self.preparation
+        else {
+            return None;
+        };
+        swallow_held_keys(ctx, keys_held);
+        let focus = std::mem::take(focus);
+        let mut answer = ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false);
+        egui::Modal::new(egui::Id::unique("library-disc")).show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.heading(text::DISC_TITLE);
+            ui.label(text::disc_question(&args.title, offer.bytes));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let extract = ui.button(text::DISC_EXTRACT);
+                if focus {
+                    extract.request_focus();
+                }
+                if extract.clicked() {
+                    answer = Some(true);
+                }
+                if ui.button(text::LAUNCH_CANCEL).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        answer
+    }
+
     /// The same preparation, on a temporary copy.
     fn play_unprotected(&mut self, ctx: &egui::Context) {
         let Some(Preparation {
@@ -486,9 +677,71 @@ impl LibraryUi {
                 stage: Stage::Extracting { task, .. },
                 ..
             }) => task.cancel(),
+            Some(Preparation {
+                stage: Stage::ExtractingDisc { task, .. },
+                ..
+            }) => task.cancel(),
+            Some(Preparation {
+                stage: Stage::AskingDisc { .. },
+                ..
+            }) => self.end_cancelled_with(text::DISC_CANCELLED),
             // Nothing is written by a listing, which cannot be interrupted: it ends alone.
             Some(_) => self.end_cancelled(),
             None => {}
+        }
+    }
+
+    /// `None`: the task stopped without a result.
+    fn finish_finding(
+        &mut self,
+        result: Option<Result<FoundDisc, DiscFailure>>,
+        ctx: &egui::Context,
+    ) {
+        let Some(Preparation {
+            stage: Stage::FindingDisc { args, .. },
+            ..
+        }) = self.preparation.take()
+        else {
+            return;
+        };
+        match result {
+            Some(Ok(FoundDisc::None)) => self.launch_listed(*args),
+            Some(Ok(FoundDisc::Extracted(found))) => self.launch_disc(*args, found),
+            Some(Ok(FoundDisc::Missing(offer))) => {
+                self.start_stage(Stage::AskingDisc { args, offer }, ctx);
+            }
+            Some(Err(failure)) => self.disc_failed(&args.title, &failure),
+            None => self.fail_preparation(&args.title, text::PREPARE_STOPPED),
+        }
+    }
+
+    /// `None`: the task stopped without a result.
+    fn finish_disc_extraction(&mut self, result: Option<Result<ProbedDisc, DiscFailure>>) {
+        let Some(Preparation {
+            stage: Stage::ExtractingDisc { args, task, .. },
+            ..
+        }) = self.preparation.take()
+        else {
+            return;
+        };
+        match result {
+            // « Annuler » came too late: the CD stays in the cache, whole.
+            Some(Ok(_)) if task.is_cancelled() => self.end_cancelled_with(text::DISC_CANCELLED),
+            Some(Ok(made)) => self.launch_disc(*args, made),
+            Some(Err(failure)) => self.disc_failed(&args.title, &failure),
+            None => self.fail_preparation(&args.title, text::PREPARE_STOPPED),
+        }
+    }
+
+    fn launch_disc(&mut self, mut args: LaunchArgs, found: ProbedDisc) {
+        args.extracted = Some(found.disc);
+        self.launch_listed(args);
+    }
+
+    fn disc_failed(&mut self, title: &str, failure: &DiscFailure) {
+        match failure {
+            DiscFailure::Cancelled => self.end_cancelled_with(text::DISC_CANCELLED),
+            DiscFailure::Refused(why) => self.fail_preparation(title, why),
         }
     }
 
@@ -574,6 +827,10 @@ impl LibraryUi {
 
     /// Back to the grid: not an error.
     fn end_cancelled(&mut self) {
+        self.end_cancelled_with(text::PREPARE_CANCELLED);
+    }
+
+    fn end_cancelled_with(&mut self, status: &str) {
         self.preparation = None;
         if let Some(m) = self.cores.manager() {
             cores_ui::release(m);
@@ -581,7 +838,7 @@ impl LibraryUi {
         self.cores.set_in_use(None);
         tracing::info!("préparation du jeu annulée");
         self.reload_games();
-        self.set_status(text::PREPARE_CANCELLED.to_owned(), Level::Info);
+        self.set_status(status.to_owned(), Level::Info);
         self.focus = Some(Focus::Grid);
     }
 
@@ -589,15 +846,19 @@ impl LibraryUi {
     pub(crate) fn finish_preparation_before_exit(&mut self) {
         self.to_list = None;
         self.past_gates = None;
-        if let Some(Preparation {
-            stage: Stage::Extracting { mut task, .. },
-            ..
-        }) = self.preparation.take()
-        {
-            task.cancel();
-            if !task.wait_end(EXIT_WAIT) {
-                tracing::warn!("{}", text::PREPARE_EXIT_UNFINISHED);
+        let ended = match self.preparation.take().map(|p| p.stage) {
+            Some(Stage::Extracting { mut task, .. }) => {
+                task.cancel();
+                task.wait_end(EXIT_WAIT)
             }
+            Some(Stage::ExtractingDisc { mut task, .. }) => {
+                task.cancel();
+                task.wait_end(EXIT_WAIT)
+            }
+            _ => true,
+        };
+        if !ended {
+            tracing::warn!("{}", text::PREPARE_EXIT_UNFINISHED);
         }
     }
 }

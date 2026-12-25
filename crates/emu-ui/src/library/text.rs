@@ -779,6 +779,21 @@ pub fn prepare_body(game: &str) -> String {
     format!("Extraction de « {} » avant le lancement.", clean(game))
 }
 
+/// The question before the CD of an archive is extracted (design v8.1 §9.3.10).
+pub const DISC_TITLE: &str = "CD dans une archive";
+pub const DISC_EXTRACT: &str = "Extraire";
+pub const DISC_NOTE: &str = "L'archive n'est jamais modifiée.";
+pub const DISC_CANCELLED: &str = "Extraction annulée. Vous pouvez aussi décompresser l'archive vous-même, puis relancer un scan.";
+
+pub fn disc_question(game: &str, bytes: u64) -> String {
+    format!(
+        "« {} » est un CD dans une archive. Pour y jouer, emu-rust l'extrait dans son cache ({}). La première fois peut \
+         être longue ; ensuite, le CD est réutilisé.",
+        clean(game),
+        archive_cache_size(bytes.div_ceil(1_000_000))
+    )
+}
+
 // ---- PC-DOS (design v4.0) ---------------------------------------------------------------------------------
 
 pub const DOS_FOLDER_HINT: &str = "P : lancer un autre programme de ce jeu";

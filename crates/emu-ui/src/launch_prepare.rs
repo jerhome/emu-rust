@@ -231,18 +231,22 @@ pub(crate) fn plan(
             spec: resolved.spec.clone(),
             identity: resolved.identity.clone(),
             extensions,
-            options: PrepareOptions {
-                save_dir: input.dirs.saves.clone(),
-                cache_dir: input.dirs.cache_dir(),
-                state_dir: input.dirs.states.clone(),
-                archive_cache_bytes: input.config.library.archive_cache_bytes(),
-                // The library asks, then prepares again with `UseTemporary`; the command line only refuses.
-                unprotected: UnprotectedCopy::Refuse,
-                decode_gate: crate::library::decode_gate(),
-            },
+            options: prepare_options(input.dirs, input.config),
         },
         resolved,
     }))
+}
+
+pub(crate) fn prepare_options(dirs: &DataDirs, config: &Config) -> PrepareOptions {
+    PrepareOptions {
+        save_dir: dirs.saves.clone(),
+        cache_dir: dirs.cache_dir(),
+        state_dir: dirs.states.clone(),
+        archive_cache_bytes: config.library.archive_cache_bytes(),
+        // The library asks, then prepares again with `UseTemporary`; the command line only refuses.
+        unprotected: UnprotectedCopy::Refuse,
+        decode_gate: crate::library::decode_gate(),
+    }
 }
 
 /// Extensions `core` accepts, from its `.info`; without one, those of the system of the game (`system`: library key).

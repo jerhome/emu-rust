@@ -19,7 +19,7 @@ use crate::{
 };
 
 #[path = "../../../../../tests/support/mock_core.rs"]
-mod mock_core;
+pub(super) mod mock_core;
 
 const CHILD: &str = "EMU_UI_TEST_7Z_CHILD";
 
@@ -110,7 +110,7 @@ fn write_info(dirs: &DataDirs, id: &str, extensions: &str) {
     .unwrap();
 }
 
-fn options(dirs: &DataDirs, core: &Path, file: &Path) -> LaunchOptions {
+pub(super) fn options(dirs: &DataDirs, core: &Path, file: &Path) -> LaunchOptions {
     LaunchOptions {
         core: core.to_owned(),
         content: GameContent::Files(vec![file.to_owned()]),
@@ -133,7 +133,7 @@ fn options(dirs: &DataDirs, core: &Path, file: &Path) -> LaunchOptions {
     }
 }
 
-fn build(options: LaunchOptions, prepared: Option<PreparedGame>) -> App {
+pub(super) fn build(options: LaunchOptions, prepared: Option<PreparedGame>) -> App {
     App::build(options, prepared, true).unwrap_or_else(|e| panic!("load: {e}"))
 }
 

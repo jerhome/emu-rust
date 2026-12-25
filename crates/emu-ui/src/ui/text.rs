@@ -875,6 +875,11 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> 
             in_mo(*needed),
             in_mo(*limit)
         )),
+        E::DiscSheet { archive, reason } => Some(format!(
+            "{} : {}.",
+            sanitize_core_line(archive),
+            sanitize_core_line(reason)
+        )),
         E::PreparedFileRefused { name } => Some(format!(
             "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
              (écran Cores).",
