@@ -61,7 +61,7 @@ impl<T: Send + 'static> Job<T> {
         let finished = match spawned {
             Ok(_) => false,
             Err(e) => {
-                tracing::error!("impossible de lancer la tâche {name} : {e}");
+                tracing::error!("cannot start task {name}: {e}");
                 true
             }
         };

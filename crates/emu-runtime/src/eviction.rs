@@ -106,13 +106,11 @@ impl Room<'_> {
             let chosen = match self.choose(&mut search, cancel)? {
                 Choice::Enough(chosen) => chosen,
                 Choice::OverLimit(kept) => {
-                    advise(kept, self.bytes);
                     return Ok(Some(kept));
                 }
                 Choice::OnlyDiscs(discs) => {
                     last_call()?;
                     self.let_discs_go(discs, &mut search, cancel)?;
-                    advise(search.total, self.bytes);
                     return Ok(Some(search.total));
                 }
             };
@@ -744,35 +742,6 @@ pub(crate) fn size_of(dir: PathBuf) -> u64 {
         }
     }
     size
-}
-
-/// `kept`: what stays whatever is deleted, with the new copies. Once per session.
-fn advise(kept: u64, limit: u64) {
-    if !first_advice() {
-        return;
-    }
-    const MB: u64 = 1_000_000;
-    tracing::warn!(
-        "Les copies à garder dépassent la place prévue ({} Mo sur {} Mo) : augmentez le cache dans les Réglages.",
-        kept.div_ceil(MB),
-        limit / MB
-    );
-}
-
-#[cfg(not(test))]
-fn first_advice() -> bool {
-    static GIVEN: AtomicBool = AtomicBool::new(false);
-    !GIVEN.swap(true, std::sync::atomic::Ordering::Relaxed)
-}
-
-#[cfg(test)]
-thread_local! {
-    static WARNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-fn first_advice() -> bool {
-    !WARNED.replace(true)
 }
 
 #[cfg(test)]

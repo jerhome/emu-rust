@@ -388,7 +388,7 @@ enum Outcome {
     },
     /// Undone, left in place for this reason.
     Left(TidyBlock),
-    /// Undone after an I/O error (French message).
+    /// Undone after an I/O error (English message).
     Failed(String),
 }
 
@@ -475,9 +475,9 @@ impl<'a> Exec<'a> {
                     Probe::Error(e) => return Err(io_at(&root.join(d), e)),
                     Probe::Absent => self.signal(
                         d,
-                        "dossier à recréer : dossier parent absent ou remplacé, laissé tel quel",
+                        "folder to recreate: parent folder missing or replaced, left as is",
                     ),
-                    _ => self.signal(d, "dossier à recréer : emplacement occupé, laissé tel quel"),
+                    _ => self.signal(d, "folder to recreate: location taken, left as is"),
                 }
             }
         }
@@ -566,7 +566,7 @@ impl<'a> Exec<'a> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty || !is_dir_empty(&path) => {
                 if !quiet {
-                    self.signal(rel, "dossier non vide, laissé en place");
+                    self.signal(rel, "folder not empty, left in place");
                 }
                 Ok(())
             }
@@ -591,7 +591,7 @@ impl<'a> Exec<'a> {
             _ => {
                 self.signal(
                     place,
-                    "emplacement rangé occupé par un lien ou un dossier : rien n'est touché",
+                    "organized location taken by a link or a folder: nothing is touched",
                 );
                 return Ok(());
             }
@@ -601,14 +601,14 @@ impl<'a> Exec<'a> {
                 if !(done || same_state(&dest_meta, size, mtime)) {
                     self.signal(
                         place,
-                        "fichier que le journal ne prouve pas avoir déplacé : laissé en place",
+                        "file the journal does not prove it moved: left in place",
                     );
                     return Ok(());
                 }
                 if !parent_ok(&root, source) {
                     self.signal(
                         source,
-                        "dossier d'origine absent ou remplacé : fichier laissé rangé",
+                        "original folder missing or replaced: file left organized",
                     );
                     return Ok(());
                 }
@@ -633,12 +633,12 @@ impl<'a> Exec<'a> {
                     }
                     Identity::Different => self.signal(
                         place,
-                        "fichier présent à l'origine et à la destination, différent : rien n'est touché",
+                        "file present both at the origin and at the destination, different: nothing is touched",
                     ),
                     Identity::Unproven => self.signal(
                         place,
-                        "fichier présent à l'origine et à la destination, identité impossible à vérifier : \
-                         rien n'est touché",
+                        "file present both at the origin and at the destination, identity cannot be checked: \
+                         nothing is touched",
                     ),
                 }
                 Ok(())
@@ -647,7 +647,7 @@ impl<'a> Exec<'a> {
             _ => {
                 self.signal(
                     source,
-                    "emplacement d'origine occupé par un lien ou un dossier : rien n'est touché",
+                    "original location taken by a link or a folder: nothing is touched",
                 );
                 Ok(())
             }
@@ -729,7 +729,7 @@ impl<'a> Exec<'a> {
             Probe::Dir => {}
             Probe::Error(e) => return Err(io_at(&root.join(place), e)),
             _ => {
-                self.signal(place, "dossier rangé remplacé : rien n'est touché");
+                self.signal(place, "organized folder replaced: nothing is touched");
                 return Ok(());
             }
         }
@@ -745,14 +745,14 @@ impl<'a> Exec<'a> {
                 if !(done || same) {
                     self.signal(
                         place,
-                        "dossier que le journal ne prouve pas avoir déplacé : laissé en place",
+                        "folder the journal does not prove it moved: left in place",
                     );
                     return Ok(());
                 }
                 if !parent_ok(&root, source) {
                     self.signal(
                         source,
-                        "dossier d'origine absent ou remplacé : dossier laissé rangé",
+                        "original folder missing or replaced: folder left organized",
                     );
                     return Ok(());
                 }
@@ -766,7 +766,7 @@ impl<'a> Exec<'a> {
             _ => {
                 self.signal(
                     place,
-                    "dossier présent à l'origine et à la destination : rien n'est touché",
+                    "folder present both at the origin and at the destination: nothing is touched",
                 );
                 Ok(())
             }
@@ -973,14 +973,14 @@ impl<'a> Exec<'a> {
             if !distinct_names(&path, &root.join(&f.to)) {
                 return Err(Step::Io(io_at(
                     &path,
-                    io::Error::other("origine et destination désignent le même nom"),
+                    io::Error::other("origin and destination designate the same name"),
                 )));
             }
             // Proven the same file before the source goes (RV3 6): a link that is not one is never a reason to remove.
             if !matches!(same_file::is_same_file(&path, root.join(&f.to)), Ok(true)) {
                 return Err(Step::Io(io_at(
                     &path,
-                    io::Error::other("origine et destination ne désignent pas le même fichier"),
+                    io::Error::other("origin and destination do not designate the same file"),
                 )));
             }
             if let Err(e) = self.sys.remove_file(&path) {
@@ -1007,7 +1007,7 @@ impl<'a> Exec<'a> {
                     Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {}
                     // The files are moved: a folder that cannot be removed is left, the unit stays done.
                     Err(e) if is_denied(&e) => {
-                        self.signal(d, "dossier vidé laissé en place (suppression refusée)");
+                        self.signal(d, "emptied folder left in place (removal refused)");
                     }
                     Err(e) => return Err(Step::Io(io_at(&path, e))),
                 }
@@ -1024,11 +1024,11 @@ impl<'a> Exec<'a> {
         Ok(Outcome::Committed { created, removed })
     }
 
-    /// French message of an I/O error without the absolute path (the report already carries it as the key).
+    /// English message of an I/O error without the absolute path (the report already carries it as the key).
     fn message_of(&self, e: LibraryError) -> String {
         match e {
             LibraryError::Io { path, source } => match path.strip_prefix(&self.root) {
-                Ok(rel) if !rel.as_os_str().is_empty() => format!("{} : {source}", rel.display()),
+                Ok(rel) if !rel.as_os_str().is_empty() => format!("{}: {source}", rel.display()),
                 _ => source.to_string(),
             },
             other => other.to_string(),
@@ -1204,14 +1204,14 @@ impl<'a> Exec<'a> {
             )
         };
         let Some(switch) = plan.switch.clone() else {
-            return Err(invalid("aperçu qui n'est pas celui d'une bascule"));
+            return Err(invalid("preview that is not a switch preview"));
         };
         if self.options.systems_dir().is_none() {
             return Err(LibraryError::UnknownSystem(switch.custom_id));
         }
         if !plan.switchable() {
             return Err(invalid(
-                "bascule impossible : une unité est bloquée ou aucune n'est à déplacer",
+                "switch impossible: a unit is blocked or none has to be moved",
             ));
         }
         // The journal names its units `0..n`: what `plan_switch` produces.
@@ -1227,7 +1227,7 @@ impl<'a> Exec<'a> {
             units,
         };
         if !ids_ok || !seed.valid(&self.root) {
-            return Err(invalid("choix de bascule impossibles à journaliser"));
+            return Err(invalid("switch choices cannot be journaled"));
         }
         let selected: Vec<u32> = plan.units.iter().map(|u| u.id).collect();
         self.run_forward(plan, &selected, Some(&seed), cancel, progress)
@@ -1247,7 +1247,7 @@ impl<'a> Exec<'a> {
                 &self.root,
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "aperçu fait pour un autre dossier de ROMs",
+                    "preview made for another ROM folder",
                 ),
             ));
         }
@@ -1287,7 +1287,7 @@ impl<'a> Exec<'a> {
             if !movable || (unit.moves.is_empty() && unit.whole_dir.is_none()) {
                 self.report.errors.push((
                     self.abs(&first),
-                    "aucun système choisi : laissé en place".to_owned(),
+                    "no system chosen: left in place".to_owned(),
                 ));
                 continue;
             }
@@ -1351,7 +1351,7 @@ impl<'a> Exec<'a> {
 
     /// Fills `journal` and `moved` (net list of the journal as written).
     fn finish(&mut self, path: &Path) -> Result<(), LibraryError> {
-        let journal = journal::read(path)?.ok_or_else(|| write_error(path, "journal vide"))?;
+        let journal = journal::read(path)?.ok_or_else(|| write_error(path, "empty journal"))?;
         self.report.journal = Some(path.to_path_buf());
         self.report.moved = self.absolute(journal.net_moves());
         Ok(())
@@ -1656,10 +1656,9 @@ fn reserved_top(reserved: &BTreeSet<String>, path: &Path) -> Option<String> {
         .cloned()
 }
 
-const UNJOURNALABLE: &str = "chemin impossible à écrire dans le journal : unité laissée en place";
+const UNJOURNALABLE: &str = "path cannot be written to the journal: unit left in place";
 
-const JOURNAL_FULL: &str =
-    "journal de rangement plein : unité laissée en place, relancez le rangement";
+const JOURNAL_FULL: &str = "organizing journal full: unit left in place, run the organizing again";
 
 /// `rel` with every `<D>.emu-rust-part` component shown as `<D>`: the user never sees the assembly folder.
 fn without_part(rel: PathBuf) -> PathBuf {
@@ -1870,7 +1869,7 @@ fn new_switch_journal(
     }
     Err(write_error(
         options.journal_dir(),
-        "aucun nom de journal de bascule libre",
+        "no free switch journal name",
     ))
 }
 

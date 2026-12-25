@@ -63,7 +63,7 @@ pub enum EntryAccess {
     TooMuchMemory,
 }
 
-/// Messages in French, without any path.
+/// Messages in English, without any path.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ListError {
@@ -140,33 +140,32 @@ pub(crate) enum Fault {
 }
 
 impl Fault {
-    /// French, for `ScanReport::errors`: never the text of `sevenz-rust2` (its `Display` is its `Debug`).
+    /// English, for `ScanReport::errors`: never the text of `sevenz-rust2` (its `Display` is its `Debug`).
     pub(crate) fn message(&self) -> String {
         match self {
             Fault::Io(e) => e.to_string(),
-            Fault::FileTooLarge => "archive trop grosse".to_owned(),
-            Fault::TooManyEntries(Some(n)) => format!("archive illisible : trop d'entrées ({n})"),
-            Fault::TooManyEntries(None) => "archive illisible : trop d'entrées".to_owned(),
+            Fault::FileTooLarge => "archive too large".to_owned(),
+            Fault::TooManyEntries(Some(n)) => format!("unreadable archive: too many entries ({n})"),
+            Fault::TooManyEntries(None) => "unreadable archive: too many entries".to_owned(),
             Fault::HeaderTooLarge => {
-                "archive trop grosse : sa liste de fichiers demande trop de mémoire".to_owned()
+                "archive too large: its file list needs too much memory".to_owned()
             }
             Fault::ListTooLong => {
-                "archive trop grosse : sa liste de fichiers est trop longue à lire".to_owned()
+                "archive too large: its file list takes too long to read".to_owned()
             }
             Fault::BlockTooLarge => {
-                "archive trop grosse : plus de 512 Mio à décompresser pour reconnaître le jeu"
+                "archive too large: more than 512 MiB to decompress to recognize the game"
                     .to_owned()
             }
             Fault::Encrypted => {
-                "archive chiffrée : emu-rust n'ouvre pas les archives à mot de passe".to_owned()
+                "encrypted archive: emu-rust does not open password-protected archives".to_owned()
             }
-            Fault::Unsupported(method) => format!("compression non prise en charge : {method}"),
+            Fault::Unsupported(method) => format!("unsupported compression: {method}"),
             Fault::TooMuchMemory => {
-                "archive trop gourmande en mémoire : plus de 256 Mio pour la décompresser"
-                    .to_owned()
+                "archive needs too much memory: more than 256 MiB to decompress it".to_owned()
             }
-            Fault::Corrupt => "archive abîmée".to_owned(),
-            Fault::Zip(e) => format!("archive illisible : {e}"),
+            Fault::Corrupt => "damaged archive".to_owned(),
+            Fault::Zip(e) => format!("unreadable archive: {e}"),
         }
     }
 }
@@ -507,7 +506,7 @@ fn fault_of(error: sevenz_rust2::Error) -> Fault {
         }
         // An unknown method comes as the `Debug` text of its id.
         Error::UnsupportedCompressionMethod(m) if m.starts_with('[') => {
-            Fault::Unsupported("méthode inconnue".to_owned())
+            Fault::Unsupported("unknown method".to_owned())
         }
         Error::UnsupportedCompressionMethod(m) => Fault::Unsupported(m),
         Error::Io(e, _) | Error::FileOpen(e, _) => fault_of_io(e),
@@ -590,7 +589,7 @@ fn method_name(coder: &Coder) -> String {
     EncoderMethod::by_id(id).map_or_else(
         || {
             let hex: String = id.iter().map(|b| format!("{b:02X}")).collect();
-            format!("méthode inconnue {hex}")
+            format!("unknown method {hex}")
         },
         |m| m.name().to_owned(),
     )
@@ -607,7 +606,7 @@ fn block_access(block: &Block) -> EntryAccess {
         return EntryAccess::Encrypted;
     }
     if coders.len() > MAX_7Z_CODERS {
-        return EntryAccess::Unsupported(format!("{} méthodes enchaînées", coders.len()));
+        return EntryAccess::Unsupported(format!("{} chained methods", coders.len()));
     }
     let mut memory: u64 = 0;
     let mut roles = Vec::new();
@@ -623,7 +622,7 @@ fn block_access(block: &Block) -> EntryAccess {
             return EntryAccess::Unsupported(method_name(coder));
         };
         let Some(declared) = declared else {
-            return EntryAccess::Unsupported(format!("{} mal déclarée", method_name(coder)));
+            return EntryAccess::Unsupported(format!("{} badly declared", method_name(coder)));
         };
         memory = memory.saturating_add(declared);
         roles.push(role);
@@ -633,7 +632,7 @@ fn block_access(block: &Block) -> EntryAccess {
     }
     if let Some((inner, outer)) = fed_compressor(block, &roles) {
         let name = |i: usize| coders.get(i).map(method_name).unwrap_or_default();
-        return EntryAccess::Unsupported(format!("{} puis {}", name(inner), name(outer)));
+        return EntryAccess::Unsupported(format!("{} then {}", name(inner), name(outer)));
     }
     EntryAccess::Readable
 }
@@ -812,7 +811,7 @@ mod test_point {
 }
 
 fn cancelled_error() -> io::Error {
-    io::Error::other("scan annulé")
+    io::Error::other("scan cancelled")
 }
 
 pub(crate) fn is_cancelled(cancel: &AtomicBool) -> bool {
@@ -853,7 +852,7 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     }
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
-        return Err(io::Error::other("pas un fichier ordinaire"));
+        return Err(io::Error::other("not a regular file"));
     }
     Ok(file)
 }

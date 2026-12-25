@@ -212,7 +212,7 @@ fn with_version(label: &LocalizedText, version: &str) -> LocalizedText {
 pub fn builtin_free_bios() -> Vec<FreeBios> {
     match parse_free_bios(BUILTIN) {
         Ok(list) => list,
-        Err(e) => panic!("data/free_bios.toml invalide : {e}"),
+        Err(e) => panic!("data/free_bios.toml is invalid: {e}"),
     }
 }
 
@@ -237,7 +237,7 @@ pub fn invalidate_system_caches(
         };
         // A link or a directory under that name is not the core's cache: left alone.
         if !meta.file_type().is_file() {
-            tracing::debug!("{name} n'est pas un fichier ordinaire : conservé");
+            tracing::debug!("{name} is not a regular file: kept");
             continue;
         }
         match fs::remove_file(&path) {
@@ -248,10 +248,7 @@ pub fn invalidate_system_caches(
     }
     if !removed.is_empty() {
         crate::http::sync_dir(system_dir);
-        tracing::info!(
-            "{} cache(s) de core supprimé(s) dans system/",
-            removed.len()
-        );
+        tracing::info!("{} core cache(s) removed from system/", removed.len());
     }
     Ok(removed)
 }
@@ -292,10 +289,10 @@ pub fn parse_free_bios(text: &str) -> Result<Vec<FreeBios>, String> {
             .iter()
             .find(|a| !a.url.starts_with("https://"))
         {
-            return Err(format!("{} : URL non HTTPS", a.name));
+            return Err(format!("{}: non-HTTPS URL", a.name));
         }
         if !ids.insert(bios.id.clone()) {
-            return Err(format!("BIOS en double : {}", bios.id));
+            return Err(format!("duplicate BIOS: {}", bios.id));
         }
         out.push(bios);
     }
@@ -361,7 +358,7 @@ impl BiosEntry {
             .map(|a| {
                 Ok(BiosArchive {
                     sha256: parse_hex(&a.sha256)
-                        .ok_or_else(|| format!("sha256 invalide : {}", a.name))?,
+                        .ok_or_else(|| format!("invalid sha256: {}", a.name))?,
                     name: a.name,
                     url: a.url,
                     size: a.size,
@@ -375,8 +372,8 @@ impl BiosEntry {
             .map(|v| {
                 Ok(BiosVariant {
                     sha256: parse_hex(&v.sha256)
-                        .ok_or_else(|| format!("sha256 invalide : {}", v.id))?,
-                    md5: parse_hex(&v.md5).ok_or_else(|| format!("md5 invalide : {}", v.id))?,
+                        .ok_or_else(|| format!("invalid sha256: {}", v.id))?,
+                    md5: parse_hex(&v.md5).ok_or_else(|| format!("invalid md5: {}", v.id))?,
                     id: v.id,
                     label: v.label,
                     language: v.language,
@@ -437,29 +434,29 @@ fn is_plain_file_name(s: &str) -> bool {
 /// URL schemes are left to `HttpClient` (HTTPS only, loopback HTTP in tests).
 fn validate(bios: &FreeBios) -> Result<(), String> {
     if !is_id(&bios.id) {
-        return Err(format!("id invalide : {}", bios.id));
+        return Err(format!("invalid id: {}", bios.id));
     }
     if !is_plain_file_name(&bios.install_as) {
-        return Err(format!("{} : install_as refusé", bios.id));
+        return Err(format!("{}: install_as refused", bios.id));
     }
     let max_archive = bios.kind.max_archive_bytes();
     let max_image = bios.kind.max_image_bytes();
     let mut names = BTreeSet::new();
     for a in &bios.archives {
         if a.size == 0 || a.size > max_archive {
-            return Err(format!("{} : taille hors limites", a.name));
+            return Err(format!("{}: size out of bounds", a.name));
         }
         if !names.insert(a.name.as_str()) {
-            return Err(format!("archive en double : {}", a.name));
+            return Err(format!("duplicate archive: {}", a.name));
         }
     }
     let mut ids = BTreeSet::new();
     for v in &bios.variants {
         if !is_id(&v.id) || !ids.insert(v.id.as_str()) {
-            return Err(format!("variante invalide ou en double : {}", v.id));
+            return Err(format!("invalid or duplicate variant: {}", v.id));
         }
         let Some(archive) = bios.archive(&v.archive) else {
-            return Err(format!("{} : archive inconnue {}", v.id, v.archive));
+            return Err(format!("{}: unknown archive {}", v.id, v.archive));
         };
         let entry_ok = match archive.format {
             ArchiveFormat::Zip => !v.entry.is_empty(),
@@ -469,12 +466,12 @@ fn validate(bios: &FreeBios) -> Result<(), String> {
             }
         };
         if v.size == 0 || v.size > max_image || !entry_ok {
-            return Err(format!("{} : taille ou entrée invalide", v.id));
+            return Err(format!("{}: invalid size or entry", v.id));
         }
     }
     if !ids.contains(bios.default_variant.as_str()) {
         return Err(format!(
-            "{} : variante par défaut inconnue {}",
+            "{}: unknown default variant {}",
             bios.id, bios.default_variant
         ));
     }
@@ -511,42 +508,42 @@ pub enum ReplacePolicy {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum BiosError {
-    #[error("BIOS libre inconnu : {0}")]
+    #[error("unknown free BIOS: {0}")]
     UnknownBios(String),
-    #[error("variante inconnue : {0}")]
+    #[error("unknown variant: {0}")]
     UnknownVariant(String),
-    #[error("un fichier fourni par l'utilisateur existe déjà : {0}")]
+    #[error("a file provided by the user already exists: {0}")]
     UserFileExists(PathBuf),
-    #[error("empreinte SHA-256 inattendue pour {0}")]
+    #[error("unexpected SHA-256 for {0}")]
     HashMismatch(String),
-    #[error("entrée absente de l'archive : {0}")]
+    #[error("entry missing from the archive: {0}")]
     MissingEntry(String),
     #[error(transparent)]
     Asset(#[from] AssetError),
-    #[error("archive invalide : {0}")]
+    #[error("invalid archive: {0}")]
     Archive(String),
-    #[error("E/S sur {path} : {source}")]
+    #[error("I/O error on {path}: {source}")]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
     /// A `FreeBios` built by hand (fields are public) that does not pass the catalogue checks.
-    #[error("catalogue de BIOS invalide : {0}")]
+    #[error("invalid BIOS catalog: {0}")]
     InvalidCatalogue(String),
     /// Import: the source is larger than `MAX_FIRMWARE_BYTES` (size in bytes).
-    #[error("fichier trop volumineux pour un BIOS ({0} octets)")]
+    #[error("file too large for a BIOS ({0} bytes)")]
     TooLarge(u64),
     /// Import: the target name is empty, absolute, holds `..`, `\`, a drive prefix, or a `/` not declared by a
     /// `.info`.
-    #[error("nom de BIOS refusé : {0}")]
+    #[error("BIOS name refused: {0}")]
     InvalidTargetName(String),
     /// Import with `ReplacePolicy::Refuse`: another file already has this name; nothing was written.
-    #[error("un autre fichier existe déjà sous ce nom : {0}")]
+    #[error("another file already exists under this name: {0}")]
     TargetExists(String),
     /// Import with an expected md5: the source no longer has it (changed since its identification); nothing
     /// was written and no user file was moved aside.
-    #[error("le fichier source a changé depuis son identification")]
+    #[error("the source file has changed since it was identified")]
     Changed,
 }
 
@@ -662,7 +659,7 @@ impl FreeBiosManager {
 
     pub fn state(&self, bios: &FreeBios) -> FreeBiosState {
         if validate(bios).is_err() {
-            return FreeBiosState::Unreadable("catalogue invalide".into());
+            return FreeBiosState::Unreadable("invalid catalog".into());
         }
         let path = self.system_dir.join(&bios.install_as);
         match fs::symlink_metadata(&path) {
@@ -716,7 +713,7 @@ impl FreeBiosManager {
         let (variant, archive) = resolve(bios, variant)?;
         let _guard = self.lock();
         self.check_policy(bios, policy)?;
-        tracing::info!("téléchargement de {} ({})", archive.name, bios.license);
+        tracing::info!("downloading {} ({})", archive.name, bios.license);
         // Bounded by the pinned size, itself bounded by the kind's limit (`validate`).
         let data = self.client_for(bios.kind)?.get_with_progress(
             &archive.url,
@@ -925,11 +922,11 @@ impl FreeBiosManager {
         })?;
         if let Err(e) = write_atomic(&target, &image) {
             if let Err(e2) = self.write_manifest(&previous) {
-                tracing::warn!("manifeste des BIOS non restauré : {e2}");
+                tracing::warn!("BIOS manifest not restored: {e2}");
             }
             return Err(e.into());
         }
-        tracing::info!("{} installé : {}", bios.label(variant).fr, target.display());
+        tracing::info!("{} installed: {}", bios.label(variant).en, target.display());
         Ok(target)
     }
 
@@ -969,8 +966,8 @@ impl FreeBiosManager {
             });
             if stale {
                 match fs::remove_file(entry.path()) {
-                    Ok(()) => tracing::debug!("fichier temporaire supprimé : {name}"),
-                    Err(e) => tracing::debug!("{name} non supprimé : {e}"),
+                    Ok(()) => tracing::debug!("temporary file removed: {name}"),
+                    Err(e) => tracing::debug!("{name} not removed: {e}"),
                 }
             }
         }
@@ -999,7 +996,7 @@ fn backup_file(target: &Path) -> Result<PathBuf, BiosError> {
         source,
     })?;
     crate::http::sync_dir(dir);
-    tracing::info!("BIOS de l'utilisateur conservé sous {}", backup.display());
+    tracing::info!("user BIOS kept as {}", backup.display());
     Ok(backup)
 }
 
@@ -1010,12 +1007,12 @@ fn read_manifest(system_dir: &Path) -> Manifest {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Manifest::default(),
         Err(e) => {
-            tracing::warn!("{} illisible : {e}", path.display());
+            tracing::warn!("{} unreadable: {e}", path.display());
             return Manifest::default();
         }
     };
     toml::from_str(&text).unwrap_or_else(|e| {
-        tracing::warn!("{} invalide : {e}", path.display());
+        tracing::warn!("{} invalid: {e}", path.display());
         Manifest::default()
     })
 }
@@ -1062,7 +1059,7 @@ fn resolve<'a>(
         .ok_or_else(|| BiosError::UnknownVariant(variant.to_owned()))?;
     let a = bios
         .archive(&v.archive)
-        .ok_or_else(|| BiosError::InvalidCatalogue(format!("archive inconnue : {}", v.archive)))?;
+        .ok_or_else(|| BiosError::InvalidCatalogue(format!("unknown archive: {}", v.archive)))?;
     Ok((v, a))
 }
 
@@ -1070,7 +1067,7 @@ fn resolve<'a>(
 fn hash_file(path: &Path) -> io::Result<([u8; 32], [u8; 16])> {
     let meta = fs::metadata(path)?;
     if !meta.is_file() {
-        return Err(io::Error::other("pas un fichier"));
+        return Err(io::Error::other("not a file"));
     }
     let mut file = File::open(path)?.take(MAX_FIRMWARE_SIZE + 1);
     let mut sha = Sha256::new();
@@ -1086,7 +1083,7 @@ fn hash_file(path: &Path) -> io::Result<([u8; 32], [u8; 16])> {
         };
         total += n as u64;
         if total > MAX_FIRMWARE_SIZE {
-            return Err(io::Error::other("fichier trop volumineux"));
+            return Err(io::Error::other("file too large"));
         }
         sha.update(&buf[..n]);
         md5.update(&buf[..n]);

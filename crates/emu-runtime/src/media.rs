@@ -6,6 +6,7 @@
 //! `write_atomic_with`. Archive entries are untrusted: names reduced to a sanitized base name, sizes bounded by the
 //! `content.rs` limits.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufReader, Read};
@@ -851,7 +852,7 @@ impl<'a> Stage<'a> {
         match (self.means.room, self.jobs.iter().find(from_7z)) {
             (Some(room), Some(job)) => room
                 .make(self.reserved, 0, Some(&self.work_dir), self.means.cancel)
-                .map(drop)
+                .map(|total| self.means.note_over_limit(total))
                 .map_err(|e| extraction_error(&job.source, e)),
             _ => Ok(()),
         }
@@ -1729,7 +1730,7 @@ fn remove_link(path: &Path) -> io::Result<()> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskSlot {
     pub index: u32,
-    /// Core label, else file name, else `Disque <n>`.
+    /// Core label, else file name, else `Disk <n>`.
     pub label: String,
     pub path: Option<PathBuf>,
 }
@@ -1778,7 +1779,7 @@ impl Disks<'_> {
                             .and_then(Path::file_stem)
                             .map(|s| s.to_string_lossy().into_owned())
                     })
-                    .unwrap_or_else(|| format!("Disque {}", index + 1));
+                    .unwrap_or_else(|| format!("Disk {}", index + 1));
                 DiskSlot { index, label, path }
             })
             .collect()
@@ -1922,10 +1923,19 @@ impl Emulator {
 
     /// Copy / extraction of an image added from the disk menu, as `prepare_media` would do it.
     fn stage_added_image(&mut self, image: &Path) -> Result<PathBuf, RuntimeError> {
-        self.stage_added_image_inner(image).map_err(disk_full)
+        let over_limit = Cell::new(None);
+        let path = self
+            .stage_added_image_inner(image, &over_limit)
+            .map_err(disk_full)?;
+        self.cache_over_limit = over_limit.get().or(self.cache_over_limit);
+        Ok(path)
     }
 
-    fn stage_added_image_inner(&mut self, image: &Path) -> Result<PathBuf, RuntimeError> {
+    fn stage_added_image_inner(
+        &mut self,
+        image: &Path,
+        over_limit: &Cell<Option<u64>>,
+    ) -> Result<PathBuf, RuntimeError> {
         let rules = self
             .media_rules
             .clone()
@@ -1942,6 +1952,7 @@ impl Emulator {
                 state_dir: &state_dir,
                 bytes: self.archive_cache_bytes,
             }),
+            over_limit: Some(over_limit),
             ..Means::direct(&temp_root, &gate)
         };
         let copied = rules.policy == MediaPolicy::WorkingCopy && !rules.is_direct(image);

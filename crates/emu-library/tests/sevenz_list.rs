@@ -97,19 +97,19 @@ fn access_is_told_from_the_declared_coders() {
     assert_eq!(declared(sevenz::LZMA2_256_MIB), Readable);
     assert_eq!(declared(sevenz::LZMA2_384_MIB), TooMuchMemory);
     assert_eq!(declared(40), TooMuchMemory);
-    assert_eq!(declared(41), unsupported("LZMA2 mal déclarée"));
+    assert_eq!(declared(41), unsupported("LZMA2 badly declared"));
     assert_eq!(
         d.access(&sevenz::dictionaries_over_the_sum("a.md").0),
         TooMuchMemory
     );
     assert_eq!(
         d.access(&sevenz::chained_compressors("a.md", DATA)),
-        unsupported("DEFLATE puis LZMA2")
+        unsupported("DEFLATE then LZMA2")
     );
     assert_eq!(d.access(&sevenz::many_coders("a.md", DATA, 4)), Readable);
     assert_eq!(
         d.access(&sevenz::many_coders("a.md", DATA, 5)),
-        unsupported("5 méthodes enchaînées")
+        unsupported("5 chained methods")
     );
     for (method, name) in [
         (Method::Lzma, "LZMA"),
@@ -118,7 +118,7 @@ fn access_is_told_from_the_declared_coders() {
     ] {
         assert_eq!(
             d.access(&sevenz::short_properties("a.md", DATA, method)),
-            unsupported(&format!("{name} mal déclarée"))
+            unsupported(&format!("{name} badly declared"))
         );
     }
     assert_eq!(
@@ -127,7 +127,7 @@ fn access_is_told_from_the_declared_coders() {
     );
     assert_eq!(
         d.access(&sevenz::with_method_id("a.md", DATA, &[0x7F, 0x01])),
-        unsupported("méthode inconnue 7F01")
+        unsupported("unknown method 7F01")
     );
     assert_eq!(d.access(&sevenz::encrypted_data("a.md", DATA)), Encrypted);
 }
@@ -153,7 +153,7 @@ fn an_ultra_archive_fits_the_memory_bound_and_literal_tables_count() {
     let access = d.access(&a);
     assert_eq!(
         access,
-        EntryAccess::Unsupported("LZMA mal déclarée".to_owned())
+        EntryAccess::Unsupported("LZMA badly declared".to_owned())
     );
 }
 
@@ -183,7 +183,7 @@ fn refused_behind(d: &Dir, filter: sevenz::Coder, name: &str) {
     a.folders.push(folder);
     assert_eq!(
         d.access(&a),
-        EntryAccess::Unsupported(format!("{name} puis LZMA2"))
+        EntryAccess::Unsupported(format!("{name} then LZMA2"))
     );
 }
 
@@ -201,7 +201,7 @@ fn a_compressor_only_reads_the_file() {
         d.access(&RawArchive::single("a.md", DATA, folder))
     };
     let (full, packed) = (DATA.len() as u64, once.len() as u64);
-    let refused = EntryAccess::Unsupported("BCJ_X86 puis LZMA2".to_owned());
+    let refused = EntryAccess::Unsupported("BCJ_X86 then LZMA2".to_owned());
     let nested = vec![lzma2.clone(), bcj(), lzma2.clone()];
     assert_eq!(access(nested, &twice, &[full, packed, packed]), refused);
     let filter_first = vec![lzma2.clone(), bcj()];
@@ -219,7 +219,7 @@ fn a_compressor_only_reads_the_file() {
     folder.packed_inputs = vec![4, 5, 2, 3];
     assert_eq!(
         d.access(&a),
-        EntryAccess::Unsupported("LZMA puis LZMA".to_owned())
+        EntryAccess::Unsupported("LZMA then LZMA".to_owned())
     );
 }
 
@@ -301,7 +301,7 @@ fn unreadable_archives_say_why() {
             matches!(&e, ListError::Unsupported(m) if m == "ZSTD"),
             "{e:?}"
         );
-        assert_eq!(e.to_string(), "compression non prise en charge : ZSTD");
+        assert_eq!(e.to_string(), "unsupported compression: ZSTD");
     }
     let good = RawArchive::stored(&[("a.md", DATA)]).build();
     for bytes in [&good[..good.len() - 1], &good[..20], b"", b"7z not at all"] {

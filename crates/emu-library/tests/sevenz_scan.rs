@@ -222,7 +222,7 @@ fn the_header_is_enough_unless_a_dump_header_may_have_to_be_removed() {
             assert!(fx.find("a.7z").is_none(), "{}", c.entry);
             assert_eq!(
                 error_of(&report, "a.7z").as_deref(),
-                Some("archive abîmée"),
+                Some("damaged archive"),
                 "{}",
                 c.entry
             );
@@ -348,7 +348,7 @@ fn both_formats_follow_the_same_rules() {
     let disk = |seed| noise(2000, seed);
     let (d1, d2) = (disk(1), disk(2));
     let cd_track = with_magic(b"SEGADISCSYSTEM", 0, 3);
-    let no_game = "aucun jeu reconnu dans l'archive";
+    let no_game = "no game recognized in the archive";
     let inner_zip = Format::Zip.pack(&[("a.md", &rom)]);
     let inner_7z = Format::SevenZ.pack(&[("a.md", &rom)]);
     let mut messages: Vec<Vec<Option<String>>> = Vec::new();
@@ -659,11 +659,10 @@ fn volumes_are_ignored() {
 
 // --------------------------------------------------------------------------------------------------- refused archives
 
-const ENCRYPTED: &str = "archive chiffrée : emu-rust n'ouvre pas les archives à mot de passe";
-const MEMORY: &str = "archive trop gourmande en mémoire : plus de 256 Mio pour la décompresser";
-const TOO_BIG: &str =
-    "archive trop grosse : plus de 512 Mio à décompresser pour reconnaître le jeu";
-const DAMAGED: &str = "archive abîmée";
+const ENCRYPTED: &str = "encrypted archive: emu-rust does not open password-protected archives";
+const MEMORY: &str = "archive needs too much memory: more than 256 MiB to decompress it";
+const TOO_BIG: &str = "archive too large: more than 512 MiB to decompress to recognize the game";
+const DAMAGED: &str = "damaged archive";
 
 #[test]
 fn refused_archives_say_why_and_their_neighbours_are_recognised() {
@@ -686,27 +685,27 @@ fn refused_archives_say_why_and_their_neighbours_are_recognised() {
         (
             "zstd",
             sevenz::zstd_method("a.md", d).build(),
-            "compression non prise en charge : ZSTD",
+            "unsupported compression: ZSTD",
         ),
         (
             "zstd-header",
             sevenz::zstd_header("a.md", d).build(),
-            "compression non prise en charge : ZSTD",
+            "unsupported compression: ZSTD",
         ),
         (
             "chain",
             sevenz::chained_compressors("a.md", d).build(),
-            "compression non prise en charge : DEFLATE puis LZMA2",
+            "unsupported compression: DEFLATE then LZMA2",
         ),
         (
             "coders",
             sevenz::many_coders("a.md", d, 5).build(),
-            "compression non prise en charge : 5 méthodes enchaînées",
+            "unsupported compression: 5 chained methods",
         ),
         (
             "short",
             sevenz::short_properties("a.md", d, Method::Ppmd).build(),
-            "compression non prise en charge : PPMD mal déclarée",
+            "unsupported compression: PPMD badly declared",
         ),
         (
             "dictionary",
@@ -721,12 +720,12 @@ fn refused_archives_say_why_and_their_neighbours_are_recognised() {
         (
             "entries",
             sevenz::many_entries(MAX_7Z_ENTRIES + 1, 20).build(),
-            "archive illisible : trop d'entrées (4097)",
+            "unreadable archive: too many entries (4097)",
         ),
         (
             "header",
             greedy.build(),
-            "archive trop grosse : sa liste de fichiers demande trop de mémoire",
+            "archive too large: its file list needs too much memory",
         ),
         ("cut", good[..good.len() / 2].to_vec(), DAMAGED),
         ("garbage", b"7z not really".to_vec(), DAMAGED),
@@ -750,12 +749,12 @@ fn refused_archives_say_why_and_their_neighbours_are_recognised() {
         (
             "link",
             sevenz::with_attributes("a.md", b"b.md", sevenz::ATTR_UNIX_SYMLINK).build(),
-            "aucun jeu reconnu dans l'archive",
+            "no game recognized in the archive",
         ),
         (
             "reparse",
             sevenz::with_attributes("a.md", d, sevenz::ATTR_WINDOWS_REPARSE_POINT).build(),
-            "aucun jeu reconnu dans l'archive",
+            "no game recognized in the archive",
         ),
     ];
     let mut fx = Base::in_memory();
@@ -780,7 +779,7 @@ fn refused_archives_say_why_and_their_neighbours_are_recognised() {
     }
     assert_eq!(
         error_of(&report, "sparse.7z").as_deref(),
-        Some("archive trop grosse")
+        Some("archive too large")
     );
     assert_eq!(report.errors.len(), cases.len() + 1);
     let root = fx.roms.to_str().unwrap();

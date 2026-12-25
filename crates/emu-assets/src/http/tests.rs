@@ -283,7 +283,7 @@ fn slow_headers_hit_the_timeout() {
     let start = Instant::now();
     let err = fetch(&client, &server.url("/slow"), 10).unwrap_err();
     assert!(
-        matches!(&err, AssetError::Network(m) if m == "délai dépassé"),
+        matches!(&err, AssetError::Network(m) if m == "timed out"),
         "{err:?}"
     );
     assert!(start.elapsed() < Duration::from_secs(3));
@@ -309,7 +309,7 @@ fn trickling_body_hits_the_total_timeout() {
     let start = Instant::now();
     let err = fetch(&client, &url, 10_000).unwrap_err();
     assert!(
-        matches!(&err, AssetError::Network(m) if m == "délai dépassé"),
+        matches!(&err, AssetError::Network(m) if m == "timed out"),
         "{err:?}"
     );
     assert!(start.elapsed() < Duration::from_secs(5));
@@ -387,7 +387,7 @@ fn redirect_loops_are_bounded() {
     );
     let err = fetch(&client(), &server.url("/loop"), 100).unwrap_err();
     assert!(
-        matches!(&err, AssetError::Network(m) if m.contains("redirections")),
+        matches!(&err, AssetError::Network(m) if m.contains("redirects")),
         "{err:?}"
     );
     assert_eq!(server.requests().len(), MAX_REDIRECTS + 1);

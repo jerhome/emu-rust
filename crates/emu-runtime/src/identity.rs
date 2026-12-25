@@ -1307,7 +1307,7 @@ fn collision_note(key: &[u8]) -> String {
     let name = path
         .file_name()
         .map_or_else(|| "?".into(), |n| n.to_string_lossy());
-    format!("chemin déjà utilisé par une autre identité ({name}), entrée laissée telle quelle")
+    format!("path already used by another identity ({name}), entry left as it is")
 }
 
 fn any_name(name: &str) -> bool {
@@ -1342,7 +1342,7 @@ fn relocate_core_dir(
         match read_registry(&registry)? {
             Registry::Unusable(why) => report.skipped.push((
                 registry.clone(),
-                format!("registre inutilisable ({why}), laissé tel quel"),
+                format!("unusable registry ({why}), left as it is"),
             )),
             Registry::Entries(mut entries) => {
                 let mut changed = 0u32;
@@ -1392,7 +1392,7 @@ fn relocate_folder(
         let mut manifest = match workcopy::inspect(folder, any_name)? {
             DirState::Manifest(manifest) => manifest,
             DirState::Unreadable => {
-                let why = "manifeste illisible, laissé tel quel".to_owned();
+                let why = "unreadable manifest, left as it is".to_owned();
                 report.skipped.push((path, why));
                 return Ok(());
             }
@@ -1420,12 +1420,12 @@ fn relocate_folder(
                 Attempt::Impossible(_) if owner.is_none() => GameLocks::default(),
                 refused => {
                     let why = match refused {
-                        Attempt::Busy => "copies utilisées par une autre fenêtre",
-                        _ => "copies impossibles à protéger par un verrou",
+                        Attempt::Busy => "copies in use by another window",
+                        _ => "copies cannot be protected by a lock",
                     };
                     report
                         .skipped
-                        .push((path, format!("{why}, laissées telles quelles")));
+                        .push((path, format!("{why}, left as they are")));
                     return Ok(());
                 }
             };

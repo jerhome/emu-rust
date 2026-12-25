@@ -239,7 +239,7 @@ fn orphan_track_is_ignored_and_cartridges_still_hashed() {
         report
             .errors
             .iter()
-            .any(|(p, m)| p.ends_with("Lost Track 01.bin") && m.contains("sans fichier .cue")),
+            .any(|(p, m)| p.ends_with("Lost Track 01.bin") && m.contains("without a .cue file")),
         "{report:?}"
     );
     assert_eq!(
@@ -293,7 +293,7 @@ fn zipped_orphan_track_is_ignored_and_zipped_cartridges_are_kept() {
         report
             .errors
             .iter()
-            .any(|(p, m)| p.ends_with("Lost.zip") && m.contains("sans fichier .cue")),
+            .any(|(p, m)| p.ends_with("Lost.zip") && m.contains("without a .cue file")),
         "{report:?}"
     );
     assert_eq!(

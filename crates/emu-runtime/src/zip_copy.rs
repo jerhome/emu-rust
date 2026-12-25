@@ -488,13 +488,15 @@ impl Conversion<'_> {
 
         if fs::symlink_metadata(&files.zip).is_ok_and(|m| m.is_dir()) {
             return Err(error(ArchiveError::Io(io::Error::other(
-                "un dossier occupe la place de la copie dans le cache",
+                "a folder is in the place of the copy in the cache",
             ))));
         }
         if let Some(room) = self.means.room {
             // The old copy goes in any case.
-            room.make(needed, files.size(), None, self.means.cancel)
+            let total = room
+                .make(needed, files.size(), None, self.means.cancel)
                 .map_err(error)?;
+            self.means.note_over_limit(total);
         }
         files.delete().map_err(|e| error(write_error(e)))?;
         let mut failure = None;
