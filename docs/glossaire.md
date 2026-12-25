@@ -71,3 +71,13 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Archive solide | Une archive `.7z` compressée d'un seul bloc : pour en sortir un fichier il faut décoder tout ce qui le précède, d'où une extraction lente la première fois. |
 | CD archivé | Un CD (`.cue` et ses pistes, `.iso`, `.chd`, `.pbp`) rangé seul dans un `.zip` ou un `.7z`. Refusé au lancement jusqu'à la 8.1.1, qui propose de l'extraire. |
 | CD extrait | La copie d'un CD archivé, gardée dans le cache d'extraction pour y jouer. À la différence d'une copie de travail, le jeu n'y écrit jamais : elle peut toujours être supprimée, sauf pendant la partie, puis refaite. |
+
+## Confort au quotidien (8.3)
+
+| Terme | Sens |
+| --- | --- |
+| Volet | La zone du bas de la bibliothèque : actions attendues, état en cours, notes sur le jeu choisi, aide des touches. Repliable sur une seule ligne. À ne pas confondre avec le pied de page. |
+| Infos | La fenêtre qui décrit un jeu : système, core utilisé, façon dont il a été reconnu, région, marque 32X, fichiers. |
+| Signal | Le symbole ⚠ et son texte court, sur un onglet ou sur le volet replié : quelque chose attend une action. |
+| Nom de secours | Un nom plus court essayé quand une jaquette est absente sous le nom complet du jeu : sans les langues, puis sans la révision. |
+| Jaquette témoin | Une jaquette dont l'existence est connue, demandée à une source pour savoir si ses absences sont vraies ou si elle est en panne. |

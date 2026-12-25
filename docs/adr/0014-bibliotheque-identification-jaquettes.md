@@ -90,3 +90,17 @@ Constat : `thumbnails.libretro.com` répond 404 pour toutes les jaquettes (index
    publique, jamais d'URL ScreenScraper/IGDB) ; statut global « Jaquettes : X trouvées, Y introuvables[, source
    injoignable] » dans la bibliothèque. Reportés (7.1+) : texte par jeu, bouton « réessayer », recherche floue pour
    les noms TOSEC/redump.
+
+## Amendement 2026-12-25 (8.3 : noms de secours et jaquette témoin)
+
+Constat : de vraies absences pouvaient faire juger une source en panne (règle du §3 de l'amendement 7.0.2). La supprimer
+ferait de nouveau enregistrer de fausses absences : `thumbnails.libretro.com` répond encore 404 pour des jaquettes qui
+existent sur le miroir GitHub. Remplace ce §3 pour les sources libretro.
+
+1. **Jaquette témoin** : après 8 absences consécutives de jeux identifiés, la source reçoit une demande pour une jaquette
+   dont l'existence est connue. Trouvée : la source est saine, les absences sont vraies, le compteur repart à zéro. 404 :
+   la source est en panne pour la session et ses absences ne sont pas enregistrées. Autre réponse : rien n'est conclu.
+2. **Noms de secours** (sources libretro) : nom complet, puis sans les langues, puis sans la révision. Jamais une autre
+   région : la boîte pourrait être celle d'un autre pays. Un jeu compte pour une seule absence, quel que soit le nombre
+   de noms essayés.
+3. Les absences déjà enregistrées sont oubliées une fois (`covers_missing_reset`).
