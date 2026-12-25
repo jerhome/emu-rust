@@ -2,6 +2,51 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.2.0] - 2026-12-26
+
+Interface en français et en anglais (États-Unis) (#23). Pas d'essai réel avant la publication (décision de
+l'utilisateur). La base de la bibliothèque reste au schéma v8 (aucune migration) : revenir à une 8.1 ne perd rien, et
+la 8.1 ignore simplement le réglage de la langue.
+
+### Ajouté
+
+- **Interface en anglais** : tous les écrans, le menu en jeu, les messages, les libellés des BIOS et des touches, les
+  fenêtres d'erreur du système. Pas d'autre langue prévue pour le moment.
+- **Choix de la langue** en haut de l'assistant de premier lancement, dans Réglages > Application et par le bouton
+  FR / EN du pied de page, même en jeu. Le changement est immédiat, et gardé au lancement suivant.
+- **Première installation** : la langue suit celle du système (français si elle est inconnue). **Une installation
+  existante reste en français.**
+- **Manuel intégré en anglais** : « Aide » ouvre la même section dans les deux langues. `README.en.md`, et `README.txt`
+  des archives dans les deux langues.
+- **Cache d'extraction trop petit** pour les copies à garder : le conseil est affiché à l'écran, une fois, au lieu
+  d'être seulement dans le Journal.
+- **`[cores.preferred]` invalide** dans `config.toml` : l'écran Cores le dit.
+
+### Modifié
+
+- **Journal et terminal toujours en anglais**, quelle que soit la langue. Dans un message d'erreur, les phrases
+  d'emu-rust et ses conseils sont traduits ; la cause donnée par le système, un core ou une archive reste en anglais.
+- La langue de l'interface ne change ni les parties, ni les options des cores, ni la langue d'EmuTOS et des claviers
+  émulés, qui suivent toujours le système.
+- **Feuille de route** : l'arcade passe en 8.5, le clavier complet et la souris en 8.6.
+
+### Corrigé
+
+- **Réglages perdus après une bascule** (jeux d'un système non testé passés au système officiel) : un réglage changé
+  pendant la bascule, ou un `config.toml` momentanément illisible, pouvait effacer les touches et le core reportés.
+  `config.toml` est maintenant relu avant tout enregistrement ; tant qu'il est illisible, un jeu n'est pas lancé et une
+  fenêtre le dit.
+- Une réassignation de manette terminée pendant une bascule n'est plus perdue.
+- **Chemins complets** retirés de messages et de lignes du Journal (disque plein, sauvegarde impossible, dossier
+  illisible, core donné en ligne de commande) : ils pouvaient contenir le nom de l'utilisateur.
+- Textes français qui citaient un bouton sous un autre nom que le sien.
+
+### Limites connues
+
+- À la manette, la grille de la bibliothèque ne permet pas d'atteindre les Réglages ni le bouton FR / EN : la langue se
+  change dans l'assistant ou dans le menu en jeu (corrigé en 8.3).
+- Un message déjà affiché n'est pas retraduit quand la langue change.
+
 ## [8.1.1] - 2026-12-25
 
 CD de console archivés (#22). Guide d'essai : `docs/guide-essai-8.1.1.md`. La base de la bibliothèque reste au schéma v8
