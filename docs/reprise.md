@@ -25,6 +25,10 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
     fmt, clippy et tests de `check.sh` ; les tests Windows et macOS n'existent que sur la CI (les deux derniers échecs
     de CI, 24 et 25/12, sont des tests Windows) ; les tests `window` n'existent que dans `check.sh`. Piste : tests
     ciblés, relecture, corrections, puis une seule vérification complète.
+  - **Petite rétro sur les durées, juste après le #22** (demande de l'utilisateur, 2026-12-25 : « c'est long »).
+    L'autre session, sur le #21, attend la fin du #22. Durées des agents du #22 : contrat 7 min, étape 1 29 min,
+    3a 9 min, 3b 32 min, 4a 25 min, 5a 10 min, corrections et 6a 36 min, accents 5 puis 24 min, relectures 3 et
+    11 min, test Windows 4 min. À mesurer : attente d'une place sur OVH, compilation, tests, écriture.
   - **#22** : CD archivés, spec et ticket unique (8 étapes à cocher en commentaire). Décisions : ADR 0027, « 8.1.1 »,
     et grill 8.1, tour 3.
 - « FILE NOT FOUND » sur Maniac Mansion C64 : mauvaise face insérée, pas un défaut (utilisateur, 2026-12-25).
