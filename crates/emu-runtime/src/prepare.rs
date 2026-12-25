@@ -75,18 +75,21 @@ pub struct PrepareProgress<'a> {
 /// the thread of the emulator. It owns the temporary folder and the locks: dropping it instead of loading it deletes
 /// that folder and releases the locks. Working copies already completed are kept, as after any launch.
 #[derive(Debug)]
-pub struct PreparedLaunch(Ready, Option<u64>);
+pub struct PreparedLaunch {
+    ready: Ready,
+    over_limit: Option<u64>,
+}
 
 impl PreparedLaunch {
     /// What the cache holds with the copies just made, in bytes, when that is more than its limit whatever is deleted;
     /// same meaning as [`crate::DiscExtraction::over_limit`]. Nothing is logged to advise the user: that is up to the
     /// caller.
     pub fn over_limit(&self) -> Option<u64> {
-        self.1
+        self.over_limit
     }
 
     pub(crate) fn into_ready(self) -> Ready {
-        self.0
+        self.ready
     }
 }
 
@@ -251,7 +254,10 @@ pub fn prepare_launch(
         limits: Limits::DEFAULT,
     };
     let ready = prepare_in(&work, spec)?;
-    Ok(PreparedLaunch(ready, over_limit.get()))
+    Ok(PreparedLaunch {
+        ready,
+        over_limit: over_limit.get(),
+    })
 }
 
 /// The preparation of a content that reaches the load without one. It runs on the interface thread: a busy gate is

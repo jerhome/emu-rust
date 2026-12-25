@@ -226,7 +226,7 @@ impl Restart {
                     None => Ok(Vec::new()),
                 };
                 for path in files.as_deref().unwrap_or_default() {
-                    tracing::info!("save of the core deleted: {}", file_name(path));
+                    tracing::info!("save of the core deleted: {}", text::shown_file_name(path));
                 }
                 if let Some(marker) = core_files.as_ref().and_then(|f| f.adopt_marker.as_ref()) {
                     if let Some(parent) = marker.parent() {
@@ -297,10 +297,6 @@ impl InputBackend for WithPad<'_> {
 
 /// Mouse wheel: pixels per notch for touchpads reporting pixel deltas.
 const WHEEL_PIXELS_PER_NOTCH: f64 = 40.0;
-/// For the Journal, which shows no folder.
-fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
-    path.file_name().unwrap_or_default().to_string_lossy()
-}
 
 /// Most images listed by « ajouter une image du même dossier ».
 const MAX_ADDABLE: usize = 64;
@@ -1265,7 +1261,10 @@ impl App {
         }
         let loaded = &self.game_options;
         match loaded.options.save(&self.game_options_path, loaded.locked) {
-            Ok(()) => tracing::info!("game options saved: {}", file_name(&self.game_options_path)),
+            Ok(()) => tracing::info!(
+                "game options saved: {}",
+                text::shown_file_name(&self.game_options_path)
+            ),
             Err(e) => {
                 tracing::warn!("game options not saved: {e}");
                 let msg = if loaded.locked {
@@ -1709,7 +1708,10 @@ impl App {
 
     pub(crate) fn flush_sram(&mut self) {
         match self.emulator.flush_sram() {
-            Ok(true) => tracing::info!("SRAM written: {}", file_name(&self.emulator.sram_path())),
+            Ok(true) => tracing::info!(
+                "SRAM written: {}",
+                text::shown_file_name(&self.emulator.sram_path())
+            ),
             Ok(false) => {}
             Err(e) => tracing::warn!("cannot write the SRAM: {}", text::runtime_detail(&e)),
         }
@@ -1901,7 +1903,11 @@ impl App {
         let now = Instant::now();
         match self.emulator.save_state(self.slot) {
             Ok(path) => {
-                tracing::info!("state {} saved ({})", self.slot, file_name(&path));
+                tracing::info!(
+                    "state {} saved ({})",
+                    self.slot,
+                    text::shown_file_name(&path)
+                );
                 let slot = self.slot;
                 self.overlay
                     .osd
@@ -2597,7 +2603,7 @@ impl App {
         }
         if capture && let Some(path) = &self.options.dump_window {
             match w.capture().and_then(|f| f.write_png(path)) {
-                Ok(()) => tracing::info!("window captured: {}", file_name(path)),
+                Ok(()) => tracing::info!("window captured: {}", text::shown_file_name(path)),
                 Err(e) => tracing::warn!("cannot capture the window: {}", text::runtime_detail(&e)),
             }
         }

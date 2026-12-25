@@ -148,14 +148,6 @@ impl Message {
         }
     }
 
-    /// `None` when `text` has nothing to say.
-    pub(crate) fn try_new(text: impl Fn(Lang) -> Option<String>) -> Option<Self> {
-        Some(Self {
-            fr: text(Lang::Fr)?,
-            en: text(Lang::En)?,
-        })
-    }
-
     pub fn shown(&self, lang: Lang) -> &str {
         match lang {
             Lang::Fr => &self.fr,

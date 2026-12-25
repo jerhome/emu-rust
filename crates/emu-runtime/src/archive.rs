@@ -18,7 +18,7 @@ pub const MAX_7Z_DECODER_KIB: usize = 270_336;
 /// Coders of one block (BCJ2 with its three compressors takes four).
 pub const MAX_7Z_CODERS: usize = 4;
 
-/// Why an archive could not be extracted. Messages in French, worded as in the scan report, never with a path.
+/// Why an archive could not be extracted. Messages in English, worded as in the scan report, never with a path.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ArchiveError {
