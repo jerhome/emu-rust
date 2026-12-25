@@ -4,19 +4,21 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use emu_assets::cores::{CoreId, CoreInfo};
+use emu_library::{DiscRegion, LibraryError};
 use emu_runtime::{
-    ContentSpec, GameIdentity, M3uLaunch, MediaPolicy, PrepareOptions, PrepareProgress,
-    PreparedLaunch, RuntimeError, SaveScope, UnprotectedCopy, core_id_from_path,
+    ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MediaPolicy, PrepareOptions,
+    PrepareProgress, PreparedLaunch, RuntimeError, SaveScope, UnprotectedCopy, core_id_from_path,
 };
 
 use crate::app::{launch_text, with_default_start};
+use crate::archived_disc::{DiscFailure, DiscPreparer, FoundDisc};
 use crate::computer::dos;
 use crate::content::{
-    content_spec, direct_rules, has_7z_ext, is_m3u, playlist_lists_7z, with_launch,
+    content_spec, direct_rules, has_7z_ext, has_zip_ext, is_m3u, playlist_lists_7z, with_launch,
 };
 use crate::game_identity::{ResolvedGame, resolve_game_with};
 use crate::game_options::{GameOptions, LoadedGameOptions};
@@ -25,6 +27,9 @@ use crate::{Config, DataDirs, GameContent, LaunchOptions, UiError};
 
 /// Shortest time between two progress reports: the runtime reports every chunk.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The only core that plays the 32X.
+const CORE_32X: &str = "picodrive";
 
 /// What names the content of a launch.
 pub(crate) struct ContentInput<'a> {
@@ -415,6 +420,157 @@ fn prepare_with(
             &e,
         ))),
     }
+}
+
+/// What the command line says before a CD out of an archive is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DiscNotice {
+    /// The CD is not in the cache yet: `bytes` to extract.
+    Extracting { bytes: u64 },
+    /// What the cache will hold, more than its limit.
+    OverLimit { bytes: u64 },
+    /// A 32X CD, and the core asked for is not the one that plays the 32X.
+    Cd32xOtherCore,
+}
+
+impl DiscNotice {
+    /// French, ready to show.
+    pub fn message(self) -> String {
+        match self {
+            Self::Extracting { bytes } => text::disc_extracting(bytes),
+            Self::OverLimit { bytes } => text::disc_over_limit(bytes),
+            Self::Cd32xOtherCore => text::DISC_32X_OTHER_CORE.to_owned(),
+        }
+    }
+}
+
+/// Outcome of [`prepare_archived_disc`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscPreparation {
+    /// Not the CD of a console in an archive, or not a core that plays one: the launch goes on as before.
+    NotADisc,
+    /// `options.spec` and `options.region` are set, and `options.game_system` when it was not.
+    Ready,
+    /// [`crate::request_shutdown`] was called (Ctrl+C): no incomplete CD is left.
+    Cancelled,
+}
+
+/// The CD of a command line (`--rom` with one `.zip` or `.7z`, design v8.1 §9.3.7): extracted to the cache without a
+/// question, before [`prepare_game`], on the calling thread. The error is in French, ready to show, without any full
+/// path.
+pub fn prepare_archived_disc(
+    options: &mut LaunchOptions,
+    notice: &mut dyn FnMut(DiscNotice),
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<DiscPreparation, String> {
+    prepare_disc_with(
+        &DiscPreparer::default(),
+        options,
+        notice,
+        progress,
+        crate::shutdown::flag(),
+    )
+}
+
+fn prepare_disc_with(
+    preparer: &DiscPreparer,
+    options: &mut LaunchOptions,
+    notice: &mut dyn FnMut(DiscNotice),
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<DiscPreparation, String> {
+    let Some((archive, core)) = disc_candidate(options) else {
+        return Ok(DiscPreparation::NotADisc);
+    };
+    // An archive that cannot be read goes on as before: the usual path explains it.
+    match emu_library::read_archived_disc(&archive, cancel) {
+        Ok(Some(_)) => {}
+        Err(LibraryError::Cancelled) => return Ok(DiscPreparation::Cancelled),
+        Ok(None) | Err(_) => return Ok(DiscPreparation::NotADisc),
+    }
+    let files = std::slice::from_ref(&archive);
+    let hidden = text::HiddenFolders::for_files(&options.dirs, &options.config, files);
+    let prepare = prepare_options(&options.dirs, &options.config);
+    let probed = match (preparer.find)(&archive, &prepare, cancel) {
+        Ok(FoundDisc::None) => return Ok(DiscPreparation::NotADisc),
+        Ok(FoundDisc::Extracted(probed)) => Ok(probed),
+        Ok(FoundDisc::Missing(offer)) => {
+            notice(DiscNotice::Extracting { bytes: offer.bytes });
+            if let Some(bytes) = offer.over_limit {
+                notice(DiscNotice::OverLimit { bytes });
+            }
+            let mut report = throttled(|p| progress(p.done, p.total));
+            (preparer.extract)(&archive, &prepare, &mut report, cancel)
+        }
+        Err(e) => Err(e),
+    };
+    // A Ctrl+C that comes once the CD is whole keeps it in the cache.
+    let probed = match probed {
+        Ok(probed) if !cancel.load(Ordering::Relaxed) => probed,
+        Ok(_) | Err(DiscFailure::Cancelled) => return Ok(DiscPreparation::Cancelled),
+        Err(DiscFailure::Refused(why)) => {
+            let name = archive.file_name().unwrap_or_default().to_string_lossy();
+            let why = if why.starts_with(name.as_ref()) {
+                why
+            } else {
+                text::archive_refused(files, &why)
+            };
+            return Err(text::display_message(&why, &hidden));
+        }
+    };
+    if options.game_system.is_none() {
+        let prefs = crate::cores_ui::preferences(&options.config.cores);
+        options.game_system =
+            crate::launch_firmware::content_database(&prefs, &core, Some(probed.disc.content()));
+    }
+    // The 32X mark and the region of the header come with the probe of the CD (design v8.1 §9.3.7, steps 5 and 6).
+    settle_disc(options, archive, probed.disc, false, None, notice);
+    Ok(DiscPreparation::Ready)
+}
+
+/// The single `.zip` or `.7z` of a command line whose core plays the CDs of a console, and that core.
+fn disc_candidate(options: &LaunchOptions) -> Option<(PathBuf, CoreId)> {
+    let GameContent::Files(files) = &options.content else {
+        return None;
+    };
+    let [archive] = files.as_slice() else {
+        return None;
+    };
+    if options.spec.is_some() || !(has_zip_ext(archive) || has_7z_ext(archive)) {
+        return None;
+    }
+    let core = CoreId::new(&core_id_from_path(&options.core))?;
+    let prefs = crate::cores_ui::preferences(&options.config.cores);
+    // A DOS core has its own rules for archives.
+    if prefs.folder_policy(&core).is_some() {
+        return None;
+    }
+    let consoles = emu_library::systems();
+    let plays_cds = prefs.systems().any(|(db, cores)| {
+        cores.contains(&core)
+            && options.game_system.as_deref().is_none_or(|own| own == db)
+            && consoles
+                .iter()
+                .any(|s| s.disc && !s.is_custom() && s.core_key() == db)
+    });
+    plays_cds.then(|| (archive.clone(), core))
+}
+
+/// Hands the extracted CD to the launch.
+fn settle_disc(
+    options: &mut LaunchOptions,
+    archive: PathBuf,
+    disc: ExtractedDisc,
+    needs_32x: bool,
+    region: Option<DiscRegion>,
+    notice: &mut dyn FnMut(DiscNotice),
+) {
+    if needs_32x && core_id_from_path(&options.core) != CORE_32X {
+        notice(DiscNotice::Cd32xOtherCore);
+    }
+    options.region = region;
+    options.spec = Some(ContentSpec::ArchivedDisc { archive, disc });
 }
 
 #[cfg(test)]

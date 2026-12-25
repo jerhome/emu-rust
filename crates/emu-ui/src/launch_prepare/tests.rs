@@ -495,3 +495,238 @@ fn an_error_of_a_direct_launch_shows_no_folder() {
         "{shown}"
     );
 }
+
+mod archived_disc {
+    use emu_runtime::DiscOffer;
+
+    use super::*;
+    use crate::archived_disc::{DiscPreparer, FoundDisc};
+
+    const FORMATS: [&str; 2] = ["zip", "7z"];
+    const MEGA_CD: &str = "Sega - Mega-CD - Sega CD";
+    const SHEET: &[u8] = b"FILE \"Dune.bin\" BINARY\r\n  TRACK 01 MODE1/2352\r\n";
+
+    fn pack(dir: &TestDir, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let roms = dir.path().join("collection");
+        std::fs::create_dir_all(&roms).unwrap();
+        let path = roms.join(name);
+        if name.ends_with(".7z") {
+            crate::test_archive::write_7z(&path, files);
+        } else {
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (name, data) in files {
+                let options = zip::write::SimpleFileOptions::default();
+                writer.start_file(*name, options).unwrap();
+                std::io::Write::write_all(&mut writer, data).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        path
+    }
+
+    fn cd(dir: &TestDir, format: &str) -> PathBuf {
+        let files: [(&str, &[u8]); 2] = [("Dune.cue", SHEET), ("Dune.bin", &[7; 4704])];
+        pack(dir, &format!("Dune.{format}"), &files)
+    }
+
+    struct Seen {
+        result: Result<DiscPreparation, String>,
+        notices: Vec<DiscNotice>,
+        steps: usize,
+    }
+
+    fn run(preparer: &DiscPreparer, options: &mut LaunchOptions, cancelled: bool) -> Seen {
+        let (mut notices, mut steps) = (Vec::new(), 0);
+        let result = prepare_disc_with(
+            preparer,
+            options,
+            &mut |n| notices.push(n),
+            &mut |_, _| steps += 1,
+            &AtomicBool::new(cancelled),
+        );
+        Seen {
+            result,
+            notices,
+            steps,
+        }
+    }
+
+    fn extracted(options: &LaunchOptions) -> (PathBuf, PathBuf) {
+        match &options.spec {
+            Some(ContentSpec::ArchivedDisc { archive, disc }) => {
+                (archive.clone(), disc.content().to_owned())
+            }
+            other => panic!("a CD out of an archive expected: {other:?}"),
+        }
+    }
+
+    fn cached(options: &LaunchOptions) -> u32 {
+        emu_runtime::extracted_discs(&options.dirs.cache_dir()).discs
+    }
+
+    #[test]
+    fn a_cd_is_extracted_without_a_question_then_found_again() {
+        for format in FORMATS {
+            let dir = TestDir::new();
+            let file = cd(&dir, format);
+            let first_options = options(&dir, "genesis_plus_gx", file.clone());
+            let preparer = DiscPreparer::default();
+
+            let mut first = first_options.clone();
+            let seen = run(&preparer, &mut first, false);
+            assert_eq!(seen.result, Ok(DiscPreparation::Ready), "{format}");
+            let bytes = 4704 + SHEET.len() as u64;
+            assert_eq!(seen.notices, [DiscNotice::Extracting { bytes }]);
+            assert!(seen.steps > 0);
+            let (archive, cue) = extracted(&first);
+            assert_eq!(archive, file);
+            assert_eq!(cue.file_name().unwrap(), "Dune.cue");
+            assert!(cue.is_file());
+            assert_eq!(first.game_system.as_deref(), Some(MEGA_CD));
+            // Nothing else to extract: `App::build` takes the CD as planned.
+            let next = prepare_game(&first, &mut |_, _| {}).unwrap();
+            assert!(matches!(next, GamePreparation::NotNeeded), "{next:?}");
+
+            let mut second = first_options.clone();
+            let seen = run(&preparer, &mut second, false);
+            assert_eq!(seen.result, Ok(DiscPreparation::Ready));
+            assert_eq!((seen.notices, seen.steps), (Vec::new(), 0), "{format}");
+            assert_eq!(extracted(&second).1, cue);
+        }
+    }
+
+    #[test]
+    fn a_cancelled_extraction_leaves_nothing() {
+        for format in FORMATS {
+            let dir = TestDir::new();
+            let mut o = options(&dir, "genesis_plus_gx", cd(&dir, format));
+            let before = o.clone();
+            let seen = run(&DiscPreparer::default(), &mut o, true);
+            assert_eq!(seen.result, Ok(DiscPreparation::Cancelled), "{format}");
+            assert_eq!(o, before);
+            assert_eq!(cached(&o), 0);
+        }
+    }
+
+    #[test]
+    fn what_is_not_the_cd_of_a_console_core_is_left_as_before() {
+        let dir = TestDir::new();
+        for format in FORMATS {
+            let cartridge = pack(&dir, &format!("Sonic.{format}"), &[("Sonic.md", b"rom")]);
+            let disc = cd(&dir, format);
+            let broken = dir.path().join(format!("broken.{format}"));
+            std::fs::write(&broken, b"not an archive").unwrap();
+            let cases = [
+                ("genesis_plus_gx", GameContent::Files(vec![cartridge])),
+                ("genesis_plus_gx", GameContent::Files(vec![broken])),
+                ("snes9x", GameContent::Files(vec![disc.clone()])),
+                ("dosbox_pure", GameContent::Files(vec![disc.clone()])),
+                (
+                    "genesis_plus_gx",
+                    GameContent::Files(vec![disc.clone(), disc]),
+                ),
+                ("genesis_plus_gx", GameContent::NoGame),
+            ];
+            for (core, content) in cases {
+                let mut o = options(&dir, core, PathBuf::new());
+                o.content = content;
+                let before = o.clone();
+                let seen = run(&DiscPreparer::default(), &mut o, false);
+                assert_eq!(seen.result, Ok(DiscPreparation::NotADisc), "{core}");
+                assert_eq!((o.clone(), seen.notices), (before, Vec::new()));
+                assert_eq!(cached(&o), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_cd_is_explained_without_its_folder() {
+        for format in FORMATS {
+            let dir = TestDir::new();
+            let files: [(&str, &[u8]); 2] = [("a.cue", b"FILE"), ("b.cue", b"FILE")];
+            let file = pack(&dir, &format!("Two.{format}"), &files);
+            let mut o = options(&dir, "genesis_plus_gx", file);
+            let error = run(&DiscPreparer::default(), &mut o, false)
+                .result
+                .unwrap_err();
+            assert_eq!(
+                error,
+                format!(
+                    "Two.{format} : Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD."
+                )
+            );
+            // The name is not said twice when the reason already has it.
+            let sheet: &[u8] = b"FILE \"gone.bin\" BINARY\r\n";
+            let files: [(&str, &[u8]); 2] = [("Dune.cue", sheet), ("Dune.bin", b"track")];
+            let file = pack(&dir, &format!("Gone.{format}"), &files);
+            let mut o = options(&dir, "genesis_plus_gx", file);
+            let error = run(&DiscPreparer::default(), &mut o, false)
+                .result
+                .unwrap_err();
+            assert_eq!(
+                error.matches(&format!("Gone.{format}")).count(),
+                1,
+                "{error}"
+            );
+            assert!(error.contains("gone.bin"), "{error}");
+            assert!(!error.contains(dir.path().to_str().unwrap()), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_cache_that_will_be_too_full_is_said_before_the_extraction() {
+        let dir = TestDir::new();
+        let mut o = options(&dir, "genesis_plus_gx", cd(&dir, "zip"));
+        let offer = DiscOffer {
+            bytes: 2_000_000,
+            over_limit: Some(2_500_000_001),
+        };
+        let preparer = DiscPreparer {
+            find: Arc::new(move |_, _, _| Ok(FoundDisc::Missing(offer))),
+            ..DiscPreparer::default()
+        };
+        let seen = run(&preparer, &mut o, false);
+        assert_eq!(seen.result, Ok(DiscPreparation::Ready));
+        assert_eq!(
+            seen.notices,
+            [
+                DiscNotice::Extracting { bytes: 2_000_000 },
+                DiscNotice::OverLimit {
+                    bytes: 2_500_000_001
+                },
+            ]
+        );
+        assert!(seen.notices[0].message().contains("(2 Mo)"));
+        assert!(seen.notices[1].message().contains("2501 Mo"));
+    }
+
+    #[test]
+    fn a_32x_cd_with_another_core_is_said_and_keeps_that_core() {
+        let dir = TestDir::new();
+        let file = cd(&dir, "zip");
+        let mut source = options(&dir, "genesis_plus_gx", file.clone());
+        run(&DiscPreparer::default(), &mut source, false)
+            .result
+            .unwrap();
+        let Some(ContentSpec::ArchivedDisc { disc, .. }) = source.spec else {
+            panic!("a CD expected");
+        };
+        for (core, warned) in [("genesis_plus_gx", true), ("picodrive", false)] {
+            let mut o = options(&dir, core, file.clone());
+            let mut notices = Vec::new();
+            let region = Some(emu_library::DiscRegion::Europe);
+            settle_disc(&mut o, file.clone(), disc.clone(), true, region, &mut |n| {
+                notices.push(n);
+            });
+            let expected: &[DiscNotice] = if warned {
+                &[DiscNotice::Cd32xOtherCore]
+            } else {
+                &[]
+            };
+            assert_eq!(notices, expected, "{core}");
+            assert_eq!(o.region, region);
+            assert_eq!(extracted(&o).0, file);
+            assert!(o.core.to_string_lossy().starts_with(core), "kept");
+        }
+    }
+}

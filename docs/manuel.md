@@ -161,6 +161,8 @@ l'archive.
   le cache (voir « Cache d'extraction »). **Réglages**, **Supprimer les CD extraits** libère la place, après
   confirmation ; ils seront extraits de nouveau au besoin, et vos sauvegardes sont gardées.
 - Les systèmes non testés ne lisent pas les CD dans une archive.
+- **En ligne de commande** (`--core` et `--rom`), le CD est extrait sans question : la place nécessaire puis la
+  progression s'affichent. Ctrl+C arrête l'extraction.
 
 ### Archives `.7z`
 

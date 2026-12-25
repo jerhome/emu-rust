@@ -220,8 +220,27 @@ impl Percent {
 /// Exit code after Ctrl+C before the game started (128 + SIGINT).
 const INTERRUPTED_CODE: u8 = 130;
 
-/// Extracts the game if it is in a `.7z` (percentage on stderr), then opens its window.
-fn run_game(flavor: Flavor, options: emu_ui::LaunchOptions) -> ExitCode {
+/// Stopped before the game started: not an error.
+fn interrupted() -> ExitCode {
+    tracing::info!("préparation du jeu annulée");
+    ExitCode::from(INTERRUPTED_CODE)
+}
+
+/// Extracts the game if it is the CD of a console in an archive, or in a `.7z` (percentage on stderr), then opens its
+/// window.
+fn run_game(flavor: Flavor, mut options: emu_ui::LaunchOptions) -> ExitCode {
+    let mut percent = Percent::default();
+    let disc = emu_ui::prepare_archived_disc(
+        &mut options,
+        &mut |notice| eprintln!("{}", notice.message()),
+        &mut |done, total| percent.show(done, total),
+    );
+    percent.end();
+    match disc {
+        Ok(emu_ui::DiscPreparation::Cancelled) => return interrupted(),
+        Ok(_) => {}
+        Err(e) => return fail(flavor, &e),
+    }
     let mut percent = Percent::default();
     let prepared = emu_ui::prepare_game(&options, &mut |done, total| percent.show(done, total));
     percent.end();
@@ -233,10 +252,7 @@ fn run_game(flavor: Flavor, options: emu_ui::LaunchOptions) -> ExitCode {
         Ok(emu_ui::GamePreparation::Ready(game)) => {
             report(flavor, emu_ui::run_prepared(options, *game), clean)
         }
-        Ok(emu_ui::GamePreparation::Cancelled) => {
-            tracing::info!("préparation du jeu annulée");
-            ExitCode::from(INTERRUPTED_CODE)
-        }
+        Ok(emu_ui::GamePreparation::Cancelled) => interrupted(),
         Err(e) => fail(flavor, &e),
     }
 }

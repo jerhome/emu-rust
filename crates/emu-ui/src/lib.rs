@@ -93,7 +93,9 @@ pub use crate::gamepad::{
 pub use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 pub use crate::keyboard::{KeyMap, KeyboardInput, PadStyle, is_computer_profile, profile_key_for};
 pub use crate::launch_firmware::{FirmwareSetup, prepare_launch_firmware};
-pub use crate::launch_prepare::{GamePreparation, PreparedGame, prepare_game};
+pub use crate::launch_prepare::{
+    DiscNotice, DiscPreparation, GamePreparation, PreparedGame, prepare_archived_disc, prepare_game,
+};
 /// Headless driver of the library screen for the tests of `tests/` (not part of the program).
 #[doc(hidden)]
 pub use crate::library::test_support;

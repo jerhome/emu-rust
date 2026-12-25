@@ -818,6 +818,24 @@ pub fn reset_partly_failed(title: &str, why: &str) -> String {
     )
 }
 
+/// The command line extracts a CD without asking (design v8.1 §9.3.7).
+pub fn disc_extracting(bytes: u64) -> String {
+    format!(
+        "Extraction du CD dans le cache ({} Mo). La première fois peut être longue.",
+        bytes.div_ceil(1_000_000)
+    )
+}
+
+pub fn disc_over_limit(bytes: u64) -> String {
+    format!(
+        "Le cache dépassera sa limite : il occupera {} Mo, les autres copies sont à garder.",
+        bytes.div_ceil(1_000_000)
+    )
+}
+
+pub const DISC_32X_OTHER_CORE: &str = "Ce CD demande la 32X, que seul le core picodrive gère : il est lancé avec le \
+                                       core demandé.";
+
 /// After the reason of an archive that could not be opened, when floppies were taken out of it before.
 pub const REPLACED_ARCHIVE: &str = "Si vous avez remplacé cette archive par une autre, renommez la nouvelle : les \
                                     disquettes déjà extraites de l'ancienne restent conservées.";
