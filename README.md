@@ -1,55 +1,89 @@
 # emu-rust
 
-Frontend [libretro](https://www.libretro.com/) écrit en Rust. L'émulation est faite par des cores libretro existants ;
-emu-rust fournit l'image, le son, le clavier et les manettes (PS4, USB type SNES), la bibliothèque de jeux avec
-jaquettes (thème sombre, manuel intégré, assistant de premier lancement), le Journal, le téléchargement des cores et
-des BIOS libres. Usage personnel.
+Lecteur de jeux rétro pour Windows, macOS Intel et Linux, écrit en Rust. Il range vos jeux dans une bibliothèque avec
+jaquettes et lance chacun avec le bon émulateur. L'émulation est faite par des cores
+[libretro](https://www.libretro.com/) existants, que l'application installe pour vous. Projet à usage personnel,
+interface en français.
 
-**Version stable : 8.1.1** ([releases](../../releases))
+**Version stable : 8.1.1** ([télécharger](../../releases/latest) · [nouveautés](CHANGELOG.md) · [manuel](docs/manuel.md))
+
+L'application ne télécharge **jamais** de jeu ni de BIOS commercial : fournissez vos propres fichiers.
+
+## Installer
+
+| Système | Fichier de la [release](../../releases/latest) | Premier lancement |
+|---|---|---|
+| Windows | `…-windows-x86_64.zip` | décompresser, ouvrir `emu-rust.exe` ; si SmartScreen bloque : « Informations complémentaires », puis « Exécuter quand même » |
+| macOS Intel | `…-macos-x86_64.zip` | décompresser, puis dans un terminal : `xattr -dr com.apple.quarantine emu-rust.app` |
+| Linux | `…-linux-x86_64.tar.gz` | décompresser, lancer `emu-rust` (paquets nécessaires dans les notes de la release) |
+| Docker | image `ghcr.io/jerhome/emu-rust` | voir [Docker](#docker) |
+
+Les programmes ne sont pas signés, d'où ces avertissements. Empreintes à vérifier : `SHA256SUMS.txt`, dans la release.
+Détails : [packaging/README.txt](packaging/README.txt).
+
+## Jouer
+
+1. Au premier lancement, suivez l'assistant et installez les cores recommandés.
+2. Copiez vos jeux dans `roms/`, un sous-dossier par système (tableau ci-dessous). S'ils sont en vrac, **Réglages**,
+   **Ranger les ROMs…** propose un rangement, avec aperçu et annulation.
+3. Cliquez sur **Scanner**, choisissez un jeu, puis Entrée.
+
+En jeu : **Échap** ouvre le menu, **F2** sauvegarde l'état, **F4** le recharge. Sur les ordinateurs (Atari ST, Amiga…),
+le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 
 ## Systèmes pris en charge
 
-| Système | Core par défaut | Depuis |
-|---|---|---|
-| Mega Drive, Super Nintendo, NES, Game Boy / Color, Master System, Game Gear | genesis_plus_gx, snes9x, mesen, gambatte, genesis_plus_gx | 1.0 |
-| Atari ST (EmuTOS libre téléchargé) | hatari | 2.0 |
-| Mega CD (BIOS fourni par l'utilisateur) | genesis_plus_gx | 2.1, complété en 6.0 |
-| Amiga (AROS intégré, Kickstart de l'utilisateur facultatif) | puae | 3.0 |
-| PC MS-DOS (SoundFont libre GeneralUser GS sur action) | dosbox_pure | 4.0 |
-| Amstrad CPC, Commodore 64 | cap32, vice_x64 | 5.0 |
-| Game Boy Advance, 32X | mgba, picodrive | 6.0 |
-| PlayStation, 3DO (démarrent sans BIOS ; BIOS de l'utilisateur préférés) | pcsx_rearmed, opera | 7.0 |
-| Sega CD 32X (CD Mega CD + 32X, détection au scan ou marque manuelle ; aucun BIOS Sega 32X requis) | picodrive | 7.4 |
+| Système | Dossier dans `roms/` | Core par défaut | Fichier d'origine (BIOS) |
+|---|---|---|---|
+| Mega Drive | `megadrive` | genesis_plus_gx | aucun |
+| Master System, Game Gear | `mastersystem`, `gamegear` | genesis_plus_gx | aucun |
+| Super Nintendo | `snes` | snes9x | aucun |
+| NES | `nes` | mesen | aucun |
+| Game Boy, Game Boy Color | `gb`, `gbc` | gambatte | aucun |
+| Game Boy Advance | `gba` | mgba | facultatif |
+| 32X | `32x` | picodrive | aucun |
+| Mega CD | `megacd` | genesis_plus_gx | **à fournir** |
+| Mega CD 32X | `megacd` | picodrive | **à fournir** (celui du Mega CD) |
+| PlayStation | `psx` | pcsx_rearmed | facultatif, conseillé |
+| 3DO | `3do` | opera | facultatif, conseillé |
+| Atari ST | `atarist` | hatari | EmuTOS, libre, téléchargé |
+| Amiga | `amiga` | puae | Kickstart facultatif, conseillé |
+| PC MS-DOS | `dos` | dosbox_pure | aucun |
+| Amstrad CPC | `cpc` | cap32 | aucun |
+| Commodore 64 | `c64` | vice_x64 | aucun |
+
+**Autres machines** : l'écran **Cores** permet d'ajouter des systèmes libretro à cartouches, comme l'Atari Lynx. Ils
+sont marqués « non testé », sans garantie.
+
+**Archives** : un jeu peut rester dans son `.zip` ou son `.7z`. Un CD Mega CD, PlayStation ou 3DO est extrait au premier
+lancement : un seul CD par archive, 2 Gio au plus. Limites et détails : [manuel](docs/manuel.md#cd-dans-une-archive).
 
 ## Manettes
 
-Le clavier marche partout. Manettes :
+Le clavier marche partout. Une manette mal reconnue se configure une fois dans **Réglages**, **Manettes**, et
+l'application s'en souvient.
 
 | Manette | Prise en charge | Essayée |
 |---|---|---|
-| PlayStation 4 (DualShock 4), USB | reconnue d'office (base SDL) depuis la 2.1 ; **PS** = touche de raccourci | Windows, macOS |
-| Super Famicom USB (081f:e401) et pads USB type SNES | boutons devinés, puis apprentissage dans l'application (« appuyez sur A… »), mémorisé par manette ; **Select** = touche de raccourci | macOS (7.2) ; sous Windows, gauche / droite inopérants avant l'apprentissage (à corriger) |
-| Autres manettes de la base SDL GameControllerDB (Xbox, 8BitDo…) | reconnues d'office | non essayées |
-
-Détails des touches : [docs/manuel.md](docs/manuel.md).
-
-## Utilisation
-
-Les jeux se rangent dans `roms/<système>/`. Sous Windows, `emu-rust.exe` s'ouvre sans console ; `emu-rust-cli.exe` sert à la
-ligne de commande (depuis PowerShell : `.\emu-rust-cli.exe --help`).
+| PlayStation 4 (DualShock 4) | reconnue d'office ; **PS** = touche de raccourci | Windows, macOS |
+| USB type Super Nintendo | à configurer une fois ; **Select** = touche de raccourci | macOS ; Windows, après configuration |
+| Xbox, 8BitDo et autres manettes de la base SDL | reconnues d'office | non |
 
 ## Feuille de route
 
 | Version | Contenu | État |
 |---|---|---|
-| 7.1 → 7.5 | Finition (pied de page, icône, Journal, messages copiables, terminal caché, `emu-rust-cli.exe`), manette USB type SNES (7.2), refonte visuelle (7.3), Sega CD 32X (7.4), fusion des travaux Mac et PC (7.5) | livrées (7.5.0) |
-| 7.6 | Rangement des ROMs : « Ranger les ROMs… » (aperçu, choix du système, annulation, reprise après arrêt brutal ; sauvegardes, favoris et jaquettes suivent les jeux) | livrée (7.6.0) |
-| 8.x | 8.0 systèmes libretro non testés ajoutés depuis l'application (cartouches, dont Atari Lynx) ; 8.1 archives .7z et CD archivés ; 8.2 interface en anglais ; 8.3 core jgenesis au choix ; 8.4 à 8.6 systèmes personnalisés CD, ordinateurs, arcade | livrées : 8.0.2, 8.1.1 |
-| 9.0 | Rendu matériel : OpenGL d'abord, puis DirectX ; Vulkan au second plan | prévue, après la 8.6 |
+| 8.0, 8.1 | Systèmes non testés ; jeux et CD en archive | livrées |
+| 8.2 | Interface en anglais | prévue |
+| 8.3 | Confort au quotidien | prévue |
+| 8.4 à 8.6 | Systèmes non testés, suite : CD, puis arcade, puis ordinateurs | prévues |
+| 9.0 | Rendu matériel (cores 3D) | prévue |
 
-Détails : [docs/roadmap.md](docs/roadmap.md). Décisions d'architecture : [docs/adr/](docs/adr/).
+Historique des versions : [CHANGELOG.md](CHANGELOG.md). Détail et versions suivantes : [docs/roadmap.md](docs/roadmap.md).
 
-## Lancer avec Docker (depuis la racine du dépôt)
+## Docker
+
+Depuis la racine du dépôt :
 
 | Hôte | Commande |
 |---|---|
@@ -57,29 +91,18 @@ Détails : [docs/roadmap.md](docs/roadmap.md). Décisions d'architecture : [docs
 | Linux (X11) | `docker compose -f docker/compose.yaml up --build emu-x11` |
 | N'importe lequel, dans le navigateur (sans son) | `docker compose -f docker/compose.yaml up --build emu-novnc` puis <http://localhost:6080/vnc.html> |
 
-Les données (cores, BIOS, ROMs, sauvegardes, covers) sont dans le volume Docker `emu-rust_emu-data`.
-Détails (placer core et ROM, test du son) : [docker/README.md](docker/README.md).
-
-## Installation / release
-
-Les paquets sont publiés sur les [releases GitHub](../../releases) : archive Linux `tar.gz`, `.app` macOS Intel,
-`zip` Windows et image Docker. Vérifiez les empreintes avec `SHA256SUMS`.
-
-- Les cores libretro ne sont pas inclus : l'application les installe (écran Cores ou `--install-core recommended`).
-  Les URL manuelles, la checklist de test et les ROM de test (domaine public / homebrew) figurent dans les notes de la release.
-- Installation et premier lancement : [packaging/README.txt](packaging/README.txt).
-- Docker : [docker/README.md](docker/README.md).
+Les données (cores, BIOS, jeux, sauvegardes, jaquettes) sont dans le volume Docker `emu-rust_emu-data`.
+Détails (placer un core et un jeu, tester le son) : [docker/README.md](docker/README.md).
 
 ## Développement
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo run -p emu-app
+cargo run -p emu-app       # lancer l'application
+bash scripts/check.sh      # vérification complète : fmt, clippy (Linux et Windows), tests
 ```
 
-L'application ne télécharge jamais de ROM ni de BIOS commercial : fournissez vos propres fichiers.
+Sous Windows, `emu-rust-cli.exe` sert à la ligne de commande (`.\emu-rust-cli.exe --help`). Décisions
+d'architecture : [docs/adr/](docs/adr/).
 
 ## Licence
 
