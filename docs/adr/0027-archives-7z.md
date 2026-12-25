@@ -215,6 +215,23 @@ le cache dans les Réglages » (T1-3) ; l'extraction reste dans le cache, jamais
 `32X Initial Program` sur la copie extraite avant le choix du core, résultat écrit par `Library::set_needs_32x`.
 Conception : design §9.3 (borne de taille d'archive à revoir pour les gros CD).
 
+**Précisions du 2026-12-25** (grill tour 3, #20 ; elles priment sur le paragraphe ci-dessus) :
+
+- **Un seul CD par archive** : une archive à plusieurs CD est refusée avec une explication ; des CD en archives séparées
+  restent des jeux séparés, sans changement de disque en jeu.
+- **Contenu** : tout ce que le système lit hors archive (`.cue` et ses pistes, `.iso`, `.chd`, `.pbp`), sauf `.m3u`.
+- **Système** : dossier, puis CRC de la première piste lu dans l'en-tête ; sinon « fichiers non classés ». Le scan
+  n'extrait pas.
+- **Demande** à chaque extraction nécessaire, avec la taille exacte et sans durée chiffrée ; aucune si le CD est déjà
+  extrait. En ligne de commande : extraction directe, taille et progression affichées.
+- **Éviction** : un CD extrait n'est jamais modifié, il est donc toujours évinçable sauf pendant la partie, **même si le
+  jeu a une sauvegarde d'état**, à la différence des disquettes. Condition : réextraction au même chemin, vérifiée avec
+  les vrais cores.
+- **Place** : CD plus gros que le plafond entier refusé (T1-3) ; copies à garder qui font dépasser le plafond :
+  extraction quand même, signalée dans la fenêtre et au Journal (T2-11). Pas de contrôle préalable de la place libre.
+- **Bornes** : 2 Gio pour l'archive et 2 Gio pour le CD extrait. Les 512 Mio par fichier restent pour les cartouches.
+- **Réglages** : bouton « Supprimer les CD extraits », avec la place occupée ; le CD d'une partie en cours est gardé.
+
 ## Effet sur chaque système livré
 
 | Système | Effet en 8.1 |

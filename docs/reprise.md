@@ -10,11 +10,14 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
   défaut lié au `.7z`. **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.0`.
 - **Pas essayé à la main** : écriture sur une disquette puis relance, sauvegarde dans un jeu DOS, annulation du
   rangement, Windows.
-- **8.1.1** : CD de console archivés et avertissement Kickstart après import, ticket #20 (`needs-triage`).
+- **8.1.1** (branche `wip-8.1.1`, worktree `../emu-rust-wt811`) : #20 trié le 2026-12-25, séparé puis fermé.
+  - **#21** : bandeau des BIOS qui demande tous les Kickstart, pas seulement celui du jeu.
+  - **#22** : CD archivés, spec et ticket unique (8 étapes à cocher en commentaire). Décisions : ADR 0027, « 8.1.1 »,
+    et grill 8.1, tour 3.
 - « FILE NOT FOUND » sur Maniac Mansion C64 : mauvaise face insérée, pas un défaut (utilisateur, 2026-12-25).
 - Maniac Mansion Amiga ne démarre pas sur le Mac, en `.7z` comme décompressé : pas un défaut du `.7z`.
 - **v8.1.0 publiée** le 2026-12-25 (tag sur 88d1234, posé par l'utilisateur), CI verte ; #19 et #14 fermés.
-- **Suite** : trier le #20. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
+- **Suite** : finir le #21, puis `/clear` et `/mattpocock-skills:implement #22`. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 
