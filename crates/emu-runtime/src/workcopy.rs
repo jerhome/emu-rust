@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::archive::ArchiveError;
 use crate::content::{ArchiveEntry, Limits, io_error};
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, file_name};
 use crate::media::{
     MAX_MEDIA_IMAGES, OpenArchive, accepts_ext, archive_images, archive_kind, has_ext, too_many,
 };
@@ -203,7 +203,7 @@ impl<'c> Source<'c> {
         if !meta.is_file() {
             return Err(RuntimeError::InvalidMediaSet(format!(
                 "{} is not a file",
-                path.display()
+                file_name(path)
             )));
         }
         Ok(Self::new(path, &meta, None, max_read, cancel))
@@ -412,7 +412,7 @@ impl<'c> Plan<'c> {
             if source.size > max_copy {
                 return Err(RuntimeError::InvalidMediaSet(format!(
                     "{} is too large to be copied ({} bytes, at most {max_copy})",
-                    path.display(),
+                    file_name(path),
                     source.size
                 )));
             }

@@ -328,4 +328,6 @@ fn program_refuses_an_image_path_containing_a_colon() {
         )
         .unwrap_err();
     assert!(matches!(err, RuntimeError::InvalidLaunch(_)), "{err:?}");
+    let said = err.to_string();
+    assert!(said.contains("A.dsk") && !said.contains("C:dir"), "{said}");
 }

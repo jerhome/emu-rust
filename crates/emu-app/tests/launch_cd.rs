@@ -57,6 +57,9 @@ impl Run {
     fn start(&self) -> Child {
         Command::new(env!("CARGO_BIN_EXE_emu-rust"))
             .env("RUST_LOG", "info")
+            // No window on Linux, wherever the tests run.
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
             .arg("--core")
             .arg(&self.core)
             .arg("--rom")
@@ -173,5 +176,8 @@ fn a_32x_cd_is_extracted_for_another_core_than_picodrive_too() {
         let run = setup_for(core, &track);
         let said = run.said();
         assert_eq!(run.cached(), ["Dune.bin", "Dune.cue"], "{said}");
+        // Known before the window: kept when it does not open.
+        let warnings = said.matches("This CD needs the 32X").count();
+        assert_eq!(warnings, usize::from(core != "picodrive"), "{said}");
     }
 }

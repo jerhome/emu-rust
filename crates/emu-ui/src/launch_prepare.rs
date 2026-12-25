@@ -446,6 +446,13 @@ impl DiscNotice {
     }
 }
 
+/// For the Journal, when the game that would have shown them does not start.
+pub fn log_disc_notices(notices: &[DiscNotice]) {
+    for notice in notices {
+        tracing::warn!("{}", notice.message().log());
+    }
+}
+
 /// Outcome of [`prepare_archived_disc`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiscPreparation {

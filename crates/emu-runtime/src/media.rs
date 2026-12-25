@@ -23,7 +23,7 @@ use crate::content::{self, ArchiveEntry, Limits, io_error};
 use crate::content_dir::ContentDir;
 use crate::disc_copy::ExtractedDisc;
 use crate::emulator::Emulator;
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, file_name};
 use crate::eviction::Room;
 use crate::fsname::sanitize_component;
 use crate::prepare::{Means, PrepareProgress, extraction_error, is_dos, must_stop};
@@ -739,7 +739,7 @@ impl<'a> Stage<'a> {
         if !meta.is_file() {
             return Err(RuntimeError::InvalidMediaSet(format!(
                 "{} is not a file",
-                source.display()
+                file_name(source)
             )));
         }
         // Absolute so that a generated playlist in another folder still finds it.
@@ -1058,7 +1058,7 @@ impl<'a> Stage<'a> {
             {
                 return Err(RuntimeError::InvalidMediaSet(format!(
                     "{} cannot be listed in a playlist",
-                    image.display()
+                    file_name(image)
                 )));
             }
             text.extend_from_slice(&bytes);
@@ -1067,7 +1067,7 @@ impl<'a> Stage<'a> {
                 if bytes.contains(&b':') {
                     return Err(RuntimeError::InvalidLaunch(format!(
                         "{} contains `:`, so a program name cannot be appended to its playlist entry",
-                        image.display()
+                        file_name(image)
                     )));
                 }
                 text.push(b':');
@@ -1171,7 +1171,7 @@ fn ext_of(path: &Path) -> &str {
 fn copy_too_large(source: &Path, size: u64, max: u64) -> RuntimeError {
     RuntimeError::InvalidMediaSet(format!(
         "{} is too large to be copied ({size} bytes, at most {max})",
-        source.display()
+        file_name(source)
     ))
 }
 
@@ -1249,7 +1249,7 @@ fn path_bytes(path: &Path) -> Result<Vec<u8>, RuntimeError> {
     // libretro reads playlists as UTF-8 on Windows.
     path.to_str()
         .map(|s| s.as_bytes().to_vec())
-        .ok_or_else(|| RuntimeError::InvalidMediaSet(format!("non UTF-8 path {}", path.display())))
+        .ok_or_else(|| RuntimeError::InvalidMediaSet(format!("non UTF-8 path {}", file_name(path))))
 }
 
 /// Streams `source` into `dest` atomically; `source` is only read. Returns the bytes copied.
@@ -1264,7 +1264,7 @@ fn copy_file(
     if !meta.is_file() {
         return Err(RuntimeError::InvalidMediaSet(format!(
             "{} is not a file",
-            source.display()
+            file_name(source)
         )));
     }
     if meta.len() > max {
@@ -1430,12 +1430,12 @@ pub(crate) fn read_playlist_for(
     if bytes.len() > MAX_PLAYLIST_BYTES {
         return Err(RuntimeError::InvalidMediaSet(format!(
             "{} is larger than {MAX_PLAYLIST_BYTES} bytes",
-            playlist.display()
+            file_name(playlist)
         )));
     }
     let base = playlist.parent().unwrap_or(Path::new(""));
     let text = std::str::from_utf8(&bytes).map_err(|_| {
-        RuntimeError::InvalidMediaSet(format!("{} is not UTF-8", playlist.display()))
+        RuntimeError::InvalidMediaSet(format!("{} is not UTF-8", file_name(playlist)))
     })?;
     let mut lines = Vec::new();
     let mut count = 0;
@@ -1491,15 +1491,15 @@ pub(crate) fn read_playlist_for(
         if entry.chars().any(char::is_control) {
             return Err(RuntimeError::InvalidMediaSet(format!(
                 "{}: an entry contains a control character",
-                playlist.display()
+                file_name(playlist)
             )));
         }
         let entry = playlist_entry_path(entry);
         let refuse = |why: &str| {
             RuntimeError::InvalidMediaSet(format!(
                 "{}: entry `{}` {why}",
-                playlist.display(),
-                entry.display()
+                file_name(playlist),
+                file_name(&entry)
             ))
         };
         if entry.components().any(|c| c == Component::ParentDir) {
@@ -1526,7 +1526,7 @@ pub(crate) fn read_playlist_for(
     if count == 0 {
         return Err(RuntimeError::InvalidMediaSet(format!(
             "{} lists no disk",
-            playlist.display()
+            file_name(playlist)
         )));
     }
     Ok(UserPlaylist { lines, dropped })
@@ -3307,6 +3307,16 @@ mod tests {
             assert!(
                 matches!(parse_playlist(&m3u), Err(RuntimeError::InvalidMediaSet(_))),
                 "{bytes:?}"
+            );
+        }
+        // Shown as it is, in the Journal too: the file, not its folder.
+        for bytes in [&b"a\x01.st\n"[..], b"\xff\n", b"../b/a.st\n", b"# none\n"] {
+            let m3u = f.file("lists/List.m3u", bytes);
+            let said = parse_playlist(&m3u).unwrap_err().to_string();
+            assert!(said.contains("List.m3u"), "{said}");
+            assert!(
+                !said.contains(&*m3u.parent().unwrap().to_string_lossy()),
+                "{said}"
             );
         }
         let ok = f.file("Ok.m3u", b"\xef\xbb\xbf# c\r\na.st|label\r\n");

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -29,7 +29,7 @@ pub enum RuntimeError {
     InvalidSlot(u8),
     #[error(transparent)]
     StateFile(#[from] crate::saves::StateFileError),
-    /// A media set is empty or has more than `MAX_MEDIA_IMAGES` images.
+    /// A media set is empty, has more than `MAX_MEDIA_IMAGES` images or one that cannot be used. Never holds a folder.
     #[error("invalid disk set: {0}")]
     InvalidMediaSet(String),
     /// A working copy could not be completed for lack of space; the partial copy has been removed.
@@ -61,7 +61,7 @@ pub enum RuntimeError {
     #[error("invalid start program: {0}")]
     InvalidStart(String),
     /// `MediaSet::launch` refused (design v5.0 §3.2): not printable ASCII, longer than 64, line break, `:` `|` `#`
-    /// with `M3uLaunch::Program`, or a launch text for a core without `m3u_launch`.
+    /// with `M3uLaunch::Program`, or a launch text for a core without `m3u_launch`. Never holds a folder.
     #[error("invalid launch command: {0}")]
     InvalidLaunch(String),
     /// [`crate::prepare_launch`] failed or was cancelled ([`Self::is_cancelled`]); nothing is left behind.
@@ -128,6 +128,11 @@ pub enum RuntimeError {
     },
 }
 
+/// How a message or the log names a file: never with its folder.
+pub(crate) fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or_default().to_string_lossy()
+}
+
 impl RuntimeError {
     /// For the log: no full path.
     pub(crate) fn without_path(&self) -> String {
@@ -139,8 +144,6 @@ impl RuntimeError {
             Self::DiskFull { .. } => "disk full".into(),
             Self::RemovalRefused { reason, .. } => format!("refused to delete: {reason}"),
             Self::UnrepresentableName(_) => "file name cannot be stored in a snapshot".into(),
-            // Its text may hold a path.
-            Self::InvalidMediaSet(_) => "invalid disk set".into(),
             other => other.to_string(),
         }
     }
@@ -186,7 +189,6 @@ mod tests {
                 reason: "why".into(),
             },
             RuntimeError::UnrepresentableName(path()),
-            RuntimeError::InvalidMediaSet(format!("{} is not a file", path().display())),
         ];
         for error in errors {
             let text = error.without_path();

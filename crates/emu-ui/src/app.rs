@@ -482,8 +482,11 @@ pub(crate) fn run(
     prepared: Option<PreparedGame>,
     notices: &[DiscNotice],
 ) -> Result<(), UiError> {
-    let event_loop = EventLoop::new().map_err(|e| UiError::EventLoop(e.to_string()))?;
-    let mut app = App::build(options, prepared, false)?;
+    let started = EventLoop::new()
+        .map_err(|e| UiError::EventLoop(e.to_string()))
+        .and_then(|event_loop| Ok((event_loop, App::build(options, prepared, false)?)));
+    let (event_loop, mut app) =
+        started.inspect_err(|_| crate::launch_prepare::log_disc_notices(notices))?;
     let (pad, notice) = open_gamepad(app.options.gamepad, &app.options.config);
     app.set_gamepad(pad);
     if let Some(notice) = notice {

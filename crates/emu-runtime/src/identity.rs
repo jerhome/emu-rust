@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::content::io_error;
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, file_name};
 use crate::media::{ContentSpec, NO_GAME_NAME, is_playlist, parse_playlist, possible_games};
 use crate::saves::{
     FileMode, STATE_SLOTS, game_name_from_path, game_name_from_str, read_bounded, write_atomic,
@@ -502,7 +502,7 @@ impl Primary {
         if !meta.is_file() {
             return Err(RuntimeError::InvalidMediaSet(format!(
                 "{} is not a file",
-                path.display()
+                file_name(path)
             )));
         }
         Ok(Self {

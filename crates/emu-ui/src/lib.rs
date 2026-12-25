@@ -98,7 +98,8 @@ pub use crate::keyboard::{KeyMap, KeyboardInput, PadStyle, is_computer_profile, 
 pub use crate::lang::{Lang, Message, Tr};
 pub use crate::launch_firmware::{FirmwareSetup, prepare_launch_firmware};
 pub use crate::launch_prepare::{
-    DiscNotice, DiscPreparation, GamePreparation, PreparedGame, prepare_archived_disc, prepare_game,
+    DiscNotice, DiscPreparation, GamePreparation, PreparedGame, log_disc_notices,
+    prepare_archived_disc, prepare_game,
 };
 /// Headless driver of the library screen for the tests of `tests/` (not part of the program).
 #[doc(hidden)]

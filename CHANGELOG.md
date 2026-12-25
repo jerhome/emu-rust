@@ -46,6 +46,8 @@ la 8.1 ignore simplement le réglage de la langue.
 - À la manette, la grille de la bibliothèque ne permet pas d'atteindre les Réglages ni le bouton FR / EN : la langue se
   change dans l'assistant ou dans le menu en jeu (corrigé en 8.3).
 - Un message déjà affiché n'est pas retraduit quand la langue change.
+- Quelques lignes techniques du Journal (préparation d'un jeu, disquettes) contiennent encore un chemin complet : à relire
+  avant de le partager.
 
 ## [8.1.1] - 2026-12-25
 

@@ -254,7 +254,10 @@ fn run_game(flavor: Flavor, mut options: emu_ui::LaunchOptions) -> ExitCode {
     match disc {
         Ok(emu_ui::DiscPreparation::Cancelled) => return interrupted(),
         Ok(_) => {}
-        Err(e) => return fail(flavor, lang, &e),
+        Err(e) => {
+            emu_ui::log_disc_notices(&notices);
+            return fail(flavor, lang, &e);
+        }
     }
     let mut percent = Percent::default();
     let prepared = emu_ui::prepare_game(&options, &mut |done, total| percent.show(done, total));
@@ -280,7 +283,10 @@ fn run_game(flavor: Flavor, mut options: emu_ui::LaunchOptions) -> ExitCode {
             clean,
         ),
         Ok(emu_ui::GamePreparation::Cancelled) => interrupted(),
-        Err(e) => fail(flavor, lang, &e),
+        Err(e) => {
+            emu_ui::log_disc_notices(&notices);
+            fail(flavor, lang, &e)
+        }
     }
 }
 

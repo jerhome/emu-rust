@@ -13,7 +13,7 @@ use emu_libretro::{
 
 use crate::audio::{AudioSink, NullSink};
 use crate::content::{self, Limits};
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, file_name};
 use crate::eviction::Room;
 use crate::frame::{FrameRgba, convert_frame};
 use std::collections::VecDeque;
@@ -339,11 +339,11 @@ fn restore_sram(core: &mut Core, path: &Path) -> Result<Vec<u8>, RuntimeError> {
             if saved.len() > sram.len() {
                 tracing::warn!(
                     "{} is larger than the core's SRAM (> {} bytes): truncated",
-                    path.display(),
+                    file_name(path),
                     sram.len()
                 );
             } else {
-                tracing::info!("SRAM restored from {}", path.display());
+                tracing::info!("SRAM restored from {}", file_name(path));
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -999,7 +999,7 @@ impl Emulator {
         write_atomic(&path, sram, FileMode::Default).map_err(io_err(&path))?;
         self.sram_snapshot.clear();
         self.sram_snapshot.extend_from_slice(sram);
-        tracing::debug!("SRAM written to {}", path.display());
+        tracing::debug!("SRAM written to {}", file_name(&path));
         Ok(true)
     }
 
@@ -1037,7 +1037,7 @@ impl Emulator {
         };
         write_atomic(&path, &encode_state(&header, &payload), FileMode::Default)
             .map_err(io_err(&path))?;
-        tracing::info!(slot, "state saved to {}", path.display());
+        tracing::info!(slot, "state saved to {}", file_name(&path));
         Ok(path)
     }
 
@@ -1079,7 +1079,7 @@ impl Emulator {
             }
             return Err(e.into());
         }
-        tracing::info!(slot, "state loaded from {}", path.display());
+        tracing::info!(slot, "state loaded from {}", file_name(&path));
         Ok(())
     }
 
@@ -1174,7 +1174,7 @@ fn prepare_folder(
 impl Drop for Emulator {
     fn drop(&mut self) {
         if let Err(e) = self.flush_sram() {
-            tracing::error!("SRAM not saved: {e}");
+            tracing::error!("SRAM not saved: {}", e.without_path());
         }
         // The fields then drop in order: `core` first, then the temporary content it may still hold open.
         self.core.unload_game();

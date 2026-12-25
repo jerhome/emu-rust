@@ -21,7 +21,7 @@ use super::{
 use crate::content::{Limits, io_error};
 use crate::content_dir::ContentDir;
 use crate::crash;
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, file_name};
 use crate::prepare::{Means, UnprotectedCopy, extraction_error};
 use crate::saves::sync_dir;
 use crate::work_lock::{self, Attempt, GameLocks, Mode};
@@ -786,7 +786,7 @@ impl Added<'_> {
             DirState::NotDir => {
                 return Err(RuntimeError::InvalidMediaSet(format!(
                     "{} is not a folder",
-                    dir.display()
+                    file_name(dir)
                 )));
             }
         };
@@ -969,8 +969,8 @@ pub fn reset_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, Ru
     if work_dir.parent() != Some(saves_core_dir) || !named_disks {
         return Err(RuntimeError::InvalidMediaSet(format!(
             "{} is not a working-copy folder of {}",
-            work_dir.display(),
-            saves_core_dir.display()
+            file_name(work_dir),
+            file_name(saves_core_dir)
         )));
     }
     reset(saves_core_dir, work_dir)

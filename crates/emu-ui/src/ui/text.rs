@@ -1469,15 +1469,16 @@ fn known_reason(e: &emu_runtime::RuntimeError) -> Result<Message, Message> {
                 format_size(l, *size)
             )
         }),
-        E::Archive { path, .. } => {
-            return Err(Message::new(|l| {
+        E::Archive { path, message } => {
+            let text = Message::new(|l| {
                 tr!(
                     l,
                     "{} : archive illisible.",
                     "{}: unreadable archive.",
                     shown_file_name(path)
                 )
-            }));
+            });
+            return Err(with_cause(&text, &sanitize_core_line(message)));
         }
         E::RemovalRefused { path, reason } => {
             let text = Message::new(|l| {
@@ -1491,23 +1492,19 @@ fn known_reason(e: &emu_runtime::RuntimeError) -> Result<Message, Message> {
             // The rest of the detail says the refusal again.
             return Err(with_cause(&text, &sanitize_core_line(reason)));
         }
-        E::InvalidMediaSet(_) => {
-            return Err(Message::new(|l| {
-                tr!(
-                    l,
-                    "cette liste de disquettes n'est pas utilisable.",
-                    "this list of disks cannot be used."
-                )
-            }));
+        E::InvalidMediaSet(why) => {
+            let text = Tr::new(
+                "cette liste de disquettes n'est pas utilisable.",
+                "this list of disks cannot be used.",
+            );
+            return Err(with_cause(&text.into(), &sanitize_core_line(why)));
         }
-        E::InvalidLaunch(_) => {
-            return Err(Message::new(|l| {
-                tr!(
-                    l,
-                    "commande de lancement non valide.",
-                    "invalid startup command."
-                )
-            }));
+        E::InvalidLaunch(why) => {
+            let text = Tr::new(
+                "commande de lancement non valide.",
+                "invalid startup command.",
+            );
+            return Err(with_cause(&text.into(), &sanitize_core_line(why)));
         }
         E::Libretro(_) => {
             let text = Tr::new(
@@ -2497,6 +2494,9 @@ mod tests {
                 E::RemovalRefused { .. } => "not a regular file",
                 E::Libretro(_) => "no game is loaded",
                 E::Gl(_) => "shader",
+                E::Archive { .. } => "invalid Zip archive",
+                E::InvalidLaunch(_) => "line break",
+                E::InvalidMediaSet(_) => "not a working-copy folder",
                 _ => "",
             };
             let english = e.to_string();
@@ -2509,12 +2509,38 @@ mod tests {
                 assert!(shown.contains(cause), "{shown}");
                 if cause.is_empty() {
                     assert!(!shown.contains(&english), "{shown}");
-                    let detail = ["not a ", "line break", "invalid "];
-                    assert!(!detail.iter().any(|d| shown.contains(d)), "{shown}");
                 }
                 assert!(!shown.contains("/x/"), "{shown}");
             }
         }
+    }
+
+    #[test]
+    fn a_vague_sentence_is_followed_by_the_cause_without_a_folder() {
+        use emu_runtime::RuntimeError as E;
+        let archive = from_root(&["my roms", "Jeu.zip"]);
+        let cases = [
+            (
+                E::Archive {
+                    path: archive.clone(),
+                    message: "Password required to decrypt file".into(),
+                },
+                "Jeu.zip : archive illisible. Cause : Password required to decrypt file",
+            ),
+            (
+                E::InvalidLaunch("at most 64 characters".into()),
+                "commande de lancement non valide. Cause : at most 64 characters",
+            ),
+            (
+                E::InvalidMediaSet("Jeu.st is not a file".into()),
+                "cette liste de disquettes n'est pas utilisable. Cause : Jeu.st is not a file",
+            ),
+        ];
+        let said = cases
+            .each_ref()
+            .map(|(e, _)| runtime_reason(e).shown(Lang::Fr).to_owned());
+        assert_eq!(said, cases.each_ref().map(|(_, expected)| *expected));
+        assert!(!runtime_detail(&cases[0].0).contains("my roms"));
     }
 
     #[test]

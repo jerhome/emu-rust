@@ -890,13 +890,22 @@ fn a_failed_write_of_the_sram_logs_no_folder() {
         std::fs::create_dir_all(&sram).unwrap();
         tracing::subscriber::with_default(
             tracing_subscriber::registry().with(capture_layer()),
-            || app.flush_sram(),
+            || {
+                app.flush_sram();
+                app.emulator().save_state(0).unwrap();
+                app.emulator().load_state(0).unwrap();
+                // Tries again.
+                drop(app);
+            },
         );
         let lines = LogBuffer::global().snapshot(0);
         let said: Vec<_> = lines.into_iter().map(|l| l.message).collect();
         let name = sram.file_name().unwrap().to_string_lossy();
         let failed = |m: &String| m.contains("cannot write the SRAM") && m.contains(&*name);
         assert!(said.iter().any(failed), "{said:?}");
+        for line in ["state saved", "state loaded", "SRAM not saved"] {
+            assert!(said.iter().any(|m| m.contains(line)), "{line}: {said:?}");
+        }
         let root = bench.root.to_string_lossy();
         assert!(!said.iter().any(|m| m.contains(&*root)), "{said:?}");
     }
