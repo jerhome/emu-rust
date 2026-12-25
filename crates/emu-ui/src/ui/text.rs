@@ -301,6 +301,10 @@ pub(crate) struct HiddenFolders(Vec<std::path::PathBuf>);
 impl HiddenFolders {
     /// `rom_roots`: the extra scanned folders (`[library] roots`); `<data>/roms` is inside the data folder.
     pub(crate) fn new(data: &std::path::Path, rom_roots: &[std::path::PathBuf]) -> Self {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the system temporary folder is one of the folders hidden from messages"
+        )]
         let temp = std::env::temp_dir();
         // macOS hands out `/var/...` while the files opened there report `/private/var/...`.
         let canonical = temp.canonicalize().ok().filter(|c| *c != temp);
@@ -1425,6 +1429,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test is about the real system temporary folder"
+    )]
     fn the_real_temporary_folder_is_left_out() {
         let file = std::env::temp_dir()
             .join("emu-rust-content-1")

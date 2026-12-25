@@ -10,7 +10,7 @@ use emu_libretro::{GameSource, SystemInfo};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use crate::content_dir::ContentDir;
+use crate::content_dir::{ContentDir, system_temp_dir};
 use crate::emulator::MAX_CONTENT_SIZE;
 use crate::error::RuntimeError;
 use crate::fsname::sanitize_component;
@@ -269,7 +269,7 @@ fn extract(rom: &Path, info: &SystemInfo, limits: Limits) -> Result<PreparedCont
 
     // The entry always lands in a private temporary file: a core that ignores `retro_game_info.data` (handy) reads
     // `info->path`, which therefore has to name a real file even when the data is also passed in memory.
-    let dir = ContentDir::new().map_err(|e| io_error(&std::env::temp_dir(), e))?;
+    let dir = ContentDir::new().map_err(|e| io_error(&system_temp_dir(), e))?;
     let path = dir.path().join(&name);
     if info.need_fullpath {
         let mut out = create_private(&path).map_err(|e| io_error(&path, e))?;

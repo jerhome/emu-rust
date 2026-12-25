@@ -797,15 +797,13 @@ mod tests {
         assert!(matches!(core("a/b"), CoreSpec::Path(_)));
         assert!(matches!(core("g.so"), CoreSpec::Path(_)));
         // An existing extension-less file is a path (0.1 behaviour).
-        let dir = std::env::temp_dir().join(format!("emu-cli-core-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("moncore");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("moncore");
         std::fs::write(&file, b"x").unwrap();
         assert_eq!(
             CoreSpec::parse(&file.clone().into_os_string()),
             CoreSpec::Path(file)
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

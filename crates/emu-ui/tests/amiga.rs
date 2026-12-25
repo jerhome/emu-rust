@@ -727,14 +727,14 @@ struct Xvfb {
 impl Xvfb {
     fn start() -> Xvfb {
         // -displayfd needs a pipe fd: let the shell hand fd 3 to a temp file.
-        let tmp = std::env::temp_dir().join(format!("emu-ui-amiga-display-{}", std::process::id()));
-        let _ = fs::remove_file(&tmp);
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("display");
         let child = Command::new("bash")
             .arg("-c")
-            .arg(format!(
-                "exec Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 3>{} 2>/dev/null",
-                tmp.display()
-            ))
+            // The path goes as an argument, so that the shell never parses it.
+            .arg(r#"exec Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 3>"$1" 2>/dev/null"#)
+            .arg("bash")
+            .arg(&tmp)
             .spawn()
             .expect("Xvfb is needed for the captures");
         let start = Instant::now();
@@ -750,7 +750,6 @@ impl Xvfb {
             );
             std::thread::sleep(Duration::from_millis(100));
         };
-        let _ = fs::remove_file(&tmp);
         Xvfb { child, display }
     }
 }

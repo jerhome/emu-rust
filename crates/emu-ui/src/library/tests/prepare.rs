@@ -344,6 +344,10 @@ fn a_cancellation_that_comes_too_late_still_launches_nothing() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test checks that the real system temporary folder is hidden"
+)]
 fn a_refused_archive_is_explained_without_a_path() {
     let mut r = rig();
     r.extracting();

@@ -211,7 +211,7 @@ pub fn prepare_launch(
     progress: &mut dyn FnMut(PrepareProgress<'_>),
     cancel: &AtomicBool,
 ) -> Result<PreparedLaunch, RuntimeError> {
-    let temp_root = std::env::temp_dir();
+    let temp_root = crate::content_dir::system_temp_dir();
     let saves_core_dir = options.save_dir.join(core_id);
     let cache_core_dir = options.cache_dir.join(core_id);
     let progress = RefCell::new(progress);
@@ -255,7 +255,7 @@ pub(crate) fn prepare_unprepared(
     limits: Limits,
     gate: &Mutex<()>,
 ) -> Result<Ready, RuntimeError> {
-    let temp_root = std::env::temp_dir();
+    let temp_root = crate::content_dir::system_temp_dir();
     let work = Work {
         means: Means {
             room: Some(cache.room),

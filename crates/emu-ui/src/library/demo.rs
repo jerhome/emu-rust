@@ -94,6 +94,10 @@ fn write_samples(dir: &Path) -> std::io::Result<()> {
 
 /// A new folder under the temporary one, named with the process id and a random part, created exclusively (an
 /// existing name is never reused).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the capture demo writes its samples in a folder of this process"
+)]
 fn private_temp_dir() -> Option<std::path::PathBuf> {
     use std::hash::{BuildHasher, Hasher, RandomState};
     for _ in 0..8 {

@@ -3085,8 +3085,8 @@ mod tests {
 
     #[test]
     fn reset_disks_deletes_only_the_session_work_dir() {
-        let root = std::env::temp_dir().join(format!("emu-ui-reset-{}", std::process::id()));
-        let core = root.join("core");
+        let root = tempfile::tempdir().unwrap();
+        let core = root.path().join("core");
         let own = core.join("Jeu (2).disks");
         let other = core.join("Jeu.disks");
         for d in [&own, &other] {
@@ -3110,7 +3110,6 @@ mod tests {
         assert!(other.join("a.st").exists());
         assert!(!core.join("disk1.save0.adf").exists());
         assert!(core.join("other.save0.adf").exists());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// Without a folder of its own (temporary copy, or nothing copied), no folder is looked for by the game name.

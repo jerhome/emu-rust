@@ -1398,14 +1398,23 @@ fn assert_no_absolute_path(err: &LibraryError, root: &Path) {
         !shown.contains(&root_text),
         "absolute path in a message: {shown}"
     );
-    assert!(
-        !shown.contains(&tmp_root_text()),
-        "absolute path in a message: {shown}"
-    );
+    for tmp_root in tmp_root_texts() {
+        assert!(
+            !shown.contains(&tmp_root),
+            "absolute path in a message: {shown}"
+        );
+    }
 }
 
-fn tmp_root_text() -> String {
-    std::env::temp_dir().display().to_string()
+/// The directory the test temporary directories live in, as named and canonical.
+fn tmp_root_texts() -> [String; 2] {
+    let probe = tempfile::tempdir().unwrap();
+    let parent = probe.path().parent().unwrap();
+    let canonical = parent.canonicalize().unwrap();
+    [
+        parent.display().to_string(),
+        canonical.display().to_string(),
+    ]
 }
 
 #[test]
@@ -1450,7 +1459,7 @@ fn relative_to_keeps_a_path_under_the_root_and_hides_any_other() {
         "{inside:?}"
     );
     let outside = LibraryError::TooLarge {
-        path: std::env::temp_dir().join("elsewhere").join("c.toml"),
+        path: root.parent().unwrap().join("elsewhere").join("c.toml"),
     }
     .relative_to(&root);
     assert_eq!(outside.to_string(), "c.toml : fichier trop gros");

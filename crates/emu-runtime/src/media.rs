@@ -306,7 +306,7 @@ pub fn prepare_media(
         accepted_extensions,
         saves_core_dir,
         Limits::DEFAULT,
-        &Means::direct(&std::env::temp_dir(), &gate),
+        &Means::direct(&crate::content_dir::system_temp_dir(), &gate),
     )
     .map(|(media, _)| media)
 }
@@ -1932,7 +1932,7 @@ impl Emulator {
             .unwrap_or_else(|| MediaRules::new(MediaPolicy::WorkingCopy));
         let exts = self.core.system_info().valid_extensions.clone();
         let gate = Arc::clone(&self.decode_gate);
-        let temp_root = std::env::temp_dir();
+        let temp_root = crate::content_dir::system_temp_dir();
         let (save_dir, state_dir) = (self.save_root.clone(), self.state_root.clone());
         let cache_dir = self.cache_root.clone();
         let means = Means {
@@ -2091,8 +2091,13 @@ mod tests {
         }
     }
 
+    thread_local! {
+        /// Outlives the content folders held by the results of `with_means`; removed with the test thread.
+        static TEMP_ROOT: TempDir = tempfile::tempdir().unwrap();
+    }
+
     fn with_means<T>(f: impl FnOnce(&Means<'_>) -> T) -> T {
-        f(&Means::direct(&std::env::temp_dir(), &Mutex::new(())))
+        TEMP_ROOT.with(|tmp| f(&Means::direct(tmp.path(), &Mutex::new(()))))
     }
 
     /// `prepare_media` with other limits.

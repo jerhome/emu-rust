@@ -84,11 +84,10 @@ mod tests {
 
     #[test]
     fn wrong_extension_is_rejected() {
-        let dir = std::env::temp_dir();
-        let f = dir.join(format!("emu-app-diag-{}.txt", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("diag.txt");
         std::fs::write(&f, b"x").unwrap();
         let r = check_core(&f);
-        std::fs::remove_file(&f).unwrap();
         assert!(r.unwrap_err().contains("extension"));
     }
 }
