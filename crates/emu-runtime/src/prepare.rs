@@ -34,7 +34,7 @@ const POLL: Duration = Duration::from_millis(100);
 const DIRECT_GATE_WAIT: Duration = Duration::from_secs(2);
 /// Longest wait for another window making or deleting the copies of the same game: on a worker thread, then where
 /// nothing can cancel it.
-const COPIES_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const COPIES_WAIT: Duration = Duration::from_secs(10);
 const DIRECT_COPIES_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone)]
@@ -192,7 +192,8 @@ pub(crate) fn is_dos(extensions: &[String]) -> bool {
 ///
 /// Before anything comes out of a `.7z`, older copies made from other ones are deleted, the least recently used first, if
 /// `options.archive_cache_bytes` would be exceeded: only those that can be made again as they were, never those of a
-/// game being played or that has a savestate. When that would not be enough, none is deleted, the game is prepared all
+/// game being played, nor the floppies of one that has a savestate. The CDs ([`crate::extract_disc`]) are among them.
+/// When that would not be enough, none is deleted, the game is prepared all
 /// the same and the log says so once.
 ///
 /// Set `cancel` from any thread; it is looked at between two chunks and while waiting. The call then returns an error
@@ -210,7 +211,7 @@ pub fn prepare_launch(
     progress: &mut dyn FnMut(PrepareProgress<'_>),
     cancel: &AtomicBool,
 ) -> Result<PreparedLaunch, RuntimeError> {
-    let temp_root = std::env::temp_dir();
+    let temp_root = crate::content_dir::system_temp_dir();
     let saves_core_dir = options.save_dir.join(core_id);
     let cache_core_dir = options.cache_dir.join(core_id);
     let progress = RefCell::new(progress);
@@ -254,7 +255,7 @@ pub(crate) fn prepare_unprepared(
     limits: Limits,
     gate: &Mutex<()>,
 ) -> Result<Ready, RuntimeError> {
-    let temp_root = std::env::temp_dir();
+    let temp_root = crate::content_dir::system_temp_dir();
     let work = Work {
         means: Means {
             room: Some(cache.room),
@@ -516,7 +517,9 @@ fn extract(means: &Means<'_>, path: &Path, extensions: &[String]) -> Result<Take
 /// File of the content that names it in messages.
 fn first_file(spec: &ContentSpec) -> &Path {
     let path = match spec {
-        ContentSpec::File(path) | ContentSpec::ZipCopy { archive: path } => Some(path),
+        ContentSpec::File(path)
+        | ContentSpec::ZipCopy { archive: path }
+        | ContentSpec::ArchivedDisc { archive: path, .. } => Some(path),
         ContentSpec::Media { set, .. } => set.images.first().or(set.playlist.as_ref()),
         ContentSpec::Folder { dir, .. } => Some(dir),
         ContentSpec::NoGame => None,

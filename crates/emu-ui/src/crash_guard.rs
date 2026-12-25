@@ -196,6 +196,10 @@ static PENDING: std::sync::Mutex<Vec<CrashNotice>> = std::sync::Mutex::new(Vec::
 /// orphan markers are read (and removed). Must run before any [`begin_launch`] of this process: in a container
 /// the pid can be the one of the dead instance. The notices wait for [`take_crash_notices`].
 pub fn check_previous_launches(dirs: &crate::DataDirs) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "dry-run folders of dead instances are swept from the system temporary folder"
+    )]
     let notices = read_previous_launches(&dirs.cache_dir(), &std::env::temp_dir());
     if let Ok(mut pending) = PENDING.lock() {
         *pending = notices;

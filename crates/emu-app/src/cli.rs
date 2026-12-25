@@ -41,6 +41,8 @@ pub const USAGE: &str = "Usage : emu-rust                         ouvre la bibli
                          PC-DOS (--core dosbox_pure) : --rom accepte une archive (.zip, .7z), une image, un dossier\n\
                          de jeu (copié dans le cache, jamais modifié) ou JEU/PROGRAMME.EXE ; les .conf sont refusés.\n\
                          --clear-dos-cache vide ces copies (sauvegardes conservées).\n\
+                         CD Mega CD, PlayStation ou 3DO : --rom accepte aussi une archive (.zip, .7z) d'un seul CD ;\n\
+                         il est d'abord extrait dans le cache, puis réutilisé.\n\
                          Amstrad CPC / Commodore 64 : --launch donne la commande de démarrage (ex. RUN\"DISC) ou\n\
                          le programme de la disquette à lancer (ex. INTRO) ; --no-auto-fast-load désactive le\n\
                          chargement accéléré demandé par le core.\n\
@@ -762,6 +764,9 @@ mod tests {
         assert!(p(&["--core", "c", "--rom", "r", "--screen", "x"]).is_err());
         assert!(p(&["--bogus"]).unwrap_err().contains("inconnue"));
         assert_eq!(p(&["--help"]).unwrap(), Command::Help);
+        assert!(USAGE.contains(
+            "CD Mega CD, PlayStation ou 3DO : --rom accepte aussi une archive (.zip, .7z)"
+        ));
         assert_eq!(p(&["--version"]).unwrap(), Command::Version);
         assert_eq!(p(&["-V"]).unwrap(), Command::Version);
         assert!(matches!(p(&[]).unwrap(), Command::Library(_)));
@@ -792,15 +797,13 @@ mod tests {
         assert!(matches!(core("a/b"), CoreSpec::Path(_)));
         assert!(matches!(core("g.so"), CoreSpec::Path(_)));
         // An existing extension-less file is a path (0.1 behaviour).
-        let dir = std::env::temp_dir().join(format!("emu-cli-core-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("moncore");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("moncore");
         std::fs::write(&file, b"x").unwrap();
         assert_eq!(
             CoreSpec::parse(&file.clone().into_os_string()),
             CoreSpec::Path(file)
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

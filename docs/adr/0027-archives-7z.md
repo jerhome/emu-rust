@@ -12,7 +12,8 @@ Historique : ex-ADR 0023 de la branche `feat/7.5-7z`, renumérotée 0027 le 2026
 2026-11-27** sur la 8.0 (catalogue dynamique, schéma v8, ADR 0023 amendée le 2026-11-27) et sur le grill tour 1
 (CD archivés en 8.1.1, minimum du cache 1000, dépendance relevée par `reviewer`) ; **amendée le 2026-11-27 après
 relecture** (`reviewer` : 8 majeurs ; décisions de l'utilisateur sur le DOS et l'éviction, choix techniques de la
-session principale ; détail au design §0.1).
+session principale ; détail au design §0.1) ; **amendée le 2026-12-25** (#22) : textes accordés au contrat de la 8.1.1
+(design §9.3), aucune décision changée.
 
 ## Contexte
 
@@ -125,7 +126,10 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
   7.x et 8.0 et toute copie tirée d'un `.zip` ne sont **jamais supprimées** : le contrat de `media.rs` (« les
   anciennes copies et la progression qu'elles portent ne sont jamais modifiées ni supprimées ») reste vrai pour elles.
   Si les copies non évinçables et la taille à extraire dépassent à elles seules le plafond, **rien n'est évincé** :
-  l'extraction a lieu quand même et le Journal conseille d'augmenter le cache (T2-11). Critère et suppression :
+  l'extraction a lieu quand même et le Journal conseille d'augmenter le cache (T2-11). **Amendement du 2026-12-25
+  (8.1.1)** : les CD extraits, d'un `.zip` comme d'un `.7z`, comptent dans ce plafond et sont évinçables selon leur
+  propre règle (« 8.1.1 » ci-dessous) ; pour un nouveau CD, « rien n'est évincé » ne vaut que pour les disquettes et
+  les copies DOS. Critère et suppression :
   relecture `reviewer` **opus** (données de l'utilisateur).
 - **Sauvegardes d'état et chemin des disquettes** (décision de l'utilisateur du 2026-12-24, à faire au #18) : puae et
   hatari retiennent le chemin des copies dans l'état et y écrivent après son chargement, même si un autre jeu l'occupe.
@@ -143,6 +147,7 @@ que la 8.1 n'est pas livrée un `.7z` n'est pas identifié.
      seulement.
 - **Registre des jeux et éviction** (relecture du 2026-12-24) : une copie n'est évincée que si le registre d'identités
   est lisible et contient son jeu. Registre perdu, le nom du dossier peut être la seule trace du nom des sauvegardes.
+  Amendement du 2026-12-25 (8.1.1) : sans objet pour un CD extrait, dont le dossier ne porte pas le nom du jeu.
 - **Un dossier `.disks` n'est jamais visible sans son manifeste** (relecture du 2026-12-22, bloquant B1) : sans lui, le
   code le prend pour un dossier ancien et ne voit plus les `(n).disks` suivants ni leur progression. Création, sous
   verrou exclusif : dossier caché, copies, manifeste, puis renommage. Suppression : renommage en dossier caché, puis
@@ -192,6 +197,11 @@ Contrats de référence : ADR 0025 (systèmes personnalisés, catalogue), ADR 00
    l'exception du nom exact pour un CD archivé (amendement écrit le 2026-12-22, revu le 2026-12-24).
    Un `.bin` **seul** dans une archive, sans empreinte DAT ni en-tête Sega lisible, suit la même règle : ce peut être une
    piste de CD ou un BIOS. L'en-tête n'est lu que dans un `.zip` (un `.7z` n'est jamais décompressé au rangement).
+   **Amendement du 2026-12-25 (8.1.1)** : ces règles ne valent plus pour un CD reconnu injouable. Restent **en place**
+   (unité « inconnue »), même si la piste 1 est reconnue ou si le nom est exact : des pistes de CD reconnues (DAT ou
+   en-tête) sans leur `.cue`, une archive à plusieurs CD, et tout autre CD que le lancement refuse (`.cue` sans piste,
+   deux fichiers de même nom, plus de 2 Gio ; design §9.3.2). Des `.bin` sans `.cue` que rien ne reconnaît gardent la
+   règle ci-dessus (« Suggérée » ou « ambiguë »).
    Collisions : taille et CRC32 du fichier entier. **Journal inchangé** : le rangement ordinaire écrit toujours la version 1, la bascule la version
    2 (ADR 0023, amendement du 2026-11-27), sans ligne nouvelle dans l'une ou l'autre ; les copies extraites suivent
    par `relocate_identities` (aller et annulation), qui doit garder le format du manifeste (v1 ou v2) et `last_used` ;
@@ -215,6 +225,28 @@ le cache dans les Réglages » (T1-3) ; l'extraction reste dans le cache, jamais
 `32X Initial Program` sur la copie extraite avant le choix du core, résultat écrit par `Library::set_needs_32x`.
 Conception : design §9.3 (borne de taille d'archive à revoir pour les gros CD).
 
+**Précisions du 2026-12-25** (grill tour 3, #20 ; elles priment sur le paragraphe ci-dessus) :
+
+- **Un seul CD par archive** : une archive à plusieurs CD est refusée avec une explication ; des CD en archives séparées
+  restent des jeux séparés, sans changement de disque en jeu.
+- **Contenu** : tout ce que le système lit hors archive (`.cue` et ses pistes, `.iso`, `.chd`, `.pbp`), sauf `.m3u`.
+- **Système** : dossier, puis CRC de la première piste lu dans l'en-tête ; sinon « fichiers non classés ». Le scan
+  n'extrait pas.
+- **Demande** à chaque extraction nécessaire, avec la taille exacte et sans durée chiffrée ; aucune si le CD est déjà
+  extrait. En ligne de commande : extraction directe, taille et progression affichées.
+- **Éviction** : un CD extrait n'est jamais modifié, il est donc toujours évinçable sauf pendant la partie, **même si le
+  jeu a une sauvegarde d'état**, à la différence des disquettes. Condition : réextraction au même chemin, vérifiée avec
+  les vrais cores. **Exception** (amendement du 2026-12-25) : un CD dont le dossier contient un fichier ajouté par
+  l'utilisateur (ex. un `.sbi`) est gardé, à l'éviction comme à la suppression demandée dans les Réglages, et compte
+  toujours dans le cache ; `.DS_Store`, `Thumbs.db` et `desktop.ini` ne comptent pas comme ajoutés (design §9.3.6).
+- **Place** : CD plus gros que le plafond entier refusé (T1-3) ; copies à garder qui font dépasser le plafond :
+  extraction quand même, signalée dans la fenêtre et au Journal (T2-11). Pas de contrôle préalable de la place libre.
+  Amendement du 2026-12-25 : dans ce cas, les anciens CD évinçables partent quand même, du moins récemment utilisé au
+  plus récent ; les disquettes et les copies DOS restent toutes (design §9.3.13, décision 5).
+- **Bornes** : 2 Gio pour l'archive et 2 Gio pour le CD extrait. Les 512 Mio par fichier restent pour les cartouches.
+- **Réglages** : bouton « Supprimer les CD extraits », avec la place occupée ; le CD d'une partie en cours est gardé,
+  ainsi qu'un CD auquel l'utilisateur a ajouté un fichier (amendement du 2026-12-25).
+
 ## Effet sur chaque système livré
 
 | Système | Effet en 8.1 |
@@ -225,7 +257,7 @@ Conception : design §9.3 (borne de taille d'archive à revoir pour les gros CD)
 | cpc | change : `.7z` extrait par emu-rust (cap32 ne lit pas d'archive) |
 | c64 | change : `.7z` extrait par emu-rust (plus par VICE dans `TEMP`) ; table de l'ADR 0019 mise à jour |
 | dos | change : un `.7z` de jeu DOS suit la règle du zip au scan et au rangement (« suggérée », contenu) ; au lancement, passé tel quel si `dosbox_pure` liste `7z`, sinon converti en entier en `.zip` dans le cache DOS ; table de l'ADR 0018 mise à jour |
-| megacd | inchangé au lancement : CD archivé (zip ou `.7z`) **refusé** comme aujourd'hui, extraction en **8.1.1** ; change au rangement : CD dans une archive « Sûre » si la piste 1 est reconnue par le DAT, « Suggérée » si seul le nom l'est, sinon « ambiguë » |
+| megacd | inchangé au lancement : CD archivé (zip ou `.7z`) **refusé** comme aujourd'hui, extraction en **8.1.1** ; change au rangement : CD dans une archive « Sûre » si la piste 1 est reconnue par le DAT, « Suggérée » si seul le nom l'est, sinon « ambiguë » ; en 8.1.1, pistes reconnues sans `.cue` et archive à plusieurs CD laissées en place (amendement du 2026-12-25) |
 | psx | idem megacd (8.1.1 : gros CD, place annoncée) |
 | 3do | idem megacd |
 | systèmes personnalisés (8.0 : Atari Lynx, PC Engine, Atari 2600…) | change : `.7z` sous `roms/<id>/` identifié et lancé comme un `.zip` du système (passé tel quel seulement si le core liste `7z`, `need_fullpath` respecté) ; aucun réglage par système |

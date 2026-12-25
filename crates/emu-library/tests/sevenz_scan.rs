@@ -14,8 +14,8 @@ use std::time::Duration;
 use common::{Base, noise, set_mtime, write, zip_bytes};
 use emu_library::archive::{MAX_7Z_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_SCAN_DECODE};
 use emu_library::{
-    CoverKind, CoverState, Dat, DatEntry, Identification, Library, LibraryError, ScanOptions,
-    ScanReport, TidyReason, TidyStatus, hash_reader,
+    ArchivedDiscRefusal, CoverKind, CoverState, Dat, DatEntry, Identification, Library,
+    LibraryError, ScanOptions, ScanReport, TidyReason, TidyStatus, hash_reader,
 };
 use sevenz::{Method, RawArchive};
 
@@ -379,7 +379,13 @@ fn both_formats_follow_the_same_rules() {
         let error = |name: &str| error_of(&report, &format!("{name}.{ext}"));
         assert_eq!(error("nested").as_deref(), Some(no_game), "{format:?}");
         assert_eq!(error("text").as_deref(), Some(no_game));
-        assert!(error("cue").unwrap().starts_with("Les CD ne se lisent pas"));
+        // Two CDs of no known console: unclassified, without an error.
+        assert_eq!(report.unclassified, 2, "{format:?}: {report:?}");
+        assert_eq!((error("cue"), error("iso")), (None, None));
+        assert_eq!(
+            error("track").as_deref(),
+            Some(ArchivedDiscRefusal::TrackWithoutCue.message())
+        );
         messages.push(["cue", "iso", "track"].map(error).to_vec());
 
         let mut games = fx.lib.games().unwrap();

@@ -1,0 +1,4 @@
+# Read by every clippy run of the workspace (scripts/check.sh and CI).
+disallowed-methods = [
+    { path = "std::env::temp_dir", reason = "shared system temp dir: in tests use tempfile::tempdir() or the private TMPDIR of tests/support (test_dir.rs, env_guard.rs); in production mark the exception with #[expect(clippy::disallowed_methods, reason = \"...\")]" },
+]

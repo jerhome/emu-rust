@@ -1,6 +1,7 @@
 //! Window, event loop and egui interface. No `unsafe` here: GL lives in emu-runtime (ADR 0008).
 
 mod app;
+mod archived_disc;
 mod bios_import;
 mod computer;
 mod config;
@@ -67,9 +68,7 @@ pub use crate::config_gamepad::{GamepadConfig, GamepadDeviceConfig, HotkeyButton
 pub use crate::config_library::{
     CoresConfig, CoversConfig, CredentialsConfig, IgdbConfig, LibraryConfig, ScreenScraperConfig,
 };
-pub use crate::content::{
-    GameContent, LaunchRefusal, content_spec, media_set_name, plan_disc_launch,
-};
+pub use crate::content::{GameContent, LaunchRefusal, content_spec, media_set_name};
 pub use crate::cores_ui::{open_core_manager, open_free_bios_manager};
 pub use crate::crash_guard::check_previous_launches;
 pub use crate::custom::{AddWarning, Addability, addability, addability_with};
@@ -94,7 +93,9 @@ pub use crate::gamepad::{
 pub use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 pub use crate::keyboard::{KeyMap, KeyboardInput, PadStyle, is_computer_profile, profile_key_for};
 pub use crate::launch_firmware::{FirmwareSetup, prepare_launch_firmware};
-pub use crate::launch_prepare::{GamePreparation, PreparedGame, prepare_game};
+pub use crate::launch_prepare::{
+    DiscNotice, DiscPreparation, GamePreparation, PreparedGame, prepare_archived_disc, prepare_game,
+};
 /// Headless driver of the library screen for the tests of `tests/` (not part of the program).
 #[doc(hidden)]
 pub use crate::library::test_support;

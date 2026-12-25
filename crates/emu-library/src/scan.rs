@@ -12,7 +12,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) use crate::archive::is_cancelled;
 use crate::archive::{
-    ArchiveReader, CancelRead, Fault, Format, Listed, format_of, is_archive_ext, open_regular,
+    ArchiveReader, CancelRead, Fault, Format, Listed, MAX_ARCHIVE_FILE_BYTES,
+    MAX_DISC_ARCHIVE_BYTES, format_of, is_archive_ext, open_regular,
+};
+use crate::archived_disc::{
+    ArchivedDisc, ArchivedDiscRefusal, archived_disc, is_mac_junk, main_track,
 };
 use crate::catalog::{Catalog, catalog};
 use crate::db::{
@@ -312,6 +316,11 @@ pub(crate) enum Failure {
     Unclassified,
     /// Archive with images of two computers: ignored and counted, not an error.
     MixedArchive,
+    /// The CD of an archive that cannot be taken.
+    ArchivedDisc(ArchivedDiscRefusal),
+    /// A CD in an archive whose console neither its folder nor the DATs give: unclassified for the scan, left to
+    /// the content rules of the tidy.
+    UnknownDisc,
     /// French message reported in `ScanReport::errors`.
     Message(String),
 }
@@ -370,7 +379,7 @@ fn ambiguous_computer(
         .then_some(system.id.as_str())
 }
 
-const EXECUTABLE_EXTENSIONS: &[&str] = &["exe", "com", "bat"];
+pub(crate) const EXECUTABLE_EXTENSIONS: &[&str] = &["exe", "com", "bat"];
 /// Disc-like images of `dos` never hashed (like `DISC_EXTENSIONS`): identified by name.
 const NAME_ONLY_EXTENSIONS: &[&str] = &["ins", "vhd", "jrc"];
 /// Files of a game folder (or a lone image) hashed for the DOS DAT: bounds of design v4.0 §3.4.
@@ -1054,8 +1063,13 @@ pub(crate) const SEGA_TRACK_ALONE: &str = "piste de CD sans fichier .cue : ignor
 /// `Name (Track 02).bin` without its `.cue`: not a game by itself.
 pub(crate) const AUDIO_TRACK_ALONE: &str = "piste audio d'un disque : ignorée";
 
-pub(crate) const ZIPPED_DISC: &str =
+/// CD of a custom system, never read in an archive (design v8.1 §9.3.1).
+const ZIPPED_DISC: &str =
     "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.";
+
+/// A CD archive past [`MAX_DISC_ARCHIVE_BYTES`].
+const CD_ARCHIVE_TOO_BIG: &str =
+    "archive trop grosse : 2 Gio au plus ; décompressez-la, ou convertissez le CD en CHD.";
 
 fn analyze_archive(
     cat: &'static Catalog,
@@ -1063,18 +1077,32 @@ fn analyze_archive(
     format: Format,
     max: u64,
     cancel: &AtomicBool,
+    discs: &DiscIndex,
     decode: Decode<'_>,
 ) -> Result<Analysis, Failure> {
     // Under a DOS folder, or a `.dosz`: a DOS game whatever the archive holds (design v4.0 §3.4).
     let folder_dos = folder_games_system(cat, &found.folders);
     let dosz = lower_ext(&found.path).as_deref() == Some("dosz");
     // The content of a DOS archive is never read: only its central directory, so no size limit for a zip.
-    let max_zip = if folder_dos.is_some() || dosz {
-        u64::MAX
-    } else {
-        MAX_ARCHIVE_SIZE
+    let dos_zip = format == Format::Zip && (folder_dos.is_some() || dosz);
+    let usual_max = match format {
+        _ if dos_zip => u64::MAX,
+        Format::Zip => MAX_ARCHIVE_SIZE,
+        Format::SevenZ => MAX_ARCHIVE_FILE_BYTES,
     };
-    let mut archive = ArchiveReader::open(&found.path, format, max_zip, cancel)?;
+    // Past the usual bound, only an archive of a CD is taken.
+    let oversized = found.file_size > usual_max;
+    let max_file = usual_max.max(MAX_DISC_ARCHIVE_BYTES);
+    // Past this bound the archive is not listed: only its folder says that it holds a CD, and that a CHD would do.
+    let cd_folder = cat
+        .systems()
+        .iter()
+        .any(|s| s.disc && !s.is_custom() && found.folders.contains(&s.id));
+    let mut archive = ArchiveReader::open_bounded(&found.path, format, max_file, max_file, cancel)
+        .map_err(|fault| match fault {
+            Fault::FileTooLarge if cd_folder => Failure::from(CD_ARCHIVE_TOO_BIG.to_owned()),
+            other => other.into(),
+        })?;
     // First file entry with a catalog extension, as emu-runtime picks the first accepted entry.
     let mut chosen = None;
     let mut saw_empty = false;
@@ -1111,7 +1139,7 @@ fn analyze_archive(
             continue;
         };
         saw_program |= EXECUTABLE_EXTENSIONS.contains(&ext.as_str());
-        saw_disc |= is_disc_image(&ext);
+        saw_disc |= is_disc_image(&ext) && !is_mac_junk(&entry.name);
         let candidates = cat.for_extension(&ext);
         if archive.is_7z()
             && denied.is_none()
@@ -1140,6 +1168,17 @@ fn analyze_archive(
         }
     }
     let dos = folder_dos.or_else(|| (dosz || saw_program).then(|| dos_system(cat)).flatten());
+    // The CDs of the custom systems are not read in archives (design v8.1 §9.3.1).
+    let custom = cat.customs().any(|s| found.folders.contains(&s.id));
+    let console_cd = (dos.is_none() && !custom)
+        .then(|| {
+            let entries: Vec<_> = archive.entries.iter().map(|e| e.info.clone()).collect();
+            archived_disc(&entries)
+        })
+        .flatten();
+    if oversized && console_cd.is_none() {
+        return Err(Fault::FileTooLarge.into());
+    }
     // A disc is refused for what it is, below, whatever its compression.
     if let Some(fault) = denied.filter(|_| dos.is_some() || !saw_disc) {
         return Err(fault.into());
@@ -1171,9 +1210,39 @@ fn analyze_archive(
     if computers.len() > 1 {
         return Err(Failure::MixedArchive);
     }
-    if saw_disc || matches!(decode, Decode::Never(is_disc) if is_disc(&archive.entries)) {
-        return Err(ZIPPED_DISC.to_owned().into());
+    if let Some(cd) = console_cd {
+        let disc = cd.map_err(Failure::ArchivedDisc)?;
+        let needed = |name: &str| {
+            std::iter::once(&disc.main)
+                .chain(&disc.tracks)
+                .any(|f| f.entry == name)
+        };
+        let locked = archive
+            .entries
+            .iter()
+            .filter(|e| e.info.is_file && needed(&e.info.name))
+            .find_map(|e| e.info.access.fault());
+        if let Some(fault) = locked {
+            return Err(fault.into());
+        }
+        let Some((system, pinned)) = archived_disc_system(cat, found, &disc, discs) else {
+            return Err(Failure::UnknownDisc);
+        };
+        return Ok(archived_disc_analysis(found, system, pinned, disc, discs));
     }
+    // What is left with a disc image is the CD of a custom system (the tidy still says where it could go).
+    if saw_disc {
+        return Err(match decode {
+            Decode::Never(_) => Failure::UnknownDisc,
+            Decode::Gated(_) => ZIPPED_DISC.to_owned().into(),
+        });
+    }
+    // Tracks a Redump DAT lists, without their `.cue`.
+    if !custom && bare_tracks_listed(cat, &useful, &archive.entries, discs) {
+        return Err(Failure::ArchivedDisc(ArchivedDiscRefusal::TrackWithoutCue));
+    }
+    // The tidy: several `.bin` that may be the tracks of a CD.
+    let maybe_disc = matches!(decode, Decode::Never(is_disc) if is_disc(&archive.entries));
     let mut zip_disks = false;
     if let Some(order) = zip_disk_order(cat, &useful) {
         // The first disk in disk order is the entry (identified and hashed), not the first in the archive.
@@ -1217,6 +1286,28 @@ fn analyze_archive(
         Decode::Never(_) => (!archive.is_7z(), None),
     };
     let mut bare_bin = is_bin;
+    // `._x.bin` of macOS may be listed before `x.bin`: the track check reads the real file too.
+    let junk = |i: usize| {
+        let entry = archive.entries.get(i);
+        entry.is_some_and(|e| is_mac_junk(&e.info.name))
+    };
+    let behind_junk = (is_bin && junk(index))
+        .then(|| useful.iter().find(|u| u.3 == "bin" && !junk(u.0)))
+        .flatten()
+        .map(|u| u.0);
+    if may_decode && let Some(real) = behind_junk {
+        let kind = archive.read_entry(real, gate, |entry| {
+            let mut head = Vec::new();
+            entry.take(BIN_PROBE_LEN as u64).read_to_end(&mut head)?;
+            Ok(bin_kind(&head))
+        })?;
+        if matches!(
+            kind,
+            BinKind::SegaCdTrack | BinKind::PsxTrack | BinKind::OperaTrack
+        ) {
+            return Err(Failure::ArchivedDisc(ArchivedDiscRefusal::TrackWithoutCue));
+        }
+    }
     if may_decode && (is_bin || to_hash) {
         let (kind, sega_header, read) = archive.read_entry(index, gate, |entry| {
             let mut head = Vec::new();
@@ -1246,9 +1337,8 @@ fn analyze_archive(
         })?;
         match kind {
             // Same rule as a track outside an archive (2.1): never a Mega Drive ROM.
-            Some(BinKind::SegaCdTrack) => return Err(SEGA_TRACK_ALONE.to_owned().into()),
-            Some(BinKind::PsxTrack | BinKind::OperaTrack) => {
-                return Err(ZIPPED_DISC.to_owned().into());
+            Some(BinKind::SegaCdTrack | BinKind::PsxTrack | BinKind::OperaTrack) => {
+                return Err(Failure::ArchivedDisc(ArchivedDiscRefusal::TrackWithoutCue));
             }
             Some(BinKind::Sega32x) => {
                 if let Some(r) = rule_32x(cat, found) {
@@ -1259,6 +1349,9 @@ fn analyze_archive(
         }
         bare_bin = is_bin && !sega_header && kind != Some(BinKind::Sega32x);
         hashes = read.or(hashes);
+    }
+    if maybe_disc {
+        return Err(Failure::UnknownDisc);
     }
     Ok(Analysis {
         entry: Some(name),
@@ -1271,6 +1364,106 @@ fn analyze_archive(
         needs_32x: false,
         bare_bin,
     })
+}
+
+/// Console of the CD of an archive and whether its folder chose it (design v8.1 §9.3.2): the folder, else the one
+/// disc system whose Redump DAT lists the CRC32 and size of the main track. A name is not enough.
+fn archived_disc_system(
+    cat: &'static Catalog,
+    found: &Found,
+    disc: &ArchivedDisc,
+    discs: &DiscIndex,
+) -> Option<(&'static SystemInfo, bool)> {
+    let ext = lower_ext(Path::new(&disc.main.entry))?;
+    if let Attribution::Folder(s) = attribute_in(cat, &ext, &found.folders)
+        && s.disc
+    {
+        return Some((s, true));
+    }
+    let mut listed = cat.systems().iter().filter(|s| {
+        s.disc
+            && !s.is_custom()
+            && s.extensions.contains(&ext)
+            && main_track(disc, discs.get(&s.id)).1.is_some()
+    });
+    match (listed.next(), listed.next()) {
+        (Some(s), None) => Some((s, false)),
+        _ => None,
+    }
+}
+
+/// Whether the game files of an archive are `.bin` only, one of them in the Redump DAT of a console.
+fn bare_tracks_listed(
+    cat: &'static Catalog,
+    useful: &[(usize, String, u64, String)],
+    entries: &[Listed],
+    discs: &DiscIndex,
+) -> bool {
+    let real = || {
+        useful.iter().filter(|u| {
+            let entry = entries.get(u.0);
+            !entry.is_some_and(|e| is_mac_junk(&e.info.name))
+        })
+    };
+    real().all(|(_, _, _, ext)| ext == "bin")
+        && real().any(|&(index, _, size, _)| {
+            let crc = entries.get(index).and_then(|e| e.info.crc32);
+            crc.is_some_and(|crc| {
+                cat.systems()
+                    .iter()
+                    .filter(|s| s.disc && !s.is_custom())
+                    .any(|s| {
+                        discs
+                            .get(&s.id)
+                            .is_some_and(|set| set.by_crc(size, crc).is_some())
+                    })
+            })
+        })
+}
+
+/// Row of the CD held by an archive (design v8.1 §9.3.2): identified from its main track as the header of the
+/// archive describes it, nothing decoded. The 32X mark comes from names only.
+fn archived_disc_analysis(
+    found: &Found,
+    system: &'static SystemInfo,
+    pinned: bool,
+    disc: ArchivedDisc,
+    discs: &DiscIndex,
+) -> Analysis {
+    let stem = stem_of(&found.path);
+    let set = discs.get(&system.id);
+    let (track, line) = main_track(&disc, set);
+    let hashes = track.and_then(|t| {
+        Some(RomHashes {
+            full: Hashes {
+                size: t.size,
+                crc32: t.crc32?,
+                sha1: None,
+            },
+            headerless: None,
+        })
+    });
+    let size = track.map_or(disc.main.size, |t| t.size);
+    let region = line
+        .or_else(|| set?.by_name(&stem))
+        .and_then(|e| e.region)
+        .or_else(|| region_from_name(&stem));
+    let matched = line.map(|e| (e.game.clone(), Identification::Crc32Size));
+    Analysis {
+        entry: Some(disc.main.entry),
+        size,
+        hashes,
+        rule: Rule::Disc {
+            system,
+            pinned,
+            matched,
+        },
+        stem,
+        region,
+        zip_disks: false,
+        needs_32x: false,
+        bare_bin: false,
+    }
 }
 
 /// Disk extensions of the computers that load several floppies (a zip of them is one multi-disk game).
@@ -1433,7 +1626,7 @@ fn analyze_file(
         return Err("extension inconnue".to_owned().into());
     };
     if let Some(format) = format_of(&found.path) {
-        return analyze_archive(cat, found, format, max, cancel, decode);
+        return analyze_archive(cat, found, format, max, cancel, discs, decode);
     }
     // Disc images first (never hashed, probed only), before the generic attribution of design v3.0 §3.5.2.
     if is_disc_image(&ext) {
@@ -2066,6 +2259,11 @@ enum Stored {
 }
 
 /// Inserts or updates the row of `found`.
+///
+/// A scan never probes an archive, so for an archived CD (a row with an `entry`) a mark stored by
+/// [`Library::set_needs_32x`] is kept while the first track keeps its CRC32 and size (design v8.1 §9.3.2). The date
+/// cannot tell: a DAT import resets it. [`merge_moved`] applies the same rule. Any other CD is probed by the scan,
+/// whose answer replaces the stored one.
 fn store(
     cat: &'static Catalog,
     conn: &Connection,
@@ -2112,7 +2310,9 @@ fn store(
              file_size = excluded.file_size, mtime_unix = excluded.mtime_unix, crc32 = excluded.crc32,
              sha1 = excluded.sha1, crc32_nh = excluded.crc32_nh, sha1_nh = excluded.sha1_nh,
              title = excluded.title, identification = excluded.identification, pinned = excluded.pinned,
-             is_dir = excluded.is_dir, region = excluded.region, needs_32x = excluded.needs_32x,
+             is_dir = excluded.is_dir, region = excluded.region,
+             needs_32x = CASE WHEN excluded.needs_32x = 0 AND game.needs_32x = 1 AND excluded.entry IS NOT NULL
+                 AND excluded.crc32 = game.crc32 AND excluded.size = game.size THEN 1 ELSE excluded.needs_32x END,
              scan_pending = 1",
         params![
             found.key,
@@ -2368,7 +2568,9 @@ fn merge_moved(
         tx.execute(
             "UPDATE game SET path = ?2, entry = ?3, system = ?4, size = ?5, file_size = ?6, mtime_unix = ?7,
                  crc32 = ?8, sha1 = ?9, crc32_nh = ?10, sha1_nh = ?11, title = ?12, identification = ?13,
-                 pinned = ?14, is_dir = ?15, region = ?16, needs_32x = ?17
+                 pinned = ?14, is_dir = ?15, region = ?16,
+                 needs_32x = CASE WHEN ?17 = 0 AND needs_32x = 1 AND ?3 IS NOT NULL AND crc32 = ?8 AND size = ?5
+                     THEN 1 ELSE ?17 END
              WHERE id = ?1",
             params![
                 old, f.0, f.1, f.2, f.3, f.4, f.5, f.6, f.7, f.8, f.9, f.10, f.11, f.12, f.13, f.14,
@@ -2811,7 +3013,7 @@ fn run_scan(
                     cancelled = true;
                     break;
                 }
-                Err(Failure::Unclassified) => {
+                Err(Failure::Unclassified | Failure::UnknownDisc) => {
                     unclassified.push((index, f.path.clone()));
                     seen.remove(&f.key);
                 }
@@ -2823,6 +3025,11 @@ fn run_scan(
                     report.ignored_empty += 1;
                     // Not seen: a row stored by an earlier scan is removed.
                     seen.remove(&f.key);
+                }
+                Err(Failure::ArchivedDisc(refusal)) => {
+                    report
+                        .errors
+                        .push((f.path.clone(), refusal.message().to_owned()));
                 }
                 Err(Failure::Message(message)) => {
                     tracing::debug!("cannot scan {}: {message}", f.path.display());
@@ -3411,7 +3618,7 @@ mod tests {
         }
 
         #[test]
-        fn zipped_discs_are_refused() {
+        fn zipped_discs_of_an_unknown_console_are_not_listed() {
             let tmp = tempfile::tempdir().unwrap();
             let root = tmp.path().join("roms");
             // The `.bin` comes first: the refusal must not depend on entry order.
@@ -3432,12 +3639,12 @@ mod tests {
             );
             let mut lib = Library::open_in_memory().unwrap();
             let (report, _) = scan(&mut lib, &root);
-            for zip in ["Disc.zip", "Iso.zip"] {
-                assert!(
-                    has_error(&report, zip, "Les CD ne se lisent pas dans une archive"),
-                    "{report:?}"
-                );
-            }
+            // No folder and no DAT: the console is not known (design v8.1 §9.3.2).
+            assert_eq!(
+                (report.unclassified, report.errors.len()),
+                (2, 0),
+                "{report:?}"
+            );
             assert_eq!(
                 names(&lib.games().unwrap()),
                 [("megadrive".to_owned(), "Cart.zip".to_owned())]
@@ -3956,7 +4163,7 @@ mod tests {
         }
 
         #[test]
-        fn zipped_playstation_discs_are_refused() {
+        fn zipped_playstation_discs_without_folder_nor_dat_are_not_listed() {
             let tmp = tempfile::tempdir().unwrap();
             let roms = tmp.path().join("roms");
             let track = psx_track();
@@ -3968,12 +4175,11 @@ mod tests {
             let mut lib = Library::open_in_memory().unwrap();
             let (report, _) = scan(&mut lib, &roms);
             assert!(lib.games().unwrap().is_empty());
-            for zip in ["Ps.zip", "Eboot.zip"] {
-                assert!(
-                    has_error(&report, zip, "dans une archive"),
-                    "{zip}: {report:?}"
-                );
-            }
+            assert!(
+                has_error(&report, "Ps.zip", "sans fichier .cue"),
+                "{report:?}"
+            );
+            assert_eq!(report.unclassified, 1, "{report:?}");
         }
 
         #[test]

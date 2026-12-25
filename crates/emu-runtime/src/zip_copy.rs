@@ -11,10 +11,11 @@ use std::time::{Instant, UNIX_EPOCH};
 
 use zip::result::ZipError;
 
-use crate::archive::ArchiveError;
+use crate::archive::{ArchiveError, MAX_ARCHIVE_FILE_BYTES};
 use crate::content::ArchiveEntry;
 use crate::crash;
 use crate::error::RuntimeError;
+use crate::eviction::Purpose;
 use crate::prepare::{Means, PrepareProgress, extraction_error};
 use crate::saves::{FileMode, read_bounded, sync_dir, write_atomic, write_atomic_with};
 use crate::sevenz::{
@@ -127,8 +128,9 @@ impl OldCopy {
     }
 }
 
-/// Size of all the copies of one core, and each of them. What dead processes were writing is deleted on the way.
-pub(crate) fn old_copies(cache_core_dir: &Path) -> (u64, Vec<OldCopy>) {
+/// Size of all the copies of one core, and each of them, without what dead processes were writing: it is deleted on the
+/// way, or only left out.
+pub(crate) fn old_copies(cache_core_dir: &Path, purpose: Purpose) -> (u64, Vec<OldCopy>) {
     let dir = zip_copies_dir(cache_core_dir);
     if check_folder(&dir).is_err() {
         return (0, Vec::new());
@@ -138,17 +140,23 @@ pub(crate) fn old_copies(cache_core_dir: &Path) -> (u64, Vec<OldCopy>) {
         .filter(|(name, _)| is_temporary(name))
         .filter_map(|(name, _)| owner(name).map(str::to_owned))
         .collect();
+    let mut dead = BTreeSet::new();
     for game in unfinished {
         let files = CopyFiles::new(&dir, &game);
-        if let Attempt::Held(_lock) = files.lock(Mode::Exclusive)
-            && let Err(e) = files.delete_temporary()
-        {
-            tracing::warn!("unfinished copy of a .7z kept: {}", e.kind());
+        if let Attempt::Held(_lock) = files.lock(Mode::Exclusive) {
+            if purpose == Purpose::Foresee {
+                dead.insert(game);
+            } else if let Err(e) = files.delete_temporary() {
+                tracing::warn!("unfinished copy of a .7z kept: {}", e.kind());
+            }
         }
     }
     let mut total = 0u64;
     let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
     for (name, size) in list(&dir) {
+        if is_temporary(&name) && owner(&name).is_some_and(|game| dead.contains(game)) {
+            continue;
+        }
         total = total.saturating_add(size);
         if let Some(game) = owner(&name) {
             let of_game = sizes.entry(game.to_owned()).or_default();
@@ -168,7 +176,7 @@ pub(crate) fn old_copies(cache_core_dir: &Path) -> (u64, Vec<OldCopy>) {
 }
 
 /// A real folder: through a link, files that are not ours would be deleted or replaced.
-fn check_folder(dir: &Path) -> io::Result<()> {
+pub(crate) fn check_folder(dir: &Path) -> io::Result<()> {
     if fs::symlink_metadata(dir)?.is_dir() {
         Ok(())
     } else {
@@ -445,6 +453,7 @@ impl Conversion<'_> {
         let error = |e| self.error(e);
         let _held = self.means.hold_gate().map_err(error)?;
         let bounds = Bounds {
+            archive: MAX_ARCHIVE_FILE_BYTES,
             entries: self.limits.max_files as usize,
             entry: self.limits.max_bytes,
             block: self.limits.max_bytes,
@@ -662,15 +671,16 @@ impl Plan {
     }
 }
 
+/// Of an archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stat {
-    size: u64,
+pub(crate) struct Stat {
+    pub size: u64,
     /// Nanoseconds since the Unix epoch.
-    mtime: Option<u128>,
+    pub mtime: Option<u128>,
 }
 
 impl Stat {
-    fn of(meta: &fs::Metadata) -> Self {
+    pub fn of(meta: &fs::Metadata) -> Self {
         Self {
             size: meta.len(),
             mtime: meta

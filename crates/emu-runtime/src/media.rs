@@ -20,6 +20,7 @@ use zip::ZipArchive;
 use crate::archive::ArchiveError;
 use crate::content::{self, ArchiveEntry, Limits, io_error};
 use crate::content_dir::ContentDir;
+use crate::disc_copy::ExtractedDisc;
 use crate::emulator::Emulator;
 use crate::error::RuntimeError;
 use crate::eviction::Room;
@@ -69,6 +70,12 @@ pub enum ContentSpec {
     /// `zip_copy_path(<cache_dir>/<core_id>, GameIdentity::save_name)`, made by [`crate::prepare_launch`] when it is
     /// absent or out of date. Saves and states follow `archive`.
     ZipCopy { archive: PathBuf },
+    /// A CD taken out of `archive` by [`crate::extract_disc`], handed over in place and kept until the core is unloaded.
+    /// Saves, options and states follow `archive`.
+    ArchivedDisc {
+        archive: PathBuf,
+        disc: ExtractedDisc,
+    },
 }
 
 /// Game name (saves, states, working copies of disks added from the menu) of a `ContentSpec::NoGame` session.
@@ -299,7 +306,7 @@ pub fn prepare_media(
         accepted_extensions,
         saves_core_dir,
         Limits::DEFAULT,
-        &Means::direct(&std::env::temp_dir(), &gate),
+        &Means::direct(&crate::content_dir::system_temp_dir(), &gate),
     )
     .map(|(media, _)| media)
 }
@@ -844,6 +851,7 @@ impl<'a> Stage<'a> {
         match (self.means.room, self.jobs.iter().find(from_7z)) {
             (Some(room), Some(job)) => room
                 .make(self.reserved, 0, Some(&self.work_dir), self.means.cancel)
+                .map(drop)
                 .map_err(|e| extraction_error(&job.source, e)),
             _ => Ok(()),
         }
@@ -1924,7 +1932,7 @@ impl Emulator {
             .unwrap_or_else(|| MediaRules::new(MediaPolicy::WorkingCopy));
         let exts = self.core.system_info().valid_extensions.clone();
         let gate = Arc::clone(&self.decode_gate);
-        let temp_root = std::env::temp_dir();
+        let temp_root = crate::content_dir::system_temp_dir();
         let (save_dir, state_dir) = (self.save_root.clone(), self.state_root.clone());
         let cache_dir = self.cache_root.clone();
         let means = Means {
@@ -2083,8 +2091,13 @@ mod tests {
         }
     }
 
+    thread_local! {
+        /// Outlives the content folders held by the results of `with_means`; removed with the test thread.
+        static TEMP_ROOT: TempDir = tempfile::tempdir().unwrap();
+    }
+
     fn with_means<T>(f: impl FnOnce(&Means<'_>) -> T) -> T {
-        f(&Means::direct(&std::env::temp_dir(), &Mutex::new(())))
+        TEMP_ROOT.with(|tmp| f(&Means::direct(tmp.path(), &Mutex::new(()))))
     }
 
     /// `prepare_media` with other limits.

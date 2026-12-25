@@ -20,7 +20,8 @@ Tu es le spécialiste FFI d'emu-rust. Lis `CLAUDE.md` et l'ADR 0001 avant toute 
 - Les commandes d'environnement non gérées renvoient `false` et sont loggées une fois (`tracing`, niveau debug).
 - Pointeurs fournis par le core : durée de vie limitée à l'appel, copier si nécessaire.
 - Tests : unitaires sans core ; tests avec un vrai core marqués `#[ignore]` (voir ADR 0007).
-- Vérifie `cargo clippy -p emu-libretro --all-targets -- -D warnings` et `cargo test -p emu-libretro`.
+- Vérifie par `scripts/check.sh -p emu-libretro` : test ciblé pendant l'écriture (`test -- <filtre>`),
+  fmt et clippy avant le rapport ; tous les tests une seule fois, après la relecture et ses corrections.
 
 ## Résumé de fin (court)
 

@@ -274,17 +274,6 @@ pub(crate) fn load_copy(copy: &Path) -> io::Result<Library> {
 mod tests {
     use super::*;
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "emu-libretro-resident-{tag}-{}-{}",
-            std::process::id(),
-            COPY_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn registry_records_each_origin_once() {
         let a = PathBuf::from("/nonexistent/emu-libretro-test/a_libretro.so");
@@ -298,14 +287,14 @@ mod tests {
 
     #[test]
     fn origin_key_canonicalises_existing_paths() {
-        let dir = temp_dir("key");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let file = dir.join("x_libretro.so");
         fs::write(&file, b"x").unwrap();
         let spelled = dir.join(".").join("x_libretro.so");
         assert_eq!(origin_key(&spelled), origin_key(&file));
         let missing = dir.join("missing.so");
         assert_eq!(origin_key(&missing), missing);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -332,27 +321,28 @@ mod tests {
 
     #[test]
     fn purge_spares_young_foreign_copies_with_our_pid() {
-        let dir = temp_dir("purge");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let pid = std::process::id();
         let foreign = dir.join(format!("x-{pid}-900.so"));
         let ours = dir.join(format!("x-{pid}-901.so"));
         fs::write(&foreign, b"f").unwrap();
         fs::write(&ours, b"o").unwrap();
         let mut own = HashSet::from([ours.clone()]);
-        purge_stale_copies(&dir, pid, &mut own, SystemTime::now());
+        purge_stale_copies(dir, pid, &mut own, SystemTime::now());
         assert!(foreign.exists(), "same PID, not ours, young");
         assert!(!ours.exists());
         assert!(own.is_empty());
         let later = SystemTime::now() + PURGE_MIN_AGE + Duration::from_secs(5);
-        purge_stale_copies(&dir, pid, &mut own, later);
+        purge_stale_copies(dir, pid, &mut own, later);
         assert!(!foreign.exists(), "old enough");
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn symlinked_copy_dir_is_refused() {
-        let dir = temp_dir("symlink");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let target = dir.join("target");
         fs::create_dir(&target).unwrap();
         let link = dir.join("core-copies");
@@ -361,12 +351,12 @@ mod tests {
         fs::write(&original, b"x").unwrap();
         assert!(write_private_copy(&original, &link).is_err());
         assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn private_copy_is_a_fresh_identical_file() {
-        let dir = temp_dir("copy");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let original = dir.join("orig_libretro.so");
         fs::write(&original, b"\x7fELF fake library bytes").unwrap();
         let copies = dir.join("copies").join("nested");
@@ -388,20 +378,20 @@ mod tests {
         // Our own earlier copy was purged when the second one was written.
         assert!(!first.exists());
         assert!(second.exists());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn copy_of_a_missing_library_fails() {
-        let dir = temp_dir("missing");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let err = write_private_copy(&dir.join("absent.so"), &dir.join("copies")).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn purge_spares_young_foreign_copies_and_unrelated_files() {
-        let dir = temp_dir("purge");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let pid = std::process::id();
         let foreign_pid = pid.wrapping_add(1);
         let ours = dir.join(format!("c_libretro-{pid}-1.so"));
@@ -412,24 +402,24 @@ mod tests {
         }
         let now = SystemTime::now();
         let mut own = HashSet::from([ours.clone()]);
-        purge_stale_copies(&dir, pid, &mut own, now);
+        purge_stale_copies(dir, pid, &mut own, now);
         assert!(!ours.exists());
         assert!(foreign.exists(), "young copy of another process is kept");
         assert!(unrelated.exists());
         purge_stale_copies(
-            &dir,
+            dir,
             pid,
             &mut own,
             now + PURGE_MIN_AGE + Duration::from_secs(1),
         );
         assert!(!foreign.exists(), "old copy of another process is purged");
         assert!(unrelated.exists());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn copy_file_guard_removes_unless_kept() {
-        let dir = temp_dir("guard");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let removed = dir.join("r");
         let kept = dir.join("k");
         fs::write(&removed, b"x").unwrap();
@@ -438,17 +428,16 @@ mod tests {
         CopyFile::new(kept.clone()).keep();
         assert!(!removed.exists());
         assert!(kept.exists());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn probe_misses_a_library_that_was_never_loaded() {
-        let dir = temp_dir("probe");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let fake = dir.join("never_loaded_libretro.so");
         fs::write(&fake, b"not a library").unwrap();
         assert!(!still_loaded(&fake));
         assert!(!still_loaded(&dir.join("absent.so")));
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(target_os = "linux")]

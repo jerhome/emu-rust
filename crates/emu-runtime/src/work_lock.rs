@@ -156,6 +156,12 @@ pub(crate) fn game_of_new_dir(name: &str) -> Option<&str> {
     (!game.is_empty() && is_numbers(tail)).then_some(game)
 }
 
+/// The folder that was renamed to be deleted.
+pub(crate) fn folder_of_evicted_dir(name: &str) -> Option<&str> {
+    let (folder, tail) = name.strip_prefix('.')?.rsplit_once(".evicted-")?;
+    (!folder.is_empty() && is_numbers(tail)).then_some(folder)
+}
+
 /// `.<folder>.reset`: written each time the player starts over (`work_note.rs`).
 pub(crate) fn reset_mark_name(folder: &str) -> String {
     format!(".{folder}{RESET_SUFFIX}")
@@ -277,6 +283,10 @@ mod tests {
             }
             let evicted = evicted_dir_name(&format!("{game}.disks"), 1);
             assert!(is_evicted_dir(&evicted) && is_hidden_work_name(&evicted));
+            assert_eq!(
+                folder_of_evicted_dir(&evicted),
+                Some(&*format!("{game}.disks"))
+            );
             let mark = reset_mark_name(&format!("{game}.disks"));
             assert!(is_hidden_work_name(&mark));
             assert!(is_hidden_work_name(&format!(".{mark}.tmp-12")));
@@ -284,6 +294,9 @@ mod tests {
             assert_eq!(game_of_new_dir(&new_dir_name(game, 3)), Some(game));
         }
         assert_eq!(game_of_new_dir(".new-12"), None);
+        for name in [".evicted-1-0", "a.evicted-1-0", ".a.evicted-x", ".a.new-1"] {
+            assert_eq!(folder_of_evicted_dir(name), None, "{name}");
+        }
         assert!(!is_new_dir_of(".Foo (2).new-12", "Foo"));
         assert!(!is_new_dir_of(".a.new-5.new-12", "a"));
         for name in [

@@ -19,7 +19,8 @@ Tu es le développeur de l'interface d'emu-rust. Lis `CLAUDE.md` et l'ADR 0002 a
 - Toute l'interface est utilisable **au clavier** (et sera utilisable à la manette) : navigation au focus, pas de survol obligatoire.
 - Textes affichés en français, centralisés pour une future traduction.
 - Aucun `unsafe`.
-- Vérification : `cargo clippy --workspace --all-targets -- -D warnings`, puis capture sous Xvfb :
+- Vérifie par `scripts/check.sh -p emu-ui -p emu-app` : test ciblé pendant l'écriture (`test -- <filtre>`), fmt et clippy
+  avant le rapport ; tous les tests des deux crates une seule fois, après la relecture et ses corrections. Capture sous Xvfb :
   `xvfb-run -a -s "-screen 0 1280x720x24" timeout 10 cargo run -p emu-app` ne doit pas paniquer.
 
 ## Résumé de fin (court)

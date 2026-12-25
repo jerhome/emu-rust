@@ -18,7 +18,8 @@ Tu es le développeur du runtime d'emu-rust. Lis `CLAUDE.md` et les ADR 0002 et 
 - Fonctionne sans périphérique audio (sortie nulle ou WAV) et sans fenêtre (mode headless pour les tests).
 - Entrées via l'abstraction `InputBackend` ; clavier d'abord, rien qui suppose « clavier seulement ».
 - `unsafe` (appels GL) avec `// SAFETY:`.
-- Vérifie `cargo clippy -p emu-runtime --all-targets -- -D warnings` et `cargo test -p emu-runtime`.
+- Vérifie par `scripts/check.sh -p emu-runtime` : test ciblé pendant l'écriture (`test -- <filtre>`),
+  fmt et clippy avant le rapport ; tous les tests une seule fois, après la relecture et ses corrections.
   Test de fumée graphique : `xvfb-run -a timeout 10 cargo run -p emu-app -- <args>` ne doit pas paniquer.
 
 ## Résumé de fin (court)

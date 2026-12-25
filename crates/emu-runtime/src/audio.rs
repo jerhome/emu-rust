@@ -77,12 +77,10 @@ mod tests {
 
     #[test]
     fn wav_layout() {
-        let dir = std::env::temp_dir().join(format!("emu-runtime-wav-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("out.wav");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.wav");
         write_wav(&path, 32_040, &[1, -1, 0x1234, 7, 99]).unwrap();
         let bytes = std::fs::read(&path).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(bytes.len(), 44 + 8);
         assert_eq!(&bytes[0..4], b"RIFF");

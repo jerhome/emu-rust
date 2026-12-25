@@ -1514,3 +1514,293 @@ fn working_copies_that_cannot_be_locked_are_said_as_such() {
     assert!(why.contains("verrou") && !why.contains("fenêtre"), "{why}");
     assert_eq!(fs::read(work.join(workcopy::MANIFEST_NAME)).unwrap(), text);
 }
+
+/// Everything under the fixture (folders, contents, modification times).
+fn snapshot(fx: &Fx) -> BTreeMap<PathBuf, (Option<Vec<u8>>, SystemTime)> {
+    let mut out = BTreeMap::new();
+    let mut dirs = vec![fx.tmp.path().to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for e in fs::read_dir(&dir).unwrap() {
+            let path = e.unwrap().path();
+            let meta = fs::metadata(&path).unwrap();
+            // Windows refuses to read a locked file through another handle: the length of a lock file, which is
+            // never written, stands for its content.
+            let data = meta.is_file().then(|| {
+                if path.extension().is_some_and(|e| e == "lock") {
+                    meta.len().to_le_bytes().to_vec()
+                } else {
+                    fs::read(&path).unwrap()
+                }
+            });
+            if meta.is_dir() {
+                dirs.push(path.clone());
+            }
+            out.insert(path, (data, meta.modified().unwrap()));
+        }
+    }
+    out
+}
+
+/// [`preview_save_name`], checked to leave everything as it was.
+fn preview(fx: &Fx, spec: &ContentSpec) -> SaveNamePreview {
+    let (saves, states) = (fx.saves(), fx.states());
+    let before = snapshot(fx);
+    let preview = preview_save_name(&identity_request_for(spec, &saves, &states));
+    assert_eq!(snapshot(fx), before, "a preview writes nothing");
+    preview
+}
+
+fn preview_rom(fx: &Fx, rom: &Path) -> SaveNamePreview {
+    preview(fx, &ContentSpec::File(rom.to_path_buf()))
+}
+
+fn named(name: &str) -> SaveNamePreview {
+    SaveNamePreview::Name(name.into())
+}
+
+fn homonym(save_name: &str, inherits_from: Option<&str>) -> SaveNamePreview {
+    SaveNamePreview::Homonym {
+        save_name: save_name.into(),
+        inherits_from: inherits_from.map(str::to_owned),
+    }
+}
+
+fn undecided(likely: Option<&str>) -> SaveNamePreview {
+    SaveNamePreview::Undecided {
+        likely: likely.map(str::to_owned),
+    }
+}
+
+#[test]
+fn preview_gives_the_registered_name() {
+    let fx = Fx::new();
+    let a = fx.rom("a/Game.bin", b"a");
+    let b = fx.rom("b/Game.bin", b"b");
+    fx.resolve(&a);
+    fx.resolve(&b);
+    assert_eq!(preview_rom(&fx, &a), named("Game"));
+    assert_eq!(preview_rom(&fx, &b), named("Game (2)"));
+    // Another content at the same path is still the same game.
+    fs::write(&b, b"patched").unwrap();
+    assert_eq!(preview_rom(&fx, &b), named("Game (2)"));
+    assert_eq!(fx.resolve(&b).save_name, "Game (2)");
+}
+
+/// The preview, checked against the launch that follows it.
+fn preview_then_launch(fx: &Fx, rom: &Path) -> SaveNamePreview {
+    let preview = preview_rom(fx, rom);
+    let id = fx.resolve(rom);
+    let launched = if id.notice.is_some() {
+        homonym(
+            &id.save_name,
+            id.inherits_legacy().then_some(id.base_name()),
+        )
+    } else {
+        named(&id.save_name)
+    };
+    assert_eq!(preview, launched, "{}", rom.display());
+    assert_eq!(
+        preview_rom(fx, rom),
+        named(&id.save_name),
+        "once attributed"
+    );
+    preview
+}
+
+#[test]
+fn preview_of_a_new_game_says_whether_the_bare_name_is_free() {
+    let fx = Fx::new();
+    let a = fx.rom("a/Game.bin", b"a");
+    let b = fx.rom("b/game.bin", b"b");
+    let c = fx.rom("c/Game.bin", b"c");
+    assert_eq!(preview_then_launch(&fx, &a), named("Game"));
+    assert_eq!(preview_then_launch(&fx, &b), homonym("game (2)", None));
+    // A foreign file is skipped, as at launch.
+    fs::write(fx.states().join("Game (3).state1"), b"x").unwrap();
+    assert_eq!(preview_then_launch(&fx, &c), homonym("Game (4)", None));
+}
+
+#[test]
+fn preview_says_when_a_homonym_will_inherit_the_shared_options() {
+    let fx = Fx::new();
+    let a = fx.rom("a/Twin.bin", b"aaaa");
+    let b = fx.rom("b/Twin.bin", b"bbbb");
+    fs::write(fx.saves().join("Twin.srm"), b"shared").unwrap();
+    // The first game of a 2.0 name adopts its files.
+    assert_eq!(preview_then_launch(&fx, &a), named("Twin"));
+    assert_eq!(
+        preview_then_launch(&fx, &b),
+        homonym("Twin (2)", Some("Twin"))
+    );
+}
+
+#[test]
+fn preview_of_a_moved_game_is_undecided() {
+    let fx = Fx::new();
+    let rom = fx.rom("old/Game.bin", b"content");
+    fx.resolve(&rom);
+    // Same name and size, recorded file gone: moved, unless the content differs.
+    let moved = move_rom(&fx, &rom, "new/Game.bin");
+    assert_eq!(preview_rom(&fx, &moved), undecided(Some("Game")));
+    // Renamed, or another game of the same size: not told apart, no name suggested.
+    let renamed = move_rom(&fx, &moved, "new/Fixed.bin");
+    let other = fx.rom("new/Other.bin", b"CONTENT");
+    assert_eq!(preview_rom(&fx, &renamed), undecided(None));
+    assert_eq!(preview_rom(&fx, &other), undecided(None));
+    // Another size cannot be the recorded game.
+    let sized = fx.rom("new/Sized.bin", b"longer content");
+    assert_eq!(preview_then_launch(&fx, &sized), named("Sized"));
+    assert_eq!(fx.resolve(&other).save_name, "Other");
+    assert_eq!(fx.resolve(&renamed).save_name, "Game");
+    // The recorded file is back in place: nothing is in doubt any more.
+    let last = fx.rom("new/Last.bin", b"CoNtEnT");
+    assert_eq!(preview_then_launch(&fx, &last), named("Last"));
+}
+
+#[test]
+fn preview_suggests_no_name_when_two_moved_homonyms_match() {
+    let fx = Fx::new();
+    let a = fx.rom("a/Game.bin", b"aaaa");
+    let b = fx.rom("b/Game.bin", b"bbbb");
+    fx.resolve(&a);
+    fx.resolve(&b);
+    move_rom(&fx, &a, "new/a/Game.bin");
+    let b = move_rom(&fx, &b, "new/b/Game.bin");
+    assert_eq!(preview_rom(&fx, &b), undecided(None));
+    assert_eq!(fx.resolve(&b).save_name, "Game (2)");
+}
+
+#[test]
+fn preview_of_a_game_folder_follows_the_same_rules() {
+    let fx = Fx::new();
+    fx.rom("a/Quest/GO.EXE", b"exe");
+    fx.rom("b/Quest/GO.EXE", b"other");
+    let gone = fx.rom("Gone.bin", b"exe");
+    fx.resolve(&gone);
+    fs::remove_file(&gone).unwrap();
+    let roms = fx.tmp.path().join("roms");
+    let (a, b) = (roms.join("a").join("Quest"), roms.join("b").join("Quest"));
+    let launch =
+        |dir: &Path| resolve_scoped(&fx, &folder_spec(dir, "Quest", None), SaveScope::Core);
+    let look = |dir: &Path| preview(&fx, &folder_spec(dir, "Quest", None));
+    // A file that is gone is never a moved folder.
+    assert_eq!(look(&a), named("Quest"));
+    assert_eq!(launch(&a).save_name, "Quest");
+    assert_eq!(look(&a), named("Quest"));
+    assert_eq!(look(&b), homonym("Quest (2)", None));
+    let moved = roms.join("Quest");
+    fs::rename(&a, &moved).unwrap();
+    assert_eq!(look(&moved), undecided(Some("Quest")));
+    assert_eq!(launch(&moved).save_name, "Quest");
+}
+
+#[test]
+fn preview_finds_a_2_0_working_copy_folder_by_its_source_path() {
+    let fx = Fx::new();
+    let a = fx.rom("Jeu1/Game.st", b"disk a");
+    let b = fx.rom("Jeu2/Game.st", b"longer disk b");
+    rc2_manifest(&fx.saves().join("Game.disks"), &a, b"disk a");
+    rc2_manifest(&fx.saves().join("Game (2).disks"), &b, b"longer disk b");
+    // `Game.disks` keeps the bare name for its owner, not launched yet.
+    let c = fx.rom("Jeu3/Game.st", b"yet another disk");
+    assert_eq!(preview_rom(&fx, &c), homonym("Game (3)", Some("Game")));
+    assert_eq!(
+        preview_then_launch(&fx, &b),
+        homonym("Game (2)", Some("Game"))
+    );
+    assert_eq!(preview_then_launch(&fx, &a), named("Game"));
+}
+
+#[test]
+fn preview_does_not_tell_floppies_of_one_size_apart() {
+    let fx = Fx::new();
+    let a = fx.rom("Jeu1/Game.st", b"disk a");
+    let b = fx.rom("Jeu2/Game.st", b"disk b");
+    let c = fx.rom("Jeu3/Game.st", b"disk c");
+    rc2_manifest(&fx.saves().join("Game.disks"), &a, b"disk a");
+    // The source of the folder is still there: most likely another game.
+    assert_eq!(preview_rom(&fx, &c), undecided(None));
+    // Its own path in a later folder: only an identical first game could change the launch.
+    rc2_manifest(&fx.saves().join("Game (2).disks"), &b, b"disk b");
+    assert_eq!(preview_rom(&fx, &b), undecided(Some("Game (2)")));
+    assert_eq!(fx.resolve(&b).save_name, "Game (2)");
+
+    // Source gone: most likely this game, moved since 2.0.
+    let fx = Fx::new();
+    let old = fx.rom("old/Game.st", b"disk c");
+    rc2_manifest(&fx.saves().join("Game (2).disks"), &old, b"disk c");
+    let moved = move_rom(&fx, &old, "new/Game.st");
+    assert_eq!(preview_rom(&fx, &moved), undecided(Some("Game (2)")));
+    assert_eq!(fx.resolve(&moved).save_name, "Game (2)");
+}
+
+#[test]
+fn preview_without_a_usable_registry_gives_the_name_of_the_launch() {
+    // No folder of the core at all: none is created.
+    let fx = Fx::new();
+    let rom = fx.rom("a/Game.bin", b"rom");
+    fs::remove_dir(fx.saves()).unwrap();
+    fs::remove_dir(fx.states()).unwrap();
+    assert_eq!(preview_rom(&fx, &rom), named("Game"));
+    assert!(!fx.saves().exists() && !fx.states().exists());
+
+    // Damaged, of a later version, oversized: 2.0 name, even for a homonym, and no `.corrupt-` copy.
+    let other = fx.rom("b/Game.bin", b"other");
+    for content in [
+        b"garbage\n".to_vec(),
+        b"emu-rust games 2\n".to_vec(),
+        vec![b'x'; MAX_REGISTRY_BYTES + 1],
+    ] {
+        fs::create_dir_all(fx.saves()).unwrap();
+        fs::write(fx.saves().join(REGISTRY_NAME), content).unwrap();
+        assert_eq!(preview_rom(&fx, &other), named("Game"));
+        assert_eq!(fx.resolve(&other).save_name, "Game");
+        fs::remove_dir_all(fx.saves()).unwrap();
+    }
+    fs::create_dir_all(fx.saves().join(REGISTRY_NAME)).unwrap();
+    assert_eq!(preview_rom(&fx, &other), named("Game"));
+    assert_eq!(fx.resolve(&other).save_name, "Game");
+}
+
+#[test]
+fn preview_without_a_game_file_gives_the_bare_name() {
+    let fx = Fx::new();
+    let missing = fx.tmp.path().join("roms").join("Gone.bin");
+    assert_eq!(preview_rom(&fx, &missing), named("Gone"));
+    assert!(fx.try_resolve(&missing).is_err());
+    assert_eq!(preview(&fx, &ContentSpec::NoGame), named("no-game"));
+}
+
+/// Would block for ever if the preview took the lock.
+#[test]
+fn preview_does_not_wait_for_a_launch_in_progress() {
+    let fx = Fx::new();
+    let rom = fx.rom("Game.bin", b"rom");
+    fx.resolve(&rom);
+    let _lock = RegistryLock::acquire(&fx.saves()).unwrap();
+    assert_eq!(preview_rom(&fx, &rom), named("Game"));
+}
+
+#[cfg(unix)]
+#[test]
+fn preview_never_opens_the_game_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let old = fx.rom("old/Game.bin", b"content");
+    let twin = fx.rom("b/Game.bin", b"another content");
+    fx.resolve(&old);
+    let moved = move_rom(&fx, &old, "new/Game.bin");
+    for rom in [&moved, &twin] {
+        fs::set_permissions(rom, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    if File::open(&moved).is_ok() {
+        return; // root reads everything
+    }
+    let (saves, states) = (fx.saves(), fx.states());
+    let look = |rom: &Path| {
+        let spec = ContentSpec::File(rom.to_path_buf());
+        preview_save_name(&identity_request_for(&spec, &saves, &states))
+    };
+    assert_eq!(look(&moved), undecided(Some("Game")));
+    assert_eq!(look(&twin), homonym("Game (2)", None));
+}

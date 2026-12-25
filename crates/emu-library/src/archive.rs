@@ -19,6 +19,9 @@ use crate::custom::ARCHIVE_EXTENSIONS;
 
 /// Largest `.7z` file read. (The scan has its own bound for a `.zip`, the listing none: only its directory is read.)
 pub const MAX_ARCHIVE_FILE_BYTES: u64 = 1 << 30;
+/// Largest archive file of a CD, and largest CD once extracted (design v8.1 §9.3.4; copied in `emu-runtime`).
+pub const MAX_DISC_ARCHIVE_BYTES: u64 = 2 << 30;
+pub const MAX_DISC_BYTES: u64 = 2 << 30;
 /// Entries of one archive, folders included.
 pub const MAX_7Z_ENTRIES: usize = 4096;
 /// Header of a `.7z` and the structures read from it, together.
@@ -227,11 +230,22 @@ impl<'c> ArchiveReader<'c> {
         max_zip: u64,
         cancel: &'c AtomicBool,
     ) -> Result<Self, Fault> {
+        Self::open_bounded(path, format, max_zip, MAX_ARCHIVE_FILE_BYTES, cancel)
+    }
+
+    /// [`Self::open`] with the bound of the `.7z` file too: an archive of a CD may be larger.
+    pub(crate) fn open_bounded(
+        path: &Path,
+        format: Format,
+        max_zip: u64,
+        max_7z: u64,
+        cancel: &'c AtomicBool,
+    ) -> Result<Self, Fault> {
         let file = open_regular(path).map_err(Fault::Io)?;
         let size = file.metadata().map_err(Fault::Io)?.len();
         let max = match format {
             Format::Zip => max_zip,
-            Format::SevenZ => MAX_ARCHIVE_FILE_BYTES,
+            Format::SevenZ => max_7z,
         };
         if size > max {
             return Err(Fault::FileTooLarge);

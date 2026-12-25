@@ -634,20 +634,11 @@ unsafe extern "C" fn vfs_closedir(dirstream: *mut sys::retro_vfs_dir_handle) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     const T: &sys::retro_vfs_interface = &VFS_INTERFACE;
     const R: c_uint = sys::RETRO_VFS_FILE_ACCESS_READ;
     const W: c_uint = sys::RETRO_VFS_FILE_ACCESS_WRITE;
     const RW: c_uint = sys::RETRO_VFS_FILE_ACCESS_READ_WRITE;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("emu-libretro-vfs-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     fn c(path: &Path) -> CString {
         CString::new(path.to_str().unwrap()).unwrap()
@@ -726,7 +717,8 @@ mod tests {
 
     #[test]
     fn open_modes_follow_the_reference_implementation() {
-        let dir = temp_dir("modes");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let f = dir.join("f.bin");
         assert!(open(&f, R).is_null(), "READ needs an existing file");
         assert!(open(&f, W | sys::RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING).is_null());
@@ -778,8 +770,8 @@ mod tests {
         assert_eq!(write(h, b"x"), -1);
         assert_eq!(close(h), 0);
 
-        assert!(open(&dir, R).is_null(), "a directory cannot be opened");
-        assert!(open(&dir, W).is_null());
+        assert!(open(dir, R).is_null(), "a directory cannot be opened");
+        assert!(open(dir, W).is_null());
         assert!(open(Path::new(""), R).is_null());
         // SAFETY: null path is allowed.
         assert!(unsafe { (T.open)(ptr::null(), R, 0) }.is_null());
@@ -791,12 +783,12 @@ mod tests {
             // SAFETY: as above.
             assert_eq!(unsafe { (T.stat)(bad.as_ptr(), ptr::null_mut()) }, 0);
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn seek_tell_read_truncate() {
-        let dir = temp_dir("seek");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let f = dir.join("big.bin");
         // Larger than one read chunk, not a multiple of it.
         let data: Vec<u8> = (0..(2 * READ_CHUNK + 123))
@@ -841,7 +833,6 @@ mod tests {
         }
         assert_eq!(close(h), 0);
         assert_eq!(std::fs::read(&f).unwrap(), [0, 1, 2, 3, 0, 0, 0, 0]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -874,11 +865,12 @@ mod tests {
 
     #[test]
     fn stat_mkdir_remove_rename() {
-        let dir = temp_dir("fs");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let f = dir.join("a.txt");
         std::fs::write(&f, b"123456").unwrap();
         assert_eq!(stat(&f), (sys::RETRO_VFS_STAT_IS_VALID, 6));
-        let (flags, _) = stat(&dir);
+        let (flags, _) = stat(dir);
         assert_eq!(
             flags,
             sys::RETRO_VFS_STAT_IS_VALID | sys::RETRO_VFS_STAT_IS_DIRECTORY
@@ -907,13 +899,13 @@ mod tests {
             assert_eq!((T.remove)(sub.as_ptr()), 0);
             assert_eq!((T.remove)(missing.as_ptr()), -1);
         }
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
     }
 
     #[test]
     fn directory_listing() {
-        let dir = temp_dir("list");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         std::fs::write(dir.join("a.bin"), b"a").unwrap();
         std::fs::write(dir.join(".hidden"), b"h").unwrap();
         std::fs::create_dir(dir.join("sub")).unwrap();
@@ -933,11 +925,11 @@ mod tests {
         #[cfg(unix)]
         visible.extend([("dangling".to_owned(), false), ("link".to_owned(), true)]);
         visible.sort();
-        assert_eq!(list(&dir, false), visible);
+        assert_eq!(list(dir, false), visible);
         let mut all = visible.clone();
         all.extend([(".git".to_owned(), true), (".hidden".to_owned(), false)]);
         all.sort();
-        assert_eq!(list(&dir, true), all);
+        assert_eq!(list(dir, true), all);
         assert!(open(&dir.join("missing"), R).is_null());
         let missing = c(&dir.join("missing"));
         // SAFETY: valid C string.
@@ -945,13 +937,13 @@ mod tests {
         let file = c(&dir.join("a.bin"));
         // SAFETY: valid C string.
         assert!(unsafe { (T.opendir)(file.as_ptr(), 0) }.is_null());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The table needs no thread-local state: handles opened on one thread work on another.
     #[test]
     fn usable_from_other_threads() {
-        let dir = temp_dir("threads");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let workers: Vec<_> = (0..4)
             .map(|i| {
                 let path = dir.join(format!("t{i}.bin"));
@@ -986,7 +978,6 @@ mod tests {
         .unwrap();
         assert_eq!(n, 8);
         assert_eq!(close(h as FileP), 0);
-        assert_eq!(list(&dir, false).len(), 4);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(list(dir, false).len(), 4);
     }
 }

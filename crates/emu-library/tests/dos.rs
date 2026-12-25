@@ -243,7 +243,7 @@ fn dos_zips_and_discs() {
         &[("GAME.EXE", b"MZ"), ("game.iso", &iso)],
     );
     zip_of(&root.join("dos").join("onlyiso.zip"), &[("disc.iso", &iso)]);
-    // Elsewhere: a program inside makes it a DOS game, otherwise the 2.1 refusal stays.
+    // Elsewhere: a program inside makes it a DOS game, otherwise a CD that nothing names is unclassified.
     zip_of(
         &root.join("games").join("exe-and-cd.zip"),
         &[("RUN.EXE", b"MZ"), ("d.cue", b"FILE")],
@@ -283,10 +283,11 @@ fn dos_zips_and_discs() {
         .map(|(p, m)| format!("{}: {m}", p.file_name().unwrap().to_string_lossy()))
         .collect();
     assert!(
-        errors
+        report
+            .unclassified_paths
             .iter()
-            .any(|e| e.starts_with("plain-cd.zip: Les CD ne se lisent pas")),
-        "{errors:?}"
+            .any(|p| p.ends_with("plain-cd.zip")),
+        "{report:?}"
     );
     assert!(
         errors.iter().any(|e| e.starts_with("text.zip")),

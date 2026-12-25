@@ -19,6 +19,7 @@ use crate::frame::{FrameRgba, convert_frame};
 use std::collections::VecDeque;
 
 use crate::content_dir::ContentDir;
+use crate::disc_copy::ExtractedDisc;
 use crate::identity::{GameIdentity, SaveScope, identity_request_for, resolve_game_identity};
 use crate::input::{AnalogStick, InputBackend, InputFrame, KeyboardState, MouseState};
 use crate::media::{ContentSpec, Disks, MediaRules, MultiDisc, PreparedMedia};
@@ -189,6 +190,8 @@ pub struct Emulator {
     pub(crate) copy_locks: GameLocks,
     /// Lock of the copy a DOS core reads in place of a `.7z`.
     _zip_lock: GameLocks,
+    /// The CD of a `ContentSpec::ArchivedDisc` session: no window deletes it before the core is unloaded.
+    _archived_disc: Option<ExtractedDisc>,
     pub(crate) added_disks_not_restored: bool,
     /// The working copies the core knows, for the savestates.
     pub(crate) work_note: WorkNote,
@@ -442,7 +445,7 @@ impl Emulator {
         let saves_core_dir = options.save_dir.join(&core_id);
         let states_core_dir = options.state_dir.join(&core_id);
         let mut request = identity_request_for(&spec, &saves_core_dir, &states_core_dir);
-        request.scope = options.core_save_scope;
+        request.widen_scope(options.core_save_scope);
         let identity = resolve_game_identity(&request).unwrap_or_else(|e| {
             tracing::warn!("game identity not resolved ({e}): 2.0 name used");
             request.fallback_identity()
@@ -490,6 +493,7 @@ impl Emulator {
         let mut prepared = None;
         let mut copy_locks = GameLocks::default();
         let mut zip_lock = GameLocks::default();
+        let mut archived_disc = None;
         let mut core = Core::load(core_path, config)?;
         let mut media_rules = None;
         let mut folder_content_name = None;
@@ -560,6 +564,16 @@ impl Emulator {
                     });
                 }
                 Some(GameSource::Path(copy.path))
+            }
+            Ready::Spec(ContentSpec::ArchivedDisc { disc, .. }) => {
+                let path = archived_disc.insert(disc).content().to_path_buf();
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                if !content::accepts(&core.system_info().valid_extensions, &name) {
+                    return Err(RuntimeError::PreparedFileRefused {
+                        name: name.into_owned(),
+                    });
+                }
+                Some(GameSource::Path(path))
             }
             // `prepare_unprepared` converts it.
             Ready::Spec(ContentSpec::ZipCopy { .. }) => {
@@ -654,6 +668,7 @@ impl Emulator {
             prepared,
             copy_locks,
             _zip_lock: zip_lock,
+            _archived_disc: archived_disc,
             added_disks_not_restored: false,
             work_note,
             decode_gate: options.decode_gate,

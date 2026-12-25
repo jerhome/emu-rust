@@ -62,10 +62,10 @@ fn options(root: &Path) -> EmulatorOptions {
     }
 }
 
-/// `emu-rust-content-*` folders of the temporary directory. In the child process that directory is private to
-/// the test (`TMPDIR` set by `run_child`), so other test processes running at the same time cannot be counted.
-fn content_temp_dirs() -> BTreeSet<PathBuf> {
-    fs::read_dir(std::env::temp_dir())
+/// `emu-rust-content-*` folders of `tmp`, the temporary directory private to the child process (`TMPDIR` set by
+/// `run_child`), so other test processes running at the same time cannot be counted.
+fn content_temp_dirs(tmp: &Path) -> BTreeSet<PathBuf> {
+    fs::read_dir(tmp)
         .unwrap()
         .filter_map(|e| {
             let e = e.ok()?;
@@ -123,9 +123,13 @@ fn child_load_path_only(archive: &str) {
         let mut emu = launch(&core, &plain, &root).expect("the plain file loads");
         fingerprints(&mut emu, 5)
     };
-    let before = content_temp_dirs();
+    let tmp = root.join("private-tmp");
+    let before = content_temp_dirs(&tmp);
     let mut emu = launch(&core, &zip, &root).expect("the zipped entry loads");
-    let created: Vec<_> = content_temp_dirs().difference(&before).cloned().collect();
+    let created: Vec<_> = content_temp_dirs(&tmp)
+        .difference(&before)
+        .cloned()
+        .collect();
     assert_eq!(
         fingerprints(&mut emu, 5),
         reference,

@@ -1499,6 +1499,32 @@ impl Library {
         Ok(())
     }
 
+    /// Stores that the extracted CD is a 32X one (design v8.1 §9.3.2). `false`, nothing written: unknown id, or a
+    /// file that no longer has the size and date of its row.
+    pub fn set_needs_32x(&mut self, id: GameId) -> Result<bool, LibraryError> {
+        let row: Option<(String, i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT path, file_size, mtime_unix FROM game WHERE id = ?1",
+                [id.0],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(db_error)?;
+        let unchanged = row.is_some_and(|(path, size, mtime)| {
+            std::fs::metadata(path)
+                .is_ok_and(|m| to_i64(m.len()) == size && crate::scan::mtime_of(&m) == mtime)
+        });
+        if !unchanged {
+            return Ok(false);
+        }
+        let written = self
+            .conn
+            .execute("UPDATE game SET needs_32x = 1 WHERE id = ?1", [id.0])
+            .map_err(db_error)?;
+        Ok(written == 1)
+    }
+
     /// Unknown id: no-op.
     pub fn set_favorite(&mut self, id: GameId, favorite: bool) -> Result<(), LibraryError> {
         self.conn

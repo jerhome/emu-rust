@@ -18,23 +18,23 @@ use super::{
     MAX_IGNORED_PATHS, SwitchMove, TidyBlock, TidyMove, TidyOptions, TidyPlan, TidyReason,
     TidyStatus, TidyUnit,
 };
+use crate::archive::MAX_DISC_ARCHIVE_BYTES;
 use crate::archive::{ArchiveReader, Listed, format_of, is_archive_ext};
+use crate::archived_disc;
 use crate::catalog::{Catalog, catalog};
 use crate::db::{DiscIndex, NameIndex, db_error, identify};
 use crate::disc::cue_file_names;
 use crate::media::{parse_m3u, strip_group_member_name, strip_media_marker};
 use crate::scan::{
     self, AUDIO_TRACK_ALONE, Decode, Failure, Found, MAX_CARTRIDGE_BIN, Rule, SEGA_TRACK_ALONE,
-    ZIPPED_DISC, audio_track_name, is_candidate, is_console_disc, is_executable, is_m3u, lower_ext,
-    mtime_of, needs_hashes, norm_key, normalize_root, probe_cached, track_format,
+    audio_track_name, is_candidate, is_console_disc, is_executable, is_m3u, lower_ext, mtime_of,
+    needs_hashes, norm_key, normalize_root, probe_cached, track_format,
 };
 use crate::systems::Attribution;
 use crate::{
     BinKind, GameId, Identification, LibraryError, ScanProgress, SystemInfo, SystemKind,
     group_media,
 };
-
-mod archived_disc;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// Windows limit of a destination path (ADR 0023 §4.2), counted without the `\\?\` prefix.
@@ -461,7 +461,7 @@ impl Draft {
     }
 }
 
-fn stem(path: &Path) -> String {
+pub(crate) fn stem(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -993,7 +993,7 @@ fn whole_folder(draft: &mut Draft, walked: &Walked) {
 // ---------------------------------------------------------------------------------------------------------------
 // Classification
 
-struct Classified {
+pub(crate) struct Classified {
     system: Option<String>,
     status: TidyStatus,
     candidates: Vec<String>,
@@ -1003,7 +1003,7 @@ struct Classified {
 }
 
 impl Classified {
-    fn sure(system: &str, reason: TidyReason, title: String) -> Self {
+    pub(crate) fn sure(system: &str, reason: TidyReason, title: String) -> Self {
         Classified {
             system: Some(system.to_owned()),
             status: TidyStatus::Sure(reason),
@@ -1013,14 +1013,14 @@ impl Classified {
         }
     }
 
-    fn suggested(system: &str, reason: TidyReason, title: String) -> Self {
+    pub(crate) fn suggested(system: &str, reason: TidyReason, title: String) -> Self {
         Classified {
             status: TidyStatus::Suggested(reason),
             ..Classified::sure(system, reason, title)
         }
     }
 
-    fn ambiguous(candidates: Vec<String>) -> Self {
+    pub(crate) fn ambiguous(candidates: Vec<String>) -> Self {
         if candidates.is_empty() {
             return Classified::status(TidyStatus::Unknown);
         }
@@ -1033,7 +1033,7 @@ impl Classified {
         }
     }
 
-    fn status(status: TidyStatus) -> Self {
+    pub(crate) fn status(status: TidyStatus) -> Self {
         Classified {
             system: None,
             status,
@@ -1148,12 +1148,15 @@ impl Classifier<'_> {
                 };
                 return Ok(Some((c, false)));
             }
-            Err(Failure::Message(m))
-                if m == ZIPPED_DISC || (m == SEGA_TRACK_ALONE && is_archive_ext(&ext)) =>
-            {
+            Err(Failure::UnknownDisc) => {
                 let mut c = self.archived_disc(found, cancel)?;
                 c.archived_disc = true;
                 return Ok(Some((c, false)));
+            }
+            Err(Failure::ArchivedDisc(refusal)) => {
+                let name = found.path.file_name().unwrap_or_default();
+                tracing::warn!("tidy: {}: {}", name.to_string_lossy(), refusal.message());
+                return Ok(Some((Classified::status(TidyStatus::Unknown), false)));
             }
             Err(Failure::Message(m)) => {
                 let status = if m == SEGA_TRACK_ALONE || m == AUDIO_TRACK_ALONE {
@@ -1184,6 +1187,13 @@ impl Classifier<'_> {
                 } else {
                     Classified::sure(&system.id, TidyReason::Extension, title)
                 }
+            }
+            // An archive: the scan took the console from the first track alone (the tidy ignores folders); the
+            // other files may still contradict it.
+            Rule::Disc { .. } if is_archive_ext(&ext) => {
+                let mut c = self.archived_disc(found, cancel)?;
+                c.archived_disc = true;
+                c
             }
             Rule::Disc {
                 system, matched, ..
@@ -1301,7 +1311,9 @@ impl Classifier<'_> {
         let Some(format) = format_of(&found.path) else {
             return Ok(None);
         };
-        match ArchiveReader::open(&found.path, format, scan::MAX_ARCHIVE_SIZE, cancel) {
+        // As large as the scan reads it: the archive of a CD may pass the usual bound.
+        let max = MAX_DISC_ARCHIVE_BYTES;
+        match ArchiveReader::open_bounded(&found.path, format, max, max, cancel) {
             Ok(archive) => Ok(Some(archive.entries)),
             Err(_) if scan::is_cancelled(cancel) => Err(LibraryError::Cancelled),
             Err(_) => Ok(None),

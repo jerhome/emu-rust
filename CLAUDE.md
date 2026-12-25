@@ -39,7 +39,7 @@ dédié (service `dind`, `DOCKER_HOST` déjà réglé), séparé de celui de l'h
 - Docker : les images se construisent et se testent en headless ici (dind) ; l'essai réel (WSLg, son, clavier)
   est fait par **l'utilisateur** sur son hôte (Windows + WSL2). Disque limité : `docker image prune` après usage.
 - Pas de build macOS possible ici ; Windows plus tard par cross-compilation.
-- **Vérification complète** : `ovh-other auto -C <worktree> -- 'bash scripts/check.sh'` (une étape : `bash scripts/check.sh clippy` ; `--keep-going`). Le script charge l'environnement (udev ou sysroot) et fixe `CARGO_TARGET_DIR=<worktree>/target`.
+- **Vérification complète** : `ovh-other auto -C <worktree> -- 'bash scripts/check.sh'` (une étape : `bash scripts/check.sh clippy` ; un crate, pendant l'écriture : `-p emu-ui test -- <filtre>` ; `--keep-going`). Le script charge l'environnement (udev ou sysroot) et fixe `CARGO_TARGET_DIR=<worktree>/target`.
 - On travaille dans le worktree indiqué par la consigne, jamais dans un autre.
 
 ## Architecture (workspace Cargo)
@@ -76,8 +76,9 @@ Dépendances autorisées : `emu-app → emu-ui → (emu-runtime, emu-library, em
 | `reviewer` | lecture seule : `unsafe`, sécurité des téléchargements, licences |
 | `triage` | lecture seule : diagnostic des échecs et routage vers le bon agent |
 
-Ordre type d'une fonctionnalité : `architecte` (interface + découpage) → agents de crate en parallèle (un crate chacun)
-→ `qa-systems` (vérification complète) → `reviewer` sur tout changement `unsafe` ou réseau.
+Ordre type d'une fonctionnalité : `architecte` (interface + découpage) → agents de crate en parallèle (un crate chacun),
+tests **ciblés** → relecture par `reviewer` → corrections, puis tests du crate **une fois** → vérification complète, une fois,
+à la fin (rétro du 2026-12-25 : ce sont les relectures qui trouvent les défauts, pas les passes complètes répétées).
 Un agent ne modifie jamais un crate hors de son périmètre : il décrit le besoin dans son résumé final.
 Les agents communiquent via des résumés courts : fichiers modifiés, API publique ajoutée, points ouverts.
 
@@ -95,6 +96,8 @@ Les agents communiquent via des résumés courts : fichiers modifiés, API publi
   sinon, faire corriger par `platform-build` avant de pousser.
 - La session principale **ne modifie pas le code elle-même** : toute correction, même d'une ligne, est déléguée à
   l'agent du périmètre (modèle adapté, Opus pour le délicat).
+- **Push anticipé** (accord permanent du 2026-12-25) : une fois par ticket, sur une branche `wip-*`, tests des crates touchés
+  au vert, pour que la CI Windows et macOS tourne pendant la suite. La vérification complète précède toujours le push final.
 - Plusieurs worktrees en parallèle : chacun garde **son propre** `CARGO_TARGET_DIR` (artefacts mélangés sinon).
 
 ## Définition de « terminé »

@@ -8,6 +8,7 @@ mod custom_launch;
 mod custom_systems;
 mod demo;
 mod dos;
+mod extracted_discs;
 mod firmware_banner;
 pub(crate) mod firmware_gate;
 mod grid;
@@ -23,13 +24,14 @@ pub(crate) mod tidy;
 mod wizard;
 mod worker;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{Color32, Key, RichText, Ui};
 use emu_assets::cores::FirmwareVariant;
-use emu_assets::cores::{CoreId, FirmwareStatus};
+use emu_assets::cores::{CoreId, FirmwareStatus, KnownFirmware};
 use emu_library::{
     DiscRegion, Game, GameFilter, GameId, Library, OpenOutcome, ScanProgress, SortOrder,
     SystemKind, filter_games, systems,
@@ -41,6 +43,7 @@ pub(crate) use self::host::run;
 pub(crate) use self::worker::decode_gate;
 use self::worker::{DatDownloadTask, DatProgress, DatTask, Notify, ScanTask};
 use crate::GameContent;
+use crate::archived_disc::{DiscPreparer, ProbedDisc};
 use crate::config::{Config, DataDirs};
 use crate::config_library::COVERS_MISSING_RESET;
 use crate::cores_ui::{self, CoresEvent, CoresUi, LaunchCheck};
@@ -196,9 +199,18 @@ pub(crate) struct LaunchArgs {
     /// The library entry of a `disc = true` system: its content is planned by `plan_disc_launch` once the core
     /// is known (several discs, zip refused).
     disc: Option<Box<Game>>,
+    /// The CD of `disc` taken out of its archive, locked as long as this launch may still happen.
+    extracted: Option<ProbedDisc>,
 }
 
 impl LaunchArgs {
+    /// What the disc itself says wins over the row of its archive, which the scan did not open that far.
+    fn set_extracted(&mut self, mut found: ProbedDisc) {
+        found.needs_32x &= self.system_id == cd32x::MEGA_CD;
+        self.region = found.region.or(self.region);
+        self.extracted = Some(found);
+    }
+
     fn new(
         game_id: Option<GameId>,
         title: String,
@@ -216,6 +228,7 @@ impl LaunchArgs {
             computer,
             region: None,
             disc: None,
+            extracted: None,
         }
     }
 }
@@ -302,6 +315,8 @@ pub(crate) struct LibraryUi {
     cores: CoresUi,
     /// Game whose launch asked for this core install: relaunched when the install succeeds.
     awaiting_core: Option<(CoreId, GameId)>,
+    /// CD already extracted for the game whose core has to be installed: locked until then.
+    kept_disc: Option<(GameId, ProbedDisc)>,
     covers: Box<dyn CoverProvider>,
     /// The cover worker is spawned on the first frame (it needs the egui context to wake the loop).
     covers_started: bool,
@@ -321,16 +336,20 @@ pub(crate) struct LibraryUi {
     snapshot: Option<dos::SnapshotTask>,
     /// « Lancer un autre programme… » of a DOS folder game.
     programs: Option<dos::ProgramsDialog>,
-    /// `.7z` being listed or extracted before a launch.
+    /// Archive being listed or extracted before a launch.
     preparation: Option<prepare::Preparation>,
-    /// Launch asked during this frame, whose `.7z` has to be listed first.
+    /// Launch asked during this frame, whose archive has to be read first.
     to_list: Option<prepare::Next>,
     /// Launch past every other gate: a game to start again (from the host), or one whose `.7z` is now listed.
     past_gates: Option<LaunchRequest>,
     preparer: Preparer,
+    disc_preparer: DiscPreparer,
     dos_cache: dos::DosCache,
+    extracted_discs: extracted_discs::State,
     /// « Fichier d'origine » banner of the selected game (`firmware_banner`).
     advice: Option<(GameId, Option<firmware_banner::Banner>)>,
+    /// Reference md5 of the banner: the embedded table. Tests replace it, no real BIOS being available to them.
+    known_firmware: KnownFirmware,
     /// First-run wizard, drawn instead of the home grid while `Some`.
     wizard: Option<wizard::Wizard>,
     tidy: tidy::TidyUi,
@@ -427,6 +446,7 @@ impl LibraryUi {
             focus_dialog: false,
             cores,
             awaiting_core: None,
+            kept_disc: None,
             covers: Box::new(Placeholder),
             covers_started: false,
             settings: settings::State::default(),
@@ -443,8 +463,11 @@ impl LibraryUi {
             to_list: None,
             past_gates: None,
             preparer: Preparer::default(),
+            disc_preparer: DiscPreparer::default(),
             dos_cache: dos::DosCache::default(),
+            extracted_discs: extracted_discs::State::default(),
             advice: None,
+            known_firmware: KnownFirmware::builtin(),
             wizard: None,
             tidy: tidy::TidyUi::default(),
             custom: custom_launch::State::default(),
@@ -471,6 +494,7 @@ impl LibraryUi {
         self.settings.focus_first = page == Page::Settings;
         if page == Page::Settings {
             self.refresh_settings_cache();
+            self.extracted_discs.open();
         }
         if page == Page::Home {
             self.focus = Some(Focus::Grid);
@@ -542,6 +566,8 @@ impl LibraryUi {
             Ok(games) => self.games = games,
             Err(e) => self.set_status(text::db_error(&e.to_string()), Level::Error),
         }
+        // A game keeps its id when its file is renamed: its name tags may have changed.
+        self.forget_firmware_banner();
         self.refilter(keep);
     }
 
@@ -835,6 +861,11 @@ impl LibraryUi {
     }
 
     fn launch_game(&mut self, game: Game) {
+        self.launch_game_with(game, None);
+    }
+
+    /// `extracted`: the CD of its archive, when an earlier try of this launch extracted it.
+    fn launch_game_with(&mut self, game: Game, extracted: Option<ProbedDisc>) {
         let system = emu_library::system(&game.system);
         let computer = system.is_some_and(|s| s.kind == SystemKind::Computer);
         // A DOS zip is `path` (never `entry`); a folder game is `Folder` (`[dos] start` applied by `App::build`).
@@ -851,6 +882,9 @@ impl LibraryUi {
         args.region = game.region;
         if system.is_some_and(|s| s.disc) {
             args.disc = Some(Box::new(game));
+            if let Some(found) = extracted {
+                args.set_extracted(found);
+            }
         }
         self.launch(args);
     }
@@ -890,7 +924,7 @@ impl LibraryUi {
         }
     }
 
-    /// [`Self::launch`] once the `.7z` of the game is listed.
+    /// [`Self::launch`] once the `.7z` of the game is listed, or its CD extracted.
     fn launch_listed(&mut self, args: LaunchArgs) {
         let Some(manager) = self.cores.manager().cloned() else {
             self.open_dialog(Dialog::Message(text::NO_MANAGER.to_owned()));
@@ -898,10 +932,15 @@ impl LibraryUi {
         };
         let prefs = cores_ui::preferences(&self.config.cores);
         let database = emu_library::system(&args.system_id).map(|s| s.core_key().to_owned());
-        let needs_32x = args
-            .disc
-            .as_ref()
-            .is_some_and(|g| cd32x::effective_needs_32x(g, &self.config.library.cd32x));
+        let extracted = args.extracted.as_ref();
+        let needs_32x = extracted.is_some_and(|d| d.needs_32x)
+            || args
+                .disc
+                .as_ref()
+                .is_some_and(|g| cd32x::effective_needs_32x(g, &self.config.library.cd32x));
+        let over_limit = extracted
+            .and_then(|d| d.over_limit)
+            .map(|total| self.over_limit_text(total));
         let explicit = self.explicit_core(&args.system_id);
         let needs = cores_ui::GameNeeds {
             needs_32x,
@@ -922,7 +961,8 @@ impl LibraryUi {
             Some(custom) => cores_ui::without_ignored(check, &custom.ignored_firmware),
             None => check,
         };
-        // Disc systems (design v6.0 §2.1): the discs of the game for this core, a zip refused before anything.
+        // Disc systems (design v6.0 §2.1): the discs of the game for this core; an archive whose CD was not extracted is
+        // refused before anything.
         let core = match &check {
             LaunchCheck::Ready { id, .. }
             | LaunchCheck::FirmwareMissing { id, .. }
@@ -930,19 +970,21 @@ impl LibraryUi {
             _ => None,
         };
         let spec = match (&args.disc, core) {
-            (Some(game), Some(core)) => match crate::content::plan_disc_launch(game, &core, &prefs)
-            {
-                Ok(spec) => Some(spec),
-                Err(refusal) => {
-                    if !matches!(check, LaunchCheck::NeedsInstall(_)) {
-                        // `prepare_launch` marked the core in use.
-                        cores_ui::release(&manager);
+            (Some(game), Some(core)) => {
+                let extracted = extracted.map(|d| &d.disc);
+                match crate::content::plan_disc_launch(game, extracted, &core, &prefs) {
+                    Ok(spec) => Some(spec),
+                    Err(refusal) => {
+                        if !matches!(check, LaunchCheck::NeedsInstall(_)) {
+                            // `prepare_launch` marked the core in use.
+                            cores_ui::release(&manager);
+                        }
+                        let msg = text::game_failed(&args.title, refusal.message());
+                        self.open_dialog(Dialog::Message(msg));
+                        return;
                     }
-                    let msg = text::game_failed(&args.title, refusal.message());
-                    self.open_dialog(Dialog::Message(msg));
-                    return;
                 }
-            },
+            }
             _ => None,
         };
         let title = args.title.clone();
@@ -954,7 +996,7 @@ impl LibraryUi {
             core_path,
             content: args.content.clone(),
             computer: args.computer,
-            warnings,
+            warnings: over_limit.iter().cloned().chain(warnings).collect(),
             system: database.clone(),
             region: args.region,
             spec: spec.clone(),
@@ -962,6 +1004,9 @@ impl LibraryUi {
         let Some(check) = self.gate_firmware(&prefs, check, &args, spec.as_ref(), &request) else {
             return;
         };
+        if let LaunchCheck::NeedsInstall(_) | LaunchCheck::Failed(_) = &check {
+            self.kept_disc = game_id.zip(args.extracted.clone());
+        }
         match check {
             LaunchCheck::Ready { id, path, warnings } => {
                 let names = firmware_names(&warnings);
@@ -1014,6 +1059,15 @@ impl LibraryUi {
         }
     }
 
+    /// Core options of the global settings for `core`.
+    fn global_core_options(&self, core: &CoreId) -> BTreeMap<String, String> {
+        self.config
+            .core_options
+            .get(core.as_str())
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The single 3.0 check of `core` for this launch (design v3.0 §3.5.5, v6.0 §2.2), gated as in 2.1 (unknown
     /// region + another BIOS present ⇒ launch). `None`: the core has neither a table nor a built-in ROM.
     fn firmware_decision(
@@ -1029,12 +1083,7 @@ impl LibraryUi {
             .unwrap_or_else(|| crate::content::content_spec(core.as_str(), &args.content, prefs));
         let resolved = crate::game_identity::resolve_game(core.as_str(), spec, &self.dirs);
         let loaded = crate::game_options::GameOptions::load(&resolved.options_path);
-        let global = self
-            .config
-            .core_options
-            .get(core.as_str())
-            .cloned()
-            .unwrap_or_default();
+        let global = self.global_core_options(core);
         let database = emu_library::system(&args.system_id).map(|s| s.core_key());
         let lf = check_launch_firmware(
             &self.dirs.system,
@@ -1149,6 +1198,7 @@ impl LibraryUi {
         if let Err(e) = loaded.options.save(path, loaded.locked) {
             self.set_status(text::game_options_failed(&e.to_string()), Level::Warn);
         }
+        self.forget_firmware_banner();
     }
 
     /// « Ouvrir le dossier des ROMs » (design v3.0 §2.3): `<data>/roms` (created if missing) and the library roots.
@@ -1268,6 +1318,7 @@ impl LibraryUi {
                 continue;
             }
             self.awaiting_core = None;
+            let kept = self.kept_disc.take().filter(|(id, _)| *id == game_id);
             if !ok || self.dialog.is_some() || self.preparing() {
                 continue;
             }
@@ -1276,7 +1327,7 @@ impl LibraryUi {
                     self.leave_settings();
                 }
                 self.set_page(Page::Home);
-                self.launch_game(game);
+                self.launch_game_with(game, kept.map(|(_, disc)| disc));
             }
         }
     }
@@ -1310,6 +1361,7 @@ impl LibraryUi {
     pub(crate) fn game_started(&mut self, request: &LaunchRequest) {
         // Another game is running: a pending install must not relaunch the previous one over it.
         self.awaiting_core = None;
+        self.kept_disc = None;
         if !self.capture
             && let Some(db) = &mut self.db
             && let Some(game) = request.game
@@ -1323,6 +1375,8 @@ impl LibraryUi {
     /// A game restarting keeps its core in use; only the configuration it edited comes back.
     pub(crate) fn config_from_game(&mut self, config: Config) {
         self.config = config;
+        // The in-game menu may have changed the model the banner was computed for.
+        self.forget_firmware_banner();
     }
 
     /// Back from a game (or a failed load): core released, config taken back, error shown.
@@ -1763,6 +1817,9 @@ impl LibraryUi {
         };
         let dialog = self.dialog.take();
         self.focus = Some(Focus::Grid);
+        if !matches!(choice, Choice::Install(..)) {
+            self.kept_disc = None;
+        }
         match (choice, dialog) {
             (Choice::Install(core, game), _) => {
                 self.awaiting_core = Some((core.clone(), game));

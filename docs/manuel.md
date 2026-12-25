@@ -26,7 +26,7 @@ Si vos jeux sont en vrac dans `roms/`, emu-rust peut les ranger pour vous, un so
   jamais renommés, écrasés ni supprimés ; favoris, sauvegardes, historique et jaquettes suivent les jeux.
 - **Archives `.7z`** : elles sont déplacées telles quelles, comme les `.zip`, sans être décompressées. Une archive
   chiffrée ou illisible reste en place (« système inconnu »).
-- **CD dans un `.zip` ou un `.7z`** : il est rangé, mais reste refusé au lancement. Il est « sûr » quand sa première
+- **CD dans un `.zip` ou un `.7z`** : il est rangé comme les autres jeux. Il est « sûr » quand sa première
   piste est reconnue par la base d'identification (DAT), sans autre fichier qui la contredise, ou quand le nom exact
   de l'archive et une de ses pistes désignent le même jeu. Si seul le nom exact est reconnu, il est « suggéré,
   décoché ». Sinon, vous choisissez (« plusieurs systèmes possibles »).
@@ -145,10 +145,29 @@ fichier par son empreinte et le range au bon endroit grâce au bouton **Importer
 - **Navigation** : flèches pour choisir, Entrée pour jouer, Tab pour atteindre la barre du haut, Échap pour
   effacer la recherche.
 
+### CD dans une archive
+
+Un CD de Mega CD, de PlayStation ou de 3DO peut rester dans son `.zip` ou son `.7z`. L'archive contient **un seul
+CD** : un fichier `.cue` et ses pistes, ou un seul fichier `.iso`, `.chd` ou, pour la PlayStation seulement, `.pbp`.
+Au premier lancement, emu-rust demande à l'**extraire** dans son cache et indique la place nécessaire ; cela peut être
+long. Ensuite, le CD est réutilisé sans question. Votre archive n'est jamais modifiée. Les sauvegardes et les états
+portent le nom de l'archive.
+
+- **Ranger l'archive** : dans `roms/megacd/`, `roms/psx/` ou `roms/3do/`. Ailleurs, un CD absent de la base
+  d'identification reste dans les fichiers non classés.
+- **Changement de disque** : il n'est pas possible pendant la partie. Pour un jeu à plusieurs CD, décompressez-les,
+  ou convertissez chacun en `.chd`.
+- **Place** : 2 Gio au plus par CD, archive comme contenu extrait. Un CD plus gros que le cache est refusé : augmentez
+  le cache (voir « Cache d'extraction »). **Réglages**, **Supprimer les CD extraits** libère la place, après
+  confirmation ; ils seront extraits de nouveau au besoin, et vos sauvegardes sont gardées.
+- Les systèmes non testés ne lisent pas les CD dans une archive.
+- **En ligne de commande** (`--core` et `--rom`), le CD est extrait sans question : la place nécessaire puis la
+  progression s'affichent. Ctrl+C arrête l'extraction.
+
 ### Archives `.7z`
 
 Un jeu peut rester dans son archive `.7z`, comme dans un `.zip` : cartouches, disquettes, jeux DOS et systèmes non
-testés. Votre archive n'est jamais modifiée. Les CD archivés font exception (voir les limites).
+testés. Votre archive n'est jamais modifiée. Pour les CD, voir « CD dans une archive ».
 
 - **Lancement** : quand emu-rust doit sortir le jeu de l'archive, une fenêtre « Préparation du jeu… » montre la
   progression. **Annuler** (ou Échap) arrête tout. Une cartouche est sortie à chaque lancement, dans un dossier
@@ -165,14 +184,13 @@ testés. Votre archive n'est jamais modifiée. Les CD archivés font exception (
 
 Limites :
 
-- Un CD (`.cue` et ses pistes, `.iso`) dans un `.zip` ou un `.7z` est refusé : décompressez-le.
 - Une archive chiffrée (avec mot de passe) est refusée.
 - Les compressions zstd, lz4 et brotli, proposées par certains logiciels, ne sont pas lues. Recréez l'archive avec la
   compression habituelle de 7-Zip (LZMA2).
 - Les fichiers `.rar` et les archives en plusieurs morceaux (`.7z.001`, `.7z.002`…) ne sont pas lus. Une archive
   rangée dans une autre archive n'est pas ouverte.
-- Sont aussi refusés : un fichier `.7z` de plus de 1 Gio, une archive de plus de 4 096 fichiers, une liste de
-  fichiers qui prend plus de 10 secondes à lire, et une archive qui demande plus de 256 Mio de mémoire.
+- Sont aussi refusés : un fichier `.7z` de plus de 1 Gio (2 Gio pour un CD), une archive de plus de 4 096 fichiers,
+  une liste de fichiers qui prend plus de 10 secondes à lire, et une archive qui demande plus de 256 Mio de mémoire.
 - Un jeu DOS converti prend la place du jeu décompressé.
 - Si un core DOS ne lit pas les `.7z`, il n'en accepte ni dans un `.m3u`, ni ajouté depuis le menu **Disquettes**.
 - **Retour à la version 8.0** : n'y revenez pas avec la même bibliothèque. Son scan ne voit pas les `.7z` et retire
@@ -336,7 +354,7 @@ Ouvrez **Réglages** depuis la bibliothèque. On y trouve :
   (voir « Ranger les ROMs ») ;
 - **Bases d'identification** (DAT) : elles aident à reconnaître et nommer les jeux ; bouton de mise à jour ;
 - **Jaquettes** : activation et réessai des jaquettes absentes ;
-- **Archives .7z** : la taille du cache d'extraction (voir « Cache d'extraction ») ;
+- **Archives** : la taille du cache d'extraction (voir « Cache d'extraction ») et **Supprimer les CD extraits** ;
 - **Jeux DOS** : **Vider le cache DOS** supprime les copies des jeux en dossier et des jeux tirés d'un `.7z`,
   refaites au besoin (celles d'un jeu en cours dans une autre fenêtre sont gardées). Vos sauvegardes ne sont pas
   touchées ;
@@ -355,23 +373,29 @@ N'oubliez pas **Enregistrer** après une modification.
 
 ### Cache d'extraction
 
-C'est la place maximale des copies de disquettes (celles d'un `.zip` comprises) et des jeux DOS tirés d'un `.7z`.
+C'est la place maximale des copies de disquettes (celles d'un `.zip` comprises), des jeux DOS tirés d'un `.7z` et des
+CD extraits.
 Il est de 2 Go par défaut (2000 Mo dans les Réglages), et de 1 Go au minimum ; les boutons **-** et **+** le changent.
 
 Avant de sortir un nouveau jeu d'un `.7z`, emu-rust fait de la place si besoin, en supprimant les copies les moins
 récemment utilisées, parmi celles qu'il peut refaire à l'identique : des disquettes tirées d'un `.7z` et jamais
-modifiées, et des jeux DOS convertis (votre progression DOS n'est pas touchée).
+modifiées, des jeux DOS convertis (votre progression DOS n'est pas touchée) et des CD extraits.
 
 Ne sont jamais supprimés :
 
 - des disquettes sur lesquelles le jeu a écrit, ou auxquelles vous en avez ajouté une depuis le menu ;
 - la copie d'un jeu à disquettes qui a une sauvegarde d'état ;
 - la copie d'un jeu en cours ;
-- les copies tirées d'un `.zip` ou faites par une version précédente.
+- les copies de disquettes tirées d'un `.zip` et les copies faites par une version précédente ;
+- un CD dont vous avez modifié le dossier en y ajoutant un fichier.
+
+Un CD extrait peut être supprimé même s'il a une sauvegarde d'état : il revient au même endroit. Si les copies
+gardées prennent déjà trop de place, les anciens CD sont quand même supprimés, le nouveau est extrait et emu-rust
+vous prévient que le cache dépasse sa limite.
 
 Le plafond peut donc être dépassé : ces copies comptent dans la place prise. Si supprimer le reste ne suffit pas,
-rien n'est supprimé, le jeu se lance quand même et le **Journal** conseille d'augmenter le cache. Seule exception :
-un jeu DOS plus gros que tout le cache est refusé, augmentez alors le cache.
+rien n'est supprimé (sauf les anciens CD), le jeu se lance quand même et le **Journal** conseille d'augmenter le
+cache. Seules exceptions : un jeu DOS ou un CD plus gros que tout le cache est refusé, augmentez alors le cache.
 
 ## 7. Problèmes fréquents
 
@@ -399,7 +423,8 @@ Lancez un scan, puis **Voir les fichiers non lus** : la raison y est donnée. Vo
 `.7z` ».
 
 **« Les CD ne se lisent pas dans une archive ».**
-Le jeu est un CD dans un `.zip` ou un `.7z`. Décompressez l'archive, ou convertissez le CD en `.chd`.
+Ce système ne lit pas les CD archivés (voir « CD dans une archive »). Décompressez l'archive, ou convertissez le CD en
+`.chd`.
 
 **Un état de sauvegarde est refusé.**
 Les disquettes ont été réinitialisées ou le dossier des sauvegardes a changé depuis (voir « Sauvegardes »). Reprenez

@@ -101,13 +101,21 @@ pub enum RuntimeError {
         "sauvegarde d'état refusée : elle a été faite avec d'autres copies des disquettes (disquettes réinitialisées ou dossier de sauvegardes déplacé depuis)"
     )]
     StateOfOtherWorkDir,
-    /// The working copies of the game are being made, or deleted, by another window; nothing was done.
+    /// The working copies of the game, or its extracted CD, are being made or deleted by another window; nothing was done.
     #[error("copies de travail de {game} utilisées par une autre fenêtre : réessayez")]
     WorkingCopiesInUse {
-        /// `GameIdentity::save_name`.
+        /// `GameIdentity::save_name`; for a CD, name of the archive without its extension.
         game: String,
     },
-    /// A copy made from a `.7z` (DOS) would not fit in the whole cache; nothing was decoded.
+    /// The `.cue` of a CD in an archive cannot be used; nothing was kept.
+    #[error("{archive} : {reason}")]
+    DiscSheet {
+        /// File name of the archive, never its path. Untrusted text: clean it before display.
+        archive: String,
+        /// French, without any path nor final full stop. It may hold a name written in the `.cue`: untrusted too.
+        reason: String,
+    },
+    /// A copy made from a `.7z` (DOS), or a CD out of an archive, would not fit in the whole cache; nothing was decoded.
     #[error(
         "{archive} : une fois décompressé ({needed} octets), il dépasse le cache ({limit} octets) ; augmentez le cache dans les Réglages"
     )]

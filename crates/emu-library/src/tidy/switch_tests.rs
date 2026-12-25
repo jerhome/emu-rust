@@ -1817,7 +1817,8 @@ fn a_cd_in_an_archive_follows_a_switch_only_when_a_dat_knows_it() {
         Some(&switch),
     )
     .unwrap();
-    let known = ["known track.7z", "known.7z", "known.zip"];
+    // A track alone that a DAT lists is refused like by the scan (design v8.1 §9.3.2): it stays too.
+    let known = ["known.7z", "known.zip"];
     assert_eq!(unit_titles(&plan), known, "{:#?}", plan.units);
     for unit in &plan.units {
         assert_eq!(unit.system.as_deref(), Some("psx"));
@@ -1825,7 +1826,13 @@ fn a_cd_in_an_archive_follows_a_switch_only_when_a_dat_knows_it() {
     let mut ignored = plan.ignored_paths.clone();
     ignored.sort();
     let mine = Path::new("mycd");
-    let stay = ["unknown track.7z", "unknown.7z", "unknown.zip"].map(|n| mine.join(n));
+    let stay = [
+        "known track.7z",
+        "unknown track.7z",
+        "unknown.7z",
+        "unknown.zip",
+    ]
+    .map(|n| mine.join(n));
     assert_eq!(ignored, stay);
 }
 

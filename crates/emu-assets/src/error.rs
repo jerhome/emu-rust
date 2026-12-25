@@ -94,9 +94,10 @@ mod tests {
 
     #[test]
     fn a_path_is_shown_relative_to_the_root_or_by_its_file_name() {
-        let root = std::env::temp_dir().join("emu-root");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("emu-root");
         let inside = root.join("cores").join("a.so");
-        let outside = std::env::temp_dir().join("other").join("b.so");
+        let outside = tmp.path().join("other").join("b.so");
         let err = |p: PathBuf| AssetError::Io {
             path: p,
             source: std::io::Error::other("boom"),
@@ -112,12 +113,9 @@ mod tests {
 
     #[test]
     fn a_filesystem_root_has_a_readable_fallback_name() {
-        let root = std::env::temp_dir().join("emu-root");
-        let fs_root = std::env::temp_dir()
-            .ancestors()
-            .last()
-            .unwrap()
-            .to_path_buf();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("emu-root");
+        let fs_root = tmp.path().ancestors().last().unwrap().to_path_buf();
         let shown = AssetError::Io {
             path: fs_root,
             source: std::io::Error::other("boom"),
@@ -129,8 +127,9 @@ mod tests {
 
     #[test]
     fn core_and_bios_errors_hide_absolute_paths_too() {
-        let root = std::env::temp_dir().join("emu-root");
-        let far = std::env::temp_dir().join("elsewhere").join("x.rom");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("emu-root");
+        let far = tmp.path().join("elsewhere").join("x.rom");
         let core = crate::cores::CoreError::Io {
             path: far.clone(),
             source: std::io::Error::other("boom"),

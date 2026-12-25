@@ -64,9 +64,9 @@ pub struct DiscInfo {
 pub const DISC_EXTENSIONS: &[&str] = &["cue", "chd", "iso"];
 
 /// Largest `.cue` read: a real one is a few hundred bytes.
-const MAX_CUE_SIZE: u64 = 64 * 1024;
+pub(crate) const MAX_CUE_SIZE: u64 = 64 * 1024;
 /// A CD holds at most 99 tracks.
-const MAX_CUE_REFERENCES: usize = 99;
+pub(crate) const MAX_CUE_REFERENCES: usize = 99;
 const SEGA_MAGIC: &[u8] = b"SEGADISCSYSTEM";
 /// Offset of the user data in a raw 2352-byte sector (12 sync bytes + 4 header bytes).
 const RAW_DATA_OFFSET: usize = 0x10;
@@ -135,7 +135,7 @@ fn decode(bytes: &[u8]) -> String {
 }
 
 /// File name of a `FILE` line (`FILE "name" TYPE` or `FILE name TYPE`); `None` for anything else.
-fn file_line_name(line: &str) -> Option<&str> {
+pub(crate) fn file_line_name(line: &str) -> Option<&str> {
     let line = line.trim();
     let keyword = line.get(..4)?;
     if !keyword.eq_ignore_ascii_case("FILE") {

@@ -583,11 +583,10 @@ mod tests {
     #[test]
     fn log_folder_is_private() {
         use std::os::unix::fs::PermissionsExt as _;
-        let base = std::env::temp_dir().join(format!("emu-log-dir-{}", std::process::id()));
-        let dir = base.join("logs");
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("logs");
         create_private_dir(&dir).unwrap();
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
-        let _ = std::fs::remove_dir_all(&base);
         assert_eq!(mode, 0o700);
     }
 

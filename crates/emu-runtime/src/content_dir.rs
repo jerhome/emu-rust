@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
@@ -14,6 +14,16 @@ const IN_USE: &str = ".in-use";
 
 /// Age after which a folder that nobody holds is taken for the leftover of a dead process.
 const STALE_CONTENT_AGE: Duration = Duration::from_secs(24 * 3600);
+
+/// The system temporary directory: only production code calls this directly. Tests going through
+/// the production API also create folders there, each with a unique name.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "production places extracted contents in the system temporary directory"
+)]
+pub(crate) fn system_temp_dir() -> PathBuf {
+    std::env::temp_dir()
+}
 
 /// Removed when dropped: it must outlive the core that reads its files (Windows cannot delete an open file).
 #[derive(Debug)]
@@ -27,7 +37,7 @@ pub(crate) struct ContentDir {
 impl ContentDir {
     /// In the temporary directory of the system.
     pub fn new() -> io::Result<Self> {
-        Self::new_in(&std::env::temp_dir())
+        Self::new_in(&system_temp_dir())
     }
 
     /// Owner-only (`0700` on Unix from creation): the shared temp dir is world-writable.
@@ -104,7 +114,7 @@ fn is_in_use(dir: &Path) -> bool {
 /// still being played: a crash or a killed process never ran the `Drop` that removes them. Best effort; returns how
 /// many folders were removed.
 pub fn sweep_stale_temp_dirs(now: SystemTime) -> usize {
-    sweep_stale_in(&std::env::temp_dir(), now)
+    sweep_stale_in(&system_temp_dir(), now)
 }
 
 /// Same as [`sweep_stale_temp_dirs`] but scans `dir` instead of the system temporary directory.

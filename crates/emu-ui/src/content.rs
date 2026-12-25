@@ -6,7 +6,8 @@ use emu_assets::cores::{
     CoreId, CoreMediaPolicy, CorePreferences, M3uLaunchPref, MultiDiscPref, SaveScopePref,
 };
 use emu_runtime::{
-    ContentSpec, GameIdentity, M3uLaunch, MediaPolicy, MediaRules, MediaSet, MultiDisc, SaveScope,
+    ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MediaPolicy, MediaRules, MediaSet,
+    MultiDisc, SaveScope,
 };
 
 /// What to boot.
@@ -62,7 +63,7 @@ fn is_console_ext(ext: &str) -> bool {
             .all(|i| i.kind == emu_library::SystemKind::Console)
 }
 
-fn has_zip_ext(path: &Path) -> bool {
+pub(crate) fn has_zip_ext(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
@@ -235,7 +236,8 @@ pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreference
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LaunchRefusal {
-    /// A CD image inside a `.zip` or `.7z` (never extracted: 300-700 MB, above `MAX_CONTENT_SIZE`).
+    /// A CD image inside a `.zip` or `.7z` that was not extracted: a custom system, or an archive that no longer holds
+    /// the CD of a console.
     ArchivedDisc,
     /// The disc header names an other known system than the game's (a PlayStation disc under `3do/`): the core
     /// would stay on its start screen without an error (7.0, design §3.5; produced by PU1).
@@ -259,17 +261,33 @@ impl LaunchRefusal {
 /// Content of a game of a `disc = true` system (design v6.0 §2.1, GU1): one disc ⇒ `ContentSpec::File` (cue, chd,
 /// iso or the user's `.m3u`, handed over in place); several (`Game::media`) ⇒ `ContentSpec::Media` with the
 /// core's `MediaRules` (`Direct`, `media_direct` = cue / chd / iso: `.m3u` of absolute paths generated in the
-/// private temporary folder, nothing copied); an archive ⇒ [`LaunchRefusal::ArchivedDisc`].
-pub fn plan_disc_launch(
+/// private temporary folder, nothing copied); an archive ⇒ `ContentSpec::ArchivedDisc` with its CD once `extracted`
+/// (design v8.1 §9.3.7), else [`LaunchRefusal::ArchivedDisc`].
+pub(crate) fn plan_disc_launch(
     game: &emu_library::Game,
+    extracted: Option<&ExtractedDisc>,
     core: &CoreId,
     prefs: &CorePreferences,
 ) -> Result<ContentSpec, LaunchRefusal> {
+    if let Some(disc) = extracted {
+        if is_foreign(disc.content(), &game.system) {
+            return Err(LaunchRefusal::ForeignDisc);
+        }
+        return Ok(ContentSpec::ArchivedDisc {
+            archive: game.path.clone(),
+            disc: disc.clone(),
+        });
+    }
     if game.entry.is_some() || has_zip_ext(&game.path) || has_7z_ext(&game.path) {
         return Err(LaunchRefusal::ArchivedDisc);
     }
-    if let Some(refusal) = foreign_disc(game) {
-        return Err(refusal);
+    let first = if is_m3u(&game.path) {
+        game.media.first()
+    } else {
+        Some(&game.path)
+    };
+    if first.is_some_and(|f| is_foreign(f, &game.system)) {
+        return Err(LaunchRefusal::ForeignDisc);
     }
     // A `.m3u` game keeps the user's playlist as its single content (`media` lists its discs).
     if game.media.len() < 2 || is_m3u(&game.path) {
@@ -291,16 +309,11 @@ pub fn plan_disc_launch(
     })
 }
 
-/// The header of the first disc names a known format that belongs to an other system than the game's. An
+/// The header of the first disc of a game names a known format that belongs to an other system than `system`. An
 /// unreadable or unknown header never refuses (and a `.chd` is never read).
-fn foreign_disc(game: &emu_library::Game) -> Option<LaunchRefusal> {
-    let first = if is_m3u(&game.path) {
-        game.media.first()?
-    } else {
-        &game.path
-    };
-    let info = emu_library::disc_info(first).ok().flatten()?;
-    (info.format.system_id() != game.system).then_some(LaunchRefusal::ForeignDisc)
+fn is_foreign(first: &Path, system: &str) -> bool {
+    let info = emu_library::disc_info(first).ok().flatten();
+    info.is_some_and(|i| i.format.system_id() != system)
 }
 
 /// `cores.toml` `multi_disc` of a core as the runtime takes it.
@@ -926,7 +939,7 @@ mod tests {
     fn plan_disc_launch_cases() {
         let prefs = CorePreferences::builtin();
         let core = CoreId::new("genesis_plus_gx").unwrap();
-        let plan = |g| plan_disc_launch(&g, &core, &prefs);
+        let plan = |g| plan_disc_launch(&g, None, &core, &prefs);
         assert_eq!(
             plan(disc_game("/g/Dune.cue", &[], None)),
             Ok(ContentSpec::File(PathBuf::from("/g/Dune.cue")))
@@ -972,7 +985,7 @@ mod tests {
         );
         let md = |core: &str| {
             let id = CoreId::new(core).unwrap();
-            match plan_disc_launch(&game, &id, &prefs).unwrap() {
+            match plan_disc_launch(&game, None, &id, &prefs).unwrap() {
                 ContentSpec::Media { rules, .. } => rules.multi_disc,
                 other => panic!("{other:?}"),
             }
@@ -983,7 +996,7 @@ mod tests {
         let id = CoreId::new("picodrive").unwrap();
         let one = disc_game("/g/A.chd", &["/g/A.chd"], None);
         assert_eq!(
-            plan_disc_launch(&one, &id, &prefs),
+            plan_disc_launch(&one, None, &id, &prefs),
             Ok(ContentSpec::File(PathBuf::from("/g/A.chd")))
         );
     }
@@ -1003,24 +1016,24 @@ mod tests {
         let mut game = disc_game(path, &[], None);
         game.system = "psx".into();
         assert_eq!(
-            plan_disc_launch(&game, &core, &prefs),
+            plan_disc_launch(&game, None, &core, &prefs),
             Err(LaunchRefusal::ForeignDisc)
         );
         game.system = "megacd".into();
-        assert!(plan_disc_launch(&game, &core, &prefs).is_ok());
+        assert!(plan_disc_launch(&game, None, &core, &prefs).is_ok());
         // A playlist is judged by its first disc.
         let m3u = tmp.path().join("g.m3u");
         std::fs::write(&m3u, "Disc.iso\n").unwrap();
         let mut game = disc_game(m3u.to_str().unwrap(), &[path, path], None);
         game.system = "psx".into();
         assert_eq!(
-            plan_disc_launch(&game, &core, &prefs),
+            plan_disc_launch(&game, None, &core, &prefs),
             Err(LaunchRefusal::ForeignDisc)
         );
         // No header to read: no refusal.
         let mut game = disc_game("/nowhere/Game.cue", &[], None);
         game.system = "psx".into();
-        assert!(plan_disc_launch(&game, &core, &prefs).is_ok());
+        assert!(plan_disc_launch(&game, None, &core, &prefs).is_ok());
         assert!(!LaunchRefusal::ForeignDisc.message().is_empty());
     }
 
@@ -1077,7 +1090,7 @@ mod tests {
                 None,
             );
             game.system = "psx".into();
-            match plan_disc_launch(&game, &id, &prefs).unwrap() {
+            match plan_disc_launch(&game, None, &id, &prefs).unwrap() {
                 ContentSpec::Media { rules, .. } => {
                     assert_eq!(rules.policy, MediaPolicy::Direct, "{core}");
                     assert!(rules.media_direct.iter().any(|e| e == "pbp"), "{core}");

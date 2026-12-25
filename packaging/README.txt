@@ -14,8 +14,8 @@ Les cores sont téléchargés depuis le buildbot libretro (HTTPS), vérifiés, e
 (cores/). Les BIOS ne sont jamais téléchargés : l'écran Cores indique ceux qui manquent. Les jaquettes sont
 désactivées par défaut (activation dans les Réglages).
 La méthode manuelle ci-dessous reste possible : --core accepte un chemin.
-Archives : les cartouches, disquettes et jeux DOS se lisent aussi dans un .zip ou un .7z (sans mot de passe). Les CD ne
-se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.
+Archives : les cartouches, disquettes et jeux DOS se lisent aussi dans un .zip ou un .7z (sans mot de passe). Un CD
+Mega CD, PlayStation ou 3DO en .zip ou .7z est extrait au premier lancement : un seul CD par archive, 2 Gio au plus.
 
 0a. Journal et terminal (7.5)
 ---------------------------
@@ -113,8 +113,8 @@ PlayStation et 3DO (7.0, en développement) : rendu logiciel seulement (pas d'Op
   swanstation (GPL-3.0, rendu logiciel) et mednafen_psx / Beetle PSX (GPL-2.0, précis, plus lent), au choix dans
   « Core utilisé » ; 3DO = opera (licence LGPL modifiée, usage NON COMMERCIAL ; téléchargé à la demande, jamais redistribué).
   Contenus : PlayStation .cue (+ pistes) .chd .iso .pbp .m3u ; 3DO .cue .chd .iso. Rangez vos CD dans roms/psx/ et roms/3do/
-  (un titre existe souvent sur plusieurs machines : un .chd hors dossier peut rester « non classé »). Pas de CD dans une
-  archive.
+  (un titre existe souvent sur plusieurs machines : un .chd hors dossier peut rester « non classé »). CD en .zip ou .7z : voir
+  « Archives » plus haut.
   BIOS FACULTATIFS, fournis par vous, JAMAIS téléchargés, vérifiés par empreinte (écran Cores, « Importer un BIOS... »,
   dossier system/) : scph5500.bin (Japon), scph5501.bin (USA), scph5502.bin (Europe) pour la PlayStation ; panafz10.bin pour
   la 3DO. S'ils sont présents, ils sont préférés ; sinon le core utilise son remplaçant intégré, avec un avertissement

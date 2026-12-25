@@ -355,9 +355,8 @@ mod tests {
 
     #[test]
     fn png_round_trip() {
-        let dir = std::env::temp_dir().join(format!("emu-runtime-png-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("frame.png");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("frame.png");
         let f = frame_of(
             &0x0011_2233u32.to_ne_bytes(),
             1,
@@ -373,7 +372,7 @@ mod tests {
         let info = reader.next_frame(&mut buf).unwrap();
         assert_eq!((info.width, info.height), (1, 1));
         assert_eq!(&buf[..info.buffer_size()], &[0x11, 0x22, 0x33, 255]);
-        std::fs::remove_dir_all(&dir).unwrap();
+        dir.close().unwrap();
         assert!(FrameRgba::default().write_png(&path).is_err());
     }
 }

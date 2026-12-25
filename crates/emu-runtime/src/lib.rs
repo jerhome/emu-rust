@@ -12,6 +12,7 @@ mod content;
 mod content_dir;
 mod crash;
 mod dialog;
+mod disc_copy;
 mod diskorder;
 mod dry_run;
 mod emulator;
@@ -60,6 +61,11 @@ pub use crate::audio_ring::{
 pub use crate::content::archive_entry_names;
 pub use crate::content_dir::{sweep_stale_in, sweep_stale_temp_dirs};
 pub use crate::dialog::fatal_dialog;
+pub use crate::disc_copy::{
+    DiscEntry, DiscExtraction, DiscLookup, DiscOffer, DiscSource, DiscsCleared, DiscsUsage,
+    ExtractedDisc, FixCue, FixedCue, MAX_DISC_ARCHIVE_BYTES, MAX_DISC_BYTES, clear_extracted_discs,
+    extract_disc, extracted_discs, find_disc,
+};
 pub use crate::dry_run::{
     DryRunOutcome, DryRunReport, DryRunRequest, dry_run, suppress_crash_dialogs,
 };
@@ -70,6 +76,7 @@ pub use crate::frame::{FrameRgba, convert_frame};
 pub use crate::gl::{GlWindow, Scaling};
 pub use crate::identity::{GameIdentity, IdentityNotice, IdentityRequest, SaveScope};
 pub use crate::identity::{RelocateReport, relocate_identities};
+pub use crate::identity::{SaveNamePreview, preview_save_name};
 pub use crate::identity::{identity_request_for, resolve_game_identity};
 pub use crate::input::{
     AnalogStick, InputBackend, InputFrame, KeyboardState, MAX_PORTS, MouseButton, MouseState,

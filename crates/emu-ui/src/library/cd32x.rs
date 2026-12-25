@@ -4,7 +4,7 @@
 
 use emu_library::{Game, Identification};
 
-const MEGA_CD: &str = "megacd";
+pub(super) const MEGA_CD: &str = "megacd";
 
 /// Where the « CD 32X » mark of a game comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -19,6 +19,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
+# Steps with `if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}`: the release build, and the steps that need it,
+# are skipped on a push to a wip-* branch, since release.yml already builds the packages. They run on main and for
+# pull requests (whose ref is refs/pull/<n>/merge).
 jobs:
   linux:
     name: Linux (ubuntu-24.04)
@@ -67,9 +70,11 @@ jobs:
         run: cargo build --locked --workspace --no-default-features
 
       - name: Build release
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         run: cargo build --locked --release -p emu-app
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         with:
           name: emu-rust-linux-x86_64
           path: target/release/emu-rust
@@ -111,13 +116,16 @@ jobs:
         run: cargo build --locked --workspace --no-default-features --target x86_64-apple-darwin
 
       - name: Build release
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         run: cargo build --locked --release -p emu-app --target x86_64-apple-darwin
 
       - name: Minimum macOS version (<= 12.0)
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         run: scripts/check-macos-minos.sh target/x86_64-apple-darwin/release/emu-rust 12.0
 
       # Bare binary for CI; the .app bundle is built by release.yml (scripts/package-macos.sh).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         with:
           name: emu-rust-macos-x86_64
           path: target/x86_64-apple-darwin/release/emu-rust
@@ -155,15 +163,18 @@ jobs:
         run: cargo build --locked --workspace --no-default-features --target x86_64-pc-windows-msvc
 
       - name: Build release
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         # MSVC toolchain; emu-rust.exe (GUI subsystem) + emu-rust-cli.exe (console), ADR 0023 §3.
         run: cargo build --locked --release -p emu-app --features cli-bin --target x86_64-pc-windows-msvc
 
       - name: Workspace version
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         id: ver
         shell: bash
         run: echo "version=$(scripts/workspace-version.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Smoke test (emu-rust-cli.exe)
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -184,6 +195,7 @@ jobs:
           exit 0
 
       - name: PE subsystems (GUI = 2, console = 3)
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -204,6 +216,7 @@ jobs:
           if ($cui -ne 3) { throw "emu-rust-cli.exe must use the console subsystem (3), got $cui" }
 
       - name: Windows resources (name and version in both executables)
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -220,6 +233,7 @@ jobs:
           }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
         with:
           name: emu-rust-windows-x86_64
           path: |

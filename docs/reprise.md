@@ -4,17 +4,50 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-25 — v8.1.0 publiée, essai réel fait
+## État au 2026-12-25 — v8.1.1, essai réel fait
 
 - **Essai réel fait sur le Mac** (fiche <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc>, bilan dans le #19) : aucun
   défaut lié au `.7z`. **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.0`.
 - **Pas essayé à la main** : écriture sur une disquette puis relance, sauvegarde dans un jeu DOS, annulation du
   rangement, Windows.
-- **8.1.1** : CD de console archivés et avertissement Kickstart après import, ticket #20 (`needs-triage`).
+- **8.1.1** (branche `wip-8.1.1`, worktree `../emu-rust-wt811`) : #20 trié le 2026-12-25, séparé puis fermé.
+  - **#21 fait** (2026-12-25 14:58) : le bandeau ne demande que le fichier du modèle ou de la région du jeu. Relu
+    (`code-review`, puis `reviewer` opus), `check.sh` vert sur OVH ; bandeau revu à l'écran par
+    l'utilisateur le 2026-12-25 (jeu Amiga, build `fded20f`) : OK. Nouveau dans `emu-runtime` : `preview_save_name`, le nom de sauvegarde d'un jeu sans rien écrire. Limites notées :
+    - disquette inscrite puis supprimée, autre disquette de même taille jamais lancée : le bandeau peut ignorer les
+      options du jeu, ou lire celles de son homonyme (le lancement reste juste) ;
+    - quelques accès disque sur le fil de l'interface à chaque sélection d'un jeu Amiga (partage réseau lent) ;
+    - `docs/design/v7.5-finition-pc.md` §8 décrit encore l'ancienne règle du bandeau.
+  - **CI rouge sur `05e6197`** (Windows seulement, un test) : corrigée par `bfd6687`, CI verte sur `d04de77`.
+  - **Rétro du 2026-12-25** (questionnaire <https://claude.ai/artifact/TpWpkLHPMbB1GPMWYkQ8kk>, mesures en tête) :
+    - décidé : relire avant de relancer tous les tests ; push anticipé d'une branche `wip-*` permis une fois par ticket
+      (`CLAUDE.md`) ; mode par crate de `check.sh` (`-p`), avec compilation incrémentale ; plus de construction finale dans la
+      CI des branches `wip-*` ; limite de charge d'`ovh-other` passée de 3 à 4 (agents-home) ;
+    - gardé tel quel : tests Linux sur OVH et sur la CI (aucun temps gagné à les enlever) ; pas d'alerte de CI rouge au
+      démarrage ; textes périmés laissés à la relecture finale ;
+    - à suivre au prochain ticket : attente sur OVH (45 commandes sur 91 en file) et vitesse des sites hébergés ; revenir à 3
+      s'ils ralentissent.
+  - **#22, code terminé le 2026-12-25** : CD Mega CD, PlayStation et 3DO en `.zip` ou `.7z`, reconnus sans extraction puis
+    extraits au lancement. Contrat et décisions de l'utilisateur : `docs/design/v8.1-archives-7z.md` §9.3 (§9.3.13).
+    Relu lot par lot puis en entier (`code-review`, opus), sans bloquant. Guide d'essai :
+    `docs/guide-essai-8.1.1.md`.
+  - **Dettes du #22** (notées, aucun ticket pour le moment : choix de l'utilisateur) :
+    - fichiers cachés du Finder (`__MACOSX/`, `._x`) : ignorés pour les CD seulement ; cartouches, disquettes et jeux DOS
+      archivés peuvent être gênés (vu dans le code, pas essayé) ;
+    - bandeau BIOS de la bibliothèque : région déduite du nom, pas celle lue sur le CD extrait ;
+    - cache des CD : piste remplacée à la main par un nom de casse différente, volume HFS+ aux noms accentués, piste en
+      lecture seule sous Windows (cas rares, relecture de `fc663e5`) ;
+    - style : `emu-library/src/archived_disc.rs` à découper (classement du rangement), `CORE_32X` et le contrôle « autre
+      console » écrits deux fois.
 - « FILE NOT FOUND » sur Maniac Mansion C64 : mauvaise face insérée, pas un défaut (utilisateur, 2026-12-25).
 - Maniac Mansion Amiga ne démarre pas sur le Mac, en `.7z` comme décompressé : pas un défaut du `.7z`.
 - **v8.1.0 publiée** le 2026-12-25 (tag sur 88d1234, posé par l'utilisateur), CI verte ; #19 et #14 fermés.
-- **Suite** : trier le #20. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
+- **Essai réel de la 8.1.1 fait sur le Mac le 2026-12-25** (build `fded20f`, Dune Mega CD en `.7z`) : extraction, jeu à la
+  manette Super Nintendo, deuxième partie sans question, état rechargé après « Supprimer les CD extraits » et réextraction :
+  OK. Pas essayé : CD 32X, PlayStation et 3DO archivés, Windows.
+- **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.1`, posé une fois la CI de `main` verte.
+- **Suite** : version suivante, 8.2 (ticket #23, `needs-triage`). `~/7z-essai-81` et les copies `emu-rust-wt81*` d'OVH sont à
+  supprimer (garder les jeux et cores de `-assets/tests` s'ils servent encore).
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 

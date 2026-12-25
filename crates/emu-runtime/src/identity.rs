@@ -7,6 +7,7 @@
 //! inherited `<save_name>.srm` of a homonym (atomic, only when absent). Nothing is ever renamed, moved or deleted.
 
 use std::collections::hash_map::{self, HashMap};
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -31,8 +32,8 @@ pub struct GameIdentity {
     pub save_name: String,
     /// 1 = bare name (`save_name == base_name()`).
     pub index: u32,
-    /// `GET_SAVE_DIRECTORY`: `<saves>/<core_id>/` for index 1, `<saves>/<core_id>/<save_name>/` otherwise or
-    /// whatever the index under [`SaveScope::Game`].
+    /// `GET_SAVE_DIRECTORY`: `<saves>/<core_id>/` for index 1, `<saves>/<core_id>/<save_name>/` otherwise,
+    /// whatever the index under [`SaveScope::Game`] or for a CD of an archive that has another name than its saves.
     pub core_save_dir: PathBuf,
     /// Set only by the launch that attributed the name (or found the registry unusable).
     pub notice: Option<IdentityNotice>,
@@ -91,9 +92,13 @@ pub struct IdentityRequest<'a> {
     /// User `.m3u`, else first image, else the file (the archive for a zip); a CD's `.cue` / `.chd` / `.iso`; the
     /// folder of a game folder (fingerprinted by its file list, design v4.0 §10 n° 4).
     pub primary: Option<&'a Path>,
-    /// [`SaveScope::Game`]: `core_save_dir` is the per-game sub-folder for every game. Set by the caller
-    /// after [`identity_request_for`], which leaves [`SaveScope::Core`].
+    /// [`SaveScope::Game`]: `core_save_dir` is the per-game sub-folder for every game. [`identity_request_for`] gives
+    /// [`SaveScope::Core`]; the caller then applies the scope of the core with [`Self::widen_scope`].
     pub scope: SaveScope,
+    /// Name, without extension, of the file taken out of an archive that the core gets: some cores name files after
+    /// it. Two archives that each hold a `disc.cue` would share them, so they get the per-game sub-folder, unless it is
+    /// the `save_name`, which no other game has. Compared once that one is known: an archive renamed since keeps it.
+    inner_name: Option<&'a OsStr>,
 }
 
 impl GameIdentity {
@@ -141,18 +146,28 @@ impl IdentityRequest<'_> {
     pub fn fallback_identity(&self) -> GameIdentity {
         let base = game_name_from_str(&self.base_name);
         let mut identity = GameIdentity::legacy(&base, self.saves_core_dir);
-        identity.core_save_dir = core_save_dir(self.saves_core_dir, &base, 1, self.scope);
+        identity.core_save_dir = self.core_save_dir(&base, 1);
         identity
     }
-}
 
-/// `GET_SAVE_DIRECTORY` of a game: the per-game sub-folder for a homonym, or for every game under
-/// [`SaveScope::Game`] (`no-game/` without content).
-fn core_save_dir(saves_core_dir: &Path, save_name: &str, index: u32, scope: SaveScope) -> PathBuf {
-    if index <= 1 && scope == SaveScope::Core {
-        saves_core_dir.to_path_buf()
-    } else {
-        saves_core_dir.join(save_name)
+    /// `GET_SAVE_DIRECTORY` of a game: the per-game sub-folder for a homonym, for every game under
+    /// [`SaveScope::Game`] (`no-game/` without content), and for a file of another name than its saves.
+    fn core_save_dir(&self, save_name: &str, index: u32) -> PathBuf {
+        let shared = index <= 1
+            && self.scope == SaveScope::Core
+            && self.inner_name.is_none_or(|inner| inner == save_name);
+        if shared {
+            self.saves_core_dir.to_path_buf()
+        } else {
+            self.saves_core_dir.join(save_name)
+        }
+    }
+
+    /// Applies the scope of the core without narrowing the one already asked for.
+    pub fn widen_scope(&mut self, scope: SaveScope) {
+        if scope == SaveScope::Game {
+            self.scope = scope;
+        }
     }
 }
 
@@ -182,7 +197,13 @@ pub fn identity_request_for<'a>(
             Some(dir.as_path()),
         ),
         // The `.7z`, never the copy.
-        ContentSpec::ZipCopy { archive } => (game_name_from_path(archive), Some(archive.as_path())),
+        ContentSpec::ZipCopy { archive } | ContentSpec::ArchivedDisc { archive, .. } => {
+            (game_name_from_path(archive), Some(archive.as_path()))
+        }
+    };
+    let inner_name = match spec {
+        ContentSpec::ArchivedDisc { disc, .. } => disc.content().file_stem(),
+        _ => None,
     };
     IdentityRequest {
         saves_core_dir,
@@ -190,6 +211,7 @@ pub fn identity_request_for<'a>(
         base_name,
         primary,
         scope: SaveScope::Core,
+        inner_name,
     }
 }
 
@@ -258,11 +280,14 @@ pub fn resolve_game_identity(req: &IdentityRequest<'_>) -> Result<GameIdentity, 
         i
     } else {
         let existing = Radicals::list(saves, req.states_core_dir)?;
-        let (save_name, index) = match rule_disks_folder(&entries, &mut source, saves, &base)? {
+        let (save_name, index) = match rule_disks_folder(&entries, &source, saves, &base, true)? {
             // Rule 3: a 2.0 working-copy folder recorded copies of this source.
-            Some(found) => found,
+            DisksFolder::Found(name, n) => (name, n),
             // Rule 4: bare name if free in the registry (adopting 1.0 / 2.0 files), else the first free suffix.
-            None => attribute(&entries, &existing, saves, &base)?,
+            // Never undecided here: the content was read.
+            DisksFolder::None | DisksFolder::Undecided { .. } => {
+                attribute(&entries, &existing, saves, &base)?
+            }
         };
         let fp = source.fingerprint()?;
         let legacy = index == 1 && existing.contains_stem(&base);
@@ -277,9 +302,8 @@ pub fn resolve_game_identity(req: &IdentityRequest<'_>) -> Result<GameIdentity, 
             path: source.raw_key.clone(),
         });
         if index >= 2 {
+            let legacy_base = bare_name_was_shared(&entries, &existing, &base);
             let first = entries.iter().find(|e| same_name(&e.save_name, &base));
-            // Without an entry 1, the bare-name files predate the registry: they were shared in 2.0.
-            let legacy_base = first.map_or_else(|| existing.contains_stem(&base), |e| e.legacy);
             // Not registered yet: the owner of `<base>.disks` (2.0), else unknown (empty path).
             let first = first
                 .map(|e| path_from_key(&e.path))
@@ -310,7 +334,7 @@ pub fn resolve_game_identity(req: &IdentityRequest<'_>) -> Result<GameIdentity, 
     Ok(GameIdentity {
         save_name: e.save_name.clone(),
         index: e.index,
-        core_save_dir: core_save_dir(saves, &e.save_name, e.index, req.scope),
+        core_save_dir: req.core_save_dir(&e.save_name, e.index),
         notice,
         base,
         fingerprint: Some(Fingerprint {
@@ -319,6 +343,86 @@ pub fn resolve_game_identity(req: &IdentityRequest<'_>) -> Result<GameIdentity, 
         }),
         inherits_legacy,
         homonyms,
+    })
+}
+
+/// What [`preview_save_name`] can tell of the name a launch would give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveNamePreview {
+    /// The launch uses this name: already attributed to the game, or the free bare name, whose 1.0 / 2.0 files the
+    /// game adopts.
+    Name(String),
+    /// The bare name belongs to another game: the launch will attribute `save_name`, so the game has no options of
+    /// its own yet.
+    Homonym {
+        save_name: String,
+        /// Bare name whose options the launch copies to `save_name` when that one has none
+        /// ([`GameIdentity::inherits_legacy`]).
+        inherits_from: Option<String>,
+    },
+    /// Only the content could tell (it is never read here): the game may be a recorded one that was moved or renamed,
+    /// or the source of a 2.0 working-copy folder. The options of another game must not be taken for its own.
+    Undecided {
+        /// Name the launch gives if the content matches, when the game also has the recorded base name.
+        likely: Option<String>,
+    },
+}
+
+/// The `save_name` that [`resolve_game_identity`] would give now, without writing, locking or creating anything, and
+/// without reading the game itself (a user `.m3u` excepted): cheap enough for the UI thread, whatever the size.
+///
+/// Same rules, in the same order. Never fails: when the launch would fall back to the 2.0 name (registry unreadable
+/// or of an unknown version, game file missing, I/O error), so does this, with [`SaveNamePreview::Name`]. A missing
+/// registry or core folder is an empty registry. Only a forecast: another launch may take the name in between.
+pub fn preview_save_name(req: &IdentityRequest<'_>) -> SaveNamePreview {
+    try_preview(req).unwrap_or_else(|e| {
+        tracing::debug!("save name not previewed ({e}): 2.0 name");
+        SaveNamePreview::Name(game_name_from_str(&req.base_name))
+    })
+}
+
+fn try_preview(req: &IdentityRequest<'_>) -> Result<SaveNamePreview, RuntimeError> {
+    let base = game_name_from_str(&req.base_name);
+    let Some(primary) = req.primary else {
+        return Ok(SaveNamePreview::Name(base));
+    };
+    let source = Primary::stat(primary)?;
+    let Registry::Entries(entries) = read_registry(&req.saves_core_dir.join(REGISTRY_NAME))? else {
+        return Ok(SaveNamePreview::Name(base));
+    };
+    if let Some(i) = rule_same_path(&entries, &source) {
+        return Ok(SaveNamePreview::Name(entries[i].save_name.clone()));
+    }
+    // Rule 2 needs the content (or the file list of a folder, which is never recorded with a time).
+    let mut moved = entries
+        .iter()
+        .filter(|e| {
+            if source.is_dir {
+                e.mtime.is_none()
+            } else {
+                e.size == source.size
+            }
+        })
+        .filter(|e| source_gone(e))
+        .peekable();
+    if moved.peek().is_some() {
+        return Ok(SaveNamePreview::Undecided {
+            likely: only(moved.filter(|e| same_name(&e.base, &base))).map(|e| e.save_name.clone()),
+        });
+    }
+    let existing = Radicals::list(req.saves_core_dir, req.states_core_dir)?;
+    let saves = req.saves_core_dir;
+    let (save_name, index) = match rule_disks_folder(&entries, &source, saves, &base, false)? {
+        DisksFolder::Found(name, n) => (name, n),
+        DisksFolder::Undecided { likely } => return Ok(SaveNamePreview::Undecided { likely }),
+        DisksFolder::None => attribute(&entries, &existing, saves, &base)?,
+    };
+    if index <= 1 {
+        return Ok(SaveNamePreview::Name(save_name));
+    }
+    Ok(SaveNamePreview::Homonym {
+        save_name,
+        inherits_from: bare_name_was_shared(&entries, &existing, &base).then_some(base),
     })
 }
 
@@ -369,20 +473,30 @@ struct Primary {
 
 impl Primary {
     fn open(path: &Path) -> Result<Self, RuntimeError> {
+        let mut source = Self::stat(path)?;
+        if source.is_dir {
+            let (size, crc32) = folder_fingerprint(path, &SnapshotLimits::DEFAULT)?;
+            source.size = size;
+            source.fingerprint = Some(Fingerprint { size, crc32 });
+        }
+        Ok(source)
+    }
+
+    /// [`Self::open`] without listing a game folder: its `size` is 0 and its fingerprint unknown.
+    fn stat(path: &Path) -> Result<Self, RuntimeError> {
         let meta = fs::metadata(path).map_err(|e| io_error(path, e))?;
         let canonical = canonical(path);
         let raw_key = path_key(&canonical);
         if meta.is_dir() {
             // A folder's own mtime misses changes deeper down: no mtime, the list is the fingerprint.
-            let (size, crc32) = folder_fingerprint(path, &SnapshotLimits::DEFAULT)?;
             return Ok(Self {
                 path: path.to_path_buf(),
                 is_dir: true,
                 key: registry_key(&raw_key),
                 raw_key,
-                size,
+                size: 0,
                 mtime: None,
-                fingerprint: Some(Fingerprint { size, crc32 }),
+                fingerprint: None,
             });
         }
         if !meta.is_file() {
@@ -486,21 +600,33 @@ fn rule_same_path(entries: &[Entry], source: &Primary) -> Option<usize> {
         .position(|e| registry_key(&e.path) == source.key)
 }
 
+/// The recorded file of `e` no longer exists.
+fn source_gone(e: &Entry) -> bool {
+    matches!(fs::symlink_metadata(path_from_key(&e.path)), Err(err) if err.kind() == io::ErrorKind::NotFound)
+}
+
+/// The item of an iterator that has exactly one.
+fn only<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    items.next().filter(|_| items.next().is_none())
+}
+
 /// Rule 2. The fingerprint is computed only if an entry could match (same size, recorded path gone).
 fn rule_moved(
     entries: &[Entry],
     source: &mut Primary,
     base: &str,
 ) -> Result<Option<usize>, RuntimeError> {
-    let gone = |e: &Entry| matches!(fs::symlink_metadata(path_from_key(&e.path)), Err(err) if err.kind() == io::ErrorKind::NotFound);
-    if !entries.iter().any(|e| e.size == source.size && gone(e)) {
+    if !entries
+        .iter()
+        .any(|e| e.size == source.size && source_gone(e))
+    {
         return Ok(None);
     }
     let fp = source.fingerprint()?;
     let candidates: Vec<usize> = entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.size == fp.size && e.crc == fp.crc32 && gone(e))
+        .filter(|(_, e)| e.size == fp.size && e.crc == fp.crc32 && source_gone(e))
         .map(|(i, _)| i)
         .collect();
     // Two moved copies of one file: the one of the same name first.
@@ -511,17 +637,31 @@ fn rule_moved(
         .or(candidates.first().copied()))
 }
 
+/// Outcome of [`rule_disks_folder`].
+enum DisksFolder {
+    None,
+    /// Name and index of the folder.
+    Found(String, u32),
+    /// Only without reading the files: a recorded copy has the size of one of them. `likely`: folder that records
+    /// the path of this source, else the only one whose recorded source is gone (moved since).
+    Undecided {
+        likely: Option<String>,
+    },
+}
+
 /// Rule 3: `<base>.disks` / `<base> (n).disks` whose manifest holds a `Set` copy of this source (path, or
 /// size + CRC32 of the whole file) and whose name is not in the registry yet.
+/// Without `read_files`, paths and sizes only.
 fn rule_disks_folder(
     entries: &[Entry],
-    source: &mut Primary,
+    source: &Primary,
     saves: &Path,
     base: &str,
-) -> Result<Option<(String, u32)>, RuntimeError> {
+    read_files: bool,
+) -> Result<DisksFolder, RuntimeError> {
     // No 2.0 working-copy folder was ever made for a game folder (4.0).
     if source.is_dir {
-        return Ok(None);
+        return Ok(DisksFolder::None);
     }
     // A user playlist is not copied: its entries are, so they are what the manifest recorded (path, or size +
     // CRC32 of the whole file for an entry of at most `FP_WHOLE_MAX`: a moved folder).
@@ -548,6 +688,9 @@ fn rule_disks_folder(
     fn any_name(name: &str) -> bool {
         !name.is_empty() && !name.contains(['/', '\\'])
     }
+    // Folders of a copy of the same size, not compared; those whose recorded source is gone.
+    let mut undecided = false;
+    let mut moved = Vec::new();
     for n in 1..=MAX_WORK_DIRS {
         let name = suffixed(base, n);
         if entries.iter().any(|e| same_name(&e.save_name, &name)) {
@@ -558,26 +701,47 @@ fn rule_disks_folder(
             continue;
         };
         let mut found = false;
+        let mut same_size = false;
+        let mut gone = false;
         'set: for e in recorded.entries.iter().filter(|e| e.origin == Origin::Set) {
             for file in &mut files {
                 if registry_key(e.source_key()) == file.key {
                     found = true;
                     break 'set;
                 }
-                if !e.source_key().is_empty()
-                    && e.source_size_crc().0 == file.size
-                    && file.crc() == Some(e.source_size_crc().1)
-                {
+                if e.source_key().is_empty() || e.source_size_crc().0 != file.size {
+                    continue;
+                }
+                if !read_files {
+                    if !matches!(file.crc, Crc::TooLarge) {
+                        same_size = true;
+                        gone |= e.source_path().is_some_and(|p| !p.exists());
+                    }
+                } else if file.crc() == Some(e.source_size_crc().1) {
                     found = true;
                     break 'set;
                 }
             }
         }
         if found {
-            return Ok(Some((name, n)));
+            return Ok(if undecided {
+                DisksFolder::Undecided { likely: Some(name) }
+            } else {
+                DisksFolder::Found(name, n)
+            });
+        }
+        undecided |= same_size;
+        if gone {
+            moved.push(name);
         }
     }
-    Ok(None)
+    Ok(if undecided {
+        DisksFolder::Undecided {
+            likely: only(moved.into_iter()),
+        }
+    } else {
+        DisksFolder::None
+    })
 }
 
 /// One file of the game as copied into a working-copy folder (the primary source, or an entry of its `.m3u`).
@@ -653,6 +817,15 @@ fn attribute(
         .ok_or_else(|| {
             RuntimeError::InvalidMediaSet(format!("no free save name left for `{base}`"))
         })
+}
+
+/// Whether the files of the bare name may have been shared by homonyms in 2.0: a new one then inherits them.
+fn bare_name_was_shared(entries: &[Entry], existing: &Radicals, base: &str) -> bool {
+    entries
+        .iter()
+        .find(|e| same_name(&e.save_name, base))
+        // Without an entry 1, the bare-name files predate the registry.
+        .map_or_else(|| existing.contains_stem(base), |e| e.legacy)
 }
 
 /// Source of the first present `Set` copy recorded in `<name>.disks` (readable manifest only), if that source

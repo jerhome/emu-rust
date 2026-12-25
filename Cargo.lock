@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "emu-app"
-version = "8.1.0"
+version = "8.1.1"
 dependencies = [
  "crc32fast",
  "ctrlc",
@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "emu-assets"
-version = "8.1.0"
+version = "8.1.1"
 dependencies = [
  "crc32fast",
  "image",
@@ -798,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "emu-library"
-version = "8.1.0"
+version = "8.1.1"
 dependencies = [
  "crc32fast",
  "libc",
@@ -818,10 +818,11 @@ dependencies = [
 
 [[package]]
 name = "emu-libretro"
-version = "8.1.0"
+version = "8.1.1"
 dependencies = [
  "cc",
  "libloading 0.9.1",
+ "tempfile",
  "thiserror 2.0.21",
  "toml",
  "tracing",
@@ -829,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "emu-runtime"
-version = "8.1.0"
+version = "8.1.1"
 dependencies = [
  "cpal",
  "crc32fast",
@@ -852,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "emu-ui"
-version = "8.1.0"
+version = "8.1.1"
 dependencies = [
  "chrono",
  "crc32fast",

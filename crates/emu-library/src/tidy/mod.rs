@@ -20,7 +20,7 @@ use crate::db::{GameId, Library};
 use crate::error::LibraryError;
 use crate::scan::{ScanOptions, ScanProgress};
 
-pub(crate) use plan::Fingerprint;
+pub(crate) use plan::{Classified, Fingerprint, stem};
 use sys::RealSys;
 
 /// Bounds and paths of a tidying run.

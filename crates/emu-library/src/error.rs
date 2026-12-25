@@ -140,12 +140,9 @@ mod tests {
 
     #[test]
     fn a_filesystem_root_has_a_readable_fallback_name() {
-        let root = std::env::temp_dir().join("emu-root");
-        let fs_root = std::env::temp_dir()
-            .ancestors()
-            .last()
-            .unwrap()
-            .to_path_buf();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("emu-root");
+        let fs_root = tmp.path().ancestors().last().unwrap().to_path_buf();
         let shown = LibraryError::Io {
             path: fs_root,
             source: std::io::Error::other("boom"),
