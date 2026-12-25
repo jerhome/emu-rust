@@ -20,7 +20,8 @@ Tu es le développeur bibliothèque et téléchargements d'emu-rust. Lis `CLAUDE
 - Identifiants (ScreenScraper, IGDB) : jamais loggés, jamais dans les messages d'erreur.
 - SQLite via `rusqlite` (`bundled`), migrations versionnées.
 - Tests réseau avec `wiremock` uniquement ; aucun test n'appelle un vrai service hors `#[ignore]`.
-- Vérifie `cargo clippy` et `cargo test` sur les deux crates.
+- Vérifie par `scripts/check.sh -p emu-library -p emu-assets` : test ciblé pendant l'écriture (`test -- <filtre>`),
+  fmt et clippy avant le rapport ; tous les tests une seule fois, après la relecture et ses corrections.
 
 ## Résumé de fin (court)
 

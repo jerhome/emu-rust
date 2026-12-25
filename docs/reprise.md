@@ -12,29 +12,26 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
   rangement, Windows.
 - **8.1.1** (branche `wip-8.1.1`, worktree `../emu-rust-wt811`) : #20 trié le 2026-12-25, séparé puis fermé.
   - **#21 fait** (2026-12-25 14:58) : le bandeau ne demande que le fichier du modèle ou de la région du jeu. Relu
-    (`code-review`, puis `reviewer` opus), `check.sh` vert sur OVH ; bandeau pas revu à l'écran. Nouveau dans
-    `emu-runtime` : `preview_save_name`, le nom de sauvegarde d'un jeu sans rien écrire. Limites notées :
+    (`code-review`, puis `reviewer` opus), `check.sh` vert sur OVH ; bandeau revu à l'écran par
+    l'utilisateur le 2026-12-25 (jeu Amiga, build `fded20f`) : OK. Nouveau dans `emu-runtime` : `preview_save_name`, le nom de sauvegarde d'un jeu sans rien écrire. Limites notées :
     - disquette inscrite puis supprimée, autre disquette de même taille jamais lancée : le bandeau peut ignorer les
       options du jeu, ou lire celles de son homonyme (le lancement reste juste) ;
     - quelques accès disque sur le fil de l'interface à chaque sélection d'un jeu Amiga (partage réseau lent) ;
     - `docs/design/v7.5-finition-pc.md` §8 décrit encore l'ancienne règle du bandeau.
   - **CI rouge sur `05e6197`** (Windows seulement, un test) : corrigée par `bfd6687`, CI verte sur `d04de77`.
-  - **À discuter en rétro** (demande de l'utilisateur, 2026-12-25) : trop d'étapes de tests ? Doublons entre
-    `check.sh` (OVH) et la CI, et place de la relecture par rapport aux tests. Faits : le job Linux de la CI refait
-    fmt, clippy et tests de `check.sh` ; les tests Windows et macOS n'existent que sur la CI (les deux derniers échecs
-    de CI, 24 et 25/12, sont des tests Windows) ; les tests `window` n'existent que dans `check.sh`. Piste : tests
-    ciblés, relecture, corrections, puis une seule vérification complète.
-  - **Petite rétro sur les durées, juste après le #22** (demande de l'utilisateur, 2026-12-25 : « c'est long »).
-    L'autre session, sur le #21, attend la fin du #22. Durées des agents du #22 : contrat 7 min, étape 1 29 min,
-    3a 9 min, 3b 32 min, 4a 25 min, 5a 10 min, corrections et 6a 36 min, accents 5 puis 24 min, relectures 3 et
-    11 min, test Windows 4 min. À mesurer : attente d'une place sur OVH, compilation, tests, écriture.
-  - **Veille du Mac** (2026-12-25, 17 h 08 à 18 h 41) : tout s'est arrêté 1 h 30. Réglé par l'utilisateur (plus de veille
-    sur secteur). À compter dans la rétro.
+  - **Rétro du 2026-12-25** (questionnaire <https://claude.ai/artifact/TpWpkLHPMbB1GPMWYkQ8kk>, mesures en tête) :
+    - décidé : relire avant de relancer tous les tests ; push anticipé d'une branche `wip-*` permis une fois par ticket
+      (`CLAUDE.md`) ; mode par crate de `check.sh` (`-p`), avec compilation incrémentale ; plus de construction finale dans la
+      CI des branches `wip-*` ; limite de charge d'`ovh-other` passée de 3 à 4 (agents-home) ;
+    - gardé tel quel : tests Linux sur OVH et sur la CI (aucun temps gagné à les enlever) ; pas d'alerte de CI rouge au
+      démarrage ; textes périmés laissés à la relecture finale ;
+    - à suivre au prochain ticket : attente sur OVH (45 commandes sur 91 en file) et vitesse des sites hébergés ; revenir à 3
+      s'ils ralentissent.
   - **#22, code terminé le 2026-12-25** : CD Mega CD, PlayStation et 3DO en `.zip` ou `.7z`, reconnus sans extraction puis
     extraits au lancement. Contrat et décisions de l'utilisateur : `docs/design/v8.1-archives-7z.md` §9.3 (§9.3.13).
     Relu lot par lot puis en entier (`code-review`, opus), sans bloquant. **Reste** : essai réel
     (`docs/guide-essai-8.1.1.md`), puis accord de l'utilisateur pour la fusion dans `main` et le tag `v8.1.1`.
-  - **Dettes du #22** :
+  - **Dettes du #22** (notées, aucun ticket pour le moment : choix de l'utilisateur) :
     - fichiers cachés du Finder (`__MACOSX/`, `._x`) : ignorés pour les CD seulement ; cartouches, disquettes et jeux DOS
       archivés peuvent être gênés (vu dans le code, pas essayé) ;
     - bandeau BIOS de la bibliothèque : région déduite du nom, pas celle lue sur le CD extrait ;
@@ -45,7 +42,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - « FILE NOT FOUND » sur Maniac Mansion C64 : mauvaise face insérée, pas un défaut (utilisateur, 2026-12-25).
 - Maniac Mansion Amiga ne démarre pas sur le Mac, en `.7z` comme décompressé : pas un défaut du `.7z`.
 - **v8.1.0 publiée** le 2026-12-25 (tag sur 88d1234, posé par l'utilisateur), CI verte ; #19 et #14 fermés.
-- **Suite** : rétro, essai réel de la 8.1.1, puis livraison. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
+- **Suite** : essai réel de la 8.1.1 (fiche <https://claude.ai/artifact/TDqmSkRwaZznrKVVY1BsJB>, base `essais`, f01 à f11 ; ne pas y
+  écrire ; build `fded20f`), puis livraison. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 
