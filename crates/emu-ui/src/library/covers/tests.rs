@@ -242,6 +242,10 @@ fn keys_and_queries() {
     g.sha1 = Some([0xab; 20]);
     assert_eq!(cover_key(&g), "ab".repeat(20));
     g.sha1 = None;
+    g.crc32 = Some(0x0012_abcd);
+    g.size = 4096;
+    assert_eq!(cover_key(&g), "crc32-0012abcd-4096");
+    g.crc32 = None;
     let k = cover_key(&g);
     assert!(k.starts_with("path-") && k.len() == 21, "{k}");
     assert!(
@@ -254,6 +258,73 @@ fn keys_and_queries() {
         system(&g.system).unwrap().libretro_name().unwrap()
     );
     assert!(!q.file_name.is_empty());
+}
+
+/// Real scan of `<tmp>/roms`.
+fn scanned(db: &mut Library, roms: &Path) -> Vec<Game> {
+    let options = ScanOptions {
+        roots: vec![roms.to_owned()],
+        ..ScanOptions::default()
+    };
+    db.scan(&options, &AtomicBool::new(false), &mut |_| {})
+        .unwrap();
+    db.games().unwrap()
+}
+
+#[test]
+fn the_cover_of_a_7z_follows_its_file_and_changes_with_its_content() {
+    let tmp = crate::test_dir::TestDir::new();
+    let roms = tmp.path().join("roms");
+    let sub = roms.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let mut db = Library::open_in_memory().unwrap();
+    let old = roms.join("a.7z");
+    crate::test_archive::write_7z(&old, &[("a.md", &[1; 600])]);
+    let first = scanned(&mut db, &roms).remove(0);
+    assert_eq!(first.sha1, None);
+    let key = cover_key(&first);
+    assert!(key.starts_with("crc32-") && key.ends_with("-600"), "{key}");
+
+    let new = sub.join("b.7z");
+    std::fs::rename(&old, &new).unwrap();
+    assert_eq!(cover_key(&scanned(&mut db, &roms)[0]), key);
+
+    // Another size, so that the file changes whatever its date.
+    std::fs::remove_file(&new).unwrap();
+    crate::test_archive::write_7z(&new, &[("a.md", &[2; 700])]);
+    assert_ne!(cover_key(&scanned(&mut db, &roms)[0]), key);
+}
+
+/// Discs and DOS folders are never hashed: the key of 8.0, so their cached covers are found again.
+#[test]
+fn the_keys_of_discs_and_dos_folders_are_those_of_8_0() {
+    let tmp = crate::test_dir::TestDir::new();
+    let roms = tmp.path().join("roms");
+    let cd = roms.join("megacd");
+    let dos = roms.join("dos").join("Monkey");
+    std::fs::create_dir_all(&cd).unwrap();
+    std::fs::create_dir_all(&dos).unwrap();
+    std::fs::write(
+        cd.join("Dune.cue"),
+        "FILE \"Dune.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    std::fs::write(cd.join("Dune.bin"), [0; 4704]).unwrap();
+    std::fs::write(dos.join("START.EXE"), b"MZ program").unwrap();
+    let mut db = Library::open_in_memory().unwrap();
+    let mut games = scanned(&mut db, &roms);
+    games.sort_by(|a, b| a.system.cmp(&b.system));
+    let systems: Vec<&str> = games.iter().map(|g| g.system.as_str()).collect();
+    assert_eq!(systems, ["dos", "megacd"]);
+    // Keys computed with the 8.0 for these paths.
+    let expected = [
+        ("/r/dos/Monkey", "path-c2e6e2dd114a1aa7"),
+        ("/r/megacd/Dune (Europe).cue", "path-237fd243b322d121"),
+    ];
+    for (game, (path, key)) in games.iter_mut().zip(expected) {
+        game.path = path.into();
+        assert_eq!(cover_key(game), key);
+    }
 }
 
 #[test]

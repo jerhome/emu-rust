@@ -223,7 +223,7 @@ impl Parser<'_> {
 
 /// Generated tree + manifest in a temporary folder; `None` (with a message) when python3 is missing.
 struct Generated {
-    _tmp: tempfile::TempDir,
+    _tmp: common::TestDir,
     out: PathBuf,
     roms: PathBuf,
     manifest: Json,
@@ -425,11 +425,11 @@ fn plan_matches_the_manifest_unit_by_unit() {
                 m.get("system").str()
             ));
         }
-        if u.candidates != m.get("candidates").strs() {
+        let want_candidates = m.get("candidates").strs();
+        if u.candidates != want_candidates {
             problems.push(format!(
-                "{id}: candidates {:?}, manifest {:?}",
-                u.candidates,
-                m.get("candidates").strs()
+                "{id}: candidates {:?}, manifest {want_candidates:?}",
+                u.candidates
             ));
         }
         let moves: BTreeSet<(String, String)> = u

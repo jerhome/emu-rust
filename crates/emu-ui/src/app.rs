@@ -10,8 +10,7 @@ use emu_library::InputDefault;
 use emu_runtime::{
     AudioConfig, AudioOutput, ContentSpec, CoreOption, CoreOptionCategory, Emulator,
     EmulatorOptions, GlWindow, InputBackend, InputFrame, LogLevel, M3uLaunch, MAX_BURST,
-    MediaPolicy, PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode,
-    core_id_from_path,
+    PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode, core_id_from_path,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -33,14 +32,14 @@ use crate::computer::vkbd::{
 };
 use crate::config::{MAX_SCALE, MIN_SCALE};
 use crate::config_computer::KeyboardModeChoice;
-use crate::content::{content_spec, direct_rules, with_launch};
 use crate::egui_layer::EguiLayer;
-use crate::game_identity::{ResolvedGame, resolve_game_with, state_load_needs_confirmation};
+use crate::game_identity::{StateLoad, state_load_plan};
 use crate::game_options::{GameOptions, LoadedGameOptions, effective_core_options_with};
 use crate::gamepad::{GamepadNotice, GamepadSettings, NavKey, PadBackend, PadMap, UnrecognizedPad};
 use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
 use crate::launch_firmware::{GameFacts, firmware_setup_for};
+use crate::launch_prepare::{ContentInput, PreparedGame, ResolvedLaunch, resolve_launch};
 use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
 use crate::ui::{
@@ -72,6 +71,47 @@ pub(crate) struct Detached {
     pub unrecognized_pads: Vec<UnrecognizedPad>,
 }
 
+// For the tests with the mock core, which only builds on Unix.
+#[cfg(all(test, unix))]
+impl App {
+    pub(crate) fn emulator(&mut self) -> &mut Emulator {
+        &mut self.emulator
+    }
+
+    pub(crate) fn add_disk_from_menu(&mut self, path: PathBuf) -> Option<&str> {
+        self.add_disk(path);
+        self.overlay.notice()
+    }
+
+    pub(crate) fn can_reset_disks(&mut self) -> bool {
+        self.refresh_disks();
+        self.disks_view.as_ref().is_some_and(|d| d.can_reset)
+    }
+
+    pub(crate) fn messages(&self) -> Vec<String> {
+        self.overlay.osd.history().map(|e| e.text.clone()).collect()
+    }
+
+    /// « Charger l'état » of the menu, or the shortcut; what is said since the launch, newest first.
+    pub(crate) fn ask_to_load(&mut self, from_menu: bool) -> (bool, Vec<String>) {
+        let loaded = self.request_load_state(from_menu);
+        (loaded, self.messages())
+    }
+
+    /// The save and load keys of the config; what they said.
+    pub(crate) fn try_states(&mut self) -> Vec<String> {
+        let keys = [
+            self.options.config.hotkeys.save_state,
+            self.options.config.hotkeys.load_state,
+        ];
+        for code in keys {
+            let action = self.options.config.hotkeys.action_for(code);
+            self.state_hotkey(action.expect("bound"));
+        }
+        self.messages()
+    }
+}
+
 /// Why a hosted game ends to be started again by the library.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Restart {
@@ -80,9 +120,8 @@ pub(crate) enum Restart {
     /// « Réinitialiser les disquettes »: delete `<saves_core_dir>/<game>.disks` first.
     ResetDisks {
         saves_core_dir: PathBuf,
-        game: String,
-        /// Folder actually used by this session (`<game> (n).disks` for a same-name game); `None` without
-        /// working copies.
+        /// Folder actually used by this session (`<game> (n).disks` for a same-name game). `None` (nothing copied,
+        /// or a temporary copy): no folder of disks is touched, none is guessed from the name of the game.
         work_dir: Option<PathBuf>,
         /// Save files the core wrote for this game (`game_saves`, design v3.0 §3.5.3); `None` when the core
         /// declares none or the game has no content name.
@@ -102,21 +141,64 @@ pub(crate) struct CoreGameFiles {
     pub adopt_marker: Option<PathBuf>,
 }
 
+/// A reset that stopped.
+#[derive(Debug)]
+pub(crate) struct ResetFailed {
+    /// The floppies were already reset.
+    pub disks_reset: bool,
+    pub error: emu_runtime::RuntimeError,
+}
+
 impl Restart {
+    /// [`Self::apply`] for the host: deletes, then `Some` with what to tell the player, through `clean`, when the
+    /// reset failed. The game is then not started again.
+    pub(crate) fn reset_and_report(
+        &self,
+        title: &str,
+        clean: impl Fn(&str) -> String,
+    ) -> Option<String> {
+        let reset = matches!(self, Self::ResetDisks { .. });
+        match self.apply() {
+            Ok(_) => {
+                if reset {
+                    tracing::info!("disquettes réinitialisées");
+                }
+                None
+            }
+            Err(ResetFailed { disks_reset, error }) => {
+                let why = crate::ui::text::preparation_error(&error);
+                let message = clean(&if disks_reset {
+                    text::reset_partly_failed(title, &why)
+                } else {
+                    text::reset_failed(title, &why)
+                });
+                tracing::warn!("{message}");
+                Some(message)
+            }
+        }
+    }
+
     /// Deletes the working copies of the game and the save files the core wrote for it (`ResetDisks` only). The
     /// core must be unloaded. `true` when something was deleted.
-    pub(crate) fn apply(&self) -> Result<bool, emu_runtime::RuntimeError> {
+    pub(crate) fn apply(&self) -> Result<bool, ResetFailed> {
         match self {
             Restart::Plain => Ok(false),
             Restart::ResetDisks {
                 saves_core_dir,
-                game,
                 work_dir,
                 core_files,
             } => {
+                // First: a refusal (another window) must leave everything in place.
                 let copies = match work_dir {
-                    Some(dir) => emu_runtime::reset_work_dir(saves_core_dir, dir),
-                    None => emu_runtime::reset_working_copies(saves_core_dir, game),
+                    Some(dir) => {
+                        emu_runtime::reset_work_dir(saves_core_dir, dir).map_err(|error| {
+                            ResetFailed {
+                                disks_reset: false,
+                                error,
+                            }
+                        })?
+                    }
+                    None => false,
                 };
                 let files = match core_files {
                     Some(f) => {
@@ -135,8 +217,13 @@ impl Restart {
                         tracing::warn!("marqueur de non-reprise non écrit : {e}");
                     }
                 }
-                let deleted_files = !files?.is_empty();
-                Ok(copies? || deleted_files)
+                let deleted_files = !files
+                    .map_err(|error| ResetFailed {
+                        disks_reset: copies,
+                        error,
+                    })?
+                    .is_empty();
+                Ok(copies || deleted_files)
             }
         }
     }
@@ -223,7 +310,7 @@ pub(crate) struct App {
     slot: u8,
     next_flush: Instant,
     fullscreen: bool,
-    overlay: Overlay,
+    pub(crate) overlay: Overlay,
     /// `created_unix` per slot; refreshed when the menu opens and after a save (reading a slot verifies the file).
     slots: Vec<Option<u64>>,
     core_options: Vec<CoreOption>,
@@ -257,6 +344,9 @@ pub(crate) struct App {
     /// Save files of the core deleted with the working copies (« Réinitialiser »).
     core_files: Option<CoreGameFiles>,
     states_warned: bool,
+    /// Tests: the overlay opens although nothing can draw it here.
+    #[cfg(test)]
+    pub(crate) menu_without_window: bool,
     /// Core reading DOS game folders (dosbox_pure): boot program and reset entries of the menu.
     dos: bool,
     /// The core reads the sticks (`cores.toml` `analog`, ADR 0016 amended; DualShock mode for `pad_devices`).
@@ -361,9 +451,9 @@ fn launch_what(
     }
 }
 
-pub(crate) fn run(options: LaunchOptions) -> Result<(), UiError> {
+pub(crate) fn run(options: LaunchOptions, prepared: Option<PreparedGame>) -> Result<(), UiError> {
     let event_loop = EventLoop::new().map_err(|e| UiError::EventLoop(e.to_string()))?;
-    let mut app = App::build(options, false)?;
+    let mut app = App::build(options, prepared, false)?;
     let (pad, notice) = open_gamepad(app.options.gamepad, &app.options.config);
     app.set_gamepad(pad);
     if let Some(notice) = notice {
@@ -457,18 +547,33 @@ impl ApplicationHandler for Standalone {
 impl App {
     /// Loads the core and the game; no window yet (`resumed` creates one, or the library host lends its own
     /// through [`App::attach`]).
-    pub(crate) fn build(mut options: LaunchOptions, hosted: bool) -> Result<Self, UiError> {
+    ///
+    /// `prepared`: the content of `options` already extracted. The witness of the launch is written here, hence after
+    /// that extraction.
+    pub(crate) fn build(
+        mut options: LaunchOptions,
+        prepared: Option<PreparedGame>,
+        hosted: bool,
+    ) -> Result<Self, UiError> {
         let core_id = core_id_from_path(&options.core);
         let prefs = crate::cores_ui::preferences(&options.config.cores);
         let typed_id = CoreId::new(&core_id);
-        let spec = match (&options.spec, &typed_id) {
-            // Planned by the library (`plan_disc_launch`: the discs of a CD game).
-            (Some(spec), _) => spec.clone(),
-            (None, Some(id)) => {
-                dos::spec_for_content(&options.content, &prefs, id).map_err(UiError::Content)?
-            }
-            (None, None) => content_spec(&core_id, &options.content, &prefs),
+        let (prepared, resolved) = match prepared {
+            Some(game) => (Some(game.launch), game.resolved),
+            None => (None, resolve_launch(&ContentInput::from(&options))?),
         };
+        let ResolvedLaunch {
+            spec,
+            identity,
+            mut game_options,
+            options_path: game_options_path,
+            options_inherited,
+            resolution_failed,
+            working_copy,
+            launch_kind,
+            launch_warning,
+            save_scope,
+        } = resolved;
         // The game's system (library entry, else the content's extension and header for the CLI): firmware
         // table, « Réglages » section, default input mode and « CD » menu (design v6.0 §3.5).
         let game_database = options.game_system.clone().or_else(|| {
@@ -481,32 +586,6 @@ impl App {
             region: options.region,
         };
         let no_game = spec == ContentSpec::NoGame;
-        let working_copy = matches!(
-            &spec,
-            ContentSpec::Media { rules, .. } if rules.policy == MediaPolicy::WorkingCopy
-        );
-        let save_scope = crate::content::save_scope(&prefs, &core_id);
-        let ResolvedGame {
-            spec,
-            identity,
-            options_path: game_options_path,
-            options_inherited,
-            resolution_failed,
-        } = resolve_game_with(&core_id, spec, &options.dirs, save_scope);
-        let mut game_options = GameOptions::load(&game_options_path);
-        let spec = with_default_start(spec, game_options.options.dos.start.as_deref());
-        let launch_kind = typed_id
-            .as_ref()
-            .map_or(M3uLaunch::None, |id| crate::content::m3u_launch(&prefs, id));
-        let (launch, launch_warning) = launch_text(
-            options.launch.as_deref(),
-            &game_options.options,
-            launch_kind,
-        )
-        .map_err(UiError::Content)?;
-        let spec = with_launch(spec, launch.as_deref(), launch_kind, || {
-            direct_rules(&prefs, &core_id)
-        });
         let frontend_options = typed_id
             .as_ref()
             .map(|id| prefs.frontend_options(id))
@@ -576,34 +655,36 @@ impl App {
             &options.dirs.cache_dir(),
             &launch_what(&options, &core_id, system_info),
         );
-        let mut emulator = Emulator::load_content_as(
-            &options.core,
-            spec,
-            identity,
-            EmulatorOptions {
-                system_dir: options.dirs.system.clone(),
-                save_dir: options.dirs.saves.clone(),
-                state_dir: options.dirs.states.clone(),
-                assets_dir: options.dirs.assets.clone(),
-                core_variables,
-                cache_dir: options.dirs.cache_dir(),
-                provide_vfs: typed_id.as_ref().is_some_and(|id| prefs.provides_vfs(id)),
-                restore_added_disks: true,
-                core_save_scope: save_scope,
-                fastforward_override: options.auto_fast_load
-                    && options.config.computer.auto_fast_load
-                    && typed_id
-                        .as_ref()
-                        .is_some_and(|id| prefs.fastforward_override(id)),
-                variable_state_size: typed_id
+        let emulator_options = EmulatorOptions {
+            system_dir: options.dirs.system.clone(),
+            save_dir: options.dirs.saves.clone(),
+            state_dir: options.dirs.states.clone(),
+            assets_dir: options.dirs.assets.clone(),
+            core_variables,
+            cache_dir: options.dirs.cache_dir(),
+            provide_vfs: typed_id.as_ref().is_some_and(|id| prefs.provides_vfs(id)),
+            restore_added_disks: true,
+            core_save_scope: save_scope,
+            fastforward_override: options.auto_fast_load
+                && options.config.computer.auto_fast_load
+                && typed_id
                     .as_ref()
-                    .is_some_and(|id| prefs.variable_state_size(id)),
-                // Pad mode of the game (design v7.0 §2.4); empty = JOYPAD on every port, as in 6.0.
-                port_devices: launch_pad
-                    .map(|(_, id)| crate::pad_mode::port_devices(id))
-                    .unwrap_or_default(),
-            },
-        )?;
+                    .is_some_and(|id| prefs.fastforward_override(id)),
+            variable_state_size: typed_id
+                .as_ref()
+                .is_some_and(|id| prefs.variable_state_size(id)),
+            // Pad mode of the game (design v7.0 §2.4); empty = JOYPAD on every port, as in 6.0.
+            port_devices: launch_pad
+                .map(|(_, id)| crate::pad_mode::port_devices(id))
+                .unwrap_or_default(),
+            // Both for a `.7z` the emulator extracts itself. Written out: a default gate would be another one.
+            archive_cache_bytes: options.config.library.archive_cache_bytes(),
+            decode_gate: crate::library::decode_gate(),
+        };
+        let mut emulator = match prepared {
+            Some(game) => Emulator::load_prepared(&options.core, game, identity, emulator_options)?,
+            None => Emulator::load_content_as(&options.core, spec, identity, emulator_options)?,
+        };
         let dos_core = typed_id
             .as_ref()
             .is_some_and(|id| prefs.folder_policy(id).is_some());
@@ -804,6 +885,14 @@ impl App {
                 .osd
                 .push(banner, OsdLevel::Warn, Duration::from_secs(12), now);
         }
+        if emulator.added_disks_not_restored() {
+            overlay.osd.push(
+                text::ADDED_DISKS_NOT_RESTORED,
+                OsdLevel::Warn,
+                Duration::from_secs(10),
+                now,
+            );
+        }
         if let Some(notice) = emulator.prepared_media().and_then(|p| p.notice.as_ref()) {
             let hidden = text::HiddenFolders::of(&options.dirs, &options.config);
             overlay.osd.push(
@@ -890,6 +979,8 @@ impl App {
             content_files,
             core_files,
             states_warned: false,
+            #[cfg(test)]
+            menu_without_window: false,
             dos: dos_core,
             // A core with `pad_devices` reads the sticks in DualShock mode only (design v7.0 §3.5).
             analog: match pad_mode {
@@ -1059,6 +1150,34 @@ impl App {
         }
     }
 
+    /// Disk menu: « ajouter une image ».
+    fn add_disk(&mut self, path: PathBuf) {
+        if crate::launch_prepare::refuses_added_disk(
+            &self.options.dirs,
+            &self.options.config,
+            &self.core_id,
+            &path,
+        ) {
+            self.overlay.set_notice(text::DOS_7Z_ADDED);
+        } else {
+            match self.emulator.disks().map(|mut d| d.add(&path)) {
+                Some(Ok(_)) => {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.content_files.push(path);
+                    self.overlay.set_notice(text::disk_added(&name));
+                }
+                Some(Err(e)) => self
+                    .overlay
+                    .set_notice(self.for_user(&text::disk_error(&e))),
+                None => self.overlay.set_notice(text::NO_DISK_CONTROL),
+            }
+        }
+        self.refresh_disks();
+    }
+
     /// Writes `game-options/<core>/<game>.toml` if something changed; an invalid file is never overwritten.
     fn save_game_options(&mut self) {
         if !std::mem::take(&mut self.game_options_dirty) {
@@ -1091,7 +1210,8 @@ impl App {
             .iter()
             .map(|e| e.to_ascii_lowercase())
             .collect();
-        let can_reset = self.hosted && self.working_copy;
+        // The disks saved for the game are not those of a temporary session: nothing of them to reset there.
+        let can_reset = self.hosted && self.working_copy && !self.emulator.is_unprotected();
         let saves_core_dir = self.options.dirs.saves.join(&self.core_id);
         let work_dir = self.emulator.work_dir();
         let orphans = work_dir.as_ref().filter(|d| d.is_dir()).map(|dir| {
@@ -1215,7 +1335,7 @@ impl App {
             Err(e) => {
                 tracing::warn!("nettoyage des copies : {e}");
                 self.overlay
-                    .set_notice(self.for_user(&text::clean_failed(&e)));
+                    .set_notice(self.for_user(&text::clean_failed(&text::runtime_reason(&e))));
             }
         }
         self.refresh_disks();
@@ -1262,7 +1382,7 @@ impl App {
                 }
             }
             Err(e) => {
-                let shown = self.for_user(&text::disk_failed(&e));
+                let shown = self.for_user(&text::disk_error(&e));
                 self.overlay.osd.error(shown, now);
             }
         }
@@ -1306,9 +1426,8 @@ impl App {
         }
         let next = toggle_joyport(if joy.port == 1 { "1" } else { "2" });
         if let Err(e) = self.emulator.set_option(JOYPORT_OPTION, next) {
-            self.overlay
-                .osd
-                .error(text::option_failed(&e), Instant::now());
+            let shown = self.for_user(&text::option_failed(&e));
+            self.overlay.osd.error(shown, Instant::now());
             return;
         }
         joy.port = if next == "1" { 1 } else { 2 };
@@ -1430,21 +1549,33 @@ impl App {
         if !self.hosted {
             return;
         }
-        self.restart = Some(if reset_disks {
-            Restart::ResetDisks {
-                saves_core_dir: self.options.dirs.saves.join(&self.core_id),
-                game: self.emulator.game_name().to_owned(),
-                work_dir: self.emulator.work_dir(),
-                core_files: self.core_files.clone(),
+        let restart = if reset_disks {
+            match self.reset_restart() {
+                Ok(restart) => restart,
+                Err(_) => {
+                    self.overlay.set_notice(text::RESET_UNPROTECTED);
+                    return;
+                }
             }
         } else {
             Restart::Plain
-        });
+        };
+        self.restart = Some(restart);
         self.exit(event_loop);
+    }
+
+    /// What the library does once this game is closed, to reset its disks.
+    pub(crate) fn reset_restart(&self) -> Result<Restart, emu_runtime::RuntimeError> {
+        Ok(Restart::ResetDisks {
+            saves_core_dir: self.options.dirs.saves.join(&self.core_id),
+            work_dir: self.emulator.work_dir_to_reset()?,
+            core_files: self.core_files.clone(),
+        })
     }
 
     fn warn_states_once(&mut self) {
         if self.emulator.prepared_media().is_some()
+            && !self.emulator.is_unprotected()
             && !std::mem::replace(&mut self.states_warned, true)
         {
             self.overlay.osd.push(
@@ -1570,8 +1701,17 @@ impl App {
         self.categories = self.emulator.option_categories();
     }
 
+    /// Without egui (GL too old for it), no screen can be opened.
+    fn has_menu(&self) -> bool {
+        #[cfg(test)]
+        if self.menu_without_window {
+            return true;
+        }
+        self.egui.is_some()
+    }
+
     fn open_screen(&mut self, screen: Screen) {
-        if self.egui.is_none() {
+        if !self.has_menu() {
             return;
         }
         if screen == Screen::VirtualKeyboard {
@@ -1608,7 +1748,7 @@ impl App {
         self.request_redraw();
     }
 
-    fn close_overlay(&mut self) {
+    pub(crate) fn close_overlay(&mut self) {
         self.overlay.close();
         self.save_config();
         self.save_game_options();
@@ -1679,10 +1819,10 @@ impl App {
                 tracing::info!("état {} sauvegardé ({})", self.slot, path.display());
                 self.overlay.osd.info(text::state_saved(self.slot), now);
             }
+            Err(emu_runtime::RuntimeError::UnprotectedSession) => self.refuse_states(),
             Err(e) => {
-                self.overlay
-                    .osd
-                    .error(text::state_save_failed(self.slot, &e), now);
+                let shown = self.for_user(&text::state_save_failed(self.slot, &e));
+                self.overlay.osd.error(shown, now);
             }
         }
         if self.overlay.is_open() {
@@ -1691,16 +1831,30 @@ impl App {
     }
 
     /// Load of the selected slot asked from the menu (`from_menu`), a keyboard shortcut or the pad. A state that
-    /// may come from another file of the same name asks first (default « Non »). `true` if the state was loaded.
+    /// may come from another file of the same name, or write to the floppies of another game (ADR 0027), asks first
+    /// (default « Non »). `true` if the state was loaded.
     fn request_load_state(&mut self, from_menu: bool) -> bool {
-        if !state_load_needs_confirmation(self.emulator.state_origin(self.slot)) {
-            return self.load_state();
+        // Before any question about the state.
+        if self.emulator.is_unprotected() {
+            self.refuse_states();
+            return false;
         }
-        if self.egui.is_none() {
+        let prefs = crate::cores_ui::preferences(&self.options.config.cores);
+        let keeps_paths = CoreId::new(&self.core_id)
+            .is_some_and(|id| crate::content::keeps_disk_paths(&prefs, &id));
+        let doubts = match state_load_plan(
+            self.emulator.state_origin(self.slot),
+            self.emulator.state_work_dir(self.slot),
+            keeps_paths,
+        ) {
+            StateLoad::Now => return self.load_state(),
+            StateLoad::Ask(doubts) => doubts,
+        };
+        if !self.has_menu() {
             // No menu to ask in (GL too old for egui): the safe answer.
             self.overlay
                 .osd
-                .error(text::STATE_LOAD_UNCONFIRMED, Instant::now());
+                .error(text::state_unconfirmed(doubts), Instant::now());
             return false;
         }
         if !from_menu {
@@ -1711,24 +1865,49 @@ impl App {
             slot: self.slot,
             from_menu,
             has_disks,
+            doubts,
         });
         self.request_redraw();
         false
     }
 
+    /// « Oui, charger ».
+    pub(crate) fn confirm_load_state(&mut self, slot: u8) {
+        self.slot = slot;
+        if self.load_state() {
+            self.close_overlay();
+        } else {
+            self.refresh_slots();
+        }
+    }
+
+    /// The save and load shortcuts, from the keyboard or the pad.
+    pub(crate) fn state_hotkey(&mut self, action: HotkeyAction) {
+        match action {
+            HotkeyAction::SaveState => self.save_state(),
+            HotkeyAction::LoadState => {
+                self.request_load_state(false);
+            }
+            _ => {}
+        }
+    }
+
+    fn refuse_states(&mut self) {
+        self.overlay.osd.error(text::STATES_REFUSED, Instant::now());
+    }
+
     fn load_state(&mut self) -> bool {
-        self.warn_states_once();
         let now = Instant::now();
         match self.emulator.load_state(self.slot) {
             Ok(()) => {
+                self.warn_states_once();
                 tracing::info!("état {} chargé", self.slot);
                 self.overlay.osd.info(text::state_loaded(self.slot), now);
                 true
             }
             Err(e) => {
-                self.overlay
-                    .osd
-                    .error(text::state_load_failed(self.slot, &e), now);
+                let shown = self.for_user(&text::state_load_failed(self.slot, &e));
+                self.overlay.osd.error(shown, now);
                 false
             }
         }
@@ -1758,9 +1937,8 @@ impl App {
 
     fn set_option(&mut self, key: &str, value: &str) {
         if let Err(e) = self.emulator.set_option(key, value) {
-            self.overlay
-                .osd
-                .error(text::option_failed(&e), Instant::now());
+            let shown = self.for_user(&text::option_failed(&e));
+            self.overlay.osd.error(shown, Instant::now());
             return;
         }
         if self.game_scope {
@@ -1828,12 +2006,7 @@ impl App {
                     }
                 }
                 UiAction::ConfirmLoadState(slot) => {
-                    self.slot = slot;
-                    if self.load_state() {
-                        self.close_overlay();
-                    } else {
-                        self.refresh_slots();
-                    }
+                    self.confirm_load_state(slot);
                 }
                 UiAction::Open(screen) => self.open_screen(screen),
                 UiAction::Back => self.go_back(),
@@ -1888,29 +2061,12 @@ impl App {
                     if let Some(mut d) = self.emulator.disks()
                         && let Err(e) = d.eject()
                     {
-                        let shown = self.for_user(&text::disk_failed(&e));
+                        let shown = self.for_user(&text::disk_error(&e));
                         self.overlay.osd.error(shown, Instant::now());
                     }
                     self.refresh_disks();
                 }
-                UiAction::AddDisk(path) => {
-                    let result = self.emulator.disks().map(|mut d| d.add(&path));
-                    match result {
-                        Some(Ok(_)) => {
-                            let name = path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_default();
-                            self.content_files.push(path);
-                            self.overlay.set_notice(text::disk_added(&name));
-                        }
-                        Some(Err(e)) => self
-                            .overlay
-                            .set_notice(self.for_user(&text::disk_error(&e))),
-                        None => self.overlay.set_notice(text::NO_DISK_CONTROL),
-                    }
-                    self.refresh_disks();
-                }
+                UiAction::AddDisk(path) => self.add_disk(path),
                 UiAction::ForgetDisk { copy, delete } => self.forget_disk(&copy, delete),
                 UiAction::AdoptOrphan(name) => self.adopt_orphan(&name),
                 UiAction::CleanCopies(names) => self.clean_copies(&names),
@@ -2005,10 +2161,7 @@ impl App {
                 self.emulator.reset();
                 self.overlay.osd.info(text::RESET_DONE, now);
             }
-            HotkeyAction::SaveState => self.save_state(),
-            HotkeyAction::LoadState => {
-                self.request_load_state(false);
-            }
+            HotkeyAction::SaveState | HotkeyAction::LoadState => self.state_hotkey(action),
             HotkeyAction::PrevSlot | HotkeyAction::NextSlot => {
                 let delta = if action == HotkeyAction::NextSlot {
                     1
@@ -2292,6 +2445,7 @@ impl App {
             && let (Some(egui), Some(window)) = (&mut self.egui, &self.window)
         {
             let data = UiData {
+                states_refused: self.emulator.is_unprotected(),
                 game: self.emulator.game_name(),
                 core_id: &self.profile,
                 style: self.style,
@@ -2733,7 +2887,7 @@ fn joyport_value(variables: &[(String, String)]) -> u8 {
 
 /// Launch text of this session (design v5.0 §4): `--launch` (refused when invalid: the message is the error),
 /// else `[media] launch` of the game (an invalid one is ignored with a warning, the game still starts).
-fn launch_text(
+pub(crate) fn launch_text(
     cli: Option<&str>,
     game: &GameOptions,
     kind: M3uLaunch,
@@ -2765,7 +2919,7 @@ fn emulator_layout_value(variables: &[(String, String)], key: &str) -> Option<St
 
 /// `[dos] start` of the game's options for a folder launched without an explicit program (« pour cette fois »
 /// wins). A remembered program that left the folder is ignored (the core's menu then shows).
-fn with_default_start(spec: ContentSpec, start: Option<&str>) -> ContentSpec {
+pub(crate) fn with_default_start(spec: ContentSpec, start: Option<&str>) -> ContentSpec {
     match spec {
         ContentSpec::Folder {
             dir,
@@ -2932,7 +3086,6 @@ mod tests {
         std::fs::write(core.join("other.save0.adf"), b"s").unwrap();
         let restart = Restart::ResetDisks {
             saves_core_dir: core.clone(),
-            game: "Jeu".to_owned(),
             work_dir: Some(own.clone()),
             core_files: Some(CoreGameFiles {
                 dir: core.clone(),
@@ -2947,6 +3100,81 @@ mod tests {
         assert!(!core.join("disk1.save0.adf").exists());
         assert!(core.join("other.save0.adf").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Without a folder of its own (temporary copy, or nothing copied), no folder is looked for by the game name.
+    #[test]
+    fn a_reset_never_guesses_the_folder_from_the_game_name() {
+        let root = tempfile::tempdir().unwrap();
+        let core = root.path().join("core");
+        let kept = core.join("Jeu.disks");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("a.st"), b"x").unwrap();
+        let restart = Restart::ResetDisks {
+            saves_core_dir: core.clone(),
+            work_dir: None,
+            core_files: None,
+        };
+        assert!(!restart.apply().unwrap());
+        assert!(kept.join("a.st").is_file());
+    }
+
+    #[test]
+    fn a_failure_after_the_disks_says_they_were_reset() {
+        let root = tempfile::tempdir().unwrap();
+        let core = root.path().join("core");
+        let folder = core.join("Jeu.disks");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.st"), b"x").unwrap();
+        let restart = Restart::ResetDisks {
+            saves_core_dir: core.clone(),
+            work_dir: Some(folder.clone()),
+            core_files: Some(CoreGameFiles {
+                dir: core.clone(),
+                // Refused by the runtime: the core's files are not looked for.
+                content_name: "a/b".to_owned(),
+                patterns: vec!["{game}.save".to_owned()],
+                adopt_marker: None,
+            }),
+        };
+        let why = restart
+            .reset_and_report("Jeu", |m| format!("{m} [net]"))
+            .expect("failed");
+        assert!(why.ends_with(" [net]"), "{why}");
+        assert!(!folder.exists());
+        assert!(
+            why.starts_with("Les disquettes de « Jeu » ont bien été réinitialisées"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_refused_reset_deletes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let core = root.path().join("core");
+        std::fs::create_dir(&core).unwrap();
+        let save = core.join("disk1.save0.adf");
+        std::fs::write(&save, b"s").unwrap();
+        let marker = core.join("Jeu.no-adopt");
+        let restart = Restart::ResetDisks {
+            saves_core_dir: core.clone(),
+            // Refused by the runtime: not a folder of this core.
+            work_dir: Some(root.path().join("elsewhere.disks")),
+            core_files: Some(CoreGameFiles {
+                dir: core.clone(),
+                content_name: "disk1".to_owned(),
+                patterns: vec!["{game}.save*.adf".to_owned()],
+                adopt_marker: Some(marker.clone()),
+            }),
+        };
+        let why = restart
+            .reset_and_report("Jeu\u{202E}x", str::to_owned)
+            .expect("refused");
+        assert!(
+            why.starts_with("La réinitialisation de « Jeu x » a échoué : "),
+            "{why}"
+        );
+        assert!(save.is_file() && !marker.exists());
     }
 
     #[test]

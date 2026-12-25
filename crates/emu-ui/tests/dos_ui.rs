@@ -79,6 +79,7 @@ impl Env {
             port_devices: Vec::new(),
             cache_dir: self.dirs.cache_dir(),
             provide_vfs,
+            ..EmulatorOptions::default()
         }
     }
 }
@@ -176,7 +177,7 @@ fn folder_game_from_the_command_line() {
     drop(emu);
     assert!(env.dirs.cache_dir().join("dosbox_pure/Jeu.zip").is_file());
     assert_eq!(tree(&game), before, "the user's folder is never written");
-    assert!(clear_dos_cache(&env.dirs, &config).unwrap() >= 10_000);
+    assert!(clear_dos_cache(&env.dirs, &config).unwrap().freed >= 10_000);
     assert!(!env.dirs.cache_dir().join("dosbox_pure/Jeu.zip").exists());
 }
 

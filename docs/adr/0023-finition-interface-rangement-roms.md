@@ -378,7 +378,7 @@ décompresse jamais** ; il ne suit aucun lien symbolique (un lien est laissé en
 
 | Unité | Contenu | Destination |
 |---|---|---|
-| Fichier seul | ROM de console, `.zip`, image unique (`.chd`, `.iso`, `.pbp`, `.adf`, `.st`, `.d64`…), avec le `.sbi` de même nom d'un `.chd` / `.pbp` / `.iso` PlayStation | `roms/<id>/<nom>` |
+| Fichier seul | ROM de console, `.zip`, `.7z` (8.1, ADR 0027), image unique (`.chd`, `.iso`, `.pbp`, `.adf`, `.st`, `.d64`…), avec le `.sbi` de même nom d'un `.chd` / `.pbp` / `.iso` PlayStation | `roms/<id>/<nom>` |
 | Jeu à plusieurs disquettes | groupe `(Disk N of M)` (`group_media`), mêmes règles que le scan | `roms/<id>/` (à plat, côte à côte) |
 | CD à plusieurs fichiers | `.cue` + pistes référencées (`cue_references`) + `.sbi` ; `.m3u` + ses disques et leurs pistes | `roms/<id>/<nom du .cue ou du .m3u>/` |
 | **Jeu à plusieurs CD sans `.m3u`** | le groupe `(Disc N)` **entier** : tous ses `.cue` (ou `.chd`) et toutes leurs pistes (`group_media` exige le même dossier, sinon le jeu serait éclaté en un jeu par disque) | `roms/<id>/<nom du groupe>/`, **un seul dossier** ; système sans `group_discs` (3DO) : une unité par disque |
@@ -403,8 +403,15 @@ système de fichiers sans liens physiques (FAT, exFAT).
 ligne : statut Sûre, raison « bibliothèque » (ses sauvegardes sont sous `<saves>/<core_id>/`, donc liées au
 système). Sinon, même ordre que le scan, appliqué « comme si aucun dossier ne décidait » :
 (1) sondes d'en-tête (`disc_info`, `probe_bin`, iNES, en-tête Mega Drive / 32X…) ; (2) empreinte dans un DAT importé
-(CRC32 / SHA1, série, piste 01) ; (3) contenu de l'archive (`.zip` : extensions des entrées ; une image CD dans un
-zip reste refusée, règle 2.1) ; (4) nom présent dans **un seul** DAT ; (5) extension propre à un seul système.
+(CRC32 / SHA1, série, piste 01) ; (3) contenu de l'archive (`.zip`, et `.7z` en 8.1 : extensions des entrées ; CD
+archivé : règle ci-dessous) ; (4) nom présent dans **un seul** DAT ; (5) extension propre à un seul système.
+
+**CD dans une archive** (amendement du 2026-12-22 pour la 8.1, règles revues par l'utilisateur le 2026-12-24 ; `.zip`
+et `.7z`) : remplace « une image CD dans un zip reste refusée ». CRC32 et tailles des pistes lus dans l'en-tête, `.cue`
+ignoré : piste 1 reconnue, sans autre piste qui la contredise ⇒ « Sûre » ; nom exact sans aucune piste reconnue ⇒
+« Suggérée » ; sinon « ambiguë ». Jamais « Sûre » par extension seule. Un `.bin` seul dans une archive, sans empreinte
+DAT ni en-tête lisible, suit la même règle. Détail : ADR 0027, « Recalage sur la 8.0 », point 3. Le CD ainsi rangé
+reste refusé au lancement jusqu'à la 8.1.1.
 
 - **Sûre** (bibliothèque, 1, 2, 3 ou 5) : cochée d'office.
 - **Suggérée** (4 ; jeu-dossier DOS ; zip pris pour du DOS ; **`.bin` sans en-tête**) : montrée **décochée**,

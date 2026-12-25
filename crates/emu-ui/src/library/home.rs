@@ -23,6 +23,7 @@ impl LibraryUi {
         let dialog_open = self.dialog.is_some()
             || self.cores.import.is_active()
             || self.snapshot_busy()
+            || self.preparing()
             || self.programs_open();
         let mut refilter = false;
         let search_id = Id::unique("library-search");
@@ -196,6 +197,9 @@ impl LibraryUi {
             if !self.unclassified.is_empty() && ui.small_button(text::UNCLASSIFIED_SHOW).clicked() {
                 let list = self.unclassified.clone();
                 self.open_dialog(super::Dialog::Unclassified(list));
+            }
+            if self.scan_errors.total > 0 && ui.small_button(text::SCAN_ERRORS_SHOW).clicked() {
+                self.open_dialog(super::Dialog::ScanErrors(self.scan_errors.clone()));
             }
             if !self.has_dat && !self.games.is_empty() {
                 super::weak(ui, text::NO_DAT);

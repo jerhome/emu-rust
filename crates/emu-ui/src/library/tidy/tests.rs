@@ -105,6 +105,15 @@ fn refusals_in_priority_order() {
     );
     assert_eq!(
         refusal(Busy {
+            extraction: true,
+            game: true,
+            scan: true,
+            ..Busy::default()
+        }),
+        Some(text::REFUSED_EXTRACTION)
+    );
+    assert_eq!(
+        refusal(Busy {
             no_db: true,
             ..Busy::default()
         }),
@@ -305,6 +314,15 @@ fn stage_machine_poll_and_close() {
 }
 
 #[test]
+fn a_name_of_the_dat_is_to_be_checked_only_when_it_is_a_suggestion() {
+    use emu_library::TidyReason::{DatName, Header};
+    assert!(text::reason(DatName, false).contains("à vérifier"));
+    let sure = text::reason(DatName, true);
+    assert!(sure.contains("nom exact") && !sure.contains("vérifier"));
+    assert_eq!(text::reason(Header, true), text::reason(Header, false));
+}
+
+#[test]
 fn texts_explain_every_block_in_french() {
     use emu_library::TidyBlock::*;
     let p = std::path::PathBuf::from("psx/Game.chd");
@@ -324,7 +342,6 @@ fn texts_explain_every_block_in_french() {
         },
         UngroupedTracks,
         Symlink,
-        DiscInArchive,
         DestinationNotPlainDir { dir: "psx".into() },
         OtherVolume,
         NoHardLinks,

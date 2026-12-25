@@ -1,25 +1,17 @@
 //! Scanner on generated fixtures (tempdir): no real ROM, no network.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
+use common::{set_mtime, write};
 use emu_library::{
     CoverKind, CoverState, Dat, DatEntry, Identification, Library, LibraryError, ScanOptions,
     ScanReport, hash_reader,
 };
-
-fn write(path: &Path, data: &[u8]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, data).unwrap();
-}
-
-fn set_mtime(path: &Path, secs: u64) {
-    let f = fs::OpenOptions::new().write(true).open(path).unwrap();
-    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
-        .unwrap();
-}
 
 fn rom(seed: u8, len: usize) -> Vec<u8> {
     (0..len)
@@ -36,7 +28,7 @@ fn entry(game: &str, data: &[u8], with_sha1: bool) -> DatEntry {
         rom_name: format!("{game}.bin"),
         size: h.size,
         crc32: h.crc32,
-        sha1: with_sha1.then_some(h.sha1),
+        sha1: h.sha1.filter(|_| with_sha1),
         serial: None,
         region: None,
     }

@@ -212,7 +212,8 @@ fn osd_expiry_and_cap() {
 
 // Headless egui passes: keyboard navigation works without a window or a pointer.
 
-struct Fixture {
+pub(crate) struct Fixture {
+    states_refused: bool,
     ctx: Context,
     config: Config,
     slots: Vec<Option<u64>>,
@@ -229,7 +230,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut slots = vec![None; 10];
         slots[0] = Some(1_795_100_400);
         Self {
@@ -252,6 +253,7 @@ impl Fixture {
             disks: None,
             overrides: BTreeMap::new(),
             dos: false,
+            states_refused: false,
             hosted: false,
             eightbit: EightBitView::default(),
             pad_dualshock: None,
@@ -314,6 +316,7 @@ impl Fixture {
 
     fn data(&self, slot: u8) -> UiData<'_> {
         UiData {
+            states_refused: self.states_refused,
             game: "jeu",
             core_id: "mock",
             style: PadStyle::Generic,
@@ -339,6 +342,15 @@ impl Fixture {
     }
 
     /// Sends keys one per pass (focus moves at the end of a pass), returns every action.
+    /// The keys pressed on a window just opened (its first passes only measure it).
+    /// For the tests with the mock core, which only builds on Unix.
+    #[cfg(unix)]
+    pub(crate) fn answer(&self, overlay: &mut Overlay, keys: &[Key]) -> Vec<UiAction> {
+        self.pass(overlay, 0, &[]);
+        self.pass(overlay, 0, &[]);
+        self.keys(overlay, 0, keys)
+    }
+
     fn keys(&self, overlay: &mut Overlay, slot: u8, keys: &[Key]) -> Vec<UiAction> {
         let mut all = Vec::new();
         for k in keys {
@@ -850,6 +862,11 @@ fn options_scope_row_switches_to_this_game() {
     assert_eq!(actions, vec![UiAction::SetGameScope(true)]);
 }
 
+const OTHER_FILE: StateDoubts = StateDoubts {
+    other_content: true,
+    other_disks: false,
+};
+
 fn slot_fixture_menu(f: &Fixture, confirm: ConfirmLoad) -> Overlay {
     let mut o = Overlay::default();
     o.open(Screen::Menu);
@@ -866,6 +883,7 @@ fn state_confirmation_defaults_to_no() {
         slot: 0,
         from_menu: true,
         has_disks: true,
+        doubts: OTHER_FILE,
     };
     // From the menu: Enter on the focused « Non » goes back to the menu, nothing loaded.
     let mut o = slot_fixture_menu(&f, confirm);
@@ -891,12 +909,42 @@ fn state_confirmation_defaults_to_no() {
     assert_eq!(f.keys(&mut o, 0, &[Key::Enter]), vec![UiAction::Resume]);
 }
 
+/// One question, whatever the number of reasons to ask it.
+#[test]
+fn a_state_confirmation_says_every_risk_at_once() {
+    let said = |other_content, other_disks| {
+        text::state_confirm(&ConfirmLoad {
+            slot: 2,
+            from_menu: true,
+            has_disks: true,
+            doubts: StateDoubts {
+                other_content,
+                other_disks,
+            },
+        })
+    };
+    let (name, disks) = (
+        "autre fichier du même nom",
+        "d'autres disquettes que celles de la partie",
+    );
+    assert!(said(true, false).contains(name) && !said(true, false).contains(disks));
+    assert!(!said(false, true).contains(name) && said(false, true).contains(disks));
+    assert!(said(true, true).contains(name) && said(true, true).contains(disks));
+    assert!(said(true, true).starts_with("État 2 : "));
+}
+
+#[test]
+fn starting_over_says_what_becomes_of_the_states() {
+    assert!(text::DISKS_RESET_CONFIRM.contains("sauvegardes d'état faites avant"));
+}
+
 #[test]
 fn back_cancels_a_state_confirmation() {
     let confirm = ConfirmLoad {
         slot: 3,
         from_menu: true,
         has_disks: false,
+        doubts: OTHER_FILE,
     };
     let mut o = Overlay::default();
     o.open(Screen::Menu);
@@ -1137,4 +1185,30 @@ fn launch_text_is_edited_by_keyboard() {
     o.back();
     assert!(o.launch_edit.is_none());
     assert_eq!(o.screen(), Some(Screen::CoreOptions));
+}
+
+/// « Jouer quand même »: both state rows are greyed, with the reason.
+#[test]
+fn states_refused_are_greyed_and_explained() {
+    let mut f = Fixture::new();
+    f.states_refused = true;
+    f.slots[0] = Some(1);
+    for n in 0..8 {
+        let mut o = opened(Screen::Menu, &f);
+        let mut keys = vec![Key::ArrowDown; n];
+        keys.push(Key::Enter);
+        let actions = f.keys(&mut o, 0, &keys);
+        assert!(
+            !actions
+                .iter()
+                .any(|a| matches!(a, UiAction::SaveState | UiAction::LoadState)),
+            "{actions:?}"
+        );
+    }
+    let mut o = opened(Screen::Menu, &f);
+    assert!(
+        f.painted(&mut o)
+            .iter()
+            .any(|t| t.text == text::STATES_REFUSED)
+    );
 }

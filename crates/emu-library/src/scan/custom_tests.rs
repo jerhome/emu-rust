@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::archive::tests::sevenz;
 use crate::custom::{CustomSystemDraft, DefinitionOrigin, write_custom};
 use crate::{DatSource, Library};
 
@@ -185,6 +186,9 @@ fn a_game_under_the_folder_of_a_custom_system_belongs_to_it() {
         &roms.join("dmoone").join("Packed.zip"),
         &[("inner.dmo", blob(2))],
     );
+    let inner = [("inner.dmo", &blob(2)[..])];
+    let packed = sevenz::write(sevenz::Method::Lzma2, true, &inner, &[]);
+    fs::write(roms.join("dmoone").join("Packed.7z"), packed).unwrap();
     // `.bin` is an extension of the Mega Drive too: the folder decides.
     put(&roms.join("dmoone").join("Raw.bin"), 3);
     put(&roms.join("megadrive").join("Raw.bin"), 4);
@@ -204,6 +208,7 @@ fn a_game_under_the_folder_of_a_custom_system_belongs_to_it() {
     };
     assert_eq!(system("dmoone/Game.dmo"), "dmoone");
     assert_eq!(system("dmoone/Packed.zip"), "dmoone");
+    assert_eq!(system("dmoone/Packed.7z"), "dmoone");
     assert_eq!(system("dmoone/Raw.bin"), "dmoone");
     assert_eq!(system("megadrive/Raw.bin"), "megadrive");
     assert_eq!(system("dmotwo/Hero.gb"), "dmotwo");
@@ -212,6 +217,67 @@ fn a_game_under_the_folder_of_a_custom_system_belongs_to_it() {
     assert_eq!(system("misc/Loose.bin"), "megadrive");
     assert!(rows["dmoone/Game.dmo"].2, "pinned by its folder");
     assert_eq!((report.unclassified, report.errors.len()), (0, 0));
+}
+
+/// Title, entry and recognition by the DAT of the system.
+#[test]
+fn both_archive_formats_give_the_same_game_of_a_custom_system() {
+    let tmp = tempfile::tempdir().unwrap();
+    let roms = roms(&tmp);
+    let folder = roms.join("dmoone");
+    zip_of(&folder.join("Packed.zip"), &[("in/inner.dmo", blob(2))]);
+    let inner = [("in/inner.dmo", &blob(2)[..])];
+    let packed = sevenz::write(sevenz::Method::Lzma2, true, &inner, &[]);
+    fs::write(folder.join("Packed.7z"), packed).unwrap();
+    let systems = tempfile::tempdir().unwrap();
+    let with = five_customs(systems.path());
+    for (in_dat, title) in [(false, "Packed"), (true, "Known (World)")] {
+        let mut lib = Library::open_in_memory().unwrap();
+        if in_dat {
+            // `import_dat` only knows the published catalog.
+            let source = DatSource::NoIntro.id();
+            let crc32 = crc32fast::hash(&blob(2));
+            lib.conn
+                .execute_batch(&format!(
+                    "INSERT INTO dat_info (system, source, name, entries, imported_unix)
+                     VALUES ('dmoone', '{source}', 'test', 1, 1);
+                     INSERT INTO dat_entry (system, source, game, rom_name, size, crc32)
+                     VALUES ('dmoone', '{source}', 'Known (World)', 'k.dmo', 4096, {crc32});"
+                ))
+                .unwrap();
+        }
+        let report = scan_in(&mut lib, with, &roms);
+        assert_eq!((report.added, report.errors.len()), (2, 0));
+        let mut stmt = lib
+            .conn
+            .prepare("SELECT system, title, entry, size, crc32, identification FROM game")
+            .unwrap();
+        let games: Vec<(String, String, String, i64, i64, String)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(games.len(), 2);
+        assert_eq!(games[0], games[1]);
+        assert_eq!(
+            (
+                games[0].0.as_str(),
+                games[0].1.as_str(),
+                games[0].2.as_str()
+            ),
+            ("dmoone", title, "inner.dmo")
+        );
+        assert_eq!(games[0].5 != "unknown", in_dat, "{}", games[0].5);
+    }
 }
 
 #[test]

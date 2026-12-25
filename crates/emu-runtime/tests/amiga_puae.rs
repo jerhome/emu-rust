@@ -5,6 +5,9 @@
 //! `cargo test -p emu-runtime --test amiga_puae -- --ignored`. Set `EMU_UPDATE_FINGERPRINTS=1` to (re)write
 //! `tests/fingerprints/amiga-puae.txt` after inspecting the PNGs in `target/test-output/amiga/`.
 
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -73,6 +76,7 @@ fn options(dir: &Path) -> EmulatorOptions {
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     }
 }
 
@@ -344,4 +348,45 @@ fn two_disks_df0_and_df1_work_on_copies() {
     check_fingerprint("two-disks-df0-first", 900, first);
     // Originals untouched, whatever the core wrote.
     assert_eq!((sha(&boot), sha(&blank)), (b0, k0));
+}
+
+/// puae reads `.7z` files itself: the disks are extracted all the same, to keep what is written.
+#[test]
+#[ignore = "needs puae and the Amiga test disks: scripts/fetch-test-assets.sh"]
+fn disks_of_a_7z_are_working_copies() {
+    let _guard = lock();
+    let dir = out_dir("sevenz");
+    let (boot, blank) = (boot_adf(), blank_adf(&dir, "SECOND"));
+    let (first, second) = (fs::read(&boot).unwrap(), fs::read(&blank).unwrap());
+    let files = [("g/Disk 2.adf", &second[..]), ("g/Disk 1.adf", &first)];
+    let archive = dir.join("Game.7z");
+    fs::write(
+        &archive,
+        sevenz::write(sevenz::Method::Lzma2, true, &files, &[]),
+    )
+    .unwrap();
+    let before = sha(&archive);
+    let session = |spec: ContentSpec, data: &str| {
+        let mut emu = load(spec, &dir.join(data));
+        assert!(emu.system_info().valid_extensions.iter().any(|e| e == "7z"));
+        let images = emu.prepared_media().unwrap().images.clone();
+        let work = emu.work_dir().unwrap();
+        assert!(images.iter().all(|i| i.parent() == Some(&*work)));
+        run(&mut emu, &mut NullInput, 900);
+        (emu.frame().fingerprint(), images)
+    };
+    let (plain, _) = session(media("Game", &[&boot, &blank]), "data-adf");
+    let (packed, images) = session(media("Game", &[&archive]), "data-7z");
+    let names: Vec<_> = images.iter().map(|i| i.file_name().unwrap()).collect();
+    assert_eq!(names, ["Disk 1.adf", "Disk 2.adf"]);
+    assert_eq!(packed, plain);
+    let mut written = fs::read(&images[1]).unwrap();
+    *written.last_mut().unwrap() ^= 0xFF;
+    fs::write(&images[1], &written).unwrap();
+    assert_eq!(
+        session(media("Game", &[&archive]), "data-7z").1,
+        images.clone()
+    );
+    assert_eq!(fs::read(&images[1]).unwrap(), written);
+    assert_eq!(sha(&archive), before);
 }

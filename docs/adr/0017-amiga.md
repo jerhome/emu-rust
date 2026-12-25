@@ -193,7 +193,8 @@ Faits vérifiés le 2026-11-20 :
 | `.lha` (WHDLoad) | oui (DAT WHDLoad) | natif (WHDLoad intégré au core) | direct (jamais écrit ; sauvegardes dans `saves/`) |
 | `.hdf`, `.hdz` | oui | natif | copie de travail, limite 2 Gio ; disque plein ⇒ copie partielle supprimée, erreur claire |
 | `.zip` | oui (contenu lu sans extraction) | images de disquette ⇒ extraites par le frontend dans la copie de travail (règles 2.0) ; sinon (installation WHDLoad décompressée) passé tel quel au core | selon le contenu |
-| `.7z`, `.rp9`, `.uae`, CD (`.cue`, `.iso`, `.chd`…), `.slave`, `.info`, dossier | non | `--rom` seulement, passé tel quel | direct, sans garantie (écritures perdues pour `.7z`) |
+| `.7z` (8.1, ADR 0027) | oui (en-tête lu sans décompresser) | images de disquette ⇒ extraites par le frontend dans la copie de travail, comme un `.zip` ; sinon passé tel quel si le core liste `7z` | selon le contenu |
+| `.rp9`, `.uae`, CD (`.cue`, `.iso`, `.chd`…), `.slave`, `.info`, dossier | non | `--rom` seulement, passé tel quel | direct, sans garantie |
 
 ### 6. Disquettes (DF0-DF3) et écritures
 
@@ -311,7 +312,8 @@ Faits vérifiés le 2026-11-20 :
   automatiques tournent uniquement sur AROS intégré + Amiga Test Kit (aucune ROM propriétaire dans les tests ni la CI).
 - L'AROS intégré dépend de la version du core : une mise à jour de puae peut le changer (empreintes de test
   ré-enregistrées, comme pour toute nightly).
-- `.ipf` non jouables sans `capsimg` fourni par l'utilisateur ; `.7z` et CD hors bibliothèque.
+- `.ipf` non jouables sans `capsimg` fourni par l'utilisateur ; CD hors bibliothèque (`.7z` de disquettes pris en
+  charge en 8.1, ADR 0027).
 - Les copies de travail peuvent occuper de la place (HDF jusqu'à 2 Gio) : la bibliothèque standard ne donne pas l'espace libre (pas de crate ajouté pour cela) ; une copie interrompue (disque plein) est supprimée et signalée.
 - L'import de BIOS sert tous les systèmes (TOS, Kickstart, BIOS Game Boy…) et remplace le dépôt manuel dans
   `system/` sans le supprimer.

@@ -12,6 +12,9 @@
 //! third-party homebrews are smoke tests (screen not blank, image changes): nobody has pinned their screens yet.
 //! A third-party file that was not downloaded makes its test fail with the fetch hint, like every other asset.
 
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -172,6 +175,7 @@ fn options(data: &Path, machine: Machine) -> EmulatorOptions {
         fastforward_override: true,
         variable_state_size: machine == Machine::C64,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     }
 }
 
@@ -501,6 +505,139 @@ fn cpc_save_scope_game_keeps_writes_in_the_game_folder() {
         .filter(|p| p.is_file() && !p.file_name().unwrap().to_string_lossy().starts_with('.'))
         .collect();
     assert!(flat.is_empty(), "nothing flat in the core folder: {flat:?}");
+}
+
+/// A CPC disk with `HELLO.BAS`; `\r\n` ends the lines of `program`.
+fn basic_disk(path: &Path, program: &str) {
+    let make = "import sys; sys.path.insert(0, sys.argv[1]); import mkcpc; \
+        text = sys.argv[3].replace('\\\\r\\\\n', '\\r\\n').encode(); \
+        open(sys.argv[2], 'wb').write(mkcpc.dsk({'HELLO.BAS': text}))";
+    let run = Command::new("python3")
+        .args(["-I", "-c", make])
+        .arg(root().join("tests").join("tools"))
+        .arg(path)
+        .arg(program)
+        .status()
+        .expect("python3 is needed to run mkcpc.py");
+    assert!(run.success());
+}
+
+/// `<dir>/<name>.7z` holding `disks` in a folder.
+fn in_7z(dir: &Path, name: &str, disks: &[&Path]) -> PathBuf {
+    let files: Vec<(String, Vec<u8>)> = disks
+        .iter()
+        .map(|disk| {
+            let file = disk.file_name().unwrap().to_str().unwrap();
+            (format!("disks/{file}"), fs::read(disk).unwrap())
+        })
+        .collect();
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (&n[..], &d[..])).collect();
+    let archive = sevenz::write(sevenz::Method::Lzma2, true, &files, &[]);
+    let path = dir.join(format!("{name}.7z"));
+    fs::write(&path, archive).unwrap();
+    path
+}
+
+/// cap32 writes in `<saves>/<game>/<image>.sav`: the disk comes out of the `.7z` in another temporary folder at each
+/// launch, the name must be enough to find the writes again.
+#[test]
+#[ignore = "needs cap32: scripts/fetch-test-assets.sh --with-5.0"]
+fn cpc_writes_on_a_disk_of_a_7z_are_found_at_the_next_launch() {
+    let _guard = lock();
+    let dir = out_dir("sevenz-cpc");
+    let disk = dir.join("again.dsk");
+    // The list of files at the start of the second game holds what the first one saved.
+    basic_disk(&disk, r#"10 MODE 1:CAT\r\n20 SAVE"OUT",A\r\n30 CAT\r\n"#);
+    let archive = in_7z(&dir, "again", &[&disk]);
+    let before = (sha(&disk), sha(&archive));
+    let session = |image: &Path, data: &str, tag: &str| {
+        let spec = media(Machine::Cpc, "again", image, Some("RUN\"HELLO"));
+        let mut emu = load(CPC, Machine::Cpc, spec, &dir.join(data));
+        let out = dir.join(tag);
+        fs::create_dir_all(&out).unwrap();
+        play(&mut emu, &out, &[BOOT * 3]).prints[0].1
+    };
+    let plain = [1, 2].map(|n| session(&disk, "data-dsk", &format!("dsk-{n}")));
+    let packed = [1, 2].map(|n| session(&archive, "data-7z", &format!("7z-{n}")));
+    assert_ne!(
+        packed[0], packed[1],
+        "what the first game wrote is not found"
+    );
+    assert_eq!(packed, plain, "as with the plain disk");
+    assert_eq!((sha(&disk), sha(&archive)), before);
+}
+
+/// The program of the first disk stays in memory while the second one is inserted, lists its files, then writes on it.
+#[test]
+#[ignore = "needs cap32: scripts/fetch-test-assets.sh --with-5.0"]
+fn cpc_writes_on_the_second_disk_of_a_7z_are_found_at_the_next_launch() {
+    const SWAP: u64 = 400;
+    let _guard = lock();
+    let dir = out_dir("sevenz-cpc-two");
+    let (one, two) = (dir.join("two (Disk 1).dsk"), dir.join("two (Disk 2).dsk"));
+    // TIME counts 300 per second: 12 s, from the start of the program, well after the swap.
+    basic_disk(
+        &one,
+        r#"10 MODE 1:T=TIME\r\n20 WHILE TIME<T+3600:WEND\r\n30 CAT\r\n40 SAVE"OUT",A\r\n50 CAT\r\n"#,
+    );
+    basic_disk(&two, r#"10 PRINT "SECOND DISK"\r\n"#);
+    let archive = in_7z(&dir, "two", &[&one, &two]);
+    let before = sha(&archive);
+    let session = |tag: &str| {
+        let spec = media(Machine::Cpc, "two", &archive, Some("RUN\"HELLO"));
+        let mut emu = load(CPC, Machine::Cpc, spec, &dir.join("data"));
+        assert_eq!(emu.disks().unwrap().slots().len(), 2);
+        let out = dir.join(tag);
+        fs::create_dir_all(&out).unwrap();
+        play(&mut emu, &out, &[SWAP]);
+        emu.disks().unwrap().insert(1).unwrap();
+        play(&mut emu, &out, &[1200]).prints[0].1
+    };
+    let saves = dir.join("data").join("saves").join(CPC).join("two");
+    let written = || {
+        let names = fs::read_dir(&saves).into_iter().flatten();
+        let mut names: Vec<_> = names.map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let first = session("1");
+    assert_eq!(written(), ["two (Disk 2).dsk.sav"], "only the second disk");
+    let second = session("2");
+    assert_ne!(first, second, "what the first game wrote is not found");
+    assert_eq!(sha(&archive), before);
+}
+
+/// VICE reads `.7z` files itself: the disks are extracted all the same, to keep what is written.
+#[test]
+#[ignore = "needs vice_x64: scripts/fetch-test-assets.sh --with-5.0"]
+fn c64_disk_of_a_7z_is_a_working_copy() {
+    let _guard = lock();
+    let (_, c64) = generate("sevenz");
+    let dir = out_dir("sevenz-c64");
+    let disk = c64.join("hello.d64");
+    let archive = in_7z(&dir, "hello", &[&disk]);
+    let before = sha(&archive);
+    let session = |image: &Path, data: &str| {
+        let spec = media(Machine::C64, "hello", image, None);
+        let mut emu = load(C64, Machine::C64, spec, &dir.join(data));
+        assert!(emu.system_info().valid_extensions.iter().any(|e| e == "7z"));
+        let images = emu.prepared_media().unwrap().images.clone();
+        assert_eq!(images, [emu.work_dir().unwrap().join("hello.d64")]);
+        run_frames(&mut emu, BOOT * 2);
+        let fp = emu.frame().fingerprint();
+        drop(emu);
+        (fp, images[0].clone())
+    };
+    let (plain, _) = session(&disk, "data-d64");
+    let (packed, copy) = session(&archive, "data-7z");
+    assert_eq!(packed, plain);
+    // The last sector of the disk is free.
+    let mut written = fs::read(&copy).unwrap();
+    *written.last_mut().unwrap() ^= 0xFF;
+    fs::write(&copy, &written).unwrap();
+    assert_eq!(session(&archive, "data-7z"), (plain, copy.clone()));
+    assert_eq!(fs::read(&copy).unwrap(), written);
+    assert_eq!(sha(&archive), before);
 }
 
 // ---- third-party homebrews: smoke tests ---------------------------------------------------------------------

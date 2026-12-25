@@ -20,6 +20,7 @@ glutin = { workspace = true }
 glutin-winit = { workspace = true }
 png = { workspace = true }
 rtrb = { workspace = true }
+sevenz-rust2 = { workspace = true }
 # Folder snapshot manifest (design v4.0 §3.2); same version as emu-assets.
 sha2 = "0.10"
 tempfile = { workspace = true }
@@ -37,6 +38,10 @@ libc = "0.2"
 # (no other version may be added). MIT OR Apache-2.0.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+# Encoders, for the archives built by tests/support/sevenz.rs.
+sevenz-rust2 = { workspace = true, features = ["compress"] }
 
 [lints]
 workspace = true

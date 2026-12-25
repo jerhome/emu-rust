@@ -178,6 +178,7 @@ fn run(request: &DryRunRequest, content: &Path, copy_dir: Option<PathBuf>) -> Dr
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     };
     let mut emulator = match Emulator::load_with_limits(
         &request.core,

@@ -379,6 +379,7 @@ impl LibraryUi {
         let modal = self.dialog.is_some()
             || self.cores.import.is_active()
             || self.snapshot_busy()
+            || self.preparing()
             || self.programs_open();
         let escape = !modal
             && w.browser.is_none()

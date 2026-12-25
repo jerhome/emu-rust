@@ -14,6 +14,8 @@ Les cores sont téléchargés depuis le buildbot libretro (HTTPS), vérifiés, e
 (cores/). Les BIOS ne sont jamais téléchargés : l'écran Cores indique ceux qui manquent. Les jaquettes sont
 désactivées par défaut (activation dans les Réglages).
 La méthode manuelle ci-dessous reste possible : --core accepte un chemin.
+Archives : les cartouches, disquettes et jeux DOS se lisent aussi dans un .zip ou un .7z (sans mot de passe). Les CD ne
+se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.
 
 0a. Journal et terminal (7.5)
 ---------------------------
@@ -26,7 +28,8 @@ diagnostic ; sans ce réglage emu-rust.exe n'ouvre aucune fenêtre de terminal.
 Core : hatari (écran Cores). BIOS : EmuTOS 1.4 (GPL-2.0-or-later, libre), proposé et téléchargé automatiquement
 par l'application (HTTPS, SHA-256 vérifié) sous le nom system/tos.img. Aucun TOS Atari commercial n'est téléchargé ;
 un tos.img que vous avez placé vous-même n'est jamais écrasé.
-Disquettes : .st .msa .stx .ipf .dim, ou .m3u pour plusieurs disquettes (copies de travail : l'original reste intact).
+Disquettes : .st .msa .stx .ipf .dim (ou en .zip / .7z), ou .m3u pour plusieurs disquettes (copies de travail :
+l'original reste intact).
 Touche hôte : Ctrl droit partout, macOS compris (⌘ droit réglable en repli). Seule : menu. Avec une autre touche :
   S / L = sauvegarder / charger l'état   , / . = emplacement -/+   R = reset   P = pause   F = plein écran
   I = stats   Espace (maintenu) = avance rapide   K = clavier virtuel   M = capturer / libérer la souris
@@ -37,9 +40,10 @@ Sous noVNC ou WSLg la capture n'est pas disponible : la souris reste libre (util
 0c. Amiga (3.0, en développement)
 ---------------------------------
 Cores : puae (par défaut ; précis, A500 à A4000 / CD32) et puae2021 (plus léger, recommandé sur Mac Intel), écran Cores.
-Disquettes : .adf .adz .dms .ipf (lecture seule) .fdi, disques durs .hdf, archives WHDLoad .lha, ou .m3u pour plusieurs
-disquettes (DF0, DF1, ...). Les écritures se font sur des copies de travail : l'original reste intact. Rangez vos jeux
-dans un dossier amiga/ de la bibliothèque (le dossier distingue .ipf Amiga et Atari ST). Le modèle de machine se déduit
+Disquettes : .adf .adz .dms .ipf (lecture seule) .fdi, disques durs .hdf, archives WHDLoad .lha, les mêmes en .zip ou
+.7z, ou .m3u pour plusieurs disquettes (DF0, DF1, ...). Les écritures se font sur des copies de travail : l'original
+reste intact. Rangez vos jeux dans
+un dossier amiga/ de la bibliothèque (le dossier distingue .ipf Amiga et Atari ST). Le modèle de machine se déduit
 des étiquettes du nom de fichier, p. ex. (A1200) ou (A500+), sinon A500 ; réglable par jeu.
 Kickstart : jamais fourni ni téléchargé (propriété de Cloanto / Commodore). Sans Kickstart, le core utilise AROS, une
 ROM libre intégrée au core (compatibilité limitée : certains jeux ne démarrent pas). Pour une meilleure compatibilité,
@@ -56,9 +60,9 @@ gardent leur propre licence. Aucune ROM, aucun Kickstart ni Workbench n'est dist
 
 0d. PC-DOS (4.0, en développement)
 ----------------------------------
-Core : dosbox_pure (écran Cores). Jeux : un dossier par jeu ou un .zip dans un dossier dos/ de la bibliothèque ; les
-dossiers sont copiés dans le cache (cache/dosbox_pure/, supprimable : Réglages > Vider le cache DOS), l'original reste
-intact. Aucun jeu ni système DOS commercial n'est fourni ou téléchargé.
+Core : dosbox_pure (écran Cores). Jeux : un dossier par jeu, un .zip ou un .7z dans un dossier dos/ de la
+bibliothèque ; les dossiers sont copiés dans le cache (cache/dosbox_pure/, supprimable : Réglages > Vider le cache DOS), l'original
+reste intact. Aucun jeu ni système DOS commercial n'est fourni ou téléchargé.
 Musique MIDI (facultative) : SoundFont GeneralUser GS 2.0.3, téléchargé **seulement sur votre action** (Réglages DOS ou
 écran Cores) depuis https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2
 (HTTPS, SHA-256 vérifié), rangé dans system/GeneralUser-GS.sf2. Licence : « GeneralUser GS License v2.0 » (S. Christian
@@ -82,7 +86,8 @@ pour démarrer (l'écran Cores indique « intégrées au core »).
   incertain (aucune permission connue), utilisées ici pour un usage personnel.
 JiffyDOS (commercial, facultatif) : jamais fourni. Si vous le possédez, importez-le (écran Cores, « Importer un
 BIOS... ») : l'application le reconnaît par son empreinte et l'installe dans system/vice/.
-Contenus : CPC .dsk .cdt .voc .sna .cpr .zip .m3u ; C64 .d64 .d71 .d81 .g64 .nib .t64 .tap .prg .p00 .crt .zip .m3u.
+Contenus : CPC .dsk .cdt .voc .sna .cpr .zip .7z .m3u ; C64 .d64 .d71 .d81 .g64 .nib .t64 .tap .prg .p00 .crt .zip .7z
+.m3u.
 Les écritures sur disquette se font sur des copies de travail (l'original reste intact). Cassettes : menu Cassette
 (Lecture, Arrêt, Rembobiner) ; le chargement est accéléré automatiquement quand le core le permet.
 Mode d'entrée par défaut : Joystick (CPC et C64) ; Ctrl droit + J bascule en mode Clavier. Touche hôte : Ctrl droit.
@@ -91,8 +96,9 @@ CPC = clean-cpc-db (MIT) puis TOSEC ; C64 = No-Intro. Aucune ROM, disquette ni c
 Programmes de test libres (outils de développement seulement) : rpg-adventure (CPC, MIT), uberswap et Kidelyneen
 (C64, licences du dépôt d'origine), Wild Snake Boa (C64, licence du dépôt d'origine).
 
-Game Boy Advance (mgba, 6.0) : fichiers .gba (ou .zip). Le BIOS gba_bios.bin (dossier system/) est FACULTATIF : mgba en
-  intègre un équivalent ; s'il est présent il est utilisé, s'il manque aucun avertissement. Sauvegardes .srm par jeu.
+Game Boy Advance (mgba, 6.0) : fichiers .gba (ou en .zip / .7z). Le BIOS gba_bios.bin (dossier system/) est
+  FACULTATIF : mgba en intègre un équivalent ; s'il est présent il est utilisé, s'il manque aucun avertissement.
+  Sauvegardes .srm par jeu.
 32X (picodrive, 6.0) : fichiers .32x (ou .bin reconnu par son en-tête). AUCUN BIOS à fournir : picodrive remplace le BIOS 32X par
   son propre code de démarrage (code original du core, aucune ROM Sega).
 Mega CD (6.0) : le BIOS dépend de la région du disque et n'est jamais téléchargé : à vous de le déposer (system/,
@@ -107,7 +113,8 @@ PlayStation et 3DO (7.0, en développement) : rendu logiciel seulement (pas d'Op
   swanstation (GPL-3.0, rendu logiciel) et mednafen_psx / Beetle PSX (GPL-2.0, précis, plus lent), au choix dans
   « Core utilisé » ; 3DO = opera (licence LGPL modifiée, usage NON COMMERCIAL ; téléchargé à la demande, jamais redistribué).
   Contenus : PlayStation .cue (+ pistes) .chd .iso .pbp .m3u ; 3DO .cue .chd .iso. Rangez vos CD dans roms/psx/ et roms/3do/
-  (un titre existe souvent sur plusieurs machines : un .chd hors dossier peut rester « non classé »). Pas de CD dans un zip.
+  (un titre existe souvent sur plusieurs machines : un .chd hors dossier peut rester « non classé »). Pas de CD dans une
+  archive.
   BIOS FACULTATIFS, fournis par vous, JAMAIS téléchargés, vérifiés par empreinte (écran Cores, « Importer un BIOS... »,
   dossier system/) : scph5500.bin (Japon), scph5501.bin (USA), scph5502.bin (Europe) pour la PlayStation ; panafz10.bin pour
   la 3DO. S'ils sont présents, ils sont préférés ; sinon le core utilise son remplaçant intégré, avec un avertissement

@@ -1067,18 +1067,22 @@ fn restore_custom_inner(
     Ok(to)
 }
 
-/// Entries examined at most by [`custom_games_on_disk`] (a folder the user may fill), and per `.zip`.
+/// Entries examined at most by [`custom_games_on_disk`] (a folder the user may fill), and names per `.zip`.
 const MAX_DISK_ENTRIES: usize = 200_000;
 const MAX_ZIP_NAMES: usize = 10_000;
 /// Depth below `roms/<id>/` at most (the scan's own bound is lower).
 const MAX_DISK_DEPTH: usize = 32;
 
 /// Uncertain-conflict deletion (ADR 0025 §9): files on disk under `<roms_root>/<id>/` (recursive, links never
-/// followed) that the active custom definition `id` of `catalog` claims — one of its extensions, or a `.zip` with
-/// such an entry —, sorted, at most `limit`. Disk only, never the rows. The UI refuses « Oublier ses jeux et
-/// supprimer » while it is non-empty and shows the list. `Err` if `id` is not an active custom system, if
+/// followed) that the active custom definition `id` of `catalog` claims — one of its extensions, or a `.zip` or
+/// `.7z` with such an entry —, sorted, at most `limit`. Disk only, never the rows. The UI refuses « Oublier ses jeux
+/// et supprimer » while it is non-empty and shows the list. `Err` if `id` is not an active custom system, if
 /// `roms/<id>/` or one of its sub-folders exists but cannot be listed or holds an unreadable entry, or if more than
 /// [`MAX_DISK_ENTRIES`] entries are met (fail closed: never a partial list). Extra library roots are not read.
+///
+/// A `.zip` or `.7z` whose names cannot all be read (locked, damaged, encrypted header, listing too long, too many
+/// entries…) may hold a game: it is in the list too. The user sees which file it is and moves it out of the folder,
+/// whereas an `Err` would name one file at a time.
 pub fn custom_games_on_disk(
     roms_root: &Path,
     catalog: &Catalog,
@@ -1136,19 +1140,22 @@ fn custom_games_on_disk_bounded(
                     source: std::io::Error::other("too many entries to list"),
                 });
             }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
             let path = entry.path();
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(source) => return Err(LibraryError::Io { path, source }),
+            };
             if kind.is_dir() {
                 if depth < MAX_DISK_DEPTH {
                     stack.push((path, depth + 1));
                 }
             } else if kind.is_file() {
                 let name = entry.file_name().to_string_lossy().into_owned();
+                let lower = name.to_ascii_lowercase();
                 let hit = claims(&name)
-                    || (name.to_ascii_lowercase().ends_with(".zip")
-                        && zip_has_claimed(&path, &claims));
+                    || (lower.ends_with(".zip") && zip_may_hold_claimed(&path, &claims))
+                    || (lower.ends_with(".7z") && sevenz_may_hold_claimed(&path, &claims));
                 if hit {
                     found.insert(path);
                     if found.len() > limit {
@@ -1161,16 +1168,29 @@ fn custom_games_on_disk_bounded(
     Ok(found.into_iter().collect())
 }
 
-fn zip_has_claimed(path: &Path, claims: &dyn Fn(&str) -> bool) -> bool {
-    let Ok(file) = fs::File::open(path) else {
-        return false;
+/// `false` only if every name was read and none is claimed, or if the file is gone.
+fn zip_may_hold_claimed(path: &Path, claims: &dyn Fn(&str) -> bool) -> bool {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
     };
     let Ok(archive) = zip::ZipArchive::new(std::io::BufReader::new(file)) else {
-        return false;
+        return true;
     };
-    (0..archive.len().min(MAX_ZIP_NAMES))
-        .filter_map(|i| archive.name_for_index(i)?.ok())
-        .any(|name| !name.ends_with('/') && claims(&name))
+    archive.len() > MAX_ZIP_NAMES
+        || (0..archive.len()).any(|i| match archive.name_for_index(i) {
+            Some(Ok(name)) => !name.ends_with('/') && claims(&name),
+            _ => true,
+        })
+}
+
+/// Same answer for a `.7z`.
+fn sevenz_may_hold_claimed(path: &Path, claims: &dyn Fn(&str) -> bool) -> bool {
+    match crate::archive::list_entries(path) {
+        Ok(entries) => entries.iter().any(|e| e.is_file && claims(&e.name)),
+        Err(crate::archive::ListError::Io(e)) => e.kind() != std::io::ErrorKind::NotFound,
+        Err(_) => true,
+    }
 }
 
 /// Display name proposed at creation: forbidden characters → « - », spaces collapsed, ≤ 64.

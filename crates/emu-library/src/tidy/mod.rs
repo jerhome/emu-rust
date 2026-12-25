@@ -131,11 +131,12 @@ pub enum TidyReason {
     Library,
     /// Header probe (`disc_info`, `probe_bin`, iNES, Mega Drive / 32X…).
     Header,
-    /// CRC32 / SHA1 (or serial, track 01) in an imported DAT.
+    /// CRC32 / SHA1 (or serial, track 01) in an imported DAT; also the first track of a CD in a `.zip` or `.7z`.
     DatHash,
-    /// Extensions of the entries of a `.zip`.
+    /// Extensions of the entries of a `.zip` or `.7z`.
     ArchiveContent,
-    /// Name present in exactly one DAT (`Suggested`).
+    /// Name present in exactly one DAT (`Suggested`); `Sure` for a CD in a `.zip` or `.7z` one
+    /// track of which is of that very game.
     DatName,
     /// Extension of exactly one system.
     Extension,
@@ -160,8 +161,6 @@ pub enum TidyBlock {
     UngroupedTracks,
     /// The unit is (or holds) a symbolic link.
     Symlink,
-    /// A CD image inside a zip (refused since 2.1).
-    DiscInArchive,
     /// `roms/<id>` exists but is a link, a junction or not a directory.
     DestinationNotPlainDir { dir: PathBuf },
     /// `roms/<id>` or the source is on another volume: no copy across volumes in 7.1.

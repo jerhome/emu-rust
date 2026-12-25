@@ -686,11 +686,13 @@ pub(crate) fn cover_query(game: &Game) -> Option<CoverQuery> {
     })
 }
 
-/// `[A-Za-z0-9_-]` only (`CoverCache::store`): SHA1 in hex, else an FNV-1a hash of the path.
+/// `[A-Za-z0-9_-]` only (`CoverCache::store`): SHA1 in hex, else CRC32 and size (a `.7z` known by its header), else
+/// (discs, DOS) an FNV-1a hash of the path.
 pub(crate) fn cover_key(game: &Game) -> String {
-    match game.sha1 {
-        Some(sha1) => sha1.iter().map(|b| format!("{b:02x}")).collect(),
-        None => {
+    match (game.sha1, game.crc32) {
+        (Some(sha1), _) => sha1.iter().map(|b| format!("{b:02x}")).collect(),
+        (None, Some(crc32)) => format!("crc32-{crc32:08x}-{}", game.size),
+        (None, None) => {
             let h = game
                 .path
                 .to_string_lossy()

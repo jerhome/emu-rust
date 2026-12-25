@@ -10,6 +10,8 @@
 mod env_guard;
 #[path = "../../../tests/support/mock_core.rs"]
 mod mock_core;
+#[path = "../../../tests/support/test_dir.rs"]
+mod test_dir;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -23,7 +25,7 @@ use emu_runtime::{
 };
 use env_guard::EnvGuard;
 use mock_core::Variant;
-use tempfile::TempDir;
+use test_dir::{TestDir, tmp_vars};
 
 /// One libretro core per process (ADR 0008): tests must not overlap.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -35,13 +37,13 @@ fn lock() -> MutexGuard<'static, ()> {
 const ROM: &[u8] = b"mock content: any bytes seed the image";
 
 struct Env {
-    tmp: TempDir,
+    tmp: TestDir,
 }
 
 impl Env {
     fn new() -> Self {
         let env = Self {
-            tmp: tempfile::tempdir().unwrap(),
+            tmp: TestDir::new(),
         };
         fs::create_dir_all(env.roms()).unwrap();
         env
@@ -70,6 +72,7 @@ impl Env {
             fastforward_override: false,
             variable_state_size: false,
             port_devices: Vec::new(),
+            ..EmulatorOptions::default()
         }
     }
 
@@ -117,9 +120,8 @@ struct PrivateTmp {
 
 impl PrivateTmp {
     fn new(env: &Env) -> Self {
-        let dir = env.root().join("private-tmp");
-        fs::create_dir_all(&dir).unwrap();
-        let guard = EnvGuard::set(&[("TMPDIR", dir.to_str().unwrap())]);
+        let dir = env.tmp.private_tmp();
+        let guard = EnvGuard::set(&tmp_vars(&dir));
         Self { dir, _guard: guard }
     }
 
@@ -531,7 +533,11 @@ fn zip_matches_plain_file() {
             .collect();
         // In memory too: `info->path` must name a real file (path-only cores such as handy).
         assert_eq!(created.len(), 1, "{variant:?} {created:?}");
-        assert_eq!(dir_names(&created[0]), BTreeSet::from(["game.bin".into()]));
+        // `.in-use` is locked while the game is played.
+        assert_eq!(
+            dir_names(&created[0]),
+            BTreeSet::from([".in-use".into(), "game.bin".into()])
+        );
         assert_eq!(run(&mut emu, &mut NullInput, 20), reference, "{variant:?}");
         drop(emu);
         assert!(

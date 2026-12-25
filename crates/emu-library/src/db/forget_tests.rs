@@ -344,3 +344,44 @@ fn reassign_accepted_by_leaves_the_rows_the_official_does_not_accept() {
     );
     assert!(lib.switch_frozen_rows("snes", snes).unwrap().is_empty());
 }
+
+/// A `.7z` row is judged by its entry, like a `.zip` one: counted, forgotten and moved by a switch alike.
+#[test]
+fn both_archive_formats_are_forgotten_and_reassigned_alike() {
+    let (_tmp, cat) = catalog_with("snes", Some("Demo - Not A Snes"), &["xyz", "sfc"]);
+    let official = Catalog::official();
+    let snes = official.system("snes").unwrap();
+    for ext in ["zip", "7z"] {
+        let path = |name: &str| format!("r/{name}.{ext}");
+        let fill = |lib: &Library, system: &str| {
+            [
+                ("own", Some("a.xyz")),
+                ("shared", Some("a.sfc")),
+                ("odd", None),
+            ]
+            .map(|(name, entry)| row(lib, &path(name), system, entry))
+        };
+        let snes_row = || Some("snes".to_owned());
+        let mut lib = Library::open_in_memory().unwrap();
+        let ids = fill(&lib, "snes");
+        lib.forget_system("snes", ForgetDats::Keep, ForgetScope::ClaimedBy(&cat))
+            .unwrap();
+        assert_eq!(
+            systems_of(&lib, &ids),
+            [None, snes_row(), snes_row()],
+            "{ext}"
+        );
+
+        let mut lib = Library::open_in_memory().unwrap();
+        fill(&lib, "mine");
+        assert_eq!(
+            lib.switch_frozen_rows("mine", snes).unwrap(),
+            [path("odd"), path("own")]
+        );
+        let accepted = ReassignScope::AcceptedBy(snes);
+        assert_eq!(lib.reassign_system("mine", "snes", accepted).unwrap(), 1);
+        lib.forget_system("mine", ForgetDats::Remove, ForgetScope::All)
+            .unwrap();
+        assert_eq!(count(&lib, "game"), 1, "{ext}");
+    }
+}

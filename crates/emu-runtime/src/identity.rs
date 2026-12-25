@@ -14,12 +14,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::content::io_error;
 use crate::error::RuntimeError;
-use crate::media::{ContentSpec, NO_GAME_NAME, is_playlist, parse_playlist};
+use crate::media::{ContentSpec, NO_GAME_NAME, is_playlist, parse_playlist, possible_games};
 use crate::saves::{
     FileMode, STATE_SLOTS, game_name_from_path, game_name_from_str, read_bounded, write_atomic,
     write_atomic_with,
 };
 use crate::snapshot::{SnapshotLimits, folder_fingerprint};
+use crate::work_lock::{Attempt, GameLocks, Mode, is_hidden_work_name};
 use crate::workcopy::{self, DirState, Origin, escape, path_from_key, path_key, unescape};
 
 /// Who this game is for saves: resolved before loading (the UI needs it for per-game options), then handed to
@@ -180,6 +181,8 @@ pub fn identity_request_for<'a>(
             ),
             Some(dir.as_path()),
         ),
+        // The `.7z`, never the copy.
+        ContentSpec::ZipCopy { archive } => (game_name_from_path(archive), Some(archive.as_path())),
     };
     IdentityRequest {
         saves_core_dir,
@@ -555,7 +558,7 @@ fn rule_disks_folder(
             continue;
         };
         let mut found = false;
-        'set: for e in recorded.iter().filter(|e| e.origin == Origin::Set) {
+        'set: for e in recorded.entries.iter().filter(|e| e.origin == Origin::Set) {
             for file in &mut files {
                 if registry_key(e.source_key()) == file.key {
                     found = true;
@@ -665,6 +668,7 @@ fn disks_owner(saves: &Path, name: &str) -> Option<PathBuf> {
         return None;
     };
     recorded
+        .entries
         .iter()
         .filter(|e| e.origin == Origin::Set)
         .filter(|e| workcopy::is_regular_file(&dir.join(&e.copy)).unwrap_or(false))
@@ -686,7 +690,11 @@ impl Radicals {
             };
             for entry in read {
                 let entry = entry.map_err(|e| io_error(dir, e))?;
-                names.push(entry.file_name().to_string_lossy().to_lowercase());
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !is_hidden_work_name(&name) {
+                    names.push(name.to_lowercase());
+                }
             }
         }
         Ok(Self(names))
@@ -736,8 +744,8 @@ fn has_states(states: &Path, base: &str) -> bool {
 
 /// Exclusive lock on `.emu-rust-games.lock`, released on drop. A file system without locks (some network
 /// mounts) works unprotected rather than not at all, as for `cores/.lock`: two launches at the same instant may
-/// then both attribute a name (the last registry write wins; nothing is deleted). The working-copy manifests
-/// (`workcopy::write`) take no inter-process lock either: two instances of the same game are not guarded.
+/// then both attribute a name (the last registry write wins; nothing is deleted). The working copies have
+/// locks of their own (`work_lock.rs`).
 struct RegistryLock {
     _file: Option<File>,
 }
@@ -785,6 +793,15 @@ fn read_registry(path: &Path) -> Result<Registry, RuntimeError> {
         Registry::Unusable("not a valid registry"),
         Registry::Entries,
     ))
+}
+
+/// Whether the game of this save name would get it again without its working copies: only a folder tells the name of a
+/// game the registry has lost (rule 3). `false` when the registry cannot be used.
+pub(crate) fn is_registered(saves_core_dir: &Path, save_name: &str) -> bool {
+    matches!(
+        read_registry(&saves_core_dir.join(REGISTRY_NAME)),
+        Ok(Registry::Entries(entries)) if entries.iter().any(|e| same_name(&e.save_name, save_name))
+    )
 }
 
 /// `.emu-rust-games.corrupt-<unix>` next to the registry (never a link, never twice for the same size).
@@ -1135,7 +1152,10 @@ fn relocate_core_dir(
         .map_err(|e| io_error(dir, e))?
         .flatten()
         .filter(|e| {
-            e.file_name().to_string_lossy().ends_with(".disks")
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.ends_with(".disks")
+                && !is_hidden_work_name(&name)
                 && e.file_type().is_ok_and(|t| t.is_dir())
         })
         .map(|e| e.path())
@@ -1180,43 +1200,89 @@ fn relocate_core_dir(
         }
     }
     for folder in disks {
-        match workcopy::inspect(&folder, any_name)? {
-            DirState::Manifest(mut entries) => {
-                let mut changed = false;
-                let news: Vec<Option<Vec<u8>>> = entries
-                    .iter()
-                    .map(|e| moved_key(e.source_key(), table))
-                    .collect();
-                let olds: Vec<&[u8]> = entries.iter().map(|e| e.source_key()).collect();
-                let ok = plan_moves(&olds, &news, registry_key, |h, m| {
-                    on_landed_target(olds[h], table)
-                        && entries[h].source_size_crc() == entries[m].source_size_crc()
-                });
-                for ((e, new), ok) in entries.iter_mut().zip(news).zip(ok) {
-                    if let Some(key) = new {
-                        if ok {
-                            e.set_source_key(key);
-                            changed = true;
-                        } else {
-                            report
-                                .skipped
-                                .push((folder.join(workcopy::MANIFEST_NAME), collision_note(&key)));
-                        }
-                    }
-                }
-                if changed {
-                    workcopy::write(&folder, &entries)?;
-                    report.manifests += 1;
-                }
-            }
-            DirState::Unreadable => report.skipped.push((
-                folder.join(workcopy::MANIFEST_NAME),
-                "manifeste illisible, laissé tel quel".to_owned(),
-            )),
-            _ => {}
-        }
+        relocate_folder(dir, &folder, table, report)?;
     }
     Ok(())
+}
+
+/// Under the lock of the game: a session may be completing the folder, or another window deleting it. One in use is left
+/// as it is: the next launch finds it by the content of its sources.
+fn relocate_folder(
+    dir: &Path,
+    folder: &Path,
+    table: &[Relocation],
+    report: &mut RelocateReport,
+) -> Result<(), RuntimeError> {
+    let path = folder.join(workcopy::MANIFEST_NAME);
+    let mut locks = None;
+    loop {
+        let mut manifest = match workcopy::inspect(folder, any_name)? {
+            DirState::Manifest(manifest) => manifest,
+            DirState::Unreadable => {
+                let why = "manifeste illisible, laissé tel quel".to_owned();
+                report.skipped.push((path, why));
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        let news: Vec<Option<Vec<u8>>> = manifest
+            .entries
+            .iter()
+            .map(|e| moved_key(e.source_key(), table))
+            .collect();
+        if news.iter().all(Option::is_none) {
+            return Ok(());
+        }
+        let owner = manifest.seven_zip.as_ref().map(|f| f.game.clone());
+        if locks.as_ref().is_none_or(|(of, _)| *of != owner) {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            let games = owner.clone().map_or_else(
+                || possible_games(name.strip_suffix(".disks").unwrap_or(&name)),
+                |game| vec![game],
+            );
+            drop(locks.take());
+            let held = match GameLocks::try_acquire(dir, &games, Mode::Exclusive) {
+                Attempt::Held(held) => held,
+                // Never deleted by another window: as before the locks.
+                Attempt::Impossible(_) if owner.is_none() => GameLocks::default(),
+                refused => {
+                    let why = match refused {
+                        Attempt::Busy => "copies utilisées par une autre fenêtre",
+                        _ => "copies impossibles à protéger par un verrou",
+                    };
+                    report
+                        .skipped
+                        .push((path, format!("{why}, laissées telles quelles")));
+                    return Ok(());
+                }
+            };
+            locks = Some((owner, held));
+            // Read again under the lock.
+            continue;
+        }
+        let entries = &mut manifest.entries;
+        let mut changed = false;
+        let olds: Vec<&[u8]> = entries.iter().map(|e| e.source_key()).collect();
+        let ok = plan_moves(&olds, &news, registry_key, |h, m| {
+            on_landed_target(olds[h], table)
+                && entries[h].source_size_crc() == entries[m].source_size_crc()
+        });
+        for ((e, new), ok) in entries.iter_mut().zip(news).zip(ok) {
+            if let Some(key) = new {
+                if ok {
+                    e.set_source_key(key);
+                    changed = true;
+                } else {
+                    report.skipped.push((path.clone(), collision_note(&key)));
+                }
+            }
+        }
+        if changed {
+            workcopy::write(folder, &manifest)?;
+            report.manifests += 1;
+        }
+        return Ok(());
+    }
 }
 
 #[cfg(test)]

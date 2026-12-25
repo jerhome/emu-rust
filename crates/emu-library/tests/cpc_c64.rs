@@ -1,31 +1,15 @@
 //! CPC and C64 in the library (design v5.0 §3.4, §6): shared `.tap`, folder-only extensions, tape and side groups,
 //! mixed archives, two CPC DATs. Generated fixtures only, no ROM, no network.
 
-use std::fs;
-use std::io::Write;
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
+use common::{write, zip_of};
 use emu_library::{
     Dat, DatEntry, DatSource, Game, Identification, Library, ScanOptions, ScanReport, hash_reader,
 };
-
-fn write(path: &Path, data: &[u8]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, data).unwrap();
-}
-
-fn zip_of(path: &Path, files: &[(&str, &[u8])]) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, data) in files {
-        zip.start_file(*name, options).unwrap();
-        zip.write_all(data).unwrap();
-    }
-    zip.finish().unwrap();
-}
 
 fn blob(seed: u8) -> Vec<u8> {
     (0..2048usize)
@@ -49,7 +33,7 @@ fn entry(game: &str, rom: &str, data: &[u8]) -> DatEntry {
         rom_name: rom.into(),
         size: h.full.size,
         crc32: h.full.crc32,
-        sha1: Some(h.full.sha1),
+        sha1: h.full.sha1,
         serial: None,
         region: None,
     }

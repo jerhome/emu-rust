@@ -196,7 +196,7 @@ pub fn scan_done(r: &ScanReport) -> String {
         r.added, r.updated, r.unchanged, r.removed
     );
     if !r.errors.is_empty() {
-        s.push_str(&format!(", {} fichiers illisibles", r.errors.len()));
+        s.push_str(&format!(", {} fichiers non lus", r.errors.len()));
     }
     if r.unclassified > 0 {
         s.push_str(&format!(", {} fichiers non classés", r.unclassified));
@@ -469,6 +469,18 @@ pub const UNCLASSIFIED_HELP: &str = "Ces fichiers ont une extension commune à p
                                      relancez « Scanner ».";
 pub const UNCLASSIFIED_SHOW: &str = "Voir les fichiers non classés";
 
+pub const SCAN_ERRORS_SHOW: &str = "Voir les fichiers non lus";
+pub const SCAN_ERRORS_HELP: &str =
+    "Le scan n'a pas pu lire ces fichiers ou n'y a reconnu aucun jeu. Raison pour chacun :";
+
+pub fn scan_errors_title(n: usize) -> String {
+    format!("{n} fichier(s) non lu(s)")
+}
+
+pub fn scan_errors_more(n: usize) -> String {
+    format!("… et {n} autre(s) : voir le Journal, filtre « Tout »")
+}
+
 /// One unclassified file and the folders it may go to (`roms/<id>/` of every system accepting its extension).
 pub fn unclassified_line(path: &Path) -> String {
     let ext = path
@@ -722,6 +734,51 @@ pub fn pad_button_label(button: crate::gamepad::PadButton) -> &'static str {
     }
 }
 
+// ---- Extraction before a launch (design v8.1 §3.1) ------------------------------------------------------
+
+pub const PREPARE_TITLE: &str = "Préparation du jeu…";
+pub const PREPARE_READING: &str = "Lecture de l'archive…";
+pub const PREPARE_WAITS_SCAN: &str =
+    "Un scan est en cours : l'extraction commence dès qu'il laisse la place.";
+pub const PREPARE_CANCELLING: &str = "Annulation en cours…";
+pub const PREPARE_NOTE: &str =
+    "L'archive n'est jamais modifiée ; les sauvegardes sont gardées comme pour un .zip.";
+pub const PREPARE_CANCELLED: &str = "Préparation du jeu annulée.";
+pub const PREPARE_BUSY: &str = "Un jeu est déjà en préparation.";
+pub const PREPARE_DURING_TIDY: &str = "tâche en cours : les ROMs sont en train d'être rangées. Relancez ce jeu à la \
+                                       fin du rangement.";
+pub const PREPARE_STOPPED: &str = "la préparation s'est arrêtée sans résultat (voir le Journal).";
+pub const PREPARE_EXIT_UNFINISHED: &str = "extraction encore en cours à la fermeture : ses fichiers temporaires seront \
+                                           supprimés à un prochain démarrage";
+
+/// Confirmation of a working copy that cannot be locked (design v8.1 §3.2).
+pub const UNPROTECTED_TITLE: &str = "Copie de travail non protégée";
+pub const UNPROTECTED_ANYWAY: &str = "Jouer quand même";
+pub const UNPROTECTED_NO_STATES: &str =
+    "Les sauvegardes d'état ne seront pas disponibles pendant cette partie.";
+pub const UNPROTECTED_SAVED_KEPT: &str =
+    "Les disquettes déjà enregistrées sont gardées, mais cette partie ne les utilisera pas.";
+
+pub fn unprotected_body(game: &str) -> String {
+    format!(
+        "emu-rust ne peut pas protéger la copie de travail de « {} ». Vous pouvez jouer quand même, mais ce que le jeu \
+         écrira sur ses disquettes sera perdu en quittant.",
+        clean(game)
+    )
+}
+
+/// A DOS game in a `.7z`: converted once, then reused.
+pub fn prepare_dos_body(game: &str) -> String {
+    format!(
+        "Préparation de « {} » : l'archive est convertie au premier lancement, puis réutilisée.",
+        clean(game)
+    )
+}
+
+pub fn prepare_body(game: &str) -> String {
+    format!("Extraction de « {} » avant le lancement.", clean(game))
+}
+
 // ---- PC-DOS (design v4.0) ---------------------------------------------------------------------------------
 
 pub const DOS_FOLDER_HINT: &str = "P : lancer un autre programme de ce jeu";
@@ -740,9 +797,24 @@ pub const DOS_AUTOBOOT_WINS: &str = "Un programme a été choisi dans le menu DO
                                      Utilisez « Changer de programme de démarrage » dans le menu du jeu.";
 pub const DOS_CLEAR_DEFAULT: &str = "Revenir au menu DOS";
 pub const DOS_DEFAULT_CLEARED: &str = "Programme par défaut retiré : le menu DOS choisira.";
+pub const ARCHIVE_CACHE_SECTION: &str = "Archives .7z";
+pub const ARCHIVE_CACHE_LABEL: &str =
+    "Cache d'extraction (place maximale des copies de disquettes et des jeux DOS tirés d'un .7z) :";
+pub fn archive_cache_note(min_mb: u64) -> String {
+    format!(
+        "Au-delà, les copies tirées d'un .7z et non modifiées sont supprimées, les moins récemment utilisées d'abord, \
+         puis refaites au besoin. Les copies qui portent une progression ne sont jamais supprimées. Minimum : {}.",
+        archive_cache_size(min_mb)
+    )
+}
+
+pub fn archive_cache_size(mb: u64) -> String {
+    format!("{mb} Mo")
+}
+
 pub const DOS_CACHE_SECTION: &str = "Jeux DOS";
-pub const DOS_CACHE_NOTE: &str = "Copies des jeux en dossier (refaites au besoin). Vos sauvegardes ne sont pas \
-                                  touchées.";
+pub const DOS_CACHE_NOTE: &str = "Copies des jeux en dossier et des jeux tirés d'un .7z : supprimées, puis \
+                                  refaites au besoin. Vos sauvegardes ne sont pas touchées.";
 pub const DOS_CACHE_CLEARED: &str = "Cache DOS vidé.";
 
 pub fn dos_snapshot_body(game: &str) -> String {
@@ -757,6 +829,15 @@ pub fn dos_cache_button(size: Option<u64>) -> String {
     match size {
         Some(s) => format!("Vider le cache DOS ({})", crate::ui::text::format_size(s)),
         None => "Vider le cache DOS (calcul…)".to_owned(),
+    }
+}
+
+/// `in_use`: copies kept because another window plays their game.
+pub fn dos_cache_cleared(in_use: u64) -> String {
+    match in_use {
+        0 => DOS_CACHE_CLEARED.to_owned(),
+        1 => format!("{DOS_CACHE_CLEARED} 1 copie gardée : utilisée par une autre fenêtre."),
+        n => format!("{DOS_CACHE_CLEARED} {n} copies gardées : utilisées par une autre fenêtre."),
     }
 }
 
@@ -917,8 +998,7 @@ pub const EDIT_DEFINITION_GONE: &str =
     "Ce système a été supprimé entre-temps : rien n'est enregistré. Fermez le formulaire.";
 pub const CUSTOM_WAITING_PUBLICATION: &str =
     "Le changement s'appliquera à la fin du scan ou du rangement en cours.";
-pub const CUSTOM_BUSY_TASK: &str =
-    "Impossible pendant un scan, un rangement ou une mise à jour des DAT : réessayez à la fin.";
+pub const CUSTOM_BUSY_TASK: &str = "Impossible pendant un scan, un rangement, la préparation d'un jeu ou une mise à jour des DAT : réessayez à la fin.";
 pub const CUSTOM_NO_LIBRARY: &str =
     "La bibliothèque est indisponible : réessayez après un redémarrage.";
 
@@ -1022,7 +1102,8 @@ pub fn uncertain_games_body(id: &str, files: &[String], more: bool) -> String {
         list.push_str("\n…");
     }
     format!(
-        "Déplacez ces fichiers hors de roms/{}/ (ou supprimez-les), puis recommencez :\n{list}",
+        "Déplacez ces fichiers hors de roms/{}/ (ou supprimez-les), puis recommencez. Une archive qui ne peut pas être \
+         lue est comptée comme un jeu.\n{list}",
         clean(id)
     )
 }

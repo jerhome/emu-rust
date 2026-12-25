@@ -111,6 +111,7 @@ fn emulator() -> Emulator {
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     };
     std::fs::create_dir_all(&options.system_dir).unwrap();
     std::fs::create_dir_all(&options.save_dir).unwrap();

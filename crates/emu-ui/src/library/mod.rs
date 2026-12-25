@@ -14,6 +14,7 @@ mod grid;
 mod home;
 mod host;
 mod pad_settings;
+mod prepare;
 mod settings;
 #[doc(hidden)]
 pub mod test_support;
@@ -37,6 +38,7 @@ use emu_runtime::ContentSpec;
 
 use self::covers::{CoverProvider, Covers, Placeholder};
 pub(crate) use self::host::run;
+pub(crate) use self::worker::decode_gate;
 use self::worker::{DatDownloadTask, DatProgress, DatTask, Notify, ScanTask};
 use crate::GameContent;
 use crate::config::{Config, DataDirs};
@@ -46,6 +48,7 @@ use crate::launch_firmware::{
     FirmwareDecision, GameFacts, LaunchFirmware, check_launch_firmware, decide_launch,
     fallback_option,
 };
+use crate::launch_prepare::{PreparedGame, Preparer};
 use crate::platform::{FolderOutcome, FolderPlan, plan_open_folder, spawn_open_folder};
 
 const WARNING: Color32 = crate::theme::WARN;
@@ -97,6 +100,8 @@ pub(crate) struct LaunchRequest {
 #[derive(Debug)]
 pub(crate) enum LibraryEvent {
     Launch(Box<LaunchRequest>),
+    /// The same, its content already extracted (`prepare`): no gate looks at it again.
+    LaunchPrepared(Box<LaunchRequest>, Box<PreparedGame>),
     Quit,
 }
 
@@ -158,11 +163,24 @@ enum Dialog {
     },
     /// Files of a shared extension that the scan could not attribute (design v3.0 §3.5.2).
     Unclassified(Vec<PathBuf>),
+    /// Files the last scan could not read, with the reasons.
+    ScanErrors(ScanErrors),
     /// Launch of a custom system (« non testé », dry run) or the notice of an interrupted launch.
     Custom(custom_launch::CustomDialog),
     /// Confirmations of the custom systems (delete, forget) and the notice of an addition.
     CustomSystems(custom_systems::Confirm),
 }
+
+/// Files the last scan could not read, ready to show.
+#[derive(Debug, Clone, Default)]
+struct ScanErrors {
+    total: usize,
+    /// `path : reason`, without any full path; at most [`MAX_SCAN_ERRORS_SHOWN`].
+    lines: Vec<String>,
+}
+
+/// The Journal has them all.
+const MAX_SCAN_ERRORS_SHOWN: usize = 200;
 
 /// What a launch was asked with: enough to start it again after a BIOS import.
 #[derive(Debug, Clone)]
@@ -298,10 +316,18 @@ pub(crate) struct LibraryUi {
     folder_task: Option<std::sync::mpsc::Receiver<FolderOutcome>>,
     /// Unclassified files of the last scan (design v3.0 §3.5.2).
     unclassified: Vec<PathBuf>,
+    scan_errors: ScanErrors,
     /// DOS folder snapshot being built before a launch (design v4.0 §2.1).
     snapshot: Option<dos::SnapshotTask>,
     /// « Lancer un autre programme… » of a DOS folder game.
     programs: Option<dos::ProgramsDialog>,
+    /// `.7z` being listed or extracted before a launch.
+    preparation: Option<prepare::Preparation>,
+    /// Launch asked during this frame, whose `.7z` has to be listed first.
+    to_list: Option<prepare::Next>,
+    /// Launch past every other gate: a game to start again (from the host), or one whose `.7z` is now listed.
+    past_gates: Option<LaunchRequest>,
+    preparer: Preparer,
     dos_cache: dos::DosCache,
     /// « Fichier d'origine » banner of the selected game (`firmware_banner`).
     advice: Option<(GameId, Option<firmware_banner::Banner>)>,
@@ -343,6 +369,8 @@ fn notify(ctx: &egui::Context) -> Notify {
 
 impl LibraryUi {
     pub(crate) fn open(dirs: DataDirs, config: Config, capture: bool) -> Self {
+        // The library lives on the interface thread: listing a `.7z` there would freeze the window.
+        crate::sevenz_names::never_list_on_this_thread();
         let (db, db_banner) = match Library::open(&dirs.library_db) {
             Ok((db, OpenOutcome::Recovered { quarantined })) => {
                 (Some(db), Some(text::recovered(&quarantined)))
@@ -408,8 +436,13 @@ impl LibraryUi {
             host_roms_hint: crate::platform::host_roms_hint(),
             folder_task: None,
             unclassified: Vec::new(),
+            scan_errors: ScanErrors::default(),
             snapshot: None,
             programs: None,
+            preparation: None,
+            to_list: None,
+            past_gates: None,
+            preparer: Preparer::default(),
             dos_cache: dos::DosCache::default(),
             advice: None,
             wizard: None,
@@ -485,6 +518,7 @@ impl LibraryUi {
         let busy = self.dialog.is_some()
             || self.cores.import.is_active()
             || self.snapshot_busy()
+            || self.preparing()
             || self.programs_open()
             || ui.ctx().text_edit_focused();
         if self.page != Page::Help && !busy && crate::help::open_requested(ui) {
@@ -546,6 +580,23 @@ impl LibraryUi {
             tracing::warn!("{message}");
         }
         self.status = Some((self.for_user(&message), level));
+    }
+
+    /// The reasons go to the Journal and to « Voir les fichiers non lus ».
+    fn report_scan_errors(&mut self, errors: &[(PathBuf, String)]) {
+        let hidden = crate::ui::text::HiddenFolders::of(&self.dirs, &self.config);
+        self.scan_errors = ScanErrors {
+            total: errors.len(),
+            lines: Vec::new(),
+        };
+        for (path, reason) in errors {
+            let line = format!("{} : {reason}", path.display());
+            let line = crate::ui::text::display_message(&line, &hidden);
+            tracing::info!("scan : {line}");
+            if self.scan_errors.lines.len() < MAX_SCAN_ERRORS_SHOWN {
+                self.scan_errors.lines.push(line);
+            }
+        }
     }
 
     fn scan_roots(&self) -> Vec<PathBuf> {
@@ -622,9 +673,7 @@ impl LibraryUi {
                 self.scan_progress = None;
                 match result {
                     Some(Ok(report)) => {
-                        for (path, e) in &report.errors {
-                            tracing::info!("scan : {} : {e}", path.display());
-                        }
+                        self.report_scan_errors(&report.errors);
                         if report.cautious {
                             tracing::info!("{}", text::SCAN_CAUTIOUS);
                         }
@@ -832,6 +881,17 @@ impl LibraryUi {
     }
 
     fn launch(&mut self, args: LaunchArgs) {
+        if self.preparing() {
+            self.set_status(text::PREPARE_BUSY.to_owned(), Level::Warn);
+            return;
+        }
+        if !self.list_before_launch(&args) {
+            self.launch_listed(args);
+        }
+    }
+
+    /// [`Self::launch`] once the `.7z` of the game is listed.
+    fn launch_listed(&mut self, args: LaunchArgs) {
         let Some(manager) = self.cores.manager().cloned() else {
             self.open_dialog(Dialog::Message(text::NO_MANAGER.to_owned()));
             return;
@@ -1208,7 +1268,7 @@ impl LibraryUi {
                 continue;
             }
             self.awaiting_core = None;
-            if !ok || self.dialog.is_some() {
+            if !ok || self.dialog.is_some() || self.preparing() {
                 continue;
             }
             if let Some(game) = self.games.iter().find(|g| g.id == game_id).cloned() {
@@ -1391,6 +1451,8 @@ impl LibraryUi {
             }
         } else if self.snapshot_busy() {
             self.snapshot_dialog(&ctx);
+        } else if self.preparing() {
+            self.prepare_dialog(&ctx);
         } else if self.custom_trying() {
             self.try_dialog(&ctx);
         } else if self.programs_open() {
@@ -1400,6 +1462,7 @@ impl LibraryUi {
         }
         self.gate_dos_launches(&ctx);
         self.gate_custom_launches();
+        self.gate_prepared_launches(&ctx);
         std::mem::take(&mut self.events)
     }
 
@@ -1565,7 +1628,12 @@ impl LibraryUi {
         }
         if matches!(
             self.dialog,
-            Some(Dialog::ChooseFolder(_) | Dialog::FolderPath { .. } | Dialog::Unclassified(_))
+            Some(
+                Dialog::ChooseFolder(_)
+                    | Dialog::FolderPath { .. }
+                    | Dialog::Unclassified(_)
+                    | Dialog::ScanErrors(_)
+            )
         ) {
             return self.folder_dialog(ctx);
         }
@@ -1621,7 +1689,8 @@ impl LibraryUi {
                 | Dialog::CustomSystems(_)
                 | Dialog::ChooseFolder(_)
                 | Dialog::FolderPath { .. }
-                | Dialog::Unclassified(_) => (text::LAUNCH_FAILED_TITLE, String::new()),
+                | Dialog::Unclassified(_)
+                | Dialog::ScanErrors(_) => (text::LAUNCH_FAILED_TITLE, String::new()),
                 Dialog::OfferDat => (text::DAT_OFFER_TITLE, text::DAT_OFFER.to_owned()),
             };
             ui.heading(title);
@@ -1660,7 +1729,8 @@ impl LibraryUi {
                     | Dialog::CustomSystems(_)
                     | Dialog::ChooseFolder(_)
                     | Dialog::FolderPath { .. }
-                    | Dialog::Unclassified(_) => None,
+                    | Dialog::Unclassified(_)
+                    | Dialog::ScanErrors(_) => None,
                 };
                 // Safe default first: « Annuler » / « OK » gets the focus, never the launch.
                 let cancel_label = match dialog {
@@ -1866,7 +1936,8 @@ impl LibraryUi {
         }
     }
 
-    /// ROM folder choice, folder path (container, no file manager) and unclassified files of the scan.
+    /// ROM folder choice, folder path (container, no file manager), unclassified files and unread files of
+    /// the scan.
     fn folder_dialog(&mut self, ctx: &egui::Context) {
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let focus = std::mem::take(&mut self.focus_dialog);
@@ -1948,6 +2019,31 @@ impl LibraryUi {
                         ok.request_focus();
                     }
                     close |= ok.clicked();
+                }
+                Dialog::ScanErrors(errors) => {
+                    ui.heading(text::scan_errors_title(errors.total));
+                    ui.label(text::SCAN_ERRORS_HELP);
+                    egui::ScrollArea::vertical()
+                        .max_height(300.0)
+                        .show(ui, |ui| {
+                            for line in &errors.lines {
+                                ui.add(
+                                    egui::Label::new(RichText::new(line).small()).selectable(true),
+                                );
+                            }
+                        });
+                    let more = errors.total - errors.lines.len();
+                    if more > 0 {
+                        weak(ui, text::scan_errors_more(more));
+                    }
+                    ui.horizontal(|ui| {
+                        let ok = ui.button(text::OK);
+                        if focus {
+                            ok.request_focus();
+                        }
+                        close |= ok.clicked();
+                        crate::copyable::copy_button(ui, &crate::copyable::joined(&errors.lines));
+                    });
                 }
                 _ => close = true,
             }

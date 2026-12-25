@@ -26,10 +26,7 @@ pub(super) fn show(
 
         if let Some(confirm) = overlay.confirm_load {
             ui.label(RichText::new(text::STATE_CONFIRM_TITLE).strong());
-            ui.colored_label(
-                crate::theme::WARN,
-                text::state_confirm(confirm.slot, confirm.has_disks),
-            );
+            ui.colored_label(crate::theme::WARN, text::state_confirm(&confirm));
             // The safe answer comes first and has the focus.
             if button(ui, text::NO, true, &mut overlay.focus_first) {
                 overlay.confirm_load = None;
@@ -90,11 +87,15 @@ pub(super) fn show(
             |t| text::slot_saved_at(&text::format_unix_utc(t)),
         );
         ui.label(RichText::new(info).weak());
-        if button(ui, text::SAVE_STATE, true, &mut false) {
+        let states = !data.states_refused;
+        if button(ui, text::SAVE_STATE, states, &mut false) {
             actions.push(UiAction::SaveState);
         }
-        if button(ui, text::LOAD_STATE, saved.is_some(), &mut false) {
+        if button(ui, text::LOAD_STATE, states && saved.is_some(), &mut false) {
             actions.push(UiAction::LoadState);
+        }
+        if !states {
+            ui.label(RichText::new(text::STATES_REFUSED).weak());
         }
         ui.separator();
 

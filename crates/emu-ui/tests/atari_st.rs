@@ -86,6 +86,7 @@ fn emu_options(data: &Path) -> EmulatorOptions {
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     }
 }
 

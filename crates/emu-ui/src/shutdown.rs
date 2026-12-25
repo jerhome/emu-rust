@@ -54,6 +54,11 @@ pub fn request_shutdown() -> bool {
     SHUTDOWN.request()
 }
 
+/// The raised flag itself, for a long work to stop on it.
+pub(crate) fn flag() -> &'static AtomicBool {
+    &SHUTDOWN.requested
+}
+
 pub(crate) fn requested() -> bool {
     SHUTDOWN.is_requested()
 }

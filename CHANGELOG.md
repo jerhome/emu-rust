@@ -2,6 +2,83 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.1.0] - 2026-12-25
+
+Archives `.7z` comme les `.zip` (#14). Guide d'essai : `docs/guide-essai-8.1.md`. La base de la bibliothèque reste au
+schéma v8 (aucune migration), mais un scan fait ensuite par une 8.0 retire les jeux en `.7z` de la bibliothèque, avec
+leurs favoris, leur historique de jeu et leurs jaquettes ; les fichiers et les sauvegardes ne sont pas touchés.
+
+### Ajouté
+
+- **Jeux en `.7z`** (cartouches, disquettes, jeux DOS, systèmes non testés) : reconnus au scan avec leur nom et leur
+  jaquette, sans décompresser l'archive quand son en-tête suffit, et regroupés par disquettes comme en `.zip`. Les
+  `.7z` déjà présents sont reconnus au premier scan.
+- **Lancement d'un `.7z`** : le jeu est extrait avant le démarrage de l'émulateur, avec une barre de progression et
+  « Annuler » (dans le terminal en ligne de commande). Les disquettes gardent d'une partie à l'autre ce que le jeu y
+  écrit, et ne sont pas réextraites au lancement suivant.
+- **Jeux DOS en `.7z`** : si le core ne lit pas le `.7z`, l'archive est convertie une fois en `.zip` dans le cache,
+  refaite seulement si elle change. Les sauvegardes du jeu ne sont pas dans cette copie.
+- **Réglages > Archives .7z > « Cache d'extraction »** : place maximale des copies de disquettes et des jeux DOS tirés
+  d'un `.7z` (2 000 Mo par défaut, 1 000 au minimum). Au-delà, les moins récemment utilisées sont supprimées puis
+  refaites au besoin. Ne sont jamais supprimées : les disquettes modifiées, celles d'un jeu qui a une sauvegarde
+  d'état, les copies faites par une version précédente ou tirées d'un `.zip`, et les copies en cours d'utilisation.
+- **Rangement** d'un `.7z` comme d'un `.zip` : déplacé tel quel, avec la même annulation ; un `.7z` chiffré ou
+  illisible reste en place.
+- **« Vider le cache DOS »** supprime aussi les copies des jeux DOS tirés d'un `.7z`, refaites au besoin.
+- **« Jouer quand même » / « Annuler »** quand emu-rust ne peut pas protéger la copie de travail des disquettes : ce
+  que le jeu écrit sera alors perdu en quittant. Les disquettes déjà enregistrées sont gardées, mais pas utilisées
+  pour cette partie.
+
+### Modifié
+
+- **Sauvegardes d'état des jeux à disquettes** (`.zip` compris) : le chargement est refusé, avec une explication, si
+  les copies de travail ne sont plus celles de l'état : après « Réinitialiser les disquettes… », après un déplacement
+  du dossier des sauvegardes, ou si ce dossier est ouvert par un autre chemin (lien).
+- **États faits avant la 8.1** sur Amiga et Atari ST : leur chargement demande une confirmation (« Non » par défaut),
+  car il peut faire écrire le jeu sur d'autres disquettes.
+- **Disquettes Amiga et C64 en `.7z` lancées en ligne de commande** : emu-rust les extrait lui-même au lieu de passer
+  l'archive au core, qui perdait les écritures en quittant.
+- **CD dans une archive** (`.zip` ou `.7z`) : il est maintenant rangé. « Sûre » si la première piste est reconnue,
+  « Suggérée » (décochée) si seul le nom de l'archive l'est, sinon « ambiguë ». Il reste refusé au lancement.
+- Un fichier `.bin` seul dans une archive, que ni la base d'identification ni son en-tête ne reconnaissent, est
+  « ambigu » au rangement : ce peut être une piste de CD ou un BIOS.
+
+### Corrigé
+
+- Une préparation de disquettes annulée ou interrompue ne laisse plus un dossier incomplet qui masquait la
+  progression d'une autre copie du même jeu (`.zip` compris).
+- « Réinitialiser les disquettes… » ne devine plus le dossier à effacer d'après le nom du jeu.
+- « Oublier ses jeux et supprimer » ne prend plus une archive illisible (`.zip` ou `.7z`) pour un dossier sans jeu.
+- Le nettoyage des dossiers temporaires de plus de 24 h ne touche plus celui d'une partie en cours (limite connue de
+  la 8.0.1).
+- Les erreurs de lancement et d'état n'écrivent plus de chemin complet au Journal.
+
+### Limites connues
+
+- **CD archivés** (`.zip` et `.7z`) : toujours refusés au lancement (extraction prévue en 8.1.1) ; en attendant,
+  extrayez-les ou convertissez-les en `.chd`.
+- Refusés ou non reconnus : archives chiffrées (aucun mot de passe n'est demandé), compressions zstd, lz4 ou brotli,
+  archives de plus de 1 Gio ou de 4 096 fichiers (jeux DOS compris), archives demandant plus de 256 Mio
+  de mémoire, et celles dont la liste des fichiers prend plus de 10 s à lire. Les volumes `.7z.001`, les `.rar` et les
+  archives dans une archive ne sont pas lus.
+- Un jeu déjà joué en `.zip` puis lancé en `.7z` devient « Jeu (2) » et démarre sans les sauvegardes du `.zip`, qui
+  restent intactes.
+- Après « Jouer quand même » : ni sauvegarde d'état (à enregistrer ou à charger), ni réinitialisation des disquettes.
+  En ligne de commande, le jeu est refusé avec un renvoi à la bibliothèque.
+- Cartouche Mega Drive `.bin` en `.7z` absente de la base d'identification : « ambiguë » au rangement (« Sûre » en
+  `.zip`, grâce à son en-tête, que le rangement ne lit pas dans un `.7z`).
+- Jeu DOS en `.7z` : la copie convertie occupe la place du jeu décompressé ; un jeu plus gros que tout le cache est
+  refusé (augmentez « Cache d'extraction ») ; un `.7z` cité dans un `.m3u` ou ajouté depuis le menu du jeu n'est
+  accepté que si le core lit le `.7z`.
+- Le « Cache d'extraction » peut être dépassé par les copies qu'emu-rust ne supprime pas ; le Journal conseille alors
+  de l'augmenter. La place libre sur le disque n'est pas vérifiée avant l'extraction : un disque plein donne un message.
+- Ajouter une disquette en `.7z` en cours de partie fige la fenêtre le temps de l'extraction.
+- Une cartouche Amstrad CPC `.cpr` dans une archive est lancée sans le modèle 6128+.
+- L'archive est extraite à chaque lancement pour une cartouche ; pas d'essai à blanc pour un système non testé.
+- Jeu à plusieurs disquettes (comportement antérieur à la 8.1) : la dernière disquette insérée est remise au lancement
+  suivant. Si le jeu ne démarre pas (« FILE NOT FOUND » sur C64), remettez la première depuis le menu « Disquettes… »,
+  quittez et relancez.
+
 ## [8.0.2] - 2026-12-21
 
 Écran des touches d'un système personnalisé (#7, #11, #12).

@@ -48,7 +48,7 @@ Après la fusion des lignes PC et Mac (`.claude/fusion-plan.md`, D1-D15) :
   2026-11-26** (décision de l'utilisateur, ADR 0025, amendement du
   même jour) : les archives `.7z` (ex-7.7) et l'interface en anglais (ex-7.8) ne précèdent plus la 8.0, elles
   deviennent la **8.1** et la **8.2** ; 8.3 = core jgenesis, CD 8.4, ordinateurs 8.5, arcade 8.6 ; la 9.0
-  garde son numéro. Le « point unique de refus » (§1, §12) renvoie à ces numéros. La 8.1 (ADR 0027, proposée) touche la
+  garde son numéro. Le « point unique de refus » (§1, §12) renvoie à ces numéros. La 8.1 (ADR 0027, acceptée) touche la
   copie de travail et `scan.rs`, pas le rendu ; son réglage `[library] archive_cache_mb` vit dans `config.toml`,
   comme les réglages de la 9.0.
 - **Recalage du code (lot L10)** : les relevés « dans le code de `wip-7.2` » [C] sont à revérifier contre `main`

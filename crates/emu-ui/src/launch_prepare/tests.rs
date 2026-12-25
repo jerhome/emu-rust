@@ -1,0 +1,497 @@
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::Ordering;
+
+use emu_runtime::ArchiveError;
+
+use super::*;
+use crate::test_dir::TestDir;
+
+fn options(dir: &TestDir, core: &str, file: PathBuf) -> LaunchOptions {
+    let dirs = DataDirs::under(&dir.path().join("data"));
+    dirs.create_all().unwrap();
+    LaunchOptions {
+        core: PathBuf::from(format!("{core}_libretro.so")),
+        content: GameContent::Files(vec![file]),
+        computer: false,
+        dirs,
+        config: Config::default(),
+        scale: None,
+        audio: false,
+        gamepad: false,
+        exit_after_frames: None,
+        dump_last_frame: None,
+        screen: None,
+        dump_window: None,
+        launch: None,
+        auto_fast_load: true,
+        pad_device: None,
+        game_system: None,
+        region: None,
+        spec: None,
+    }
+}
+
+fn write_info(options: &LaunchOptions, core: &str, extensions: &str) {
+    let info = options.dirs.cores.join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(
+        info.join(format!("{core}_libretro.info")),
+        format!("display_name = \"{core}\"\nsupported_extensions = \"{extensions}\"\n"),
+    )
+    .unwrap();
+}
+
+fn archive(dir: &TestDir, name: &str, entry: &str) -> PathBuf {
+    let roms = dir.path().join("collection");
+    std::fs::create_dir_all(&roms).unwrap();
+    let path = roms.join(name);
+    crate::test_archive::write_7z(&path, &[(entry, b"rom")]);
+    path
+}
+
+/// A preparation that reports two steps, then gives `end`.
+fn fake(end: fn() -> Result<(), RuntimeError>) -> Preparer {
+    Preparer {
+        needs: |spec, _| matches!(spec, ContentSpec::File(p) if has_7z_ext(p)),
+        run: Arc::new(move |input, progress, cancel| {
+            for done in [0, 10] {
+                progress(PrepareProgress {
+                    done,
+                    total: 10,
+                    entry: "a.sfc",
+                });
+            }
+            end()?;
+            emu_runtime::prepare_launch(
+                &input.core_id,
+                ContentSpec::File("a.sfc".into()),
+                &input.identity,
+                &input.extensions,
+                &input.options,
+                progress,
+                cancel,
+            )
+        }),
+    }
+}
+
+fn extraction(source: ArchiveError) -> RuntimeError {
+    RuntimeError::Extraction {
+        archive: "Zelda.7z".to_owned(),
+        source,
+    }
+}
+
+#[test]
+fn the_command_line_extracts_reports_and_explains() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Zelda.7z", "Zelda.sfc");
+    let options = options(&dir, "snes9x", file);
+    write_info(&options, "snes9x", "smc|sfc");
+    let never = AtomicBool::new(false);
+    let run = |end, steps: &mut Vec<(u64, u64)>| {
+        prepare_with(&fake(end), &options, &mut |d, t| steps.push((d, t)), &never)
+    };
+    let mut steps = Vec::new();
+    let done = run(|| Ok(()), &mut steps).unwrap();
+    assert!(matches!(done, GamePreparation::Ready(_)), "{done:?}");
+    assert_eq!(steps, [(0, 10), (10, 10)]);
+
+    let error = run(|| Err(extraction(ArchiveError::Corrupt)), &mut steps).unwrap_err();
+    assert_eq!(error, "Zelda.7z : archive abîmée");
+    let cancelled = run(|| Err(extraction(ArchiveError::Cancelled)), &mut steps).unwrap();
+    assert!(matches!(cancelled, GamePreparation::Cancelled));
+}
+
+#[test]
+fn no_message_of_the_command_line_shows_the_folder_of_the_file() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Zelda.7z", "Zelda.sfc");
+    let folder = file.parent().unwrap().to_owned();
+    let options = options(&dir, "snes9x", file.clone());
+    write_info(&options, "snes9x", "smc|sfc");
+    static PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+    *PATH.lock().unwrap() = Some(file);
+    let preparer = fake(|| {
+        let path = PATH.lock().unwrap().clone().unwrap();
+        let text = format!("cannot read {}", path.display());
+        Err(extraction(ArchiveError::Io(std::io::Error::other(text))))
+    });
+    let error =
+        prepare_with(&preparer, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    assert!(error.contains("Zelda.7z"), "{error}");
+    let folder = folder.display().to_string().replace('\\', "/");
+    assert!(!error.contains(&folder), "{error}");
+}
+
+#[test]
+fn a_zip_is_never_prepared() {
+    let dir = TestDir::new();
+    let options = options(&dir, "snes9x", dir.path().join("Zelda.zip"));
+    write_info(&options, "snes9x", "smc|sfc");
+    let preparer = Preparer {
+        needs: |_, _| panic!("not even asked"),
+        run: Arc::new(|_, _, _| panic!("not prepared")),
+    };
+    let done = prepare_with(&preparer, &options, &mut |_, _| {}, &AtomicBool::new(false));
+    assert!(matches!(done, Ok(GamePreparation::NotNeeded)));
+    assert!(!(Preparer::default().needs)(
+        &ContentSpec::File("Zelda.zip".into()),
+        &["sfc".to_owned()]
+    ));
+}
+
+#[test]
+fn the_errors_after_the_extraction_are_in_french_and_clean() {
+    let refused = RuntimeError::PreparedFileRefused {
+        name: "a\u{202E}b\n.sfc".to_owned(),
+    };
+    let shown = text::launch_error(&UiError::Runtime(refused));
+    assert!(shown.contains("n'accepte pas le fichier"), "{shown}");
+    assert!(shown.contains("a b .sfc"), "{shown}");
+    // A load without preparation while the scan decodes: the user can only try again.
+    let busy = UiError::Runtime(extraction(ArchiveError::Busy));
+    let expected = "Zelda.7z : analyse d'une autre archive en cours, réessayez dans un instant";
+    assert_eq!(text::launch_error(&busy), expected);
+    assert_eq!(crate::extraction_error(&busy).as_deref(), Some(expected));
+    let full = RuntimeError::DiskFull {
+        path: PathBuf::from("private").join("copy.st"),
+    };
+    let shown = text::preparation_error(&full);
+    assert!(
+        shown.contains("copy.st") && !shown.contains("private"),
+        "{shown}"
+    );
+    assert_eq!(text::extraction_error(&full), None);
+}
+
+#[test]
+fn progress_is_thinned_out_but_keeps_its_ends() {
+    let mut seen = Vec::new();
+    {
+        let mut report = throttled(|p| seen.push(p.done));
+        for done in 0..=100_000 {
+            report(PrepareProgress {
+                done,
+                total: 100_000,
+                entry: "",
+            });
+        }
+    }
+    assert_eq!((seen.first(), seen.last()), (Some(&0), Some(&100_000)));
+    assert!(seen.len() < 1000, "{}", seen.len());
+}
+
+/// The real extraction, from the command line down to the files (needs the one of `emu-runtime`).
+#[test]
+fn a_cartridge_is_really_extracted_and_a_damaged_one_explained() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Zelda.7z", "Zelda.sfc");
+    let mut options = options(&dir, "snes9x", file.clone());
+    write_info(&options, "snes9x", "smc|sfc");
+    let cancel = AtomicBool::new(false);
+    let mut steps = 0;
+    let mut run = |options: &LaunchOptions, cancel: &AtomicBool| {
+        prepare_with(
+            &Preparer::default(),
+            options,
+            &mut |_, _| steps += 1,
+            cancel,
+        )
+    };
+    let done = run(&options, &cancel).unwrap();
+    assert!(matches!(done, GamePreparation::Ready(_)), "{done:?}");
+    drop(done);
+    cancel.store(true, Ordering::Relaxed);
+    let done = run(&options, &cancel).unwrap();
+    assert!(matches!(done, GamePreparation::Cancelled), "{done:?}");
+    cancel.store(false, Ordering::Relaxed);
+
+    let damaged = file.with_file_name("Damaged.7z");
+    let bytes = crate::sevenz::wrong_crc("Zelda.sfc", b"rom").build();
+    std::fs::write(&damaged, bytes).unwrap();
+    options.content = GameContent::Files(vec![damaged]);
+    let error = run(&options, &cancel).unwrap_err();
+    assert_eq!(error, "Damaged.7z : archive abîmée");
+    assert!(steps > 0, "progress reported");
+}
+
+/// `--core handy --rom California.7z`: neither the core nor the system is in the catalog.
+#[test]
+fn a_cartridge_for_a_core_absent_from_the_catalog_is_extracted() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "California.7z", "California.lnx");
+    let options = options(&dir, "handy", file);
+    let run = || {
+        prepare_with(
+            &Preparer::default(),
+            &options,
+            &mut |_, _| {},
+            &AtomicBool::new(false),
+        )
+    };
+    // Nothing says what the core accepts: the load extracts by itself.
+    let done = run().unwrap();
+    assert!(matches!(done, GamePreparation::NotNeeded), "{done:?}");
+    write_info(&options, "handy", "lnx|lyx");
+    let done = run().unwrap();
+    assert!(matches!(done, GamePreparation::Ready(_)), "{done:?}");
+}
+
+/// The first resolution of a homonym copies the shared options and says so: `App::build` must be the one to do it.
+#[test]
+fn a_launch_that_needs_nothing_is_not_resolved() {
+    let dir = TestDir::new();
+    let first = archive(&dir, "Game.7z", "Game.sfc");
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let second = other.join("Game.7z");
+    std::fs::copy(&first, &second).unwrap();
+    let mut options = options(&dir, "snes9x", first);
+    write_info(&options, "snes9x", "sfc|7z");
+    let saves = options.dirs.saves.join("snes9x");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("Game.srm"), b"sram").unwrap();
+    let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
+    std::fs::create_dir_all(resolved.options_path.parent().unwrap()).unwrap();
+    std::fs::write(&resolved.options_path, "[media]\nlast_disk = 1\n").unwrap();
+
+    options.content = GameContent::Files(vec![second]);
+    let done = prepare_with(
+        &Preparer::default(),
+        &options,
+        &mut |_, _| {},
+        &AtomicBool::new(false),
+    );
+    assert!(matches!(done, Ok(GamePreparation::NotNeeded)), "{done:?}");
+    let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
+    assert!(resolved.options_inherited, "the notice was used up");
+}
+
+/// No confirmation on the command line: refused, with the way to the library.
+#[test]
+fn the_command_line_refuses_an_unprotected_copy_and_points_to_the_library() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Zelda.7z", "Zelda.sfc");
+    let options = options(&dir, "snes9x", file);
+    write_info(&options, "snes9x", "smc|sfc");
+    let ends: [fn() -> Result<(), RuntimeError>; 2] = [
+        || Err(RuntimeError::UnprotectedCopy),
+        || Err(RuntimeError::UnprotectedSavedCopy),
+    ];
+    for end in ends {
+        let error = prepare_with(
+            &fake(end),
+            &options,
+            &mut |_, _| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert_eq!(error, format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED));
+    }
+}
+
+/// A preparation that only records the content it is given.
+fn recording() -> (Preparer, Arc<Mutex<Vec<ContentSpec>>>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&seen);
+    let preparer = Preparer {
+        needs: |spec, extensions| {
+            matches!(spec, ContentSpec::Media { .. })
+                || emu_runtime::needs_preparation(spec, extensions)
+        },
+        run: Arc::new(move |input, _, _| {
+            into.lock().unwrap().push(input.spec);
+            Err(extraction(ArchiveError::Cancelled))
+        }),
+    };
+    (preparer, seen)
+}
+
+fn prepared_spec(options: &LaunchOptions) -> Result<Option<ContentSpec>, String> {
+    let (preparer, seen) = recording();
+    prepare_with(&preparer, options, &mut |_, _| {}, &AtomicBool::new(false))?;
+    let spec = seen.lock().unwrap().pop();
+    Ok(spec)
+}
+
+#[test]
+fn disks_in_a_7z_are_prepared_on_the_command_line() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Nova.7z", "Nova.st");
+    let options = options(&dir, "hatari", file.clone());
+    // No `.info`: the extensions of the system.
+    let mut options = options;
+    options.game_system = Some("Atari - ST".to_owned());
+    let spec = prepared_spec(&options).unwrap();
+    assert!(
+        matches!(&spec, Some(ContentSpec::Media { set, .. }) if set.images == [file.clone()]),
+        "{spec:?}"
+    );
+}
+
+/// Design §3.3: converted, unless the core reads `.7z` and no save was made with a conversion.
+#[test]
+fn a_dos_game_in_a_7z_is_converted_or_passed_as_it_is() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let options = options(&dir, "dosbox_pure", file.clone());
+    let converted = Some(ContentSpec::ZipCopy {
+        archive: file.clone(),
+    });
+    assert_eq!(prepared_spec(&options).unwrap(), converted, "no `.info`");
+    write_info(&options, "dosbox_pure", "zip|dosz|exe|bat");
+    assert_eq!(prepared_spec(&options).unwrap(), converted);
+
+    write_info(&options, "dosbox_pure", "zip|dosz|exe|bat|7z");
+    let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
+    assert_eq!(resolved.spec, ContentSpec::File(file.clone()));
+    let save = resolved
+        .identity
+        .core_save_dir
+        .join(format!("{}.pure.zip", resolved.identity.save_name));
+    std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+    std::fs::write(&save, b"progress").unwrap();
+    assert_eq!(prepared_spec(&options).unwrap(), converted);
+}
+
+/// No start program for an archive: the menu of the core.
+#[test]
+fn a_dos_7z_has_no_start_program() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let options = options(&dir, "dosbox_pure", file.clone());
+    let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
+    std::fs::create_dir_all(resolved.options_path.parent().unwrap()).unwrap();
+    std::fs::write(&resolved.options_path, "[dos]\nstart = \"KEEN.EXE\"\n").unwrap();
+    let resolved = resolve_launch(&ContentInput::from(&options)).unwrap();
+    assert_eq!(resolved.spec, ContentSpec::ZipCopy { archive: file });
+}
+
+#[test]
+fn a_dos_playlist_of_7z_is_refused_unless_the_core_reads_them() {
+    let dir = TestDir::new();
+    let list = archive(&dir, "Keen.7z", "KEEN.EXE").with_extension("m3u");
+    std::fs::write(&list, "Keen.7z\n").unwrap();
+    let options = options(&dir, "dosbox_pure", list.clone());
+    let refused = |options: &LaunchOptions| {
+        resolve_launch(&ContentInput::from(options))
+            .err()
+            .is_some_and(|e| e.to_string().contains(text::DOS_7Z_IN_LIST))
+    };
+    for extensions in ["zip|m3u|bat", "zip|m3u|bat|7z"] {
+        write_info(&options, "dosbox_pure", extensions);
+        assert_eq!(
+            refused(&options),
+            !extensions.ends_with("7z"),
+            "{extensions}"
+        );
+    }
+    write_info(&options, "dosbox_pure", "zip|m3u|bat");
+    let error = prepared_spec(&options).unwrap_err();
+    assert!(error.contains(text::DOS_7Z_IN_LIST), "{error}");
+    // From the menu, during the game.
+    let added = |name: &str, path: &str| {
+        refuses_added_disk(&options.dirs, &options.config, name, Path::new(path))
+    };
+    assert!(added("dosbox_pure", "Disk2.7Z"));
+    assert!(!added("dosbox_pure", "Disk2.img"));
+    assert!(!added("hatari", "Disk2.7z"));
+    write_info(&options, "dosbox_pure", "zip|7z");
+    assert!(!added("dosbox_pure", "Disk2.7z"));
+}
+
+/// The real conversion, in a cache too small for the game.
+#[test]
+fn the_command_line_explains_a_cache_too_small() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let options = options(&dir, "dosbox_pure", file);
+    let real = Preparer::default();
+    let small = Preparer {
+        needs: real.needs,
+        run: Arc::new(move |mut input, progress, cancel| {
+            input.options.archive_cache_bytes = 1;
+            (real.run)(input, progress, cancel)
+        }),
+    };
+    let error =
+        prepare_with(&small, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    assert!(error.starts_with("Keen.7z : "), "{error}");
+    assert!(error.contains("augmentez le cache"), "{error}");
+}
+
+/// `[library] archive_cache_mb` reaches the runtime from the command line.
+#[test]
+fn the_command_line_uses_the_room_of_the_settings() {
+    static SEEN: Mutex<Vec<(u64, PathBuf)>> = Mutex::new(Vec::new());
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let mut options = options(&dir, "dosbox_pure", file);
+    let seeing = Preparer {
+        needs: Preparer::default().needs,
+        run: Arc::new(|input, _, _| {
+            let seen = (input.options.archive_cache_bytes, input.options.state_dir);
+            SEEN.lock().unwrap().push(seen);
+            Err(extraction(ArchiveError::Cancelled))
+        }),
+    };
+    for text in ["", "[library]\narchive_cache_mb = 3500\n"] {
+        std::fs::write(&options.dirs.config_file, text).unwrap();
+        options.config = Config::load(&options.dirs.config_file).unwrap();
+        prepare_with(&seeing, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    }
+    // The folder of the states: a copy whose game has one is kept.
+    let states = options.dirs.states.clone();
+    assert_eq!(
+        *SEEN.lock().unwrap(),
+        [(2_000_000_000, states.clone()), (3_500_000_000, states)]
+    );
+}
+
+#[test]
+fn the_command_line_says_a_read_that_failed_for_now() {
+    let dir = TestDir::new();
+    let file = archive(&dir, "Keen.7z", "KEEN.EXE");
+    let options = options(&dir, "dosbox_pure", file);
+    let failing = Preparer {
+        needs: Preparer::default().needs,
+        run: Arc::new(|_, _, _| {
+            Err(emu_runtime::RuntimeError::Extraction {
+                archive: "Keen.7z".to_owned(),
+                source: emu_runtime::ArchiveError::Io(std::io::ErrorKind::TimedOut.into()),
+            })
+        }),
+    };
+    let error =
+        prepare_with(&failing, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    assert!(
+        error.starts_with("Keen.7z : lecture ou écriture impossible"),
+        "{error}"
+    );
+    assert!(error.ends_with(": réessayez."), "{error}");
+}
+
+#[test]
+fn an_error_of_a_direct_launch_shows_no_folder() {
+    let dir = TestDir::new();
+    let file = dir.path().join("roms-elsewhere").join("Game.st");
+    let options = options(&dir, "hatari", file.clone());
+    let message = format!(
+        "cannot read {} nor {}",
+        options.dirs.saves.join("a.srm").display(),
+        file.display()
+    );
+    let shown = crate::user_message(&options.dirs, &options.config, &options.content, &message);
+    let folder = dir
+        .path()
+        .join("roms-elsewhere")
+        .to_string_lossy()
+        .into_owned();
+    let data = options.dirs.root.to_string_lossy().into_owned();
+    assert!(
+        !shown.contains(&folder) && !shown.contains(&data),
+        "{shown}"
+    );
+}

@@ -155,23 +155,16 @@ fn build_options(cli: cli::Cli) -> Result<emu_ui::LaunchOptions, String> {
         [one] => match emu_ui::dos_cli_content(one, &core, &config) {
             Some(content) => {
                 let content = content?;
-                let mut last = None;
+                let mut percent = Percent::default();
                 let built = emu_ui::prepare_dos_snapshot(
                     &core,
                     &content,
                     &dirs,
                     &config,
-                    &mut |done, total| {
-                        let percent = done.saturating_mul(100).checked_div(total).unwrap_or(100);
-                        if last != Some(percent) {
-                            last = Some(percent);
-                            eprint!("\rPréparation du jeu : {percent} %   ");
-                        }
-                    },
-                )?;
-                if built {
-                    eprintln!();
-                }
+                    &mut |done, total| percent.show(done, total),
+                );
+                percent.end();
+                built?;
                 content
             }
             None => emu_ui::GameContent::Files(cli.roms),
@@ -199,6 +192,53 @@ fn build_options(cli: cli::Cli) -> Result<emu_ui::LaunchOptions, String> {
         region: None,
         spec: None,
     })
+}
+
+/// Progress of the preparation of a game, on one line of stderr.
+#[derive(Default)]
+struct Percent(Option<u64>);
+
+impl Percent {
+    /// Nothing while `total` is unknown (0).
+    fn show(&mut self, done: u64, total: u64) {
+        let Some(percent) = done.saturating_mul(100).checked_div(total) else {
+            return;
+        };
+        if self.0.replace(percent) != Some(percent) {
+            eprint!("\rPréparation du jeu : {percent} %   ");
+        }
+    }
+
+    /// Ends the line, if there is one.
+    fn end(self) {
+        if self.0.is_some() {
+            eprintln!();
+        }
+    }
+}
+
+/// Exit code after Ctrl+C before the game started (128 + SIGINT).
+const INTERRUPTED_CODE: u8 = 130;
+
+/// Extracts the game if it is in a `.7z` (percentage on stderr), then opens its window.
+fn run_game(flavor: Flavor, options: emu_ui::LaunchOptions) -> ExitCode {
+    let mut percent = Percent::default();
+    let prepared = emu_ui::prepare_game(&options, &mut |done, total| percent.show(done, total));
+    percent.end();
+    let shown = options.clone();
+    let clean =
+        |message: &str| emu_ui::user_message(&shown.dirs, &shown.config, &shown.content, message);
+    match prepared {
+        Ok(emu_ui::GamePreparation::NotNeeded) => report(flavor, emu_ui::run(options), clean),
+        Ok(emu_ui::GamePreparation::Ready(game)) => {
+            report(flavor, emu_ui::run_prepared(options, *game), clean)
+        }
+        Ok(emu_ui::GamePreparation::Cancelled) => {
+            tracing::info!("préparation du jeu annulée");
+            ExitCode::from(INTERRUPTED_CODE)
+        }
+        Err(e) => fail(flavor, &e),
+    }
 }
 
 /// SIGINT / SIGTERM / SIGHUP (Ctrl+C, `kill`, closed terminal; console events on Windows): the window quits
@@ -232,15 +272,22 @@ fn fail(flavor: Flavor, message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn report(flavor: Flavor, result: Result<(), emu_ui::UiError>) -> ExitCode {
+fn report(
+    flavor: Flavor,
+    result: Result<(), emu_ui::UiError>,
+    clean: impl Fn(&str) -> String,
+) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            if let Some(message) = emu_ui::extraction_error(&e) {
+                return fail(flavor, &message);
+            }
             let mut message = e.to_string();
             if matches!(e, emu_ui::UiError::Runtime(_)) {
                 message = format!("{message}\n{}", diagnostics::failure_hint(e.core_error()));
             }
-            fail(flavor, &message)
+            fail(flavor, &clean(&message))
         }
     }
 }
@@ -369,6 +416,11 @@ pub fn run(flavor: Flavor) -> ExitCode {
                 start_up(&dirs, l.dump_window.is_none());
                 let config = reread_config(&dirs, config);
                 install_signal_handler();
+                let shown = (dirs.clone(), config.clone());
+                let clean = |message: &str| {
+                    let nothing = emu_ui::GameContent::NoGame;
+                    emu_ui::user_message(&shown.0, &shown.1, &nothing, message)
+                };
                 report(
                     flavor,
                     emu_ui::run_library(emu_ui::LibraryOptions {
@@ -380,14 +432,16 @@ pub fn run(flavor: Flavor) -> ExitCode {
                         dump_window: l.dump_window,
                         wizard: l.wizard,
                     }),
+                    clean,
                 )
             }
             Err(e) => fail(flavor, &e),
         },
         Ok(cli::Command::Run(c)) => match build_options(*c) {
             Ok(options) => {
+                // Before the extraction: Ctrl+C stops it cleanly too.
                 install_signal_handler();
-                report(flavor, emu_ui::run(options))
+                run_game(flavor, options)
             }
             Err(e) => fail(flavor, &e),
         },

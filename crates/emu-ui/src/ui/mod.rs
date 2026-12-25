@@ -30,6 +30,7 @@ use crate::Screen;
 use crate::computer::eightbit::TapeAction;
 use crate::computer::input::KeyboardMode;
 use crate::config::{Config, DEFAULT_PROFILE, Hotkeys};
+use crate::game_identity::StateDoubts;
 use crate::hotkeys::HotkeyAction;
 use crate::keyboard::{KeyMap, PadStyle, is_modifier_key};
 
@@ -340,6 +341,8 @@ pub struct ConfirmLoad {
     pub from_menu: bool,
     /// The game has disks (the warning says they may be modified).
     pub has_disks: bool,
+    /// Why it is asked.
+    pub doubts: StateDoubts,
 }
 
 /// F3 overlay figures.
@@ -357,6 +360,8 @@ pub struct StatsView {
 
 /// Read-only data for one egui pass.
 pub struct UiData<'a> {
+    /// « Jouer quand même »: no state can be saved or loaded.
+    pub states_refused: bool,
     pub game: &'a str,
     /// Key of the core profile in the config (see `PadStyle::profile_key`).
     pub core_id: &'a str,
@@ -566,6 +571,11 @@ impl Overlay {
         self.notice = Some(notice);
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
     pub fn set_notice(&mut self, notice: impl Into<String>) {
         self.notice = Some(notice.into());
     }
@@ -712,4 +722,4 @@ fn locked_banner(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

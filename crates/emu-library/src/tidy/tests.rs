@@ -53,7 +53,7 @@ pub(super) fn cd(dir: &Path, name: &str, audio: usize, data: fn() -> Vec<u8>) {
     }
 }
 
-fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -282,10 +282,9 @@ fn messy_root_plan_is_complete_and_writes_nothing() {
     );
     assert_eq!(doom.system.as_deref(), Some("dos"));
 
-    assert_eq!(
-        unit(&plan, "Disc.zip").status,
-        TidyStatus::Blocked(TidyBlock::DiscInArchive)
-    );
+    let disc = unit(&plan, "Disc.zip");
+    assert_eq!(disc.status, TidyStatus::Ambiguous);
+    assert_eq!(disc.candidates, ["megacd", "dos", "psx", "3do"]);
 
     // A CD alone in its folder: moved whole, under the folder's name.
     let ff = unit(&plan, "FF (Europe)");
@@ -984,5 +983,23 @@ fn files_named_like_a_known_bios_stay_in_place() {
     assert_eq!(
         unit(&plan, "SCPH1001.BIN").status,
         TidyStatus::Suggested(TidyReason::Extension)
+    );
+}
+
+#[test]
+fn an_error_of_the_dats_stops_the_plan_instead_of_hiding_a_disc() {
+    let f = fixture();
+    let library = Library::open_in_memory().unwrap();
+    // Only the search of a CRC32 reads this column.
+    library
+        .conn
+        .execute_batch("ALTER TABLE dat_entry RENAME COLUMN rom_name TO gone")
+        .unwrap();
+    let archive = zip_of(&[("a.bin", &noise(4096, 1)[..])]);
+    write(&f.roms.join("a.zip"), &archive);
+    let plan = library.plan_tidy(&f.options(), &AtomicBool::new(false), &mut |_| {});
+    assert!(
+        matches!(plan, Err(crate::LibraryError::Database(_))),
+        "{plan:?}"
     );
 }

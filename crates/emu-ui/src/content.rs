@@ -34,7 +34,7 @@ impl GameContent {
 }
 
 /// `.m3u` or `.m3u8` (same format, UTF-8: design v4.0 §10 n° 14).
-fn is_m3u(path: &Path) -> bool {
+pub(crate) fn is_m3u(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("m3u") || e.eq_ignore_ascii_case("m3u8"))
 }
@@ -51,10 +51,15 @@ fn stem(path: &Path) -> String {
 fn is_console_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(emu_library::systems_for_extension)
-        .is_some_and(|s| {
-            !s.is_empty() && s.iter().all(|i| i.kind == emu_library::SystemKind::Console)
-        })
+        .is_some_and(is_console_ext)
+}
+
+fn is_console_ext(ext: &str) -> bool {
+    let systems = emu_library::systems_for_extension(ext);
+    !systems.is_empty()
+        && systems
+            .iter()
+            .all(|i| i.kind == emu_library::SystemKind::Console)
 }
 
 fn has_zip_ext(path: &Path) -> bool {
@@ -62,21 +67,77 @@ fn has_zip_ext(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
-/// §2.4 (design v2.1-identite-disques): a `.zip` whose retained entries (non-empty files) all have a console
-/// extension is a console ROM archive. Only the central directory is read; an unreadable or empty zip is not.
-fn is_console_zip(path: &Path) -> bool {
-    has_zip_ext(path)
-        && emu_runtime::archive_entry_names(path).is_ok_and(|names| {
-            !names.is_empty() && names.iter().all(|n| is_console_file(Path::new(n)))
+pub(crate) fn has_7z_ext(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("7z"))
+}
+
+/// Extension of a floppy, a hard disk, a CD or a program of a computer. `.bin` alone is a cartridge.
+fn is_disk_ext(ext: &str) -> bool {
+    (ext != "bin" && emu_library::DISC_EXTENSIONS_8_0.contains(&ext))
+        || emu_library::systems_for_extension(ext)
+            .iter()
+            .any(|s| s.disc || s.kind == emu_library::SystemKind::Computer)
+}
+
+/// Largest `.m3u` read, as in emu-runtime (which refuses a larger one).
+const MAX_PLAYLIST_BYTES: u64 = 64 * 1024;
+
+/// Whether the `.m3u` at `path` lists a `.7z`. Only the end of each entry matters here: the runtime checks the paths.
+pub(crate) fn playlist_lists_7z(path: &Path) -> bool {
+    use std::io::Read as _;
+    if !is_m3u(path) || !path.is_file() {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    let read =
+        std::fs::File::open(path).and_then(|f| f.take(MAX_PLAYLIST_BYTES).read_to_end(&mut bytes));
+    read.is_ok()
+        && String::from_utf8_lossy(&bytes).lines().any(|line| {
+            let line = line.trim_start_matches('\u{feff}').trim();
+            let entry = line.split('|').next().unwrap_or_default().trim();
+            !line.starts_with('#') && entry.to_ascii_lowercase().ends_with(".7z")
         })
 }
 
-/// `direct` computer cores that declare `zip` but insert no floppy from it (« Drive A: disc missing », checked
-/// with the real core): a zip is handed to them as a media set so the runtime extracts the images. No
-/// `cores.toml` key says this yet, hence the local list. hatarib is left out on purpose: it reads zips itself
+/// A `.7z` holding a computer cartridge and no floppy, tape nor program: handled like a console cartridge (ADR 0027).
+fn is_computer_cartridge_archive(path: &Path) -> bool {
+    if !has_7z_ext(path) {
+        return false;
+    }
+    let extensions = crate::sevenz_names::extensions(path);
+    let cartridge = |e: &String| emu_runtime::CARTRIDGE_EXTENSIONS.contains(&e.as_str());
+    extensions.with_data.iter().any(cartridge)
+        && !extensions
+            .with_data
+            .iter()
+            .any(|e| !cartridge(e) && is_disk_ext(e))
+}
+
+/// §2.4 (design v2.1-identite-disques): a `.zip` whose retained entries (non-empty files) all have a console extension
+/// is a console ROM archive. Only the header is read; an unreadable or empty archive is not.
+///
+/// A `.7z` is a cartridge unless it holds a disk: its file is extracted to a temporary folder, so an unknown extension
+/// (a system absent from the catalog) costs nothing to the user's file, and the runtime says why an archive is
+/// unreadable.
+fn is_console_archive(path: &Path) -> bool {
+    if has_7z_ext(path) {
+        let extensions = crate::sevenz_names::extensions(path);
+        return !extensions.with_data.iter().any(|e| is_disk_ext(e));
+    }
+    if !has_zip_ext(path) {
+        return false;
+    }
+    let names = emu_runtime::archive_entry_names(path).unwrap_or_default();
+    !names.is_empty() && names.iter().all(|n| is_console_file(Path::new(n)))
+}
+
+/// `direct` computer cores that declare `zip` (or read no `.7z`) but insert no floppy from the archive (« Drive A:
+/// disc missing », checked with the real core): the archive is handed to them as a media set so the runtime extracts
+/// the images. No `cores.toml` key says this yet, hence the local list. hatarib is left out on purpose: it reads zips itself
 /// (Hatari), not checked with the real core, and the name of the modified floppy it writes to saves/ would change.
 /// Working-copy cores (hatari, puae, vice) always get media sets; dosbox_pure reads zips (`media_direct`).
-const NO_FLOPPY_FROM_ZIP: &[&str] = &["cap32"];
+const NO_FLOPPY_FROM_ARCHIVE: &[&str] = &["cap32"];
 
 fn is_known(prefs: &CorePreferences, id: &CoreId) -> bool {
     prefs
@@ -99,8 +160,8 @@ pub fn media_set_name(files: &[PathBuf]) -> String {
 /// one as soon as a file is a floppy image (prudent default); everything else is `Direct`.
 /// `File` for a single file of a `direct` core (1.0 behaviour, console zips included); `Media` for several disks, a
 /// `.m3u`, any content of a `working_copy` core (hatari writes into its disks: the user's file must never be
-/// handed over, even alone), or a `.zip` for a core of [`NO_FLOPPY_FROM_ZIP`] (cap32: the runtime extracts the
-/// images instead); `NoGame` without files.
+/// handed over, even alone), or a `.zip` or `.7z` for a core of [`NO_FLOPPY_FROM_ARCHIVE`] (cap32: the runtime
+/// extracts the images instead); `NoGame` without files.
 pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreferences) -> ContentSpec {
     let files = match content {
         GameContent::NoGame => return ContentSpec::NoGame,
@@ -118,17 +179,20 @@ pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreference
             };
         }
     };
+    if files.len() == 1 && is_computer_cartridge_archive(&files[0]) {
+        return ContentSpec::File(files[0].clone());
+    }
     let id = CoreId::new(core_id);
     let policy = match id.as_ref().map(|id| prefs.media_policy(id)) {
         Some(CoreMediaPolicy::WorkingCopy) => MediaPolicy::WorkingCopy,
         // Unknown core (renamed file, `--core /x/hatari-old.so`): it may write into its disks, so anything
         // that is not surely a console file (floppies, hard disks, `.m3u`, unknown extensions) gets a working
-        // copy. A zip of console ROMs only is a cartridge too (§2.4). Cores known to the preferences keep their
+        // copy. An archive of console ROMs only is a cartridge too (§2.4). Cores known to the preferences keep their
         // explicit policy.
         _ if id.as_ref().is_none_or(|id| !is_known(prefs, id))
             && !files
                 .iter()
-                .all(|f| is_console_file(f) || is_console_zip(f)) =>
+                .all(|f| is_console_file(f) || is_console_archive(f)) =>
         {
             MediaPolicy::WorkingCopy
         }
@@ -150,9 +214,10 @@ pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreference
             rules,
         };
     }
-    let floppy_zip =
-        files.len() == 1 && has_zip_ext(&files[0]) && NO_FLOPPY_FROM_ZIP.contains(&core_id);
-    if files.len() == 1 && policy == MediaPolicy::Direct && !floppy_zip {
+    let floppy_archive = files.len() == 1
+        && (has_zip_ext(&files[0]) || has_7z_ext(&files[0]))
+        && NO_FLOPPY_FROM_ARCHIVE.contains(&core_id);
+    if files.len() == 1 && policy == MediaPolicy::Direct && !floppy_archive {
         return ContentSpec::File(files[0].clone());
     }
     ContentSpec::Media {
@@ -170,7 +235,7 @@ pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreference
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LaunchRefusal {
-    /// A CD image inside a zip (never extracted: 300-700 MB, above `MAX_CONTENT_SIZE`).
+    /// A CD image inside a `.zip` or `.7z` (never extracted: 300-700 MB, above `MAX_CONTENT_SIZE`).
     ArchivedDisc,
     /// The disc header names an other known system than the game's (a PlayStation disc under `3do/`): the core
     /// would stay on its start screen without an error (7.0, design §3.5; produced by PU1).
@@ -182,7 +247,7 @@ impl LaunchRefusal {
     pub fn message(self) -> &'static str {
         match self {
             LaunchRefusal::ArchivedDisc => {
-                "Les CD ne se lisent pas dans un zip : décompressez-le ou convertissez-le en CHD."
+                "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD."
             }
             LaunchRefusal::ForeignDisc => {
                 "Ce disque appartient à un autre système que celui du jeu : rangez-le dans le bon dossier de roms."
@@ -194,18 +259,13 @@ impl LaunchRefusal {
 /// Content of a game of a `disc = true` system (design v6.0 §2.1, GU1): one disc ⇒ `ContentSpec::File` (cue, chd,
 /// iso or the user's `.m3u`, handed over in place); several (`Game::media`) ⇒ `ContentSpec::Media` with the
 /// core's `MediaRules` (`Direct`, `media_direct` = cue / chd / iso: `.m3u` of absolute paths generated in the
-/// private temporary folder, nothing copied); a zip ⇒ [`LaunchRefusal::ArchivedDisc`].
+/// private temporary folder, nothing copied); an archive ⇒ [`LaunchRefusal::ArchivedDisc`].
 pub fn plan_disc_launch(
     game: &emu_library::Game,
     core: &CoreId,
     prefs: &CorePreferences,
 ) -> Result<ContentSpec, LaunchRefusal> {
-    let is_zip = game.entry.is_some()
-        || game
-            .path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-    if is_zip {
+    if game.entry.is_some() || has_zip_ext(&game.path) || has_7z_ext(&game.path) {
         return Err(LaunchRefusal::ArchivedDisc);
     }
     if let Some(refusal) = foreign_disc(game) {
@@ -366,6 +426,15 @@ pub(crate) fn adopt_memory_card(
     }
 }
 
+/// Whether the savestates of `core` hold the paths of its floppies, where it writes once a state is loaded (ADR 0027:
+/// puae and hatari): a core of the Amiga or the Atari ST that is given working copies.
+pub(crate) fn keeps_disk_paths(prefs: &CorePreferences, core: &CoreId) -> bool {
+    prefs.media_policy(core) == CoreMediaPolicy::WorkingCopy
+        && ["amiga", "atarist"].iter().any(|id| {
+            emu_library::system(id).is_some_and(|s| prefs.for_system(s.core_key()).contains(core))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +453,26 @@ mod tests {
                 ContentSpec::File(PathBuf::from(name)),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn only_the_cores_of_the_amiga_and_the_atari_st_keep_the_paths_of_their_floppies() {
+        let prefs = CorePreferences::builtin();
+        let keeps = |core: &str| keeps_disk_paths(&prefs, &CoreId::new(core).unwrap());
+        for core in ["puae", "puae2021", "hatari"] {
+            assert!(keeps(core), "{core}");
+        }
+        // `hatarib` gets the files of the player, never a copy.
+        for core in [
+            "hatarib",
+            "vice_x64",
+            "cap32",
+            "dosbox_pure",
+            "snes9x",
+            "other",
+        ] {
+            assert!(!keeps(core), "{core}");
         }
     }
 
@@ -561,6 +650,106 @@ mod tests {
             )),
             Some(MediaPolicy::WorkingCopy)
         );
+    }
+
+    /// The rule of [`unknown_core_zip_is_inspected`], for a `.7z`.
+    #[test]
+    fn unknown_core_7z_is_inspected() {
+        let dir = crate::test_dir::TestDir::new();
+        let prefs = CorePreferences::builtin();
+        let direct = |name: &str, files: &[(&str, &[u8])]| {
+            let path = dir.path().join(name);
+            crate::test_archive::write_7z(&path, files);
+            matches!(
+                content_spec("mystery", &GameContent::Files(vec![path]), &prefs),
+                ContentSpec::File(_)
+            )
+        };
+        assert!(direct(
+            "snes.7z",
+            &[("d/Game.sfc", b"rom"), ("empty.txt", b"")]
+        ));
+        assert!(!direct("st.7z", &[("disk1.st", b"disk")]));
+        assert!(!direct(
+            "mixed.7z",
+            &[("Game.sfc", b"rom"), ("disk1.st", b"disk")]
+        ));
+        // A system absent from the catalog: still a cartridge, extracted like the others.
+        assert!(direct("lynx.7z", &[("California Games.lnx", b"rom")]));
+        assert!(!direct("cd.7z", &[("a.cue", b"cue"), ("a.bin", b"track")]));
+        // Neither is a disk: the extraction says what is wrong.
+        assert!(direct("empty.7z", &[("Game.sfc", b"")]));
+        let broken = dir.path().join("broken.7z");
+        std::fs::write(&broken, b"not a 7z").unwrap();
+        assert!(matches!(
+            content_spec("mystery", &GameContent::Files(vec![broken]), &prefs),
+            ContentSpec::File(_)
+        ));
+    }
+
+    #[test]
+    fn cap32_receives_every_floppy_of_a_7z() {
+        let prefs = CorePreferences::builtin();
+        let dir = crate::test_dir::TestDir::new();
+        let path = dir.path().join("Two.7z");
+        crate::test_archive::write_7z(
+            &path,
+            &[("Two (Disk 1).dsk", b"a"), ("Two (Disk 2).dsk", b"b")],
+        );
+        match content_spec("cap32", &GameContent::Files(vec![path.clone()]), &prefs) {
+            ContentSpec::Media { set, rules } => {
+                assert_eq!(set.images, vec![path]);
+                assert_eq!(rules.policy, MediaPolicy::Direct);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Like a console cartridge (ADR 0027): the file of a computer cartridge is extracted for the game only.
+    #[test]
+    fn a_computer_cartridge_in_a_7z_is_a_file() {
+        let prefs = CorePreferences::builtin();
+        let dir = crate::test_dir::TestDir::new();
+        let file = |core: &str, name: &str, files: &[(&str, &[u8])]| {
+            let path = dir.path().join(name);
+            crate::test_archive::write_7z(&path, files);
+            matches!(
+                content_spec(core, &GameContent::Files(vec![path]), &prefs),
+                ContentSpec::File(_)
+            )
+        };
+        assert!(file("vice_x64", "crt.7z", &[("Game.CRT", b"cart")]));
+        assert!(file(
+            "vice_x64sc",
+            "readme.7z",
+            &[("Game.crt", b"c"), ("a.txt", b"x")]
+        ));
+        assert!(file("cap32", "cpr.7z", &[("Game.cpr", b"cart")]));
+        assert!(file("fmsx", "msx.7z", &[("Game.rom", b"cart")]));
+        assert!(file("bluemsx", "mx2.7z", &[("Game.mx2", b"cart")]));
+        assert!(!file("vice_x64", "d64.7z", &[("Game.d64", b"disk")]));
+        assert!(!file("vice_x64", "prg.7z", &[("Game.prg", b"prg")]));
+        assert!(!file(
+            "vice_x64",
+            "both.7z",
+            &[("a.crt", b"c"), ("b.d64", b"d")]
+        ));
+        assert!(!file("hatari", "st.7z", &[("Game.st", b"disk")]));
+    }
+
+    #[test]
+    fn a_playlist_that_lists_a_7z_is_seen() {
+        let dir = crate::test_dir::TestDir::new();
+        let lists = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            playlist_lists_7z(&path)
+        };
+        assert!(lists("a.m3u", "a.st\n sub\\b.7Z |Disk 2\r\n"));
+        assert!(lists("bom.m3u8", "\u{feff}a.7z"));
+        assert!(!lists("b.m3u", "# a.7z\na.zip|b.7z\n"));
+        assert!(!lists("c.txt", "a.7z"));
+        assert!(!playlist_lists_7z(&dir.path().join("missing.m3u")));
     }
 
     /// Essai CPC 5.0: a zip of floppies for cap32 is a media set (the runtime extracts the images); hatarib,
@@ -752,6 +941,10 @@ mod tests {
         );
         assert_eq!(
             plan(disc_game("/g/Dune.ZIP", &[], None)),
+            Err(LaunchRefusal::ArchivedDisc)
+        );
+        assert_eq!(
+            plan(disc_game("/g/Dune.7Z", &[], None)),
             Err(LaunchRefusal::ArchivedDisc)
         );
         match plan(disc_game(

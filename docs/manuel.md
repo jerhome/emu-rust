@@ -24,6 +24,14 @@ Si vos jeux sont en vrac dans `roms/`, emu-rust peut les ranger pour vous, un so
 - **Aperçu** : rien n'est encore déplacé. Les jeux sûrs sont cochés ; les suggestions ne le sont pas, avec leur
   raison. Décochez ce que vous voulez garder en place, puis cliquez sur **Ranger**. Les fichiers sont déplacés,
   jamais renommés, écrasés ni supprimés ; favoris, sauvegardes, historique et jaquettes suivent les jeux.
+- **Archives `.7z`** : elles sont déplacées telles quelles, comme les `.zip`, sans être décompressées. Une archive
+  chiffrée ou illisible reste en place (« système inconnu »).
+- **CD dans un `.zip` ou un `.7z`** : il est rangé, mais reste refusé au lancement. Il est « sûr » quand sa première
+  piste est reconnue par la base d'identification (DAT), sans autre fichier qui la contredise, ou quand le nom exact
+  de l'archive et une de ses pistes désignent le même jeu. Si seul le nom exact est reconnu, il est « suggéré,
+  décoché ». Sinon, vous choisissez (« plusieurs systèmes possibles »).
+- **Cartouche Mega Drive `.bin` dans un `.7z`**, absente de la base d'identification : « plusieurs systèmes
+  possibles », à vous de choisir. La même en `.zip` est « sûre », car le rangement peut y lire son en-tête.
 - **Choix du système** : quand une extension sert à plusieurs systèmes (`.bin`, `.iso`…), choisissez le système
   sur la ligne du jeu, ou pour toute l'extension d'un coup. **Autre système…** corrige un jeu mal reconnu. Un BIOS
   trouvé dans `roms/` est signalé : utilisez **Importer ce BIOS…** plutôt que le rangement.
@@ -32,7 +40,8 @@ Si vos jeux sont en vrac dans `roms/`, emu-rust peut les ranger pour vous, un so
 - **Reprise** : si l'ordinateur s'éteint pendant un rangement, emu-rust le termine au démarrage suivant, grâce au
   journal du rangement (dossier `rangement/` des données). Les problèmes sont notés dans le **Journal**.
 - **Conseil** : faites une copie de votre dossier `roms/` avant le premier rangement, et fermez toute autre fenêtre
-  d'emu-rust. Le rangement est refusé pendant un scan, un téléchargement ou une partie.
+  d'emu-rust. Le rangement est refusé pendant un scan, un téléchargement, une partie ou pendant qu'un jeu est tiré
+  de son archive.
 
 ### Les cores
 
@@ -85,7 +94,7 @@ rien n'est garanti pour eux.
   propres à la définition restent masqués jusqu'à **Oublier ses jeux** ou **Restaurer**, et **Oublier ses jeux**
   n'oublie alors que ces jeux-là (ceux que le système actif ne reconnaît pas) : les jeux du système officiel ne sont
   jamais touchés. La suppression avec oubli est refusée tant qu'un de ces jeux reste dans `roms/<identifiant>/` :
-  déplacez-les.
+  déplacez-les. Une archive qui ne peut pas être lue est comptée comme un jeu.
 - **Bascule vers un système officiel** : quand une version d'emu-rust prend en charge officiellement un système que
   vous aviez ajouté, un bandeau en bas de la bibliothèque (et un bouton **Basculer…** dans les Réglages) le propose.
   Jamais de bascule automatique. L'aperçu dit ce qui change avant toute action. Trois cas : **même dossier** (aucun
@@ -126,6 +135,8 @@ fichier par son empreinte et le range au bon endroit grâce au bouton **Importer
 - **Chercher** : tapez `/` (ou Ctrl+F) puis le nom du jeu.
 - **Favoris** : sélectionnez un jeu et appuyez sur `F` (ou cliquez l'étoile). L'onglet **Favoris** les regroupe.
   L'onglet **Récemment joués** garde les derniers jeux lancés.
+- **Fichiers non lus** : après un scan, **Voir les fichiers non lus** donne la raison pour chaque fichier que le
+  scan n'a pas pu lire ou dans lequel il n'a reconnu aucun jeu. Le **Journal** les liste tous.
 - **Jeux à plusieurs disquettes** : un jeu en plusieurs disquettes (fichier `.m3u`) n'apparaît qu'une fois.
   Des disquettes numérotées par leur dernier chiffre (`MANIACD0.D64`, `MANIACD1.D64`) sont aussi regroupées.
   Vous changerez de disquette en cours de partie (voir plus bas).
@@ -133,6 +144,40 @@ fichier par son empreinte et le range au bon endroit grâce au bouton **Importer
   Mega CD, **Ce jeu est un CD 32X** ou **Ce n'est pas un CD 32X** (touche `X`).
 - **Navigation** : flèches pour choisir, Entrée pour jouer, Tab pour atteindre la barre du haut, Échap pour
   effacer la recherche.
+
+### Archives `.7z`
+
+Un jeu peut rester dans son archive `.7z`, comme dans un `.zip` : cartouches, disquettes, jeux DOS et systèmes non
+testés. Votre archive n'est jamais modifiée. Les CD archivés font exception (voir les limites).
+
+- **Lancement** : quand emu-rust doit sortir le jeu de l'archive, une fenêtre « Préparation du jeu… » montre la
+  progression. **Annuler** (ou Échap) arrête tout. Une cartouche est sortie à chaque lancement, dans un dossier
+  temporaire.
+- **Disquettes** : comme avec un `.zip`, ce que le jeu y écrit est gardé. Votre archive, elle, ne change pas.
+- **Jeux DOS** : si le core ne lit pas les `.7z`, emu-rust convertit l'archive au premier lancement, puis réutilise
+  cette copie. Votre progression est rangée à part.
+- **Copie non protégée** (rare) : si emu-rust ne peut pas protéger la copie de travail, il demande **Jouer quand
+  même** ou **Annuler**. Avec **Jouer quand même**, ce que le jeu écrit sur ses disquettes est perdu en quittant, et
+  il n'y a pas de sauvegarde d'état pendant la partie, ni à enregistrer ni à charger. Les disquettes déjà
+  enregistrées sont gardées, mais cette partie ne les utilise pas.
+- **Même jeu en `.zip` puis en `.7z`** : ce sont deux fichiers différents. Avec le même core, le `.7z` lancé après le
+  `.zip` range ses sauvegardes sous « Jeu (2) » et repart de zéro. Celles du `.zip` restent intactes.
+
+Limites :
+
+- Un CD (`.cue` et ses pistes, `.iso`) dans un `.zip` ou un `.7z` est refusé : décompressez-le.
+- Une archive chiffrée (avec mot de passe) est refusée.
+- Les compressions zstd, lz4 et brotli, proposées par certains logiciels, ne sont pas lues. Recréez l'archive avec la
+  compression habituelle de 7-Zip (LZMA2).
+- Les fichiers `.rar` et les archives en plusieurs morceaux (`.7z.001`, `.7z.002`…) ne sont pas lus. Une archive
+  rangée dans une autre archive n'est pas ouverte.
+- Sont aussi refusés : un fichier `.7z` de plus de 1 Gio, une archive de plus de 4 096 fichiers, une liste de
+  fichiers qui prend plus de 10 secondes à lire, et une archive qui demande plus de 256 Mio de mémoire.
+- Un jeu DOS converti prend la place du jeu décompressé.
+- Si un core DOS ne lit pas les `.7z`, il n'en accepte ni dans un `.m3u`, ni ajouté depuis le menu **Disquettes**.
+- **Retour à la version 8.0** : n'y revenez pas avec la même bibliothèque. Son scan ne voit pas les `.7z` et retire
+  leurs jeux de la liste (favoris, historique et jaquettes perdus). Les sauvegardes et les réglages par jeu
+  restent sur le disque.
 
 ### Jeux Sega CD 32X
 
@@ -187,6 +232,11 @@ Il y a deux sortes de sauvegarde.
 - **Sauvegarde d'état** : une photo complète du jeu à un instant donné. Il y a plusieurs emplacements.
   **F2** sauvegarde, **F4** charge, **F6** / **F7** changent d'emplacement.
   Attention : sur les jeux à disquettes, l'état ne contient pas les disquettes.
+- **État refusé (disquettes Amiga, Atari ST, Commodore 64 et DOS)** : un état se souvient de la copie de travail avec
+  laquelle il a été fait. Il est refusé après **Réinitialiser les disquettes…**, après un déplacement du dossier des
+  sauvegardes, ou si ce dossier est ouvert par un autre chemin (un lien, par exemple).
+- **État d'avant la version 8.1 (Amiga, Atari ST)** : emu-rust demande confirmation avant de le charger, car le jeu
+  pourrait écrire sur d'autres disquettes, même celles d'un autre jeu. La réponse proposée est **Non**.
 - **Sauvegarde en jeu** : celle du jeu lui-même (cartouche avec pile, carte mémoire, fichier de sauvegarde).
   Elle se fait par les menus du jeu et est conservée automatiquement.
 
@@ -286,6 +336,10 @@ Ouvrez **Réglages** depuis la bibliothèque. On y trouve :
   (voir « Ranger les ROMs ») ;
 - **Bases d'identification** (DAT) : elles aident à reconnaître et nommer les jeux ; bouton de mise à jour ;
 - **Jaquettes** : activation et réessai des jaquettes absentes ;
+- **Archives .7z** : la taille du cache d'extraction (voir « Cache d'extraction ») ;
+- **Jeux DOS** : **Vider le cache DOS** supprime les copies des jeux en dossier et des jeux tirés d'un `.7z`,
+  refaites au besoin (celles d'un jeu en cours dans une autre fenêtre sont gardées). Vos sauvegardes ne sont pas
+  touchées ;
 - **Identifiants** pour les services de jaquettes facultatifs (les mots de passe ne s'affichent jamais) ;
 - **Manettes** : liste et apprentissage (à partir de la 7.2) ;
 - **Afficher le terminal** (après redémarrage) : sous Windows, la fenêtre noire est cachée par défaut ;
@@ -298,6 +352,26 @@ Sous Windows, les commandes en ligne (`--help`, `--install-core`…) passent par
 `emu-rust.exe` n'a pas de console.
 
 N'oubliez pas **Enregistrer** après une modification.
+
+### Cache d'extraction
+
+C'est la place maximale des copies de disquettes (celles d'un `.zip` comprises) et des jeux DOS tirés d'un `.7z`.
+Il est de 2 Go par défaut (2000 Mo dans les Réglages), et de 1 Go au minimum ; les boutons **-** et **+** le changent.
+
+Avant de sortir un nouveau jeu d'un `.7z`, emu-rust fait de la place si besoin, en supprimant les copies les moins
+récemment utilisées, parmi celles qu'il peut refaire à l'identique : des disquettes tirées d'un `.7z` et jamais
+modifiées, et des jeux DOS convertis (votre progression DOS n'est pas touchée).
+
+Ne sont jamais supprimés :
+
+- des disquettes sur lesquelles le jeu a écrit, ou auxquelles vous en avez ajouté une depuis le menu ;
+- la copie d'un jeu à disquettes qui a une sauvegarde d'état ;
+- la copie d'un jeu en cours ;
+- les copies tirées d'un `.zip` ou faites par une version précédente.
+
+Le plafond peut donc être dépassé : ces copies comptent dans la place prise. Si supprimer le reste ne suffit pas,
+rien n'est supprimé, le jeu se lance quand même et le **Journal** conseille d'augmenter le cache. Seule exception :
+un jeu DOS plus gros que tout le cache est refusé, augmentez alors le cache.
 
 ## 7. Problèmes fréquents
 
@@ -319,6 +393,17 @@ Cliquez sur **Installer**, ou ouvrez l'écran **Cores**.
 **Pas de son.**
 Vérifiez le volume du système et la sortie audio choisie. Le son est coupé en pause et pendant l'avance
 rapide. Sous noVNC (navigateur), il n'y a pas de son. Si le problème reste, regardez le **Journal**.
+
+**Un jeu en `.7z` n'apparaît pas.**
+Lancez un scan, puis **Voir les fichiers non lus** : la raison y est donnée. Voir aussi les limites dans « Archives
+`.7z` ».
+
+**« Les CD ne se lisent pas dans une archive ».**
+Le jeu est un CD dans un `.zip` ou un `.7z`. Décompressez l'archive, ou convertissez le CD en `.chd`.
+
+**Un état de sauvegarde est refusé.**
+Les disquettes ont été réinitialisées ou le dossier des sauvegardes a changé depuis (voir « Sauvegardes »). Reprenez
+avec la sauvegarde du jeu lui-même.
 
 **Une jaquette manque.**
 Activez les jaquettes dans les **Réglages** puis lancez **Rechercher à nouveau les jaquettes absentes**.

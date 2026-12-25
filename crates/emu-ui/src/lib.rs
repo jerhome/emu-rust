@@ -27,13 +27,23 @@ mod hotkeys;
 mod input_descriptors;
 mod keyboard;
 mod launch_firmware;
+mod launch_prepare;
 mod library;
 /// Log capture for the « Journal » page and `logs/emu-rust.log` (ADR 0023 §3).
 pub mod log;
 mod pad_mode;
 mod platform;
 mod ps1_bios;
+#[cfg(test)]
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
+mod sevenz_names;
 mod shutdown;
+#[cfg(test)]
+mod test_archive;
+#[cfg(test)]
+#[path = "../../../tests/support/test_dir.rs"]
+mod test_dir;
 mod theme;
 mod ui;
 mod window_icon;
@@ -64,8 +74,8 @@ pub use crate::cores_ui::{open_core_manager, open_free_bios_manager};
 pub use crate::crash_guard::check_previous_launches;
 pub use crate::custom::{AddWarning, Addability, addability, addability_with};
 pub use crate::dos_launch::{
-    clear_dos_cache, dos_cli_content, invalidate_core_caches, prepare_dos_snapshot,
-    system_cache_names,
+    DosCacheCleared, clear_dos_cache, dos_cli_content, invalidate_core_caches,
+    prepare_dos_snapshot, system_cache_names,
 };
 pub use crate::dry_run::{
     DRY_RUN_FRAMES, DRY_RUN_TIMEOUT, DryRunCommand, DryRunDir, DryRunVerdict, GameCopyError,
@@ -84,6 +94,7 @@ pub use crate::gamepad::{
 pub use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 pub use crate::keyboard::{KeyMap, KeyboardInput, PadStyle, is_computer_profile, profile_key_for};
 pub use crate::launch_firmware::{FirmwareSetup, prepare_launch_firmware};
+pub use crate::launch_prepare::{GamePreparation, PreparedGame, prepare_game};
 /// Headless driver of the library screen for the tests of `tests/` (not part of the program).
 #[doc(hidden)]
 pub use crate::library::test_support;
@@ -350,7 +361,35 @@ pub fn run_library(options: LibraryOptions) -> Result<(), UiError> {
 /// Opens the window and runs the emulator until the window is closed, the quit shortcut is pressed, the core
 /// requests shutdown, or `exit_after_frames` is reached. Must be called on the main thread.
 pub fn run(options: LaunchOptions) -> Result<(), UiError> {
-    app::run(options)
+    app::run(options, None)
+}
+
+/// [`run`] with the game made ready by [`prepare_game`] from the same `options`.
+pub fn run_prepared(options: LaunchOptions, prepared: PreparedGame) -> Result<(), UiError> {
+    app::run(options, Some(prepared))
+}
+
+/// `message` without the data, ROM, temporary and content folders, for what the command line shows.
+pub fn user_message(
+    dirs: &DataDirs,
+    config: &config::Config,
+    content: &GameContent,
+    message: &str,
+) -> String {
+    let files = match content {
+        GameContent::Files(files) => files.as_slice(),
+        _ => &[],
+    };
+    let hidden = ui::text::HiddenFolders::for_files(dirs, config, files);
+    ui::text::display_message(message, &hidden)
+}
+
+/// French message, ready to show, for an error about the file taken out of an archive; `None` for the other errors.
+pub fn extraction_error(e: &UiError) -> Option<String> {
+    match e {
+        UiError::Runtime(e) => ui::text::extraction_error(e),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

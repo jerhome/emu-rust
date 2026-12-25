@@ -74,7 +74,7 @@ fn out_dir(name: &str) -> PathBuf {
 fn inject(display: &str, actions: &[&str]) {
     let status = Command::new("python3")
         .arg("-I")
-        .arg(root().join("tests/tools/xinject.py"))
+        .arg(root().join("tests").join("tools").join("xinject.py"))
         .arg(display)
         .args(actions)
         .status()

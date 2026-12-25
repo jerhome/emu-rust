@@ -64,4 +64,125 @@ pub enum RuntimeError {
     /// with `M3uLaunch::Program`, or a launch text for a core without `m3u_launch`.
     #[error("invalid launch command: {0}")]
     InvalidLaunch(String),
+    /// [`crate::prepare_launch`] failed or was cancelled ([`Self::is_cancelled`]); nothing is left behind.
+    /// `.zip` errors keep [`Self::Archive`], [`Self::NoContentInArchive`] and [`Self::ContentTooLarge`].
+    #[error("{archive} : {source}")]
+    Extraction {
+        /// File name of the archive, never its path. Untrusted text: clean it before display.
+        archive: String,
+        #[source]
+        source: crate::archive::ArchiveError,
+    },
+    /// The extensions of the loaded core differ from those given to [`crate::prepare_launch`]: it does not accept
+    /// the prepared file.
+    #[error("the core does not accept the prepared file {name}")]
+    PreparedFileRefused {
+        /// File name, never a path.
+        name: String,
+    },
+    /// The working copy cannot be locked and [`crate::UnprotectedCopy::Refuse`] was given: ask the user, then call
+    /// [`crate::prepare_launch`] again with [`crate::UnprotectedCopy::UseTemporary`]. The game has no copies yet.
+    #[error("the working copy of the game cannot be protected")]
+    UnprotectedCopy,
+    /// Same as [`Self::UnprotectedCopy`] for a game whose floppies were already copied, with what it wrote on them: they
+    /// are kept, but this session would not use them.
+    #[error("the working copy of the game cannot be protected, and earlier copies exist")]
+    UnprotectedSavedCopy,
+    /// Savestates are refused in a session without protection ([`crate::Emulator::is_unprotected`]): a state may hold the
+    /// path of the working copies, which the core would then write to. Its working copies cannot be reset either.
+    #[error(
+        "the working copies of this session are temporary: savestates and reset are not available"
+    )]
+    UnprotectedSession,
+    /// The state was made with other working copies than those of the session: started over since, in a folder moved
+    /// since, or none on one side. The core would write to the files whose path the state holds. The game goes on
+    /// untouched. Asked beforehand: [`crate::Emulator::state_work_dir`].
+    #[error(
+        "sauvegarde d'état refusée : elle a été faite avec d'autres copies des disquettes (disquettes réinitialisées ou dossier de sauvegardes déplacé depuis)"
+    )]
+    StateOfOtherWorkDir,
+    /// The working copies of the game are being made, or deleted, by another window; nothing was done.
+    #[error("copies de travail de {game} utilisées par une autre fenêtre : réessayez")]
+    WorkingCopiesInUse {
+        /// `GameIdentity::save_name`.
+        game: String,
+    },
+    /// A copy made from a `.7z` (DOS) would not fit in the whole cache; nothing was decoded.
+    #[error(
+        "{archive} : une fois décompressé ({needed} octets), il dépasse le cache ({limit} octets) ; augmentez le cache dans les Réglages"
+    )]
+    CacheTooSmall {
+        /// File name of the archive, never its path. Untrusted text: clean it before display.
+        archive: String,
+        needed: u64,
+        /// `PrepareOptions::archive_cache_bytes`.
+        limit: u64,
+    },
+}
+
+impl RuntimeError {
+    /// For the log: no full path.
+    pub(crate) fn without_path(&self) -> String {
+        match self {
+            Self::Io { source, .. } => source.to_string(),
+            Self::Archive { message, .. } => format!("cannot read the archive: {message}"),
+            Self::NoContentInArchive(_) => "no loadable content in the archive".into(),
+            Self::ContentTooLarge { size, .. } => format!("content is too large ({size} bytes)"),
+            Self::DiskFull { .. } => "disk full".into(),
+            Self::RemovalRefused { reason, .. } => format!("refused to delete: {reason}"),
+            Self::UnrepresentableName(_) => "file name cannot be stored in a snapshot".into(),
+            // Its text may hold a path.
+            Self::InvalidMediaSet(_) => "invalid disk set".into(),
+            other => other.to_string(),
+        }
+    }
+
+    /// The user cancelled a preparation or a folder snapshot: not an error to show.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(
+            self,
+            Self::SnapshotCancelled
+                | Self::Extraction {
+                    source: crate::archive::ArchiveError::Cancelled,
+                    ..
+                }
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_variant_logs_a_full_path() {
+        let path = || PathBuf::from("private").join("Game.zip");
+        let full = || std::io::Error::other("why");
+        let errors = [
+            RuntimeError::Io {
+                path: path(),
+                source: full(),
+            },
+            RuntimeError::Archive {
+                path: path(),
+                message: "why".into(),
+            },
+            RuntimeError::NoContentInArchive(path()),
+            RuntimeError::ContentTooLarge {
+                path: path(),
+                size: 1,
+            },
+            RuntimeError::DiskFull { path: path() },
+            RuntimeError::RemovalRefused {
+                path: path(),
+                reason: "why".into(),
+            },
+            RuntimeError::UnrepresentableName(path()),
+            RuntimeError::InvalidMediaSet(format!("{} is not a file", path().display())),
+        ];
+        for error in errors {
+            let text = error.without_path();
+            assert!(!text.is_empty() && !text.contains("private"), "{text}");
+        }
+    }
 }

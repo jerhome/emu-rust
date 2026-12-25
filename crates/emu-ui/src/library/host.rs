@@ -16,9 +16,10 @@ use winit::window::{WindowAttributes, WindowId};
 use super::demo::Demo;
 use super::pad_settings::LearnPad;
 use super::{LaunchRequest, Level, LibraryEvent, LibraryUi, Page, text};
-use crate::app::{App, Restart, open_gamepad, pad_poll_interval};
+use crate::app::{App, open_gamepad, pad_poll_interval};
 use crate::egui_layer::EguiLayer;
 use crate::gamepad::{GamepadInput, GamepadSettings, GamepadSource, NavKey, PadBackend, PadInfo};
+use crate::launch_prepare::PreparedGame;
 use crate::{LaunchOptions, LibraryOptions, LibraryScreen, UiError};
 
 const WINDOW: (u32, u32) = (1280, 720);
@@ -131,6 +132,7 @@ impl Host {
         }
         self.egui = None;
         self.library.finish_tidy_before_exit();
+        self.library.finish_preparation_before_exit();
         self.window = None;
     }
 
@@ -144,7 +146,13 @@ impl Host {
         }
     }
 
-    fn start_game(&mut self, event_loop: &ActiveEventLoop, request: LaunchRequest) {
+    /// `prepared`: the content of `request`, already extracted (`prepare`).
+    fn start_game(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        request: LaunchRequest,
+        prepared: Option<PreparedGame>,
+    ) {
         let launch_capture = self.screen == Some(LibraryScreen::Launch);
         let options = LaunchOptions {
             core: request.core_path.clone(),
@@ -171,7 +179,7 @@ impl Host {
             spec: request.spec.clone(),
         };
         tracing::info!("lancement de « {} » avec {}", request.title, request.core);
-        match App::build(options, true) {
+        match App::build(options, prepared, true) {
             Ok(mut app) => {
                 let Some(window) = self.window.take() else {
                     // Request dropped: its core was marked in use by `prepare_launch`.
@@ -191,9 +199,15 @@ impl Host {
                 self.current = Some(request);
             }
             Err(e) => {
-                tracing::warn!("lancement impossible : {e}");
                 // The core's own explanation when it gave one (design v6.0 §2.1), else the error itself.
-                let msg = text::launch_failed(&request.title, &crate::ui::text::launch_error(&e));
+                let why = crate::ui::text::launch_error(&e);
+                let msg = if crate::extraction_error(&e).is_some() {
+                    text::game_failed(&request.title, &why)
+                } else {
+                    text::launch_failed(&request.title, &why)
+                };
+                let msg = self.library.for_user(&msg);
+                tracing::warn!("{msg}");
                 self.library.game_over(None, Some(msg));
                 self.request_redraw();
             }
@@ -257,14 +271,7 @@ impl Host {
         redraw |= sync_pad_learning(&mut self.library, pad, &mut self.last_infos);
         if let Some(egui) = &mut self.egui {
             for key in nav {
-                egui.inject_key(match key {
-                    NavKey::Up => egui::Key::ArrowUp,
-                    NavKey::Down => egui::Key::ArrowDown,
-                    NavKey::Left => egui::Key::ArrowLeft,
-                    NavKey::Right => egui::Key::ArrowRight,
-                    NavKey::Activate => egui::Key::Enter,
-                    NavKey::Back => egui::Key::Escape,
-                });
+                egui.inject_key(egui_key(key));
                 redraw = true;
             }
         }
@@ -290,19 +297,28 @@ impl Host {
             egui.assume_focused(w.window());
         }
         let current = self.current.take();
+        let mut reset_failed = None;
         if let (Some(restart), Some(request), Some(event_loop), None) =
             (back.restart, current, event_loop, &back.error)
         {
-            if matches!(restart, Restart::ResetDisks { .. }) {
-                match restart.apply() {
-                    Ok(_) => tracing::info!("disquettes réinitialisées"),
-                    Err(e) => tracing::warn!("réinitialisation des disquettes : {e}"),
+            // Before any new preparation: a `PreparedLaunch` holds the lock the reset needs.
+            reset_failed = restart.reset_and_report(&request.title, |m| self.library.for_user(m));
+            if reset_failed.is_none() {
+                self.library.config_from_game(back.config);
+                if self.library.must_prepare_again(&request) {
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                    self.library.restart(request);
+                    self.request_redraw();
+                    return;
                 }
+                return self.start_game(event_loop, request, None);
             }
-            self.library.config_from_game(back.config);
-            return self.start_game(event_loop, request);
         }
-        let error = back.error.map(|e| crate::ui::text::launch_error(&e));
+        let error = back
+            .error
+            .map(|e| crate::ui::text::launch_error(&e))
+            .or(reset_failed)
+            .map(|m| self.library.for_user(&m));
         self.library.game_over(Some(back.config), error);
         if let Some(event_loop) = event_loop {
             event_loop.set_control_flow(ControlFlow::Wait);
@@ -340,7 +356,7 @@ impl Host {
                     self.library.covers_busy() && self.started.elapsed() < CAPTURE_COVER_WAIT;
                 let waiting_tidy =
                     self.library.tidy_busy() && self.started.elapsed() < CAPTURE_TIDY_WAIT;
-                if !waiting_covers && !waiting_tidy {
+                if !waiting_covers && !waiting_tidy && !self.library.preparing() {
                     self.passes_left = self.passes_left.saturating_sub(1);
                 }
                 if self.passes_left == 0
@@ -358,18 +374,21 @@ impl Host {
             }
         }
         for event in events {
-            match event {
-                LibraryEvent::Quit => event_loop.exit(),
-                LibraryEvent::Launch(request) => {
-                    if self.game.is_none() && !event_loop.exiting() {
-                        self.start_game(event_loop, *request);
-                    } else if self.game.is_none() {
-                        // Exiting: the request is dropped, release its core.
-                        self.library.game_over(None, None);
-                    }
-                    // A game already running keeps its core marked in use (one slot in the manager).
+            let (request, prepared) = match event {
+                LibraryEvent::Quit => {
+                    event_loop.exit();
+                    continue;
                 }
+                LibraryEvent::Launch(request) => (request, None),
+                LibraryEvent::LaunchPrepared(request, game) => (request, Some(*game)),
+            };
+            if self.game.is_none() && !event_loop.exiting() {
+                self.start_game(event_loop, *request, prepared);
+            } else if self.game.is_none() {
+                // Exiting: the request is dropped (with what was extracted for it), release its core.
+                self.library.game_over(None, None);
             }
+            // A game already running keeps its core marked in use (one slot in the manager).
         }
         if self.game.is_none() && self.capturing() && !event_loop.exiting() {
             self.request_redraw();
@@ -511,6 +530,18 @@ impl ApplicationHandler<Wake> for Host {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.shutdown();
+    }
+}
+
+/// The key a pad button stands for in the library.
+pub(super) fn egui_key(key: NavKey) -> egui::Key {
+    match key {
+        NavKey::Up => egui::Key::ArrowUp,
+        NavKey::Down => egui::Key::ArrowDown,
+        NavKey::Left => egui::Key::ArrowLeft,
+        NavKey::Right => egui::Key::ArrowRight,
+        NavKey::Activate => egui::Key::Enter,
+        NavKey::Back => egui::Key::Escape,
     }
 }
 

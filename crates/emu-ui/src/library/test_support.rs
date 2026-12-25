@@ -68,6 +68,16 @@ pub struct GameToLaunch<'a> {
 pub struct LibraryHarness {
     ctx: Context,
     ui: LibraryUi,
+    drawn: Vec<String>,
+    copied: Option<String>,
+}
+
+fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_texts(s, out)),
+        _ => {}
+    }
 }
 
 impl LibraryHarness {
@@ -80,6 +90,8 @@ impl LibraryHarness {
         Self {
             ctx,
             ui: LibraryUi::open(dirs, config, false),
+            drawn: Vec::new(),
+            copied: None,
         }
     }
 
@@ -111,13 +123,24 @@ impl LibraryHarness {
         let ui = &mut self.ui;
         let mut run = self.ctx.run_ui(raw, |root| out = ui.show(root));
         run.textures_delta.clear();
+        self.drawn.clear();
+        for clipped in &run.shapes {
+            collect_texts(&clipped.shape, &mut self.drawn);
+        }
+        for command in &run.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                self.copied = Some(text.clone());
+            }
+        }
         out.into_iter()
             .filter_map(|event| match event {
-                LibraryEvent::Launch(request) => Some(Launched {
-                    title: request.title.clone(),
-                    core: request.core.to_string(),
-                    warnings: request.warnings.clone(),
-                }),
+                LibraryEvent::Launch(request) | LibraryEvent::LaunchPrepared(request, _) => {
+                    Some(Launched {
+                        title: request.title.clone(),
+                        core: request.core.to_string(),
+                        warnings: request.warnings.clone(),
+                    })
+                }
                 LibraryEvent::Quit => None,
             })
             .collect()
@@ -200,6 +223,39 @@ impl LibraryHarness {
         }
         out.extend(self.frame());
         out
+    }
+
+    /// « Scanner maintenant », then frames until the scan is over (panics after `timeout`).
+    pub fn scan(&mut self, timeout: Duration) {
+        self.ui.start_scan(&self.ctx.clone());
+        let deadline = Instant::now() + timeout;
+        while self.ui.scan.is_some() {
+            assert!(Instant::now() < deadline, "the scan never ended");
+            std::thread::sleep(Duration::from_millis(10));
+            self.frame();
+        }
+        // The offer to download a DAT after a first scan.
+        self.ui.dialog = None;
+        self.frame();
+    }
+
+    /// « Voir les fichiers non lus ».
+    pub fn open_scan_errors(&mut self) {
+        let errors = self.ui.scan_errors.clone();
+        self.ui.open_dialog(Dialog::ScanErrors(errors));
+        // Drawn, then the focus is on « OK ».
+        self.frame();
+        self.frame();
+    }
+
+    /// Texts of the last frame.
+    pub fn drawn(&self) -> &[String] {
+        &self.drawn
+    }
+
+    /// Last text put in the clipboard.
+    pub fn copied(&self) -> Option<&str> {
+        self.copied.as_deref()
     }
 
     /// Titles of the games the grid holds.

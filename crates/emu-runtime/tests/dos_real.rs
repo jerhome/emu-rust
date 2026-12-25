@@ -13,6 +13,9 @@
 //! `@@ key=value` lines. Set `EMU_UPDATE_FINGERPRINTS=1` to
 //! (re)write `tests/fingerprints/dos-dosbox-pure.txt` after inspecting the PNGs in `target/test-output/dos/`.
 
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -124,6 +127,7 @@ fn options(data: &Path, provide_vfs: bool) -> EmulatorOptions {
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     }
 }
 
@@ -150,6 +154,26 @@ fn image(name: &str, path: &Path) -> ContentSpec {
         },
         rules: rules(),
     }
+}
+
+/// `<name>.7z` with every file of `dir`.
+fn seven_zip(dir: &Path, to: &Path) {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+                out.push((name.to_owned(), fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files);
+    files.sort();
+    let files: Vec<_> = files.iter().map(|(n, d)| (n.as_str(), &d[..])).collect();
+    fs::write(to, sevenz::write(sevenz::Method::Lzma2, true, &files, &[])).unwrap();
 }
 
 fn folder(dir: &Path, start: Option<&str>) -> ContentSpec {
@@ -286,6 +310,7 @@ fn session(p: &Params) -> BTreeMap<String, String> {
     let spec = match kind {
         "file" => ContentSpec::File(path),
         "folder" => folder(&path, start),
+        "zipcopy" => ContentSpec::ZipCopy { archive: path },
         "image" => image(&path.file_stem().unwrap().to_string_lossy(), &path),
         _ => panic!("unknown content kind {kind}"),
     };
@@ -1053,4 +1078,58 @@ fn unbuffered_vfs_io_does_not_slow_the_startup_down() {
         boot_on <= boot_off * 2 + 1000,
         "boot {boot_on} ms with the VFS vs {boot_off} ms without"
     );
+}
+
+#[test]
+#[ignore = "needs dosbox_pure and the DOS test data: scripts/fetch-test-assets.sh --with-4.0"]
+fn a_7z_is_converted_once_and_its_progress_found_again() {
+    let _guard = lock();
+    let games = out_dir("sevenz").join("games");
+    let dir = games.join("game");
+    fs::create_dir_all(&dir).unwrap();
+    // The screen tells whether the progress of an earlier session was found.
+    let program = b"@echo off\r\nif exist SAVED.TXT goto again\r\necho FIRST TIME\r\n\
+        echo x > SAVED.TXT\r\ngoto end\r\n:again\r\necho FOUND AGAIN\r\n:end\r\n";
+    fs::write(dir.join("RUN.BAT"), program).unwrap();
+    let folder = play(
+        "sevenz-folder",
+        &[("content", &format!("folder:{}", dir.display()))],
+    );
+    // A `#` separates the start program after `.zip`: the name of a game may hold one too.
+    for name in ["bat", "bat #2 (x)"] {
+        let archive = games.join(format!("{name}.7z"));
+        seven_zip(&dir, &archive);
+        let before = digest(&archive);
+        let content = format!("zipcopy:{}", archive.display());
+        let first = play("sevenz-first", &[("content", &content)]);
+        assert_eq!(first.s("content_name"), name);
+        assert_eq!(first.fp(), folder.fp(), "the program runs as from a folder");
+        let copy = emu_runtime::zip_copy_path(&first.cache(), name);
+        let bytes = digest(&copy);
+        let made = || fs::metadata(&copy).unwrap().modified().unwrap();
+        let first_made = made();
+        let saves = PathBuf::from(first.s("save_dir"));
+        let progress = || {
+            fs::read_dir(&saves)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".pure.zip"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(progress(), [format!("{name}.pure.zip")]);
+
+        let data = p(&first.data);
+        let again = [("content", content.as_str()), ("data", data.as_str())];
+        let second = play("sevenz-second", &again);
+        assert_ne!(second.fp(), first.fp(), "progress not found");
+        assert_eq!(made(), first_made, "converted again");
+        assert_eq!(digest(&copy), bytes, "the core does not write in the copy");
+        // Copy deleted by hand: made again, the progress is that of before.
+        fs::remove_file(&copy).unwrap();
+        let third = play("sevenz-third", &again);
+        assert_eq!(digest(&copy), bytes);
+        assert_eq!(third.fp(), second.fp());
+        assert_eq!(progress(), [format!("{name}.pure.zip")]);
+        assert_eq!(digest(&archive), before);
+    }
 }

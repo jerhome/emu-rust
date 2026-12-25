@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use emu_runtime::{
-    ContentSpec, GameIdentity, SaveScope, StateOrigin, identity_request_for, resolve_game_identity,
+    ContentSpec, GameIdentity, SaveScope, StateOrigin, StateWorkDir, identity_request_for,
+    resolve_game_identity,
 };
 
 use emu_assets::cores::CorePreferences;
@@ -76,6 +77,45 @@ pub(crate) fn resolve_game_with(
     }
 }
 
+/// Why a state is not loaded without asking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StateDoubts {
+    /// It may belong to another file of the same name.
+    pub other_content: bool,
+    /// Made before 8.1 with a core that keeps the paths of its floppies: it may write to those of another game.
+    pub other_disks: bool,
+}
+
+/// What to do of a state the player wants to load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateLoad {
+    /// Without a question. The runtime may still refuse it and say why.
+    Now,
+    /// Default « Non ».
+    Ask(StateDoubts),
+}
+
+/// `keeps_paths`: `content::keeps_disk_paths` of the core.
+pub fn state_load_plan(
+    origin: Option<StateOrigin>,
+    work_dir: Option<StateWorkDir>,
+    keeps_paths: bool,
+) -> StateLoad {
+    if work_dir == Some(StateWorkDir::Changed) {
+        // Refused by the runtime whatever the answer: nothing to ask.
+        return StateLoad::Now;
+    }
+    let doubts = StateDoubts {
+        other_content: state_load_needs_confirmation(origin),
+        other_disks: keeps_paths && work_dir == Some(StateWorkDir::Unrecorded),
+    };
+    if doubts == StateDoubts::default() {
+        StateLoad::Now
+    } else {
+        StateLoad::Ask(doubts)
+    }
+}
+
 /// Loading a state that may belong to another file of the same name asks first (default « Non »); states of
 /// 1.0 / 2.0 without a homonym (`Unknown`) and the game's own states load at once.
 pub fn state_load_needs_confirmation(origin: Option<StateOrigin>) -> bool {
@@ -98,6 +138,39 @@ mod tests {
         assert!(!state_load_needs_confirmation(Some(StateOrigin::Same)));
         assert!(!state_load_needs_confirmation(Some(StateOrigin::Unknown)));
         assert!(!state_load_needs_confirmation(None));
+    }
+
+    #[test]
+    fn a_state_is_refused_asked_about_or_loaded() {
+        use StateWorkDir::{Changed, Same, Unrecorded};
+        let ask = |other_content, other_disks| {
+            StateLoad::Ask(StateDoubts {
+                other_content,
+                other_disks,
+            })
+        };
+        let plan = |origin, work_dir, keeps| state_load_plan(Some(origin), Some(work_dir), keeps);
+        let (same, other) = (StateOrigin::Same, StateOrigin::OtherContent);
+        assert_eq!(plan(same, Same, true), StateLoad::Now);
+        assert_eq!(plan(other, Same, true), ask(true, false));
+        assert_eq!(plan(same, Unrecorded, true), ask(false, true));
+        assert_eq!(
+            plan(other, Unrecorded, true),
+            ask(true, true),
+            "one question"
+        );
+        // A core that keeps no path.
+        assert_eq!(plan(same, Unrecorded, false), StateLoad::Now);
+        assert_eq!(plan(other, Unrecorded, false), ask(true, false));
+        // Refused by the runtime: no question before.
+        assert_eq!(plan(same, Changed, true), StateLoad::Now);
+        assert_eq!(plan(other, Changed, true), StateLoad::Now);
+        assert_eq!(plan(other, Changed, false), StateLoad::Now);
+        assert_eq!(
+            state_load_plan(None, None, true),
+            StateLoad::Now,
+            "empty slot"
+        );
     }
 
     #[test]

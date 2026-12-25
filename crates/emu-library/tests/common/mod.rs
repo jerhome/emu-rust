@@ -1,17 +1,23 @@
-//! Helpers shared by `tidy_apply.rs` and `tidy_undo.rs` (not a test crate by itself). Every tree is generated in a
-//! temporary folder; Python 3 is only needed for the big generated tree (`tests/tools/mktidy.py`).
+//! Helpers shared by the integration tests (not a test crate by itself). Every tree is generated in a temporary folder; Python 3 is only needed for the big generated tree (`tests/tools/mktidy.py`).
 #![allow(dead_code)]
+
+#[path = "../../../../tests/support/test_dir.rs"]
+mod test_dir;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, SystemTime};
 
 use emu_library::{
-    Game, GameId, Library, ScanOptions, TidyOptions, TidyPlan, TidyReport, TidyStatus, TidyUnit,
+    Game, GameId, Library, ScanOptions, ScanReport, TidyOptions, TidyPlan, TidyReport, TidyStatus,
+    TidyUnit,
 };
+pub use test_dir::TestDir;
 
 pub fn never() -> AtomicBool {
     AtomicBool::new(false)
@@ -20,6 +26,28 @@ pub fn never() -> AtomicBool {
 pub fn write(path: &Path, data: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, data).unwrap();
+}
+
+pub fn set_mtime(path: &Path, secs: u64) {
+    let f = fs::OpenOptions::new().write(true).open(path).unwrap();
+    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap();
+}
+
+/// Stored (uncompressed) zip.
+pub fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in files {
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+pub fn zip_of(path: &Path, files: &[(&str, &[u8])]) {
+    write(path, &zip_bytes(files));
 }
 
 /// Deterministic incompressible-ish bytes (no header: the extension alone decides the system).
@@ -35,9 +63,59 @@ pub fn noise(len: usize, seed: u32) -> Vec<u8> {
         .collect()
 }
 
+/// A temporary `roms/` folder and its library, on disk (for [`Base::sql`]) or in memory.
+pub struct Base {
+    pub dir: TestDir,
+    pub roms: PathBuf,
+    pub lib: Library,
+}
+
+impl Base {
+    pub fn in_memory() -> Self {
+        let dir = TestDir::new();
+        let roms = dir.path().join("roms");
+        fs::create_dir(&roms).unwrap();
+        let lib = Library::open_in_memory().unwrap();
+        Base { dir, roms, lib }
+    }
+
+    pub fn on_disk() -> Self {
+        let mut base = Self::in_memory();
+        base.lib = Library::open(&base.dir.path().join("library.sqlite"))
+            .unwrap()
+            .0;
+        base
+    }
+
+    /// A second connection to the library on disk.
+    pub fn sqlite(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.dir.path().join("library.sqlite")).unwrap()
+    }
+
+    pub fn sql(&self, sql: &str) {
+        self.sqlite().execute_batch(sql).unwrap();
+    }
+
+    pub fn scan(&mut self) -> ScanReport {
+        scan(&mut self.lib, &self.roms)
+    }
+
+    pub fn find(&self, name: &str) -> Option<Game> {
+        let games = self.lib.games().unwrap();
+        games
+            .into_iter()
+            .find(|g| g.path.file_name().unwrap() == name)
+    }
+
+    pub fn game(&self, name: &str) -> Game {
+        self.find(name)
+            .unwrap_or_else(|| panic!("{name} not in library"))
+    }
+}
+
 /// A temporary `roms/` root with a sibling journal folder.
 pub struct Fx {
-    pub tmp: tempfile::TempDir,
+    pub tmp: TestDir,
     pub roms: PathBuf,
     pub journals: PathBuf,
 }
@@ -46,11 +124,10 @@ impl Fx {
     pub fn new() -> Self {
         // Generate the shared python tree (the only fork) before this test can take any lock.
         let _ = template();
-        let tmp = tempfile::tempdir().unwrap();
-        // Canonical root: macOS temp dirs sit behind the /var -> /private/var link.
-        let roms = fs::canonicalize(tmp.path()).unwrap().join("roms");
+        let tmp = TestDir::new();
+        let roms = tmp.path().join("roms");
         fs::create_dir(&roms).unwrap();
-        let journals = tmp.path().join("rangement");
+        let journals = tmp.uncanonical_path().join("rangement");
         Fx {
             tmp,
             roms,
@@ -89,12 +166,12 @@ impl Fx {
     }
 }
 
-pub fn scan(library: &mut Library, root: &Path) {
+pub fn scan(library: &mut Library, root: &Path) -> ScanReport {
     let options = ScanOptions {
         roots: vec![root.to_path_buf()],
         ..Default::default()
     };
-    library.scan(&options, &never(), &mut |_| {}).unwrap();
+    library.scan(&options, &never(), &mut |_| {}).unwrap()
 }
 
 /// Ids of the units the UI checks by default (`Sure`), moves included.
@@ -311,20 +388,20 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// A private copy of the generated tree in a new temporary folder (`<tmp>/gen`); `None` without python3.
-pub fn generated_copy() -> Option<(tempfile::TempDir, PathBuf)> {
+pub fn generated_copy() -> Option<(TestDir, PathBuf)> {
     let Some(template) = template() else {
         eprintln!("python3 not found: generated-tree test skipped");
         return None;
     };
-    let tmp = tempfile::tempdir().unwrap();
-    let out = fs::canonicalize(tmp.path()).unwrap().join("gen");
+    let tmp = TestDir::new();
+    let out = tmp.path().join("gen");
     copy_tree(template, &out);
     Some((tmp, out))
 }
 
 /// The big generated tree of `tests/tools/mktidy.py`; `None` (with a message) when python3 is missing.
 pub struct Generated {
-    pub _tmp: tempfile::TempDir,
+    pub _tmp: TestDir,
     pub out: PathBuf,
     pub roms: PathBuf,
     pub journals: PathBuf,
@@ -334,7 +411,7 @@ pub fn generate() -> Option<Generated> {
     let (tmp, out) = generated_copy()?;
     Some(Generated {
         roms: out.join("roms"),
-        journals: tmp.path().join("rangement"),
+        journals: tmp.uncanonical_path().join("rangement"),
         out,
         _tmp: tmp,
     })

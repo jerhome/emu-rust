@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
-version = "8.0.2"
+version = "8.1.0"
 license = "MIT OR Apache-2.0"
 
 # Shared versions; GL/windowing aligned with egui_glow 0.37 (ADR 0008).
@@ -36,6 +36,9 @@ rtrb = "0.4.1"
 # zlib-rs backend), no AES / bzip2 / lzma / zstd / time.
 zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tempfile = "3.27.0"
+# `.7z` archives (ADR 0027). Apache-2.0, pure Rust, no AES. Exact version: the crate moves fast and its limits are
+# calibrated; every bump needs a review and a new fuzz run. Feature `compress` only in [dev-dependencies].
+sevenz-rust2 = { version = "=0.29.0", default-features = false, features = ["ppmd", "deflate", "bzip2"] }
 # Phase 2 configuration (ADR 0011). MIT/Apache-2.0.
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1"

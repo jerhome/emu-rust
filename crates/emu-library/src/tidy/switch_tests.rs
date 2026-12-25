@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,8 +11,9 @@ use super::exec::Exec;
 use super::journal::{self, Journal, State};
 use super::sys::faulty::{Faulty, Mode};
 use super::sys::{RealSys, Sys};
-use super::tests::{noise, write};
+use super::tests::{noise, write, zip_of};
 use super::*;
+use crate::archive::tests::sevenz;
 use crate::catalog::Catalog;
 use crate::custom::{Retirement, retired_file_name};
 use crate::{ForgetDats, ForgetScope, Library, ScanOptions, TidyRefusal};
@@ -33,17 +33,6 @@ fn definition_text(id: &str, database: Option<&str>, extensions: &[&str]) -> Str
          [origin]\ncore = \"demo_core\"\ncreated_by = \"8.0.0\"\ncreated_unix = 1\n",
         list.join(", ")
     )
-}
-
-fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, data) in entries {
-        w.start_file(*name, options).unwrap();
-        w.write_all(data).unwrap();
-    }
-    w.finish().unwrap().into_inner()
 }
 
 fn mv() -> SwitchMove {
@@ -1781,5 +1770,93 @@ fn a_cancel_between_two_units_then_a_cut_before_e_leaves_no_end_due() {
             let j = journal::read(&path).unwrap().unwrap();
             assert!(!j.state.in_progress(), "{context}");
         }
+    }
+}
+
+#[test]
+fn a_cd_in_an_archive_follows_a_switch_only_when_a_dat_knows_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let roms = fs::canonicalize(tmp.path()).unwrap().join("roms");
+    let own = roms.join("mycd");
+    let track = noise(3000, 1);
+    let mut lib = Library::open_in_memory().unwrap();
+    let dat = crate::Dat {
+        name: "test".into(),
+        version: None,
+        entries: vec![crate::DatEntry {
+            game: "Known (USA)".into(),
+            rom_name: "Known (USA).bin".into(),
+            size: 3000,
+            crc32: crc32fast::hash(&track),
+            sha1: None,
+            serial: None,
+            region: None,
+        }],
+    };
+    lib.import_dat("psx", &dat, None).unwrap();
+    for (name, data) in [("known", &track), ("unknown", &noise(3000, 2))] {
+        let files = [("a.cue", &b"x"[..]), ("a.bin", &data[..])];
+        write(&own.join(format!("{name}.zip")), &zip_of(&files));
+        let packed = sevenz::write(sevenz::Method::Lzma2, true, &files, &[]);
+        write(&own.join(format!("{name}.7z")), &packed);
+        // A track alone: a `.7z` cannot tell it from a cartridge.
+        let packed = sevenz::write(sevenz::Method::Lzma2, true, &files[1..], &[]);
+        write(&own.join(format!("{name} track.7z")), &packed);
+    }
+    let switch = SwitchMove {
+        custom_id: "mycd".into(),
+        official_id: "psx".into(),
+    };
+    let plan = super::plan::run_in(
+        &lib.conn,
+        leak(Catalog::official()),
+        &TidyOptions::new(&roms, &tmp.path().join("rangement")).unwrap(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+        Some("mycd"),
+        Some(&switch),
+    )
+    .unwrap();
+    let known = ["known track.7z", "known.7z", "known.zip"];
+    assert_eq!(unit_titles(&plan), known, "{:#?}", plan.units);
+    for unit in &plan.units {
+        assert_eq!(unit.system.as_deref(), Some("psx"));
+    }
+    let mut ignored = plan.ignored_paths.clone();
+    ignored.sort();
+    let mine = Path::new("mycd");
+    let stay = ["unknown track.7z", "unknown.7z", "unknown.zip"].map(|n| mine.join(n));
+    assert_eq!(ignored, stay);
+}
+
+/// A `.bin` may be a cartridge: under the folder of the system it goes to, it follows like a loose one.
+#[test]
+fn an_unknown_bin_in_an_archive_follows_a_switch_to_the_mega_drive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let roms = fs::canonicalize(tmp.path()).unwrap().join("roms");
+    let own = roms.join("mymd");
+    let files = [("a.bin", &noise(3000, 1)[..])];
+    write(&own.join("a.zip"), &zip_of(&files));
+    let packed = sevenz::write(sevenz::Method::Lzma2, true, &files, &[]);
+    write(&own.join("a.7z"), &packed);
+    let switch = SwitchMove {
+        custom_id: "mymd".into(),
+        official_id: "megadrive".into(),
+    };
+    let plan = super::plan::run_in(
+        &Library::open_in_memory().unwrap().conn,
+        leak(Catalog::official()),
+        &TidyOptions::new(&roms, &tmp.path().join("rangement")).unwrap(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+        Some("mymd"),
+        Some(&switch),
+    )
+    .unwrap();
+    assert_eq!(unit_titles(&plan), ["a.7z", "a.zip"], "{:#?}", plan.units);
+    for unit in &plan.units {
+        let suggested = TidyStatus::Suggested(TidyReason::ArchiveContent);
+        assert_eq!(unit.status, suggested, "{unit:#?}");
+        assert_eq!(unit.system.as_deref(), Some("megadrive"));
     }
 }

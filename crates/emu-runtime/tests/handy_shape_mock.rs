@@ -13,6 +13,10 @@
 mod env_guard;
 #[path = "../../../tests/support/mock_core.rs"]
 mod mock_core;
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
+#[path = "../../../tests/support/test_dir.rs"]
+mod test_dir;
 #[path = "../../../tests/support/zip.rs"]
 mod zip;
 
@@ -28,6 +32,7 @@ use emu_runtime::{
 };
 use env_guard::EnvGuard;
 use mock_core::Variant;
+use test_dir::{TestDir, tmp_vars};
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -53,6 +58,7 @@ fn options(root: &Path) -> EmulatorOptions {
         fastforward_override: false,
         variable_state_size: false,
         port_devices: Vec::new(),
+        ..EmulatorOptions::default()
     }
 }
 
@@ -92,17 +98,27 @@ fn fingerprints(emu: &mut Emulator, n: usize) -> Vec<u64> {
         .collect()
 }
 
-/// Body of the child process (ignored: only the parent tests start it, with `CHILD_ENV` set).
+/// Bodies of the child process (ignored: only the parent tests start them, with `CHILD_ENV` set).
 #[test]
 #[ignore = "child of the path-only tests"]
 fn child_load_zip_path_only() {
+    child_load_path_only("Zipped (World).zip");
+}
+
+#[test]
+#[ignore = "child of the path-only tests"]
+fn child_load_7z_path_only() {
+    child_load_path_only("Packed (World).7z");
+}
+
+fn child_load_path_only(archive: &str) {
     let Ok(root) = std::env::var(CHILD_ENV) else {
         return;
     };
     let root = PathBuf::from(root);
     let core = mock_core::build(Variant::Default);
     let plain = root.join("plain.bin");
-    let zip = root.join("Zipped (World).zip");
+    let zip = root.join(archive);
     let reference = {
         let mut emu = launch(&core, &plain, &root).expect("the plain file loads");
         fingerprints(&mut emu, 5)
@@ -130,17 +146,21 @@ fn child_load_zip_path_only() {
 }
 
 /// Re-executes this test binary on the ignored test `name`, with `MOCK_PATH_ONLY` plus `env` set, over a fresh
-/// folder holding `plain.bin` and `Zipped (World).zip`. Returns whether the child exited successfully and
+/// folder holding `plain.bin` and the game in a `.zip` and a `.7z`. Returns whether the child exited successfully and
 /// printed `CHILD-OK`, and its status, stdout and stderr as text.
 fn run_child(name: &str, env: &[(&str, &str)]) -> (bool, String) {
-    let root = tempfile::tempdir().unwrap();
-    let base = root.path().canonicalize().unwrap();
+    let root = TestDir::new();
+    let base = root.path();
     fs::write(base.join("plain.bin"), ROM).unwrap();
-    let private_tmp = base.join("tmp");
-    fs::create_dir(&private_tmp).unwrap();
+    let private_tmp = root.private_tmp();
     fs::write(
         base.join("Zipped (World).zip"),
         zip::build_zip("inner.bin", ROM),
+    )
+    .unwrap();
+    fs::write(
+        base.join("Packed (World).7z"),
+        sevenz::write(sevenz::Method::Lzma2, true, &[("inner.bin", ROM)], &[]),
     )
     .unwrap();
     let mut cmd = Command::new(std::env::current_exe().unwrap());
@@ -151,8 +171,8 @@ fn run_child(name: &str, env: &[(&str, &str)]) -> (bool, String) {
         "--nocapture",
         "--test-threads=1",
     ])
-    .env(CHILD_ENV, &base)
-    .env("TMPDIR", &private_tmp)
+    .env(CHILD_ENV, base)
+    .envs(tmp_vars(&private_tmp))
     .env("MOCK_PATH_ONLY", "1");
     for (k, v) in env {
         cmd.env(k, v);
@@ -167,13 +187,15 @@ fn run_child(name: &str, env: &[(&str, &str)]) -> (bool, String) {
     (out.status.success() && text.contains("CHILD-OK"), text)
 }
 
-/// A zipped game must reach a path-only core with the entry's content, without ever aborting the process, and
+/// A game in a `.zip` or a `.7z` must reach a path-only core with the entry's content, without ever aborting the process, and
 /// the private folder holding the extracted entry is removed on close (the entry is extracted to a real file).
 #[test]
-fn zip_entry_reaches_a_path_only_core_and_its_folder_is_removed_on_close() {
+fn archived_entry_reaches_a_path_only_core_and_its_folder_is_removed_on_close() {
     let _guard = lock();
-    let (ok, text) = run_child("child_load_zip_path_only", &[]);
-    assert!(ok, "child failed:\n{text}");
+    for child in ["child_load_zip_path_only", "child_load_7z_path_only"] {
+        let (ok, text) = run_child(child, &[]);
+        assert!(ok, "{child} failed:\n{text}");
+    }
 }
 
 /// The mock itself: a path that cannot be opened makes it `abort()` (SIGABRT), which is what the zip test above
@@ -182,8 +204,8 @@ fn zip_entry_reaches_a_path_only_core_and_its_folder_is_removed_on_close() {
 fn path_only_mock_aborts_on_a_missing_path() {
     use std::os::unix::process::ExitStatusExt;
     let _guard = lock();
-    let root = tempfile::tempdir().unwrap();
-    let base = root.path().canonicalize().unwrap();
+    let root = TestDir::new();
+    let base = root.path();
     let out = Command::new(std::env::current_exe().unwrap())
         .args([
             "--ignored",
@@ -192,7 +214,7 @@ fn path_only_mock_aborts_on_a_missing_path() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(CHILD_ENV, &base)
+        .env(CHILD_ENV, base)
         .env("MOCK_PATH_ONLY", "1")
         .output()
         .unwrap();

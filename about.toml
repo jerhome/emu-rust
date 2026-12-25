@@ -19,6 +19,8 @@ accepted = [
     "Ubuntu-font-1.0",
     # clipboard-win, error-code (via arboard, egui-winit `clipboard`, Windows): Boost, permissive.
     "BSL-1.0",
+    # libbz2-rs-sys (via bzip2, sevenz-rust2): permissive, BSD-like.
+    "bzip2-1.0.6",
 ]
 # Shipped targets only (keeps platform crates of other OSes out of the report).
 targets = [

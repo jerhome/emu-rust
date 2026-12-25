@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 
 use emu_assets::cores::{CoreId, CorePreferences};
 use emu_library::Game;
-use emu_runtime::{ContentSpec, SnapshotStatus, snapshot_path, snapshot_status};
+use emu_runtime::{
+    ContentSpec, GameIdentity, SnapshotStatus, clear_zip_copies, snapshot_path, snapshot_status,
+    zip_copies_dir,
+};
 
 use crate::content::{GameContent, content_spec};
 use crate::ui::text;
@@ -92,6 +95,15 @@ pub(crate) fn spec_for_content(
         {
             Err(text::DOS_CONF_REFUSED.to_owned())
         }
+        // Converted by the preparation, unless [`zip_copy_plan`] hands it over as it is.
+        GameContent::Files(files)
+            if prefs.folder_policy(core).is_some()
+                && matches!(files.as_slice(), [file] if has_ext(file, &["7z"])) =>
+        {
+            Ok(ContentSpec::ZipCopy {
+                archive: files[0].clone(),
+            })
+        }
         other => Ok(content_spec(core.as_str(), other, prefs)),
     }
 }
@@ -116,6 +128,23 @@ pub(crate) fn snapshot_plan(
             spec,
         }),
         Err(e) => Err(text::dos_snapshot_failed(&e)),
+    }
+}
+
+/// Second step of a `.7z`, once the identity is resolved (design v8.1 §3.3): passed as it is to a core that reads
+/// `.7z`, unless a save was made with the converted copy, which the core would look for under another name.
+pub(crate) fn zip_copy_plan(
+    spec: ContentSpec,
+    identity: &GameIdentity,
+    core_reads_7z: impl FnOnce() -> bool,
+) -> ContentSpec {
+    match spec {
+        ContentSpec::ZipCopy { archive }
+            if first_launch(&identity.core_save_dir, &identity.save_name) && core_reads_7z() =>
+        {
+            ContentSpec::File(archive)
+        }
+        other => other,
     }
 }
 
@@ -238,13 +267,43 @@ pub(crate) fn cache_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Deletes the snapshots folder; the progress lives in the `.pure.zip` files, so nothing is lost. The game must be
-/// stopped (Windows cannot delete a file the core holds open). Missing folder: `Ok`.
-pub(crate) fn clear_cache(dir: &Path) -> io::Result<()> {
-    match std::fs::remove_dir_all(dir) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+/// Empties the DOS cache of a core; the progress lives in the `.pure.zip` files, so nothing is lost. The game must be
+/// stopped (Windows cannot delete a file the core holds open). Missing folder: `Ok`. Returns the copies of `.7z` kept
+/// because another window plays them: only the runtime deletes those, under their lock.
+pub(crate) fn clear_cache(dir: &Path) -> io::Result<u64> {
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+        // A link is removed itself, never followed.
+        Ok(m) if !m.is_dir() => return std::fs::remove_dir_all(dir).map(|()| 0),
+        Ok(_) => {}
     }
+    let copies = zip_copies_dir(dir);
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if copies
+            .file_name()
+            .is_some_and(|n| entry.file_name().eq_ignore_ascii_case(n))
+        {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(path)?;
+        } else {
+            // A link to a folder is removed as a folder on Windows.
+            std::fs::remove_file(&path).or_else(|e| std::fs::remove_dir(&path).map_err(|_| e))?;
+        }
+    }
+    let in_use = match std::fs::symlink_metadata(copies) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e),
+        Ok(m) if m.is_dir() => clear_zip_copies(dir)?.in_use,
+        Ok(_) => return Err(io::Error::other(text::DOS_CACHE_LINK)),
+    };
+    // Only succeeds once empty.
+    let _ = std::fs::remove_dir(dir);
+    Ok(in_use)
 }
 
 fn folder_name(dir: &Path) -> String {
@@ -267,6 +326,22 @@ mod tests {
 
     fn dosbox() -> CoreId {
         CoreId::new("dosbox_pure").unwrap()
+    }
+
+    #[test]
+    fn a_single_7z_of_a_dos_core_is_a_zip_copy() {
+        let prefs = CorePreferences::builtin();
+        let file = PathBuf::from("Keen.7Z");
+        let content = GameContent::Files(vec![file.clone()]);
+        assert_eq!(
+            spec_for_content(&content, &prefs, &dosbox()),
+            Ok(ContentSpec::ZipCopy { archive: file })
+        );
+        let hatari = CoreId::new("hatari").unwrap();
+        assert!(matches!(
+            spec_for_content(&content, &prefs, &hatari),
+            Ok(ContentSpec::Media { .. })
+        ));
     }
 
     fn game(path: &Path, is_dir: bool, media: Vec<PathBuf>) -> Game {

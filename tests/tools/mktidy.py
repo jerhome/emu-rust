@@ -340,8 +340,9 @@ def build(t: Tree):
              note="a zip taken for DOS is Suggested(ArchiveContent), a .dosz is Sure(Extension)")
     t.add("Zip CD.zip", make_zip({"Zipped CD.cue": cue_text(("Zipped CD.bin", "MODE1/2352")),
                                   "Zipped CD.bin": mkcd.data_track(mkcd.megacd_sector0(), 8, 2352)}))
-    t.unit("zip-cd", "Zip CD", ["Zip CD.zip"], "Blocked", "DiscInArchive", None,
-           text="a CD image inside a zip is refused (rule 2.1)")
+    t.unit("zip-cd", "Zip CD", ["Zip CD.zip"], "Ambiguous", None, None, candidates=["megacd", "dos", "psx", "3do"],
+           text="a CD inside a zip that no DAT identifies: the user chooses (ADR 0027)", confidence="adr",
+           note="candidates in catalog order, from the extensions of the header; nothing is decoded")
 
     # ---- CD images: multi-track .cue/.bin ---------------------------------------------------------------------
     f = megacd_files("Chrono Disc", audio=2, serial="T-11111 -00")

@@ -45,18 +45,23 @@ pub(super) struct Analysis {
 
 pub(super) type PlanTask = Task<ScanProgress, Result<Analysis, String>>;
 
-/// What may refuse to start the analysis (ADR 0023 §4.5: no tidying during a scan, a download or a game).
+/// What may refuse to start the analysis, a run or an undo (ADR 0023 §4.5: no tidying during a scan, a download or a
+/// game; ADR 0027: nor while a game is taken out of its archive).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Busy {
     pub scan: bool,
     pub download: bool,
     pub game: bool,
     pub no_db: bool,
+    pub extraction: bool,
 }
 
 pub(super) fn refusal(b: Busy) -> Option<&'static str> {
     if b.no_db {
         Some(text::REFUSED_NO_DB)
+    } else if b.extraction {
+        // Before `game`: the core of a game that starts again is still in use.
+        Some(text::REFUSED_EXTRACTION)
     } else if b.game {
         Some(text::REFUSED_GAME)
     } else if b.scan {
@@ -81,6 +86,17 @@ pub(super) enum RowKind {
     Resolved,
     /// Blocked or unknown: stays in place, reason in French.
     Left,
+}
+
+/// An archive that goes to a system of discs: a CD. Said once the system is known, since those offered before may
+/// include others (DOS plays a `.cue` too).
+pub(super) fn is_archived_disc(u: &TidyUnit) -> bool {
+    emu_library::ARCHIVE_EXTENSIONS.contains(&u.extension.as_str())
+        && row_kind(u) != RowKind::Left
+        && u.system
+            .as_deref()
+            .and_then(emu_library::system)
+            .is_some_and(|s| s.disc)
 }
 
 pub(super) fn row_kind(u: &TidyUnit) -> RowKind {

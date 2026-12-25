@@ -2,6 +2,7 @@
 //! No network here: DAT files are downloaded by `emu-assets` and imported from disk.
 //! Contract: `docs/design/v1.0-bibliotheque.md` §6.1.
 
+pub mod archive;
 mod catalog;
 mod custom;
 mod dat;

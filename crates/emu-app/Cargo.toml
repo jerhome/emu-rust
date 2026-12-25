@@ -45,8 +45,11 @@ tracing-subscriber = { workspace = true }
 winresource = "0.1"
 
 [dev-dependencies]
+# Encoders and checksums, for the archives built by tests/support/sevenz.rs.
+crc32fast = "1.5"
 # Types of the dry-run requests built by the integration tests (`tests/dry_run_child.rs`).
 emu-runtime = { workspace = true }
+sevenz-rust2 = { workspace = true, features = ["compress"] }
 tempfile = { workspace = true }
 
 [lints]

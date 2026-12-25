@@ -4,6 +4,122 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-25 — essai réel de la 8.1.0 fait, livraison
+
+- **Essai réel fait sur le Mac** (fiche <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc>, bilan dans le #19) : aucun
+  défaut lié au `.7z`. **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.0`.
+- **Pas essayé à la main** : écriture sur une disquette puis relance, sauvegarde dans un jeu DOS, annulation du
+  rangement, Windows.
+- **À voir en 8.1.1** (en plus des CD archivés) :
+  - `media.last_disk` (`emu-ui/src/app.rs`) remet la dernière disquette insérée au lancement : après un changement de
+    face, Maniac Mansion C64 redémarre sur la face 2 et affiche « FILE NOT FOUND ». Comportement de la 2.0, sans lien
+    avec le `.7z`. Solution à décider avec l'utilisateur ;
+  - avertissement Kickstart qui persiste après l'import, selon l'utilisateur : à reproduire (nom sous lequel le
+    fichier a été importé, modèle d'Amiga attendu pour le jeu).
+- Maniac Mansion Amiga ne démarre pas sur le Mac, en `.7z` comme décompressé : pas un défaut du `.7z`.
+- **Suite** : cadrer la 8.1.1. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
+
+## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
+
+- **Tout le #19 est fait sauf l'essai réel**, prévu le 2026-12-25 par l'utilisateur : fiche
+  <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc> (base `essais`, docs e01 à e11 ; ne pas y écrire). Build essayé
+  : 819071c, paquets du run `release.yml` 51654104619 (`dry_run`, gardés 14 jours), copie dans
+  `~/Downloads/emu-rust-8.1.0-essai` sur le Mac. Les commits suivants ne touchent que des tests et des docs.
+- **Décidé le 2026-12-24** : pas de rc, #19 et #14 ouverts jusqu'à l'essai. **Suite**, si l'essai est bon et avec
+  l'accord de l'utilisateur : date du CHANGELOG à la place de « Non publié », fusion dans `main`, tag `v8.1.0`, README
+  « Version stable » et feuille de route, fermer #19 et #14. Un défaut gênant se corrige avant de publier.
+- **Contrôles** : `check.sh` vert sur OVH (2504 tests, fenêtre comprise) ; 31 vraies archives 7-Zip 24.08 et 26.06
+  (256 Mio et BCJ2 compris) extraites à l'identique ; 147 899 archives corrompues en 15 min, aucune panique, campagne
+  de nuit jugée inutile ; relecture d'ensemble opus sans bloquant ni majeur ; `code-review` fait.
+- **Changé en #19** : une archive illisible (`.zip` ou `.7z`) compte comme un jeu présent et refuse « Oublier ses jeux
+  et supprimer » (ADR 0025 §9 amendée, gardé par l'utilisateur) ; textes « dans une archive ».
+- **Dettes ajoutées** :
+  - `delete_uncertain` ouvre toutes les archives de `roms/<id>/` sur le fil de l'interface (10 s au plus par `.7z`)
+    ;
+  - l'avis « copies de travail séparées » (ou « Image source modifiée ») revient après une éviction (`copies.rs`, `n
+    > 1`) ;
+  - chemins complets au Journal hors de `scan.rs` : `added.rs`, `media.rs`, `identity.rs` (emu-runtime), `app.rs`
+    (emu-ui), `clear_dos_cache` en ligne de commande (à vérifier) ;
+  - `remove_orphan_copies` sans verrou : copie ajoutée au même instant par une autre fenêtre (plausible, antérieur)
+    ;
+  - image Docker sans `THIRD-PARTY-LICENSES.html` ; titres « en développement » périmés dans `packaging/README.txt`.
+- **OVH** : `cargo-about` 0.9.3 dans `~/.local/bin` ; `~/7z-essai-81` (2,1 Go : archives dans `out`, sources et
+  journaux dans `verif-19`) à garder jusqu'à la livraison. Test : `EMU_7Z_DIR=~/7z-essai-81/out
+  EMU_7Z_DATA=~/7z-essai-81/verif-19/data cargo test --release -p emu-library -p emu-runtime --test real_7z --
+  --ignored --nocapture`.
+
+## État au 2026-12-24 au soir (Mac) — #18 fait sur `wip-8.1`
+
+- **#18 fait** (plafond des copies, états et disquettes, rangement des `.7z`) : relu (`reviewer` opus, deux tours ;
+  `code-review`), `check.sh` vert sur OVH, vrais cores essayés. Exception DOS décidée le 2026-12-24 et écrite dans l'ADR
+  0027. **Suite** : `/clear`, puis `/mattpocock-skills:implement #19`.
+- **Tranché le 2026-12-24** (ADR 0027, point 3) : CD archivé « Sûre » si la piste 1 est reconnue sans contradiction ; nom
+  exact seul : « Suggérée » ; `.bin` seul inconnu dans une archive : « ambiguë ».
+- **En place** : `emu-runtime` `eviction.rs` (plafond) et `work_note.rs` (note de l'état, marque `.<dossier>.reset`) ;
+  `emu-library` `tidy/plan/archived_disc.rs` ; réglage « Cache d'extraction » (`archive_cache_mb`).
+- **À écrire en #19** (manuel, CHANGELOG, guide d'essai) :
+  - « Cache d'extraction » ; un jeu à disquettes qui a une sauvegarde d'état garde sa copie ;
+  - états refusés après « Réinitialiser les disquettes… », après un déplacement du dossier des sauvegardes, ou si ce
+    dossier est ouvert par un autre chemin (lien) ; question pour les états d'avant la 8.1 (Amiga, Atari ST) ;
+  - cartouche Mega Drive `.bin` en `.7z` absente du DAT : « ambiguë » (« Sûre » en `.zip` grâce à son en-tête).
+- **Dettes du #18** :
+  - un fichier d'état illisible fait garder toutes les disquettes de son core (nommé au Journal) ;
+  - instantané d'un dossier DOS et rangement ne s'excluent pas (antérieur) ;
+  - refontes proposées : enum à la place de `archived_disc` / `bare_bin` dans `tidy/plan.rs` (avec la 8.1.1), variantes de
+    `Failure`, `Room` construit trois fois, `Room::make` long ;
+  - `atarist_hatari` (vrai core, `--ignored`) : `emutos_desktop_is_reproducible` et `nova_defense…` instables, 4 passages
+    en échec sur 6 avant comme après le #18 ; à corriger dans le test.
+
+## État au 2026-12-24 (Mac) — #17 fait sur `wip-8.1`
+
+- **#15, #16, #17 faits.** Disquettes et jeux DOS en `.7z`, verrou par jeu, dossiers de copies créés cachés, manifeste
+  v2, « Jouer quand même », refus provisoire retiré. **Suite** : `/clear`, puis
+  `/mattpocock-skills:implement #18`, ensuite #19.
+- **Tranché le 2026-12-24 pour le #18** (ADR 0027) : puae et hatari retiennent le chemin des disquettes dans les
+  sauvegardes d'état. Donc : jamais d'éviction pour un jeu qui a un état ; dossier de travail noté dans l'état et
+  chargement refusé s'il a changé ; états plus anciens : confirmation, « Non » par défaut, Amiga et Atari ST seulement.
+  `PrepareOptions` devra connaître le dossier des états.
+- **Session « Jouer quand même »** : ni sauvegarde d'état ni réinitialisation (elles viseraient les vraies copies).
+- **Dettes du #17** :
+  - deux fenêtres qui ajoutent une disquette au même jeu au même instant (antérieur, correction non simple) ;
+  - ajout d'une disquette `.7z` en cours de partie et attente du verrou : sur le fil de l'interface ;
+  - `.cpr` dans une archive : lancé sans le modèle 6128+ (`.zip` aussi) ;
+  - core DOS qui lit `7z` puis perd son `.info` : progression cherchée sous un autre nom, masquée mais pas perdue ;
+  - refontes proposées par le `code-review` : `fill`, `Added::write`, `Plan::new` / `Stage::add_source`, `Means` ;
+  - `.zip` et images nues : source relue par son chemin après l'ouverture (corrigé pour le `.7z`) ;
+  - `.7z` non essayé avec les vrais hatari et puae2021.
+- **À écrire en #19** : un `.7z` dont la liste prend plus de 10 s est refusé ; pas d'états après « Jouer quand même ».
+- **Méthode OVH** : un worktree et une copie `~/src/emu-rust-wt81-<agent>` par agent ; envoi par
+  `rsync -rlpz --checksum` (avec les dates, cargo croit à jour un fichier modifié pendant une compilation), en
+  protégeant `tests/roms` et `tests/cores`. Vrais cores et programmes libres : `~/src/emu-rust-wt81-assets/tests`.
+
+## État au 2026-12-23 au soir — branche `wip-8.1`
+
+- **#15 et #16 faits** (cartouches `.7z` reconnues, puis lancées). Worktree `../emu-rust-wt81`. **Suite** : `/clear`, puis
+  `/mattpocock-skills:implement #17` (lancer Claude **dans** le worktree : les agents de `.claude/agents` y
+  sont alors chargés) ; ensuite #18, #19 (spec : #14). #6 attend #19.
+- **En place depuis #16** : `emu-runtime` (`prepare.rs`, `sevenz.rs`, `content_dir.rs`), portail
+  `emu-ui/src/library/prepare.rs`, logique commune avec la ligne de commande `launch_prepare.rs`, listing hors du fil de
+  l'interface `sevenz_names.rs`. Règles de codeurs et de mémoire **copiées** entre `emu-library` et `emu-runtime` : toute
+  correction se fait dans les deux (le test d'égalité ne voit que les constantes).
+- **Décision du 2026-12-23** : un `.7z` lancé après le `.zip` du même nom devient « Jeu (2) » (ADR 0027), à écrire au
+  CHANGELOG et au guide d'essai en #19.
+- **À voir en #18** : `archive_cache_bytes` est une constante de 2 Go (`TODO(#18)`) ; une archive sans jeu avec un
+  `README.md` est cochée au rangement (`.md` = Mega Drive, `.zip` aussi).
+- **Avant #19** : `cargo about generate --locked --fail`, manuel (`.7z`, « Voir les fichiers non lus »), CHANGELOG.
+- **Dettes** :
+  - premier fichier de jeu vide (0 octet) dans une archive : lancé alors que le scan le saute (`.zip` aussi) ;
+  - fenêtre de préparation DOS : Entrée gardée enfoncée l'annule (corrigé pour le `.7z` seulement) ;
+  - `list_entries` ne s'annule pas (10 s au plus, sans rien écrire) ;
+  - câblage de `library/host.rs` (redémarrage, fermeture pendant une extraction) sans test ;
+  - odeurs reportées de #15 : quatre lecteurs de répertoire zip à côté d'`emu_library::archive`, type pour le verrou,
+    outils d'E/S mêlés à `archive.rs`, `MAX_7Z_ENTRIES` qui borne aussi le `.zip` ;
+  - trois avertissements de `scan.rs` gardent un chemin complet au Journal (piste illisible, jaquette, marqueur de scan).
+- **OVH** : 7-Zip dans `~/.local/bin/7z` ; vraies archives dans `~/7z-essai-81/out` (test ignoré, `EMU_7Z_DIR`), à garder
+  jusqu'à la livraison. Tests avec fenêtre (`--ignored` : `launch_7z`, `launch_witness`, `shutdown`) : `check.sh` les
+  lance (étape `window`) dès que `libxkbcommon-x11` est là, et annonce le saut sinon. Elle n'est pas installée sur le
+  système ; repli : `LD_LIBRARY_PATH=$HOME/cap/lib/usr/lib/x86_64-linux-gnu bash scripts/check.sh window`.
+
 ## État au 2026-12-21 22:12 (Mac)
 
 - **v8.0.2 publiée** (stable, tag sur 9f6a277 ; archives Windows, Linux, macOS Intel + `SHA256SUMS.txt`) :
