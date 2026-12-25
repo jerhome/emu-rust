@@ -144,23 +144,24 @@ fn describe(status: &FirmwareStatus) -> String {
     } else {
         "required"
     };
-    let state = match &status.state {
+    let state = state_text(&status.state);
+    format!("  {} ({kind}): {state}", status.spec.path)
+}
+
+fn state_text(state: &FirmwareState) -> String {
+    match state {
         FirmwareState::Ok => "present".to_owned(),
         FirmwareState::Missing => "missing".to_owned(),
         FirmwareState::WrongHash { .. } => "wrong hash".to_owned(),
         FirmwareState::Unverified => "present (cannot be verified)".to_owned(),
         FirmwareState::Free { label } => format!("free BIOS: {}", label.en),
         FirmwareState::Unreadable(e) => format!("unreadable: {e}"),
-        FirmwareState::CoreFallback { label } => fallback_text(&label.en),
+        FirmwareState::CoreFallback { label } => format!(
+            "missing: {} used instead (limited compatibility, original recommended; games can still be launched)",
+            label.en
+        ),
         FirmwareState::Builtin { label } => format!("built into the core: {}", label.en),
-    };
-    format!("  {} ({kind}): {state}", status.spec.path)
-}
-
-fn fallback_text(label: &str) -> String {
-    format!(
-        "missing: {label} used instead (limited compatibility, original recommended; games can still be launched)"
-    )
+    }
 }
 
 /// The system whose `required_firmware` table applies to `id` (same rule as the UI launch).
@@ -246,19 +247,11 @@ fn region_label(key: &str) -> &str {
 
 fn describe_required(line: &RequiredLine) -> String {
     let check = &line.check;
+    if let FirmwareState::Builtin { label } = &check.state {
+        return format!("  ROM built into the core: {}", label.en);
+    }
     let wanted = check.wanted.as_deref().unwrap_or("-");
-    let state = match &check.state {
-        FirmwareState::Ok => "present".to_owned(),
-        FirmwareState::Missing => "missing".to_owned(),
-        FirmwareState::WrongHash { .. } => "wrong hash".to_owned(),
-        FirmwareState::Unverified => "present (cannot be verified)".to_owned(),
-        FirmwareState::Free { label } => format!("free BIOS: {}", label.en),
-        FirmwareState::Unreadable(e) => format!("unreadable: {e}"),
-        FirmwareState::CoreFallback { label } => fallback_text(&label.en),
-        FirmwareState::Builtin { label } => {
-            return format!("  ROM built into the core: {}", label.en);
-        }
-    };
+    let state = state_text(&check.state);
     match &line.region {
         Some(_) if line.all_regions => format!("  all regions: {wanted}: {state}"),
         Some(region) => format!("  {} region: {wanted}: {state}", region_label(region)),

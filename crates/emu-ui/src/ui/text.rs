@@ -1272,61 +1272,67 @@ fn about_file(l: Lang, name: &str, why: &str) -> String {
 
 /// The errors about a file taken out of an archive; `None` for the others.
 pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message> {
-    Message::try_new(|l| extraction_reason(l, e))
-}
-
-fn extraction_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Option<String> {
     use emu_runtime::RuntimeError as E;
     Some(match e {
         // A read or a write that failed for now; the runtime's own messages of this kind say enough.
         E::Extraction {
             archive,
             source: emu_runtime::ArchiveError::Io(io),
-        } if io.get_ref().is_none() => tr!(
-            l,
-            "{} : lecture ou écriture impossible pour le moment ({io}) : réessayez.",
-            "{}: cannot be read or written for now ({io}): try again.",
-            sanitize_core_line(archive)
-        ),
+        } if io.get_ref().is_none() => Message::new(|l| {
+            tr!(
+                l,
+                "{} : lecture ou écriture impossible pour le moment ({io}) : réessayez.",
+                "{}: cannot be read or written for now ({io}): try again.",
+                sanitize_core_line(archive)
+            )
+        }),
         E::Extraction { archive, source } => {
-            about_file(l, &sanitize_core_line(archive), &source.to_string())
+            Message::new(|l| about_file(l, &sanitize_core_line(archive), &source.to_string()))
         }
         E::CacheTooSmall {
             archive,
             needed,
             limit,
-        } => tr!(
-            l,
-            "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
-             Réglages.",
-            "{}: once extracted, this game takes {}, more than the cache ({}): increase the cache in Settings.",
-            sanitize_core_line(archive),
-            in_mb(l, *needed),
-            in_mb(l, *limit)
-        ),
+        } => Message::new(|l| {
+            tr!(
+                l,
+                "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
+                 Réglages.",
+                "{}: once extracted, this game takes {}, more than the cache ({}): increase the cache in Settings.",
+                sanitize_core_line(archive),
+                in_mb(l, *needed),
+                in_mb(l, *limit)
+            )
+        }),
         E::DiscSheet { archive, reason } => {
             let reason = format!("{}.", sanitize_core_line(reason));
-            about_file(l, &sanitize_core_line(archive), &reason)
+            Message::new(|l| about_file(l, &sanitize_core_line(archive), &reason))
         }
-        E::PreparedFileRefused { name } => tr!(
-            l,
-            "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
-             (écran Cores).",
-            "the core does not accept the file taken out of the archive ({}). Update the core or choose another one \
-             (Cores screen).",
-            sanitize_core_line(name)
-        ),
-        E::WorkingCopiesInUse { game } => tr!(
-            l,
-            "copies de travail de « {} » utilisées par une autre fenêtre : réessayez.",
-            "another window is using the working copies of \"{}\": try again.",
-            sanitize_core_line(game)
-        ),
-        E::UnprotectedCopy | E::UnprotectedSavedCopy => tr!(
-            l,
-            "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit pourrait être perdu.",
-            "the working copy of the game cannot be protected: what the game writes could be lost."
-        ),
+        E::PreparedFileRefused { name } => Message::new(|l| {
+            tr!(
+                l,
+                "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
+                 (écran Cores).",
+                "the core does not accept the file taken out of the archive ({}). Update the core or choose another one \
+                 (Cores screen).",
+                sanitize_core_line(name)
+            )
+        }),
+        E::WorkingCopiesInUse { game } => Message::new(|l| {
+            tr!(
+                l,
+                "copies de travail de « {} » utilisées par une autre fenêtre : réessayez.",
+                "another window is using the working copies of \"{}\": try again.",
+                sanitize_core_line(game)
+            )
+        }),
+        E::UnprotectedCopy | E::UnprotectedSavedCopy => Message::new(|l| {
+            tr!(
+                l,
+                "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit pourrait être perdu.",
+                "the working copy of the game cannot be protected: what the game writes could be lost."
+            )
+        }),
         _ => return None,
     })
 }
@@ -1394,101 +1400,128 @@ pub(crate) fn runtime_detail(e: &emu_runtime::RuntimeError) -> String {
 
 /// A runtime error, without any folder. The detail of the runtime, in English, goes to the Journal.
 pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> Message {
-    Message::try_new(|l| known_reason(l, e).ok()).unwrap_or_else(|| {
+    known_reason(e).unwrap_or_else(|vague| {
         tracing::warn!("detail: {}", runtime_detail(e));
-        Message::new(|l| known_reason(l, e).unwrap_or_else(|vague| vague))
+        vague
     })
 }
 
-/// `Err`: the shown text leaves out the detail, for the Journal only.
-fn known_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Result<String, String> {
+/// A sentence that does not say why, then the cause of the runtime.
+fn with_cause(text: &Message, cause: &str) -> Message {
+    Message::new(|l| tr!(l, "{} Cause : {cause}", "{} Cause: {cause}", text.shown(l)))
+}
+
+/// `Err`: the text does not say everything, the detail also goes to the Journal.
+fn known_reason(e: &emu_runtime::RuntimeError) -> Result<Message, Message> {
     use emu_runtime::{LibretroError as L, RuntimeError as E};
-    if let Some(shown) = extraction_reason(l, e) {
+    if let Some(shown) = extraction_error(e) {
         return Ok(shown);
     }
     Ok(match e {
         E::Io { path, source } | E::Libretro(L::Io { path, source }) => {
-            about_file(l, &shown_file_name(path), &source.to_string())
+            Message::new(|l| about_file(l, &shown_file_name(path), &source.to_string()))
         }
-        E::DiskFull { path } => tr!(
-            l,
-            "disque plein pendant l'écriture de {} : libérez de la place puis relancez.",
-            "the disk is full, {} could not be written: free some space and try again.",
-            shown_file_name(path)
-        ),
-        E::DiskInserted => DISKS_INSERTED_REFUSED.get(l).to_owned(),
-        E::DiskListFull { .. } => DISKS_LIST_FULL.get(l).to_owned(),
-        E::NoDiskControl => NO_DISK_CONTROL.get(l).to_owned(),
-        E::UnprotectedSession => RESET_UNPROTECTED.get(l).to_owned(),
-        E::InvalidStart(start) => dos_start_invalid(l, start),
-        E::SnapshotCancelled => tr!(l, "préparation annulée.", "preparation canceled."),
-        E::SnapshotTooLarge { .. } => tr!(
-            l,
-            "jeu trop gros pour être préparé.",
-            "the game is too big to be prepared."
-        ),
-        E::UnrepresentableName(path) => tr!(
-            l,
-            "nom de fichier impossible à préparer : {}",
-            "file name that cannot be prepared: {}",
-            shown_file_name(path)
-        ),
-        E::NoContentInArchive(path) => tr!(
-            l,
-            "{} : aucun fichier de l'archive n'est accepté par le core.",
-            "{}: the core accepts no file of the archive.",
-            shown_file_name(path)
-        ),
-        E::ContentTooLarge { path, size } => tr!(
-            l,
-            "{} : trop gros ({}).",
-            "{}: too big ({}).",
-            shown_file_name(path),
-            format_size(l, *size)
-        ),
+        E::DiskFull { path } => Message::new(|l| {
+            tr!(
+                l,
+                "disque plein pendant l'écriture de {} : libérez de la place puis relancez.",
+                "the disk is full, {} could not be written: free some space and try again.",
+                shown_file_name(path)
+            )
+        }),
+        E::DiskInserted => DISKS_INSERTED_REFUSED.into(),
+        E::DiskListFull { .. } => DISKS_LIST_FULL.into(),
+        E::NoDiskControl => NO_DISK_CONTROL.into(),
+        E::UnprotectedSession => RESET_UNPROTECTED.into(),
+        E::InvalidStart(start) => Message::new(|l| dos_start_invalid(l, start)),
+        E::SnapshotCancelled => {
+            Message::new(|l| tr!(l, "préparation annulée.", "preparation canceled."))
+        }
+        E::SnapshotTooLarge { .. } => Message::new(|l| {
+            tr!(
+                l,
+                "jeu trop gros pour être préparé.",
+                "the game is too big to be prepared."
+            )
+        }),
+        E::UnrepresentableName(path) => Message::new(|l| {
+            tr!(
+                l,
+                "nom de fichier impossible à préparer : {}",
+                "file name that cannot be prepared: {}",
+                shown_file_name(path)
+            )
+        }),
+        E::NoContentInArchive(path) => Message::new(|l| {
+            tr!(
+                l,
+                "{} : aucun fichier de l'archive n'est accepté par le core.",
+                "{}: the core accepts no file of the archive.",
+                shown_file_name(path)
+            )
+        }),
+        E::ContentTooLarge { path, size } => Message::new(|l| {
+            tr!(
+                l,
+                "{} : trop gros ({}).",
+                "{}: too big ({}).",
+                shown_file_name(path),
+                format_size(l, *size)
+            )
+        }),
         E::Archive { path, .. } => {
-            return Err(tr!(
-                l,
-                "{} : archive illisible.",
-                "{}: unreadable archive.",
-                shown_file_name(path)
-            ));
+            return Err(Message::new(|l| {
+                tr!(
+                    l,
+                    "{} : archive illisible.",
+                    "{}: unreadable archive.",
+                    shown_file_name(path)
+                )
+            }));
         }
-        E::RemovalRefused { path, .. } => {
-            return Err(tr!(
-                l,
-                "suppression de {} refusée : rien n'a été supprimé.",
-                "deletion of {} refused: nothing was deleted.",
-                shown_file_name(path)
-            ));
+        E::RemovalRefused { path, reason } => {
+            let text = Message::new(|l| {
+                tr!(
+                    l,
+                    "suppression de {} refusée : rien n'a été supprimé.",
+                    "deletion of {} refused: nothing was deleted.",
+                    shown_file_name(path)
+                )
+            });
+            // The rest of the detail says the refusal again.
+            return Err(with_cause(&text, &sanitize_core_line(reason)));
         }
         E::InvalidMediaSet(_) => {
-            return Err(tr!(
-                l,
-                "cette liste de disquettes n'est pas utilisable.",
-                "this list of disks cannot be used."
-            ));
+            return Err(Message::new(|l| {
+                tr!(
+                    l,
+                    "cette liste de disquettes n'est pas utilisable.",
+                    "this list of disks cannot be used."
+                )
+            }));
         }
         E::InvalidLaunch(_) => {
-            return Err(tr!(
-                l,
-                "commande de lancement non valide.",
-                "invalid startup command."
-            ));
+            return Err(Message::new(|l| {
+                tr!(
+                    l,
+                    "commande de lancement non valide.",
+                    "invalid startup command."
+                )
+            }));
         }
         E::Libretro(_) => {
-            return Err(tr!(
-                l,
+            let text = Tr::new(
                 "le core a refusé l'opération.",
-                "the core refused the operation."
-            ));
+                "the core refused the operation.",
+            );
+            return Err(with_cause(&text.into(), &runtime_detail(e)));
         }
         _ => {
-            return Err(tr!(
-                l,
+            let text = Tr::new(
                 "erreur inattendue (détail dans le Journal).",
-                "unexpected error (details in the Log)."
-            ));
+                "unexpected error (details in the Log).",
+            );
+            return Err(with_cause(&text.into(), &runtime_detail(e)));
         }
     })
 }
@@ -1548,9 +1581,13 @@ pub fn launch_error(e: &crate::UiError) -> Message {
     if let Some(core_error) = e.core_error() {
         return Message::new(|l| core_rejected(l, core_error));
     }
+    if let U::Runtime(e) = e
+        && let Some(message) = extraction_error(e)
+    {
+        return message;
+    }
     match e {
         U::Content(message) => message.clone(),
-        U::Runtime(e) if extraction_error(e).is_some() => preparation_error(e),
         U::Runtime(E::DiskFull { path }) => Message::new(|l| {
             tr!(
                 l,
@@ -2088,27 +2125,34 @@ mod tests {
         HiddenFolders::with_temp(root, &[], Vec::new())
     }
 
+    fn from_root(parts: &[&str]) -> std::path::PathBuf {
+        let mut path = std::path::PathBuf::from(std::path::MAIN_SEPARATOR_STR);
+        path.extend(parts);
+        path
+    }
+
     #[test]
     fn the_rom_folders_outside_the_data_and_the_temporary_folder_are_left_out() {
-        let data = std::path::Path::new("/data/emu");
-        let roms = [
-            std::path::PathBuf::from("/media/roms"),
-            data.join("my-roms"),
-        ];
-        let hidden = HiddenFolders::with_temp(data, &roms, [std::path::PathBuf::from("/tmp")]);
-        let shown = strip_roots_text(
-            "a /media/roms/x.zip b /data/emu/my-roms/y.zip c /tmp/emu-rust-content-1/z.lnx",
-            &hidden.0,
-            false,
+        let (data, temp) = (from_root(&["data", "emu"]), from_root(&["tmp"]));
+        let roms = [from_root(&["media", "roms"]), data.join("my-roms")];
+        let hidden = HiddenFolders::with_temp(&data, &roms, [temp.clone()]);
+        let line = format!(
+            "a {} b {} c {}",
+            roms[0].join("x.zip").display(),
+            roms[1].join("y.zip").display(),
+            temp.join("emu-rust-content-1").join("z.lnx").display()
         );
+        let shown = strip_roots_text(&line, &hidden.0, false);
         assert_eq!(shown, "a x.zip b my-roms/y.zip c emu-rust-content-1/z.lnx");
     }
 
     #[test]
     fn a_data_folder_inside_the_temporary_folder_keeps_its_relative_paths() {
-        let data = std::path::Path::new("/tmp/emu");
-        let hidden = HiddenFolders::with_temp(data, &[], [std::path::PathBuf::from("/tmp")]);
-        let shown = strip_roots_text("see /tmp/emu/cores/x.so", &hidden.0, false);
+        let temp = from_root(&["tmp"]);
+        let data = temp.join("emu");
+        let hidden = HiddenFolders::with_temp(&data, &[], [temp]);
+        let line = format!("see {}", data.join("cores").join("x.so").display());
+        let shown = strip_roots_text(&line, &hidden.0, false);
         assert_eq!(shown, "see cores/x.so");
     }
 
@@ -2448,6 +2492,13 @@ mod tests {
             E::Gl("shader".into()),
         ];
         for e in errors {
+            // A sentence that does not say why is followed by the cause.
+            let cause = match &e {
+                E::RemovalRefused { .. } => "not a regular file",
+                E::Libretro(_) => "no game is loaded",
+                E::Gl(_) => "shader",
+                _ => "",
+            };
             let english = e.to_string();
             for shown in [
                 disk_error(&e),
@@ -2455,9 +2506,12 @@ mod tests {
                 clean_failed(&runtime_reason(&e)),
             ] {
                 let shown = shown.shown(Lang::Fr);
-                assert!(!shown.contains(&english), "{shown}");
-                let detail = ["not a ", "line break", "invalid ", "shader"];
-                assert!(!detail.iter().any(|d| shown.contains(d)), "{shown}");
+                assert!(shown.contains(cause), "{shown}");
+                if cause.is_empty() {
+                    assert!(!shown.contains(&english), "{shown}");
+                    let detail = ["not a ", "line break", "invalid "];
+                    assert!(!detail.iter().any(|d| shown.contains(d)), "{shown}");
+                }
                 assert!(!shown.contains("/x/"), "{shown}");
             }
         }

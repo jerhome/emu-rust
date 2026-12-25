@@ -110,15 +110,20 @@ fn standard_root() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "emu-rust").map(|d| d.data_dir().to_path_buf())
 }
 
-/// Data root of a command, before tracing is set up (log file, `[app] show_terminal`); `None` without one.
-fn early_root(command: &cli::Command) -> Option<PathBuf> {
+/// Data root of a command, before tracing is set up (language, log file, `[app] show_terminal`). `command`: `None` when
+/// it could not be read; without a folder of its own, that of the user, for the language. Nothing is created.
+fn early_root(
+    command: Option<&cli::Command>,
+    env: Option<OsString>,
+    standard: Option<PathBuf>,
+) -> Option<PathBuf> {
     let data_dir = match command {
-        cli::Command::Cores(c) => c.data_dir.clone(),
-        cli::Command::Library(l) => l.data_dir.clone(),
-        cli::Command::Run(c) => c.data_dir.clone(),
-        cli::Command::Help | cli::Command::Version => return None,
+        Some(cli::Command::Cores(c)) => c.data_dir.clone(),
+        Some(cli::Command::Library(l)) => l.data_dir.clone(),
+        Some(cli::Command::Run(c)) => c.data_dir.clone(),
+        Some(cli::Command::Help | cli::Command::Version) | None => None,
     };
-    cli::resolve_root(data_dir, std::env::var_os("EMU_DATA_DIR"), standard_root()).ok()
+    cli::resolve_root(data_dir, env, standard).ok()
 }
 
 /// Data directories (overrides applied, folders created) and `config.toml`.
@@ -427,7 +432,11 @@ pub fn run(flavor: Flavor) -> ExitCode {
     }
     emu_ui::log::install_panic_hook();
     let parsed = cli::parse(args.clone());
-    let root = parsed.as_ref().ok().and_then(early_root);
+    let root = early_root(
+        parsed.as_ref().ok(),
+        std::env::var_os("EMU_DATA_DIR"),
+        standard_root(),
+    );
     // Read again by `prepare`; a broken file is reported there, once tracing is up. The 7.1.0-rc.1 key
     // `[interface] console` is read as `show_terminal` by `Config::load`.
     let locale = emu_ui::lang::system_locale();
@@ -578,6 +587,25 @@ mod tests {
         write("[ui]\nwizard_done = true\n");
         let early = early_config(tmp.path(), Some("en-US"));
         assert_eq!(early.language(), Lang::Fr);
+    }
+
+    /// Their native box is in the language chosen in the interface, and the folder is left as it is.
+    #[test]
+    fn commands_without_a_folder_follow_the_language_of_the_interface() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config.toml");
+        std::fs::write(&config, "[ui]\nlanguage = \"fr\"\n").unwrap();
+        let absent = tmp.path().join("absent");
+        for args in ["--help", "--version", "--no-such-option"] {
+            let command = cli::parse([OsString::from(args)]).ok();
+            let root = |standard: &Path| early_root(command.as_ref(), None, Some(standard.into()));
+            let early = root(tmp.path()).map(|r| early_config(&r, Some("en-US")));
+            assert_eq!(early.map(|c| c.language()), Some(Lang::Fr), "{args}");
+            let early = root(&absent).map(|r| early_config(&r, Some("en-US")));
+            assert_eq!(early.map(|c| c.language()), Some(Lang::En), "{args}");
+        }
+        assert!(!absent.exists());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 
     /// The native box follows the language; the terminal and the journal stay in English.

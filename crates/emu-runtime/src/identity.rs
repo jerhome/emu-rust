@@ -1114,7 +1114,7 @@ pub struct RelocateReport {
     /// `.disks` manifests (`.emu-rust-disks`) rewritten.
     pub manifests: u32,
     /// Unreadable registries or manifests, and moves refused because the target path is already used by another
-    /// identity (entry left as is), with a French reason.
+    /// identity (entry left as is), with a reason in English.
     pub skipped: Vec<(PathBuf, String)>,
 }
 

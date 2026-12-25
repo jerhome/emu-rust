@@ -80,7 +80,7 @@ pub struct FixedCue {
 }
 
 /// Given the `.cue` and, for each of [`DiscSource::tracks`], its raw name in the archive and its name on disk. An error is
-/// in French, without any path.
+/// in English, without any path.
 pub type FixCue<'a> = dyn Fn(&[u8], &[(String, String)]) -> Result<FixedCue, String> + 'a;
 
 /// The files that make a CD, in one archive.
