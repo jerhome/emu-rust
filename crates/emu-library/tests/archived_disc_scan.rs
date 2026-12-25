@@ -894,3 +894,203 @@ fn the_tidy_sees_a_large_cd_archive_as_the_scan_does() {
     );
     assert!(matches!(plan.units[0].status, TidyStatus::Sure(_)));
 }
+
+// ---- lot 5a: the 32X mark of an archived CD survives the rows being written again ----
+
+/// A CD of `data` in `roms/<rel>`, scanned, then marked as the launch does once it has probed the extracted CD.
+fn marked(fx: &mut Base, format: Format, rel: &str, data: &[u8], audio: &[u8]) -> PathBuf {
+    let path = put(fx, format, rel, &disc_files(data, audio));
+    let report = fx.scan();
+    assert!(report.errors.is_empty(), "{format:?}: {report:?}");
+    let game = the_game(fx);
+    assert!(!game.needs_32x, "{format:?}: no tag in the name");
+    assert!(fx.lib.set_needs_32x(game.id).unwrap(), "{format:?}");
+    path
+}
+
+fn the_game(fx: &Base) -> emu_library::Game {
+    let mut games = fx.lib.games().unwrap();
+    assert_eq!(games.len(), 1, "{games:?}");
+    games.remove(0)
+}
+
+#[test]
+fn the_mark_survives_an_unchanged_scan_and_a_row_read_again() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        let path = marked(&mut fx, format, "megacd/Game", &data, &audio);
+        assert_eq!(fx.scan().unchanged, 1);
+        assert!(the_game(&fx).needs_32x, "{format:?}: unchanged");
+
+        set_mtime(&path, 1_000);
+        assert_eq!(fx.scan().updated, 1);
+        assert!(the_game(&fx).needs_32x, "{format:?}: another date");
+
+        // The same first track packed again with other audio: the archive changed, the CD probed did not.
+        write(&path, &format.pack(&disc_files(&data, &noise(4704, 5))));
+        set_mtime(&path, 2_000);
+        assert_eq!(fx.scan().updated, 1);
+        assert!(the_game(&fx).needs_32x, "{format:?}: packed again");
+    }
+}
+
+#[test]
+fn the_mark_survives_the_import_of_a_dat() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        marked(&mut fx, format, "megacd/game", &data, &audio);
+        fx.lib
+            .import_dat("megacd", &redump("Dune (Europe)", &data), None)
+            .unwrap();
+        // Until the next scan the row has no date: nothing is written, the launch keeps its own probe.
+        assert!(!fx.lib.set_needs_32x(the_game(&fx).id).unwrap());
+        assert_eq!(fx.scan().updated, 1);
+        let game = the_game(&fx);
+        assert_eq!(game.title, "Dune (Europe)");
+        assert!(game.needs_32x, "{format:?}");
+    }
+}
+
+#[test]
+fn a_changed_first_track_drops_the_mark_back_to_the_name_rule() {
+    for format in BOTH {
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        // Another content, then another size.
+        for other in [noise(4704, 3), noise(7056, 1)] {
+            let mut fx = Base::in_memory();
+            let path = marked(&mut fx, format, "megacd/Game", &data, &audio);
+            write(&path, &format.pack(&disc_files(&other, &audio)));
+            set_mtime(&path, 1_000);
+            assert_eq!(fx.scan().updated, 1);
+            assert!(!the_game(&fx).needs_32x, "{format:?}");
+        }
+    }
+}
+
+#[test]
+fn an_archive_without_a_track_crc_loses_the_mark_when_read_again() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        // Two tracks, neither named "Track 1": no first track, so no CRC to compare.
+        let files: [(&str, &[u8]); 3] = [("x.cue", CUE), ("data.bin", &data), ("cdda.bin", &audio)];
+        let path = put(&fx, format, "megacd/Game", &files);
+        fx.scan();
+        assert_eq!(the_game(&fx).crc32, None);
+        assert!(fx.lib.set_needs_32x(the_game(&fx).id).unwrap());
+        set_mtime(&path, 1_000);
+        assert_eq!(fx.scan().updated, 1);
+        assert!(!the_game(&fx).needs_32x, "{format:?}");
+    }
+}
+
+#[test]
+fn the_mark_follows_an_archive_moved_by_hand() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        let path = marked(&mut fx, format, "megacd/Game", &data, &audio);
+        let id = the_game(&fx).id;
+        let to = fx
+            .roms
+            .join("megacd")
+            .join("kept")
+            .join(path.file_name().unwrap());
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::rename(&path, &to).unwrap();
+        assert_eq!(fx.scan().moved, 1);
+        let game = the_game(&fx);
+        assert_eq!((game.id, &game.path), (id, &to));
+        assert!(game.needs_32x, "{format:?}");
+    }
+}
+
+#[test]
+fn the_mark_survives_the_tidy_and_its_undo() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        fx.lib
+            .import_dat("megacd", &redump("Dune (Europe)", &data), None)
+            .unwrap();
+        let path = marked(&mut fx, format, "dune", &data, &audio);
+        let options = TidyOptions::new(&fx.roms, &fx.dir.path().join("rangement")).unwrap();
+        let never = AtomicBool::new(false);
+        let plan = tidy_plan(&fx);
+        let ids = common::sure_ids(&plan);
+        let report = fx
+            .lib
+            .apply_tidy(&options, &plan, &ids, &never, &mut |_| {})
+            .unwrap();
+        assert!(!path.exists(), "{format:?}: {report:?}");
+        let moved = the_game(&fx).path;
+        assert!(the_game(&fx).needs_32x, "{format:?}: tidied");
+        // Read again where it now is, then with its own date back: the undo refuses a changed file.
+        let date = fs::metadata(&moved).unwrap().modified().unwrap();
+        set_mtime(&moved, 1_000);
+        assert_eq!(fx.scan().updated, 1);
+        assert!(the_game(&fx).needs_32x, "{format:?}: tidied then scanned");
+        let file = fs::OpenOptions::new().write(true).open(&moved).unwrap();
+        file.set_modified(date).unwrap();
+        drop(file);
+        assert_eq!(fx.scan().updated, 1);
+
+        let journal = report.journal.unwrap();
+        fx.lib
+            .undo_tidy(&options, &journal, &never, &mut |_| {})
+            .unwrap();
+        assert_eq!(the_game(&fx).path, path);
+        assert!(the_game(&fx).needs_32x, "{format:?}: undone");
+        set_mtime(&path, 2_000);
+        assert_eq!(fx.scan().updated, 1);
+        assert!(the_game(&fx).needs_32x, "{format:?}: undone then scanned");
+    }
+}
+
+#[test]
+fn the_mark_never_reaches_another_console() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        let path = put(&fx, format, "psx/Game", &disc_files(&data, &audio));
+        fx.scan();
+        // The launch only marks Mega CD games; a mark written anyway does not survive the next read.
+        fx.lib.set_needs_32x(the_game(&fx).id).unwrap();
+        set_mtime(&path, 1_000);
+        assert_eq!(fx.scan().updated, 1);
+        assert!(!the_game(&fx).needs_32x, "{format:?}");
+    }
+}
+
+/// A CD that is not archived is probed by the scan itself: its answer replaces the stored one, also for a playlist,
+/// whose own content (hashed) did not change.
+#[test]
+fn the_probe_of_the_scan_still_removes_the_mark_of_a_cd_outside_an_archive() {
+    let mut boot = vec![0u8; 4096];
+    boot[..SEGA_TRACK.len()].copy_from_slice(SEGA_TRACK);
+    let plain = boot.clone();
+    boot[0x200..0x213].copy_from_slice(b"32X Initial Program");
+
+    for playlist in [false, true] {
+        let mut fx = Base::in_memory();
+        let dir = fx.roms.join("megacd");
+        let image = dir.join("disc.iso");
+        write(&image, &boot);
+        let listed = dir.join("game.m3u");
+        if playlist {
+            write(&listed, b"disc.iso\n");
+        }
+        fx.scan();
+        assert!(the_game(&fx).needs_32x, "playlist {playlist}");
+
+        write(&image, &plain);
+        set_mtime(&image, 1_000);
+        if playlist {
+            set_mtime(&listed, 1_000);
+        }
+        assert_eq!(fx.scan().updated, 1);
+        assert!(!the_game(&fx).needs_32x, "playlist {playlist}");
+    }
+}

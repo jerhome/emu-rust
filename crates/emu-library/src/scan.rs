@@ -2223,6 +2223,11 @@ enum Stored {
 }
 
 /// Inserts or updates the row of `found`.
+///
+/// A scan never probes an archive, so for an archived CD (a row with an `entry`) a mark stored by
+/// [`Library::set_needs_32x`] is kept while the first track keeps its CRC32 and size (design v8.1 §9.3.2). The date
+/// cannot tell: a DAT import resets it. [`merge_moved`] applies the same rule. Any other CD is probed by the scan,
+/// whose answer replaces the stored one.
 fn store(
     cat: &'static Catalog,
     conn: &Connection,
@@ -2269,7 +2274,9 @@ fn store(
              file_size = excluded.file_size, mtime_unix = excluded.mtime_unix, crc32 = excluded.crc32,
              sha1 = excluded.sha1, crc32_nh = excluded.crc32_nh, sha1_nh = excluded.sha1_nh,
              title = excluded.title, identification = excluded.identification, pinned = excluded.pinned,
-             is_dir = excluded.is_dir, region = excluded.region, needs_32x = excluded.needs_32x,
+             is_dir = excluded.is_dir, region = excluded.region,
+             needs_32x = CASE WHEN excluded.needs_32x = 0 AND game.needs_32x = 1 AND excluded.entry IS NOT NULL
+                 AND excluded.crc32 = game.crc32 AND excluded.size = game.size THEN 1 ELSE excluded.needs_32x END,
              scan_pending = 1",
         params![
             found.key,
@@ -2525,7 +2532,9 @@ fn merge_moved(
         tx.execute(
             "UPDATE game SET path = ?2, entry = ?3, system = ?4, size = ?5, file_size = ?6, mtime_unix = ?7,
                  crc32 = ?8, sha1 = ?9, crc32_nh = ?10, sha1_nh = ?11, title = ?12, identification = ?13,
-                 pinned = ?14, is_dir = ?15, region = ?16, needs_32x = ?17
+                 pinned = ?14, is_dir = ?15, region = ?16,
+                 needs_32x = CASE WHEN ?17 = 0 AND needs_32x = 1 AND ?3 IS NOT NULL AND crc32 = ?8 AND size = ?5
+                     THEN 1 ELSE ?17 END
              WHERE id = ?1",
             params![
                 old, f.0, f.1, f.2, f.3, f.4, f.5, f.6, f.7, f.8, f.9, f.10, f.11, f.12, f.13, f.14,
