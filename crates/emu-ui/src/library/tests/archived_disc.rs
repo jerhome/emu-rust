@@ -2,11 +2,11 @@
 //! then played again without a question. The archives and their extraction are real, the CDs are not.
 
 use std::io::{Cursor, Write as _};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use emu_runtime::{ContentSpec, PrepareProgress};
+use emu_runtime::{ContentSpec, PrepareOptions, PrepareProgress};
 
 use super::*;
 use crate::archived_disc::{DiscFailure, DiscPreparer};
@@ -18,6 +18,7 @@ use crate::sevenz::{Method, write as pack_7z};
 
 const FORMATS: [&str; 2] = ["zip", "7z"];
 const CORE: &str = "genesis_plus_gx";
+const CORE_32X: &str = "picodrive";
 const QUESTION: &str = "est un CD dans une archive";
 
 fn pack(format: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -36,6 +37,31 @@ fn pack(format: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
 /// Not a track of any game.
 fn track(size: usize) -> Vec<u8> {
     (0..=250u8).cycle().take(size).collect()
+}
+
+/// The data track of a fake Mega CD disc. `region`: byte of its header (`JAPAN`, `EUROPE`).
+fn mega_cd(region: u8, needs_32x: bool) -> Vec<u8> {
+    let mut data = vec![0; 60 * 2048];
+    data[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
+    data[0x100..0x110].copy_from_slice(b"SEGA GENESIS    ");
+    data[0x20B] = region;
+    if needs_32x {
+        let boot = b"32X Initial Program";
+        data[45 * 2048..][..boot.len()].copy_from_slice(boot);
+    }
+    data
+}
+
+const JAPAN: u8 = 0xA1;
+const EUROPE: u8 = 0x64;
+
+/// An `.iso` of a fake PlayStation disc.
+fn playstation() -> Vec<u8> {
+    let mut data = vec![0; 20 * 2048];
+    let descriptor = &mut data[16 * 2048..];
+    descriptor[..7].copy_from_slice(b"\x01CD001\x01");
+    descriptor[8..40].copy_from_slice(b"PLAYSTATION                     ");
+    data
 }
 
 /// `<inner>.cue` and its track.
@@ -59,6 +85,7 @@ struct Rig {
     drawn: String,
     /// The same, one by one, with their centres.
     places: Vec<(String, egui::Pos2)>,
+    height: f32,
 }
 
 /// The library with a core and a BIOS that are only files: nothing is loaded here.
@@ -67,12 +94,16 @@ fn rig() -> Rig {
     let dirs = h.ui.dirs.clone();
     let info = dirs.cores.join("info");
     std::fs::create_dir_all(&info).unwrap();
-    std::fs::write(
-        info.join(format!("{CORE}_libretro.info")),
-        "display_name = \"GPGX\"\nsupported_extensions = \"md|bin|cue|iso|chd|m3u\"\n",
-    )
-    .unwrap();
-    std::fs::write(core_file(&dirs), b"not loaded").unwrap();
+    for (core, name) in [(CORE, "GPGX"), (CORE_32X, "PicoDrive")] {
+        std::fs::write(
+            info.join(format!("{core}_libretro.info")),
+            format!(
+                "display_name = \"{name}\"\nsupported_extensions = \"md|bin|cue|iso|chd|m3u\"\n"
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(core_file(&dirs, CORE), b"not loaded").unwrap();
     std::fs::write(dirs.system.join("bios_CD_J.bin"), b"not a BIOS").unwrap();
     h.ui = LibraryUi::open(dirs, h.ui.config.clone(), false);
     let mut rig = Rig {
@@ -80,13 +111,14 @@ fn rig() -> Rig {
         launched: Vec::new(),
         drawn: String::new(),
         places: Vec::new(),
+        height: 720.0,
     };
     rig.frame(Vec::new());
     rig
 }
 
-fn core_file(dirs: &DataDirs) -> PathBuf {
-    let name = format!("{CORE}_libretro{}", std::env::consts::DLL_SUFFIX);
+fn core_file(dirs: &DataDirs, core: &str) -> PathBuf {
+    let name = format!("{core}_libretro{}", std::env::consts::DLL_SUFFIX);
     dirs.cores.join(name)
 }
 
@@ -105,7 +137,7 @@ impl Rig {
         let raw = RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(1280.0, 720.0),
+                egui::vec2(1280.0, self.height),
             )),
             focused: true,
             events,
@@ -203,11 +235,82 @@ impl Rig {
         self.launched.pop().unwrap()
     }
 
+    /// Enter on « Extraire » or « Lancer quand même » after it: the BIOS here are not real ones.
+    fn accept_any_bios(&mut self) -> LaunchRequest {
+        self.key(Key::Enter);
+        self.launch_with_any_bios()
+    }
+
+    fn launch_with_any_bios(&mut self) -> LaunchRequest {
+        let asked = |r: &Rig| matches!(r.h.ui.dialog, Some(Dialog::Firmware3 { .. }));
+        self.until("the launch or the BIOS dialog", |r| {
+            assert!(!r.drawn.contains(QUESTION) || r.h.ui.preparing());
+            !r.launched.is_empty() || asked(r)
+        });
+        if asked(self) {
+            self.draw_dialog();
+            self.click(crate::library::text::LAUNCH_ANYWAY);
+        }
+        self.launched.pop().expect("launched")
+    }
+
+    /// The launch of a CD that is in the cache.
+    fn replay(&mut self) -> LaunchRequest {
+        self.play();
+        self.until("the launch without a question", |r| {
+            assert!(!r.drawn.contains(QUESTION), "{}", r.drawn);
+            !r.launched.is_empty() || r.h.ui.dialog.is_some()
+        });
+        self.launch_with_any_bios()
+    }
+
+    /// The first frame of a window only measures it.
+    fn draw_dialog(&mut self) {
+        self.frame(Vec::new());
+        self.frame(Vec::new());
+    }
+
+    fn click(&mut self, label: &str) {
+        let pos = self.button(label);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(Vec::new());
+    }
+
+    /// The settings, whole, once the cache is measured.
+    fn open_settings(&mut self) {
+        self.height = 4000.0;
+        self.h.ui.dialog = None;
+        self.h.ui.set_page(Page::Settings);
+        self.frame(Vec::new());
+        self.until("the size of the cache", |r| {
+            let line = r.drawn.lines().find(|l| l.starts_with("CD extraits : "));
+            line.is_some_and(|l| l.ends_with(')'))
+        });
+    }
+
     /// Folders of extracted CDs.
     fn extracted(&self) -> Vec<PathBuf> {
         let discs = self.h.ui.dirs.cache_dir().join("archived.discs");
         let items = std::fs::read_dir(discs).into_iter().flatten().flatten();
         items.map(|i| i.path()).filter(|p| p.is_dir()).collect()
+    }
+
+    /// « Installer », without the network.
+    fn install(&mut self, core: &str) {
+        self.h.ui.dialog = None;
+        let id = CoreId::new(core).unwrap();
+        let game = self.h.ui.selected_game().unwrap().id;
+        self.h.ui.awaiting_core = Some((id.clone(), game));
+        std::fs::write(core_file(&self.h.ui.dirs, core), b"not loaded").unwrap();
+        self.h.ui.cores.push_completed(id, true);
     }
 
     fn message(&self) -> &str {
@@ -357,18 +460,9 @@ fn a_cd_is_asked_for_once_then_played_from_the_cache() {
 
         // Played again: no question.
         drop(request);
-        r.play();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while r.launched.is_empty() {
-            assert!(Instant::now() < deadline, "never launched\n{}", r.drawn);
-            assert!(!r.drawn.contains(QUESTION), "{}", r.drawn);
-            r.frame(Vec::new());
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(cd_of(&r.launched[0]).1, cue);
+        assert_eq!(cd_of(&r.replay()).1, cue);
 
         // No longer in the cache: asked again, then back at the same place.
-        r.launched.clear();
         std::fs::remove_dir_all(cue.parent().unwrap()).unwrap();
         r.play_until_asked();
         assert_eq!(cd_of(&r.accept()).1, cue);
@@ -644,7 +738,7 @@ fn the_cd_is_kept_during_the_bios_dialog() {
 #[test]
 fn the_cd_is_kept_during_the_installation_of_the_core() {
     let mut r = rig();
-    let core = core_file(&r.h.ui.dirs);
+    let core = core_file(&r.h.ui.dirs, CORE);
     std::fs::remove_file(&core).unwrap();
     r.add("Dune.7z", &pack_cd("7z", "Dune", &track(4704)));
     let searches = count_searches(&mut r);
@@ -653,13 +747,7 @@ fn the_cd_is_kept_during_the_installation_of_the_core() {
     r.until("the offer", |r| {
         matches!(r.h.ui.dialog, Some(Dialog::Install { .. }))
     });
-    // « Installer », without the network.
-    r.h.ui.dialog = None;
-    let id = CoreId::new(CORE).unwrap();
-    let game = r.h.ui.selected_game().unwrap().id;
-    r.h.ui.awaiting_core = Some((id.clone(), game));
-    std::fs::write(&core, b"not loaded").unwrap();
-    r.h.ui.cores.push_completed(id, true);
+    r.install(CORE);
     r.until("the launch", |r| !r.launched.is_empty());
     cd_of(&r.launched[0]);
     assert_eq!(searches.load(Ordering::SeqCst), 1, "not looked for again");
@@ -681,6 +769,356 @@ fn a_game_started_again_asks_only_when_its_cd_is_gone() {
     r.frame(Vec::new());
     assert!(r.launched.is_empty());
     assert_eq!(cd_of(&r.accept()).1, cue);
+}
+
+/// What the Journal gets on this thread.
+fn journal_of(work: impl FnOnce()) -> Vec<crate::log::LogRecord> {
+    use crate::log::{LogBuffer, capture_layer};
+    use tracing_subscriber::layer::SubscriberExt as _;
+    let before = LogBuffer::global().snapshot(0).last().map_or(0, |l| l.seq);
+    let subscriber = tracing_subscriber::registry().with(capture_layer());
+    tracing::subscriber::with_default(subscriber, work);
+    LogBuffer::global().snapshot(before)
+}
+
+/// Nothing says it but the disc itself: neither the name of the archive nor the scan.
+#[test]
+fn a_32x_cd_goes_to_picodrive_from_the_first_time() {
+    for format in FORMATS {
+        let mut r = rig();
+        std::fs::write(core_file(&r.h.ui.dirs, CORE_32X), b"not loaded").unwrap();
+        r.h.ui.cores.mark_dirty();
+        let cd = pack_cd(format, "Trap", &mega_cd(JAPAN, true));
+        let marked = |r: &Rig| r.h.ui.selected_game().unwrap().needs_32x;
+        r.add(&format!("Trap.{format}"), &cd);
+        assert!(!marked(&r), "not seen by the scan");
+        r.play_until_asked();
+        assert_eq!(r.accept_any_bios().core.as_str(), CORE_32X);
+        assert!(marked(&r), "shown at once");
+        r.h.ui.reload_games();
+        assert!(marked(&r), "stored");
+        assert_eq!(r.replay().core.as_str(), CORE_32X);
+
+        // The same CD under another name is in the cache already: looked at all the same.
+        r.add(&format!("Other.{format}"), &cd);
+        assert!(!marked(&r));
+        assert_eq!(r.replay().core.as_str(), CORE_32X);
+        assert!(marked(&r));
+
+        r.add(
+            &format!("Plain.{format}"),
+            &pack_cd(format, "Plain", &mega_cd(JAPAN, false)),
+        );
+        r.play_until_asked();
+        assert_eq!(r.accept_any_bios().core.as_str(), CORE);
+        assert!(!marked(&r));
+    }
+}
+
+/// The mark cannot be stored, as the file has changed since the scan: said in the Journal, and the launch goes on, the
+/// installation of picodrive included.
+#[test]
+fn a_32x_cd_whose_mark_is_not_stored_is_played_all_the_same() {
+    let mut r = rig();
+    let archive = r.add("Untold.7z", &pack_cd("7z", "Untold", &mega_cd(JAPAN, true)));
+    let file = std::fs::File::options().write(true).open(&archive).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    drop(file);
+    let searches = count_searches(&mut r);
+    let journal = journal_of(|| {
+        r.play_until_asked();
+        r.key(Key::Enter);
+        r.until("the offer", |r| r.h.ui.dialog.is_some());
+        r.draw_dialog();
+    });
+    match &r.h.ui.dialog {
+        Some(Dialog::Install {
+            core, needs_32x, ..
+        }) => assert_eq!((core.as_str(), *needs_32x), (CORE_32X, true)),
+        _ => panic!("picodrive has to be offered\n{}", r.drawn),
+    }
+    assert!(r.drawn.contains("32X"), "{}", r.drawn);
+    let told = journal
+        .iter()
+        .find(|l| l.message.contains("Untold") && l.message.contains("32X"));
+    let told = &told.expect("in the Journal").message;
+    assert!(!told.contains(r.h.ui.dirs.root.to_str().unwrap()), "{told}");
+    r.h.ui.reload_games();
+    assert!(!r.h.ui.selected_game().unwrap().needs_32x);
+
+    r.install(CORE_32X);
+    let request = r.launch_with_any_bios();
+    assert_eq!(request.core.as_str(), CORE_32X);
+    assert_eq!(searches.load(Ordering::SeqCst), 1, "not looked for again");
+}
+
+/// The header of the disc says which BIOS, not the name of the archive.
+#[test]
+fn the_bios_is_the_one_of_the_region_of_the_disc() {
+    for format in FORMATS {
+        let mut r = rig();
+        let cd = pack_cd(format, "Dune", &mega_cd(EUROPE, false));
+        r.add(&format!("Dune (Japan).{format}"), &cd);
+        assert_eq!(
+            r.h.ui.selected_game().unwrap().region,
+            Some(DiscRegion::Japan)
+        );
+        r.play_until_asked();
+        r.key(Key::Enter);
+        r.until("the BIOS dialog", |r| {
+            matches!(r.h.ui.dialog, Some(Dialog::Firmware3 { .. }))
+        });
+        r.draw_dialog();
+        assert!(r.drawn.contains("bios_CD_E.bin"), "{}", r.drawn);
+        r.click(crate::library::text::LAUNCH_ANYWAY);
+        assert_eq!(r.launched[0].region, Some(DiscRegion::Europe));
+
+        // Nothing to read in a `.chd`: the region of the game is kept.
+        let chd = pack(format, &[("Lunar.chd", b"MComprHD")]);
+        r.add(&format!("Lunar (Japan).{format}"), &chd);
+        r.play_until_asked();
+        assert_eq!(r.accept_any_bios().region, Some(DiscRegion::Japan));
+    }
+}
+
+/// Refused with the message of a CD that is not in an archive, the first time and once it is in the cache.
+#[test]
+fn a_cd_of_another_system_is_refused() {
+    for format in FORMATS {
+        let mut r = rig();
+        r.add(
+            &format!("Dune.{format}"),
+            &pack(format, &[("Dune.iso", &playstation())]),
+        );
+        r.play_until_asked();
+        for first in [true, false] {
+            if first {
+                r.key(Key::Enter);
+            } else {
+                r.play();
+            }
+            r.until("the refusal", |r| r.h.ui.dialog.is_some());
+            assert_eq!(
+                r.message(),
+                format!("« Dune » : {}", crate::LaunchRefusal::ForeignDisc.message())
+            );
+            assert!(r.launched.is_empty());
+        }
+    }
+}
+
+/// The real steps, with a cache of this size.
+fn limit_cache(r: &mut Rig) -> Arc<AtomicU64> {
+    let bytes = Arc::new(AtomicU64::new(u64::MAX));
+    let within = |bytes: &AtomicU64, options: &PrepareOptions| PrepareOptions {
+        archive_cache_bytes: bytes.load(Ordering::SeqCst),
+        ..options.clone()
+    };
+    let (real, limit) = (DiscPreparer::default(), Arc::clone(&bytes));
+    let find = real.find;
+    r.h.ui.disc_preparer.find =
+        Arc::new(move |archive, options, cancel| find(archive, &within(&limit, options), cancel));
+    let (extract, limit) = (real.extract, Arc::clone(&bytes));
+    r.h.ui.disc_preparer.extract = Arc::new(move |archive, options, progress, cancel| {
+        extract(archive, &within(&limit, options), progress, cancel)
+    });
+    bytes
+}
+
+#[test]
+fn a_cd_larger_than_the_cache_is_refused_without_a_question() {
+    for format in FORMATS {
+        let mut r = rig();
+        let limit = limit_cache(&mut r);
+        limit.store(1_000_000, Ordering::SeqCst);
+        r.add(
+            &format!("Dune.{format}"),
+            &pack_cd(format, "Dune", &track(1_200_000)),
+        );
+        r.play();
+        r.until("the refusal", |r| {
+            assert!(!r.drawn.contains(QUESTION), "{}", r.drawn);
+            r.h.ui.dialog.is_some()
+        });
+        let message = r.message();
+        assert!(
+            message.contains("augmentez le cache dans les Réglages"),
+            "{message}"
+        );
+        assert!(message.contains("2 Mo") && message.contains("1 Mo"));
+        assert!(r.extracted().is_empty());
+    }
+}
+
+/// Another CD is being played: the cache goes over its limit, which is said before and after.
+#[test]
+fn going_over_the_limit_is_said_before_and_after() {
+    let mut r = rig();
+    let limit = limit_cache(&mut r);
+    r.add("Kept.7z", &pack_cd("7z", "Kept", &track(1_200_000)));
+    r.play_until_asked();
+    assert!(!r.drawn.contains("limite"), "{}", r.drawn);
+    let kept = r.accept();
+    assert_eq!(kept.warnings, Vec::<String>::new());
+
+    // 2.5 MB in all, 1.1 MB too many.
+    limit.store(1_400_000, Ordering::SeqCst);
+    r.add("Next.zip", &pack_cd("zip", "Next", &track(1_300_000)));
+    r.play_until_asked();
+    assert!(
+        r.drawn.contains(
+            "Le cache dépassera sa limite de 2000 Mo (3 Mo en tout) : les autres copies sont à garder."
+        ),
+        "{}",
+        r.drawn
+    );
+    let mut next = None;
+    let journal = journal_of(|| next = Some(r.accept()));
+    let next = next.unwrap();
+    let [warning] = next.warnings.as_slice() else {
+        panic!("shown in the window of the game: {:?}", next.warnings);
+    };
+    assert!(
+        warning.starts_with("Le cache dépasse sa limite de 2000 Mo (3 Mo en tout)"),
+        "{warning}"
+    );
+    assert!(journal.iter().any(|l| l.message.contains(&**warning)));
+    assert_eq!(r.extracted().len(), 2);
+
+    // Said once: the CD is there now.
+    drop(next);
+    assert_eq!(r.replay().warnings, Vec::<String>::new());
+}
+
+/// The CD of `name`, extracted; the launch holds its lock.
+fn extract_one(r: &mut Rig, name: &str, size: usize) -> LaunchRequest {
+    r.height = 720.0;
+    r.h.ui.set_page(Page::Home);
+    r.add(&format!("{name}.7z"), &pack_cd("7z", name, &track(size)));
+    r.play_until_asked();
+    r.accept()
+}
+
+const CLEAR: &str = "Supprimer les CD extraits";
+
+#[test]
+fn the_extracted_cds_are_deleted_from_the_settings_after_a_confirmation() {
+    let mut r = rig();
+    r.open_settings();
+    assert!(r.drawn.contains("CD extraits : 0 (0 Mo)"), "{}", r.drawn);
+    for part in ["Archives\n", "des CD extraits"] {
+        assert!(r.drawn.contains(part), "{part}: {}", r.drawn);
+    }
+    r.click(CLEAR);
+    assert!(r.drawn.contains("Aucun CD extrait"), "{}", r.drawn);
+
+    drop(extract_one(&mut r, "Dune", 1_200_000));
+    drop(extract_one(&mut r, "Lunar", 2_100_000));
+    r.open_settings();
+    assert!(r.drawn.contains("CD extraits : 2 (4 Mo)"), "{}", r.drawn);
+    let asked = |r: &Rig| {
+        r.drawn
+            .contains("Supprimer 2 CD extraits et libérer 4 Mo ?")
+    };
+
+    // « Annuler » has the focus, and Échap does the same without leaving the page. Then the button has it again.
+    r.click(CLEAR);
+    for refuse in [Key::Enter, Key::Escape, egui_key(NavKey::Back)] {
+        assert!(asked(&r), "{}", r.drawn);
+        r.key(refuse);
+        r.frame(Vec::new());
+        assert!(!asked(&r), "{refuse:?}");
+        assert_eq!(r.h.ui.page, Page::Settings);
+        assert_eq!(r.extracted().len(), 2);
+        r.key(egui_key(NavKey::Activate));
+        r.frame(Vec::new());
+    }
+    assert!(asked(&r), "{}", r.drawn);
+    r.key(Key::Tab);
+    r.key(Key::Enter);
+    r.until("the result", |r| {
+        r.drawn.contains("2 CD supprimés, 4 Mo libérés.")
+    });
+    assert!(r.drawn.contains("CD extraits : 0 (0 Mo)"), "{}", r.drawn);
+    assert!(r.extracted().is_empty());
+
+    // Not asked any more after another page.
+    drop(extract_one(&mut r, "Dune", 1_200_000));
+    r.open_settings();
+    r.click(CLEAR);
+    assert!(r.drawn.contains("Supprimer 1 CD extrait et"), "{}", r.drawn);
+    r.h.ui.set_page(Page::Home);
+    r.open_settings();
+    assert!(!r.drawn.contains("Supprimer 1 CD extrait et"));
+    assert_eq!(r.extracted().len(), 1);
+}
+
+#[test]
+fn a_cd_in_use_is_kept_and_explained() {
+    let mut r = rig();
+    let played = extract_one(&mut r, "Dune", 1_200_000);
+    drop(extract_one(&mut r, "Lunar", 2_100_000));
+    r.open_settings();
+    r.click(CLEAR);
+    r.click("Supprimer");
+    r.until("the result", |r| r.drawn.contains("1 CD supprimé, "));
+    assert!(
+        r.drawn
+            .contains("1 CD gardé : partie en cours ou CD occupé."),
+        "{}",
+        r.drawn
+    );
+    assert!(r.drawn.contains("CD extraits : 1 (2 Mo)"), "{}", r.drawn);
+    assert!(cd_of(&played).1.is_file());
+}
+
+/// Not an error: the `.sbi` cannot be extracted again.
+#[test]
+fn a_cd_with_a_file_of_the_user_is_kept_and_explained() {
+    let mut r = rig();
+    let kept = cd_of(&extract_one(&mut r, "Dune", 1_200_000)).1;
+    drop(extract_one(&mut r, "Lunar", 2_100_000));
+    std::fs::write(kept.with_extension("sbi"), b"added by the user").unwrap();
+    r.open_settings();
+    r.click(CLEAR);
+    r.click("Supprimer");
+    r.until("the result", |r| r.drawn.contains("1 CD supprimé, "));
+    assert!(
+        r.drawn
+            .contains("1 CD gardé : le dossier contient un fichier que vous avez ajouté."),
+        "{}",
+        r.drawn
+    );
+    assert!(kept.is_file());
+}
+
+/// One CD cannot be deleted: the others are, and what is left is counted again.
+#[test]
+fn what_is_left_after_an_error_is_counted_again() {
+    let mut r = rig();
+    let kept = cd_of(&extract_one(&mut r, "Dune", 1_200_000)).1;
+    drop(extract_one(&mut r, "Lunar", 2_100_000));
+    // No lock is possible.
+    let folder = kept.parent().unwrap();
+    let key = folder.file_name().unwrap().to_str().unwrap();
+    let lock = folder.with_file_name(format!(".{key}.lock"));
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    r.open_settings();
+    r.click(CLEAR);
+    let journal = journal_of(|| {
+        r.click("Supprimer");
+        r.until("the result", |r| {
+            r.drawn.contains("n'ont pas tous été supprimés")
+        });
+    });
+    assert!(r.drawn.contains("CD extraits : 1 (2 Mo)"), "{}", r.drawn);
+    let cache = r.h.ui.dirs.cache_dir();
+    assert!(!r.drawn.contains(cache.to_str().unwrap()), "{}", r.drawn);
+    let told = "n'ont pas tous été supprimés";
+    assert!(journal.iter().any(|l| l.message.contains(told)));
+    assert!(kept.is_file());
 }
 
 // The mock core only builds on Unix.
@@ -712,7 +1150,7 @@ mod with_core {
             let mut r = rig();
             let dirs = r.h.ui.dirs.clone();
             let core = mock_core::build(mock_core::Variant::NeedFullpath);
-            std::fs::copy(core, core_file(&dirs)).unwrap();
+            std::fs::copy(core, core_file(&dirs, CORE)).unwrap();
             let archive = r.add(
                 &format!("Dune.{format}"),
                 &pack_cd(format, "disc", &track(4704)),
@@ -726,9 +1164,31 @@ mod with_core {
             launch.region = request.region;
             launch.spec = request.spec.clone();
             drop(request);
+            // The `.bin` of the archive does not make a Mega Drive game of the CD of another console.
+            for (core, system, style) in [
+                (
+                    "mednafen_psx",
+                    "Sony - PlayStation",
+                    crate::PadStyle::PlayStation,
+                ),
+                (
+                    "pcsx_rearmed",
+                    "Sony - PlayStation",
+                    crate::PadStyle::PlayStation,
+                ),
+                ("opera", "The 3DO Company - 3DO", crate::PadStyle::ThreeDo),
+            ] {
+                let mut other = options(&dirs, &core_file(&dirs, core), &archive);
+                std::fs::copy(core_file(&dirs, CORE), &other.core).unwrap();
+                other.computer = false;
+                other.game_system = Some(system.to_owned());
+                other.spec = launch.spec.clone();
+                assert_eq!(build(other, None).pad_style(), style, "{core}");
+            }
             let mut app = build(launch, None);
             assert_eq!(app.emulator().game_name(), "Dune");
             assert_eq!(app.emulator().content_name(), Some("disc"));
+            assert_eq!(app.pad_style(), crate::PadStyle::MegaDrive);
         }
     }
 }

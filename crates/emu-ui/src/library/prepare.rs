@@ -619,6 +619,7 @@ impl LibraryUi {
 
     /// `Some(true)`: « Extraire », which has the focus. `Some(false)`: « Annuler » (button or Échap).
     fn draw_disc_question(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let limit = self.config.library.archive_cache_bytes();
         let Some(Preparation {
             stage: Stage::AskingDisc { args, offer },
             focus,
@@ -634,6 +635,9 @@ impl LibraryUi {
             ui.set_max_width(520.0);
             ui.heading(text::DISC_TITLE);
             ui.label(text::disc_question(&args.title, offer.bytes));
+            if let Some(total) = offer.over_limit {
+                ui.label(text::disc_will_be_over_limit(total, limit));
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let extract = ui.button(text::DISC_EXTRACT);
@@ -724,6 +728,13 @@ impl LibraryUi {
         else {
             return;
         };
+        if let Some(Ok(made)) = &result
+            && let Some(total) = made.over_limit
+        {
+            let message = self.over_limit_text(total);
+            tracing::warn!("{message}");
+            self.set_status(message, Level::Warn);
+        }
         match result {
             // « Annuler » came too late: the CD stays in the cache, whole.
             Some(Ok(_)) if task.is_cancelled() => self.end_cancelled_with(text::DISC_CANCELLED),
@@ -734,8 +745,37 @@ impl LibraryUi {
     }
 
     fn launch_disc(&mut self, mut args: LaunchArgs, found: ProbedDisc) {
-        args.extracted = Some(found.disc);
+        args.set_extracted(found);
+        self.store_32x(&args);
         self.launch_listed(args);
+    }
+
+    /// Keeps what the disc said for the badge and the next launches. A failure does not stop this one, which knows.
+    fn store_32x(&mut self, args: &LaunchArgs) {
+        let (Some(game), Some(found)) = (&args.disc, &args.extracted) else {
+            return;
+        };
+        if !found.needs_32x || game.needs_32x {
+            return;
+        }
+        let why = match self.db.as_mut().map(|db| db.set_needs_32x(game.id)) {
+            Some(Ok(true)) => {
+                if let Some(row) = self.games.iter_mut().find(|g| g.id == game.id) {
+                    row.needs_32x = true;
+                }
+                self.forget_firmware_banner();
+                return;
+            }
+            Some(Err(e)) => e.to_string(),
+            Some(Ok(false)) | None => text::CD32X_FILE_CHANGED.to_owned(),
+        };
+        let message = self.for_user(&text::cd32x_not_stored(&args.title, &why));
+        tracing::warn!("{message}");
+    }
+
+    /// `total`: what the cache holds, not what it has too much.
+    pub(super) fn over_limit_text(&self, total: u64) -> String {
+        text::disc_over_limit(total, self.config.library.archive_cache_bytes())
     }
 
     fn disc_failed(&mut self, title: &str, failure: &DiscFailure) {

@@ -260,6 +260,8 @@ impl LibraryUi {
                 // Remap cancelled: stay on the page.
             } else if self.settings.editing.is_some() {
                 self.end_secret_edit();
+            } else if self.extracted_discs.refuse() {
+                // The question about the extracted CDs is over: stay on the page.
             } else {
                 self.leave_settings();
                 self.set_page(Page::Home);
@@ -588,6 +590,7 @@ impl LibraryUi {
             }
         });
         weak(ui, text::archive_cache_note(MIN_ARCHIVE_CACHE_MB));
+        self.extracted_discs_rows(ui);
     }
 
     fn credentials_section(&mut self, ui: &mut Ui) {

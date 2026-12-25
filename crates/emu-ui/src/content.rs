@@ -270,6 +270,9 @@ pub(crate) fn plan_disc_launch(
     prefs: &CorePreferences,
 ) -> Result<ContentSpec, LaunchRefusal> {
     if let Some(disc) = extracted {
+        if is_foreign(disc.content(), &game.system) {
+            return Err(LaunchRefusal::ForeignDisc);
+        }
         return Ok(ContentSpec::ArchivedDisc {
             archive: game.path.clone(),
             disc: disc.clone(),
@@ -278,8 +281,13 @@ pub(crate) fn plan_disc_launch(
     if game.entry.is_some() || has_zip_ext(&game.path) || has_7z_ext(&game.path) {
         return Err(LaunchRefusal::ArchivedDisc);
     }
-    if let Some(refusal) = foreign_disc(game) {
-        return Err(refusal);
+    let first = if is_m3u(&game.path) {
+        game.media.first()
+    } else {
+        Some(&game.path)
+    };
+    if first.is_some_and(|f| is_foreign(f, &game.system)) {
+        return Err(LaunchRefusal::ForeignDisc);
     }
     // A `.m3u` game keeps the user's playlist as its single content (`media` lists its discs).
     if game.media.len() < 2 || is_m3u(&game.path) {
@@ -301,16 +309,11 @@ pub(crate) fn plan_disc_launch(
     })
 }
 
-/// The header of the first disc names a known format that belongs to an other system than the game's. An
+/// The header of the first disc of a game names a known format that belongs to an other system than `system`. An
 /// unreadable or unknown header never refuses (and a `.chd` is never read).
-fn foreign_disc(game: &emu_library::Game) -> Option<LaunchRefusal> {
-    let first = if is_m3u(&game.path) {
-        game.media.first()?
-    } else {
-        &game.path
-    };
-    let info = emu_library::disc_info(first).ok().flatten()?;
-    (info.format.system_id() != game.system).then_some(LaunchRefusal::ForeignDisc)
+fn is_foreign(first: &Path, system: &str) -> bool {
+    let info = emu_library::disc_info(first).ok().flatten();
+    info.is_some_and(|i| i.format.system_id() != system)
 }
 
 /// `cores.toml` `multi_disc` of a core as the runtime takes it.

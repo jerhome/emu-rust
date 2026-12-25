@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use emu_library::{LibraryError, read_archived_disc, rewrite_cue};
+use emu_library::{
+    DiscRegion, LibraryError, disc_info, disc_needs_32x, read_archived_disc, rewrite_cue,
+};
 use emu_runtime::{
     ArchiveError, DiscEntry, DiscLookup, DiscOffer, DiscSource, ExtractedDisc, FixedCue,
     PrepareOptions, PrepareProgress, RuntimeError, extract_disc, find_disc,
@@ -27,6 +29,34 @@ pub(crate) enum FoundDisc {
 #[derive(Debug, Clone)]
 pub(crate) struct ProbedDisc {
     pub disc: ExtractedDisc,
+    /// The boot program of a Sega CD 32X disc is there.
+    pub needs_32x: bool,
+    /// From its header. `None`: it does not say, or cannot be read (`.chd`, `.pbp`).
+    pub region: Option<DiscRegion>,
+    /// Just extracted, and the cache now holds this much, more than its limit.
+    pub over_limit: Option<u64>,
+}
+
+impl ProbedDisc {
+    /// Reads the first sectors of the disc: never on the interface thread. What cannot be read stops nothing.
+    fn new(disc: ExtractedDisc, over_limit: Option<u64>) -> Self {
+        let content = disc.content();
+        let folder = content.parent().unwrap_or(content);
+        let unread = |e: LibraryError| {
+            tracing::warn!(
+                "en-tête du CD extrait illisible : {}",
+                e.relative_to(folder)
+            );
+        };
+        let needs_32x = disc_needs_32x(content).map_err(unread).unwrap_or(false);
+        let info = disc_info(content).map_err(unread).unwrap_or(None);
+        Self {
+            needs_32x,
+            region: info.and_then(|i| i.region),
+            over_limit,
+            disc,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -81,7 +111,7 @@ fn find(
     let found = with_source(archive, cancel, |source| find_disc(source, options, cancel))?;
     Ok(match found {
         None => FoundDisc::None,
-        Some(DiscLookup::Extracted(disc)) => FoundDisc::Extracted(ProbedDisc { disc }),
+        Some(DiscLookup::Extracted(disc)) => FoundDisc::Extracted(ProbedDisc::new(disc, None)),
         Some(DiscLookup::Missing(offer)) => FoundDisc::Missing(offer),
     })
 }
@@ -96,7 +126,7 @@ fn extract(
         extract_disc(source, options, progress, cancel)
     })?;
     match made {
-        Some(made) => Ok(ProbedDisc { disc: made.disc }),
+        Some(made) => Ok(ProbedDisc::new(made.disc, made.over_limit)),
         // It held a CD when the question was asked.
         None => Err(RuntimeError::Extraction {
             archive: file_name(archive),

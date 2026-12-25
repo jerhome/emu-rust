@@ -586,6 +586,12 @@ impl App {
             region: options.region,
         };
         let no_game = spec == ContentSpec::NoGame;
+        // What the core plays says which pad: the names in an archive do not (the `.bin` of a CD).
+        let played = match &spec {
+            ContentSpec::ArchivedDisc { disc, .. } => Some(disc.content().to_owned()),
+            _ => options.content.first().map(Path::to_owned),
+        }
+        .unwrap_or_default();
         let frontend_options = typed_id
             .as_ref()
             .map(|id| prefs.frontend_options(id))
@@ -745,7 +751,7 @@ impl App {
         // A custom system plays with the generic pad whatever the core (ADR 0025 §11).
         let style = match system_info {
             Some(system) if system.is_custom() => PadStyle::for_system(system, &core_id),
-            _ => PadStyle::detect(&core_id, options.content.first().unwrap_or(Path::new(""))),
+            _ => PadStyle::detect(&core_id, &played),
         };
         let custom_system = system_info.is_some_and(|s| s.is_custom());
         let (pad_names, names_line) = crate::input_descriptors::names_at_launch(
@@ -1077,6 +1083,11 @@ impl App {
 
     pub(crate) fn ended(&self) -> bool {
         self.ended
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn pad_style(&self) -> PadStyle {
+        self.style
     }
 
     /// OSD message shown when the game starts (BIOS warnings from the library launch).

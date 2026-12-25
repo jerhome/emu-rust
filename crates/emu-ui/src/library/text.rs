@@ -494,7 +494,13 @@ pub fn unclassified_line(path: &Path) -> String {
         .map(|s| format!("roms/{}/", s.id))
         .collect();
     let advice = if ids.is_empty() {
-        "roms/<système>/".to_owned()
+        let any = "roms/<système>/";
+        // Neither its folder nor its first track said which console: cartridges and floppies tell by their extension.
+        if emu_library::ARCHIVE_EXTENSIONS.contains(&ext.as_str()) {
+            format!("{any} (un CD : roms/megacd/, roms/psx/ ou roms/3do/)")
+        } else {
+            any.to_owned()
+        }
     } else {
         ids.join(" ou ")
     };
@@ -794,6 +800,88 @@ pub fn disc_question(game: &str, bytes: u64) -> String {
     )
 }
 
+pub fn disc_will_be_over_limit(total: u64, limit: u64) -> String {
+    format!(
+        "Le cache dépassera sa limite de {} ({} en tout) : les autres copies sont à garder.",
+        archive_cache_size(limit.div_ceil(1_000_000)),
+        archive_cache_size(total.div_ceil(1_000_000))
+    )
+}
+
+/// The same, once the CD is extracted.
+pub fn disc_over_limit(total: u64, limit: u64) -> String {
+    format!(
+        "Le cache dépasse sa limite de {} ({} en tout) : les autres copies sont à garder. Vous pouvez l'augmenter dans \
+         les Réglages.",
+        archive_cache_size(limit.div_ceil(1_000_000)),
+        archive_cache_size(total.div_ceil(1_000_000))
+    )
+}
+
+// ---- Extracted CDs, in the settings (design v8.1 §9.3.10) --------------------------------------------------------
+
+pub const DISCS_MEASURING: &str = "CD extraits : calcul…";
+pub const DISCS_CLEAR: &str = "Supprimer les CD extraits";
+pub const DISCS_CLEAR_YES: &str = "Supprimer";
+pub const DISCS_CLEARING: &str = "Suppression des CD extraits…";
+pub const DISCS_NONE: &str = "Aucun CD extrait à supprimer.";
+pub const DISCS_CLEAR_STOPPED: &str =
+    "La suppression des CD extraits s'est arrêtée sans résultat (voir le Journal).";
+
+pub fn discs_extracted(discs: u32, bytes: u64) -> String {
+    format!("CD extraits : {discs} ({})", disc_space(bytes))
+}
+
+pub fn discs_clear_question(discs: u32, bytes: u64) -> String {
+    let what = match discs {
+        0 => "les restes d'extraction".to_owned(),
+        1 => "1 CD extrait".to_owned(),
+        n => format!("{n} CD extraits"),
+    };
+    format!(
+        "Supprimer {what} et libérer {} ? Vos archives et vos sauvegardes ne sont pas touchées ; un CD supprimé est \
+         extrait de nouveau quand vous y rejouez.",
+        disc_space(bytes)
+    )
+}
+
+/// `in_use`: busy, here or elsewhere. `kept`: the user added a file to their folder.
+pub fn discs_cleared(removed: u32, freed: u64, in_use: u32, kept: u32) -> String {
+    let mut done = match (removed, freed) {
+        (0, 0) => "Aucun CD supprimé.".to_owned(),
+        (0, _) => format!("{} libérés.", disc_space(freed)),
+        (1, _) => format!("1 CD supprimé, {} libérés.", disc_space(freed)),
+        (n, _) => format!("{n} CD supprimés, {} libérés.", disc_space(freed)),
+    };
+    for (discs, why) in [
+        (in_use, "partie en cours ou CD occupé"),
+        (kept, "le dossier contient un fichier que vous avez ajouté"),
+    ] {
+        if discs > 0 {
+            let s = if discs > 1 { "s" } else { "" };
+            done.push_str(&format!(" {discs} CD gardé{s} : {why}."));
+        }
+    }
+    done
+}
+
+pub fn discs_clear_failed(e: &str) -> String {
+    format!(
+        "Les CD extraits n'ont pas tous été supprimés : {}",
+        clean(e)
+    )
+}
+
+/// In the unit of the setting of the cache, or thousands of it: « 1,4 Go ».
+fn disc_space(bytes: u64) -> String {
+    const GB: u64 = 1_000_000_000;
+    if bytes < GB {
+        return archive_cache_size(bytes.div_ceil(1_000_000));
+    }
+    let tenths = bytes / (GB / 10);
+    format!("{},{} Go", tenths / 10, tenths % 10)
+}
+
 // ---- PC-DOS (design v4.0) ---------------------------------------------------------------------------------
 
 pub const DOS_FOLDER_HINT: &str = "P : lancer un autre programme de ce jeu";
@@ -812,13 +900,14 @@ pub const DOS_AUTOBOOT_WINS: &str = "Un programme a été choisi dans le menu DO
                                      Utilisez « Changer de programme de démarrage » dans le menu du jeu.";
 pub const DOS_CLEAR_DEFAULT: &str = "Revenir au menu DOS";
 pub const DOS_DEFAULT_CLEARED: &str = "Programme par défaut retiré : le menu DOS choisira.";
-pub const ARCHIVE_CACHE_SECTION: &str = "Archives .7z";
-pub const ARCHIVE_CACHE_LABEL: &str =
-    "Cache d'extraction (place maximale des copies de disquettes et des jeux DOS tirés d'un .7z) :";
+pub const ARCHIVE_CACHE_SECTION: &str = "Archives";
+pub const ARCHIVE_CACHE_LABEL: &str = "Cache d'extraction (place maximale des copies de disquettes et des jeux DOS \
+                                       tirés d'un .7z, et des CD extraits) :";
 pub fn archive_cache_note(min_mb: u64) -> String {
     format!(
-        "Au-delà, les copies tirées d'un .7z et non modifiées sont supprimées, les moins récemment utilisées d'abord, \
-         puis refaites au besoin. Les copies qui portent une progression ne sont jamais supprimées. Minimum : {}.",
+        "Au-delà, des copies sont supprimées, les moins récemment utilisées d'abord, puis refaites au besoin : les CD \
+         extraits, sauf pendant leur partie, et les copies non modifiées tirées d'un .7z. Les copies qui portent une \
+         progression ne sont jamais supprimées. Minimum : {}.",
         archive_cache_size(min_mb)
     )
 }
@@ -882,6 +971,17 @@ pub const CD32X_KEY_OFF: &str = "X : ce n'est pas un CD 32X";
 pub fn cd32x_save_failed(game: &str, e: &str) -> String {
     format!(
         "Marque CD 32X de « {} » annulée, réglages non enregistrés : {}",
+        clean(game),
+        clean(e)
+    )
+}
+
+pub const CD32X_FILE_CHANGED: &str = "son fichier a changé depuis le dernier scan.";
+
+/// The mark read on the disc itself; the game is launched with picodrive all the same.
+pub fn cd32x_not_stored(game: &str, e: &str) -> String {
+    format!(
+        "Marque CD 32X de « {} » non enregistrée : {}",
         clean(game),
         clean(e)
     )
@@ -1278,6 +1378,37 @@ mod tests {
         assert!(!scan_done(&r).contains(SCAN_MARKER_FAILED));
         r.marker_failed = true;
         assert!(scan_done(&r).contains(SCAN_MARKER_FAILED));
+    }
+
+    #[test]
+    fn an_unclassified_archive_may_be_a_cd() {
+        for name in ["Dune.zip", "Dune.7Z"] {
+            assert_eq!(
+                unclassified_line(Path::new(name)),
+                format!(
+                    "{name} : rangez ce fichier dans roms/<système>/ (un CD : roms/megacd/, roms/psx/ ou roms/3do/)"
+                )
+            );
+        }
+        let other = unclassified_line(Path::new("Dune.zzz"));
+        assert!(other.ends_with("dans roms/<système>/"), "{other}");
+    }
+
+    #[test]
+    fn extracted_cds_are_counted_in_the_unit_of_the_cache() {
+        assert_eq!(discs_extracted(0, 0), "CD extraits : 0 (0 Mo)");
+        assert_eq!(discs_extracted(1, 999_999_999), "CD extraits : 1 (1000 Mo)");
+        assert_eq!(
+            discs_extracted(3, 1_449_000_000),
+            "CD extraits : 3 (1,4 Go)"
+        );
+        assert_eq!(discs_cleared(0, 0, 0, 0), "Aucun CD supprimé.");
+        assert_eq!(discs_cleared(0, 5_000_000, 0, 0), "5 Mo libérés.");
+        assert_eq!(
+            discs_cleared(1, 5_000_000, 2, 1),
+            "1 CD supprimé, 5 Mo libérés. 2 CD gardés : partie en cours ou CD occupé. 1 CD gardé : le dossier contient \
+             un fichier que vous avez ajouté."
+        );
     }
 
     #[test]
