@@ -235,9 +235,14 @@ fn interrupted() -> ExitCode {
 fn run_game(flavor: Flavor, mut options: emu_ui::LaunchOptions) -> ExitCode {
     let lang = options.config.language();
     let mut percent = Percent::default();
+    let mut notices = Vec::new();
     let disc = emu_ui::prepare_archived_disc(
         &mut options,
-        &mut |notice| eprintln!("{}", notice.message().log()),
+        &mut |notice| match notice {
+            // Before a wait; the others are said once the game is shown, like every warning of a launch.
+            emu_ui::DiscNotice::Extracting { .. } => eprintln!("{}", notice.message().log()),
+            other => notices.push(other),
+        },
         &mut |done, total| percent.show(done, total),
     );
     percent.end();
@@ -251,13 +256,24 @@ fn run_game(flavor: Flavor, mut options: emu_ui::LaunchOptions) -> ExitCode {
     percent.end();
     let shown = options.clone();
     let clean = |message: &Message| {
-        emu_ui::user_message(&shown.dirs, &shown.config, &shown.content, message)
+        emu_ui::user_message(
+            &shown.dirs,
+            &shown.config,
+            Some(&shown.core),
+            &shown.content,
+            message,
+        )
     };
     match prepared {
-        Ok(emu_ui::GamePreparation::NotNeeded) => report(flavor, lang, emu_ui::run(options), clean),
-        Ok(emu_ui::GamePreparation::Ready(game)) => {
-            report(flavor, lang, emu_ui::run_prepared(options, *game), clean)
+        Ok(emu_ui::GamePreparation::NotNeeded) => {
+            report(flavor, lang, emu_ui::run(options, &notices), clean)
         }
+        Ok(emu_ui::GamePreparation::Ready(game)) => report(
+            flavor,
+            lang,
+            emu_ui::run_prepared(options, *game, &notices),
+            clean,
+        ),
         Ok(emu_ui::GamePreparation::Cancelled) => interrupted(),
         Err(e) => fail(flavor, lang, &e),
     }
@@ -467,7 +483,7 @@ pub fn run(flavor: Flavor) -> ExitCode {
                 let shown = (dirs.clone(), config.clone());
                 let clean = |message: &Message| {
                     let nothing = emu_ui::GameContent::NoGame;
-                    emu_ui::user_message(&shown.0, &shown.1, &nothing, message)
+                    emu_ui::user_message(&shown.0, &shown.1, None, &nothing, message)
                 };
                 report(
                     flavor,

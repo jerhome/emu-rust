@@ -382,7 +382,7 @@ fn prepare_with(
     if !may_need_preparation(&options.content) {
         return Ok(GamePreparation::NotNeeded);
     }
-    let hidden = text::HiddenFolders::for_files(&options.dirs, &options.config, files);
+    let hidden = text::HiddenFolders::of_launch(options);
     let say = |message: &Message| message.map(|m| text::display_message(m, &hidden));
     let core_id = core_id_from_path(&options.core);
     let prefs = crate::cores_ui::preferences(&options.config.cores);
@@ -490,7 +490,7 @@ fn prepare_disc_with(
         Ok(None) | Err(_) => return Ok(DiscPreparation::NotADisc),
     }
     let files = std::slice::from_ref(&archive);
-    let hidden = text::HiddenFolders::for_files(&options.dirs, &options.config, files);
+    let hidden = text::HiddenFolders::of_launch(options);
     let prepare = prepare_options(&options.dirs, &options.config);
     let mut over_limit_said = false;
     let probed = match (preparer.find)(&archive, &prepare, cancel) {

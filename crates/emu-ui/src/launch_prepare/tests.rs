@@ -516,15 +516,27 @@ fn the_command_line_says_a_read_that_failed_for_now() {
 fn an_error_of_a_direct_launch_shows_no_folder() {
     let dir = TestDir::new();
     let file = dir.path().join("roms-elsewhere").join("Game.st");
-    let options = options(&dir, "hatari", file.clone());
+    let mut options = options(&dir, "hatari", file.clone());
+    options.core = dir
+        .path()
+        .join("cores-elsewhere")
+        .join("hatari_libretro.so");
+    options.dirs.saves = dir.path().join("saves-elsewhere");
     let message = Message::new(|_| {
         format!(
-            "cannot read {} nor {}",
+            "cannot read {}, {} nor {}",
+            options.core.display(),
             options.dirs.saves.join("a.srm").display(),
             file.display()
         )
     });
-    let shown = crate::user_message(&options.dirs, &options.config, &options.content, &message);
+    let shown = crate::user_message(
+        &options.dirs,
+        &options.config,
+        Some(&options.core),
+        &options.content,
+        &message,
+    );
     let shown = shown.log();
     let folder = dir
         .path()
@@ -536,6 +548,7 @@ fn an_error_of_a_direct_launch_shows_no_folder() {
         !shown.contains(&folder) && !shown.contains(&data),
         "{shown}"
     );
+    assert_eq!(shown, "cannot read hatari_libretro.so, a.srm nor Game.st");
 }
 
 mod archived_disc {

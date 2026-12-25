@@ -18,7 +18,7 @@ use emu_ui::assets::http::{CancelToken, Progress};
 use emu_ui::lang::Message;
 use emu_ui::native_text;
 use emu_ui::{BiosIdentified, ROM_KEY_NAME};
-use emu_ui::{Config, DataDirs};
+use emu_ui::{Config, DataDirs, GameContent};
 
 use crate::cli::CoresAction;
 
@@ -62,6 +62,14 @@ fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// An error on one line, without the folders of the user.
+fn without_folders(dirs: &DataDirs, config: &Config, e: &impl std::fmt::Display) -> String {
+    let message = Message::new(|_| e.to_string());
+    emu_ui::user_message(dirs, config, None, &GameContent::NoGame, &message)
+        .log()
+        .to_owned()
 }
 
 fn refresh(manager: &CoreManager) -> Result<(), String> {
@@ -612,9 +620,9 @@ fn install_bios(
         Err(BiosError::UserFileExists(path)) => Err(format!(
             "{} already exists and was not installed by emu-rust, or was modified (original TOS?): kept.\n\
              To replace it (it will be renamed, never deleted): --replace-user-bios",
-            path.display()
+            path.file_name().unwrap_or_default().to_string_lossy()
         )),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(without_folders(dirs, config, &e)),
     }
 }
 
@@ -652,9 +660,10 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
         _ => {}
     }
     let manager = open_manager(dirs, config)?;
+    let clean = |e: String| without_folders(dirs, config, &e);
     match action {
         CoresAction::List => list(&manager),
-        CoresAction::Refresh => refresh(&manager)?,
+        CoresAction::Refresh => refresh(&manager).map_err(clean)?,
         CoresAction::Install(requested) => {
             let mut ids = Vec::new();
             for text in requested {
@@ -664,18 +673,18 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
                     ids.push(core_id(text)?);
                 }
             }
-            refresh_if_stale(&manager)?;
+            refresh_if_stale(&manager).map_err(clean)?;
             let mut failed = false;
             for id in ids {
                 if let Err(e) = install_one(&manager, &id) {
-                    eprintln!("error: {id}: {e}");
+                    eprintln!("error: {id}: {}", clean(e));
                     failed = true;
                 }
             }
             return Ok(!failed);
         }
         CoresAction::Update => {
-            refresh(&manager)?;
+            refresh(&manager).map_err(clean)?;
             let updates: Vec<_> = manager
                 .updates()
                 .into_iter()
@@ -687,7 +696,7 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
             let mut failed = false;
             for update in updates {
                 if let Err(e) = install_one(&manager, &update.id) {
-                    eprintln!("error: {}: {e}", update.id);
+                    eprintln!("error: {}: {}", update.id, clean(e));
                     failed = true;
                 }
             }
@@ -695,7 +704,7 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
         }
         CoresAction::Remove(text) => {
             let id = core_id(text)?;
-            manager.remove(&id).map_err(|e| e.to_string())?;
+            manager.remove(&id).map_err(|e| clean(e.to_string()))?;
             println!("{id}: removed (saves are kept).");
         }
         CoresAction::CheckBios(id) => return check_bios(&manager, dirs, id.as_deref()),
@@ -717,7 +726,7 @@ pub fn managed_core_path(
     let id = CoreId::new(&id.to_ascii_lowercase()).ok_or(native_text::INVALID_CORE_ID)?;
     manager
         .verified_path(&id)
-        .map_err(|e| native_text::core_not_ready(&e, id.as_str()))
+        .map_err(|e| native_text::core_not_ready(&without_folders(dirs, config, &e), id.as_str()))
 }
 
 #[cfg(test)]

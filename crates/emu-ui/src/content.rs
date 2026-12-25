@@ -437,7 +437,10 @@ pub(crate) fn adopt_memory_card(
             source
         }
         Err(e) => {
-            tracing::warn!("memory card not carried over: {e}");
+            tracing::warn!(
+                "memory card not carried over: {}",
+                crate::ui::text::runtime_detail(&e)
+            );
             None
         }
     }

@@ -41,7 +41,9 @@ use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slo
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
 use crate::lang::{self, Lang, Message};
 use crate::launch_firmware::{GameFacts, firmware_setup_for};
-use crate::launch_prepare::{ContentInput, PreparedGame, ResolvedLaunch, resolve_launch};
+use crate::launch_prepare::{
+    ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, resolve_launch,
+};
 use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
 use crate::ui::{
@@ -479,7 +481,11 @@ fn launch_what(
     }
 }
 
-pub(crate) fn run(options: LaunchOptions, prepared: Option<PreparedGame>) -> Result<(), UiError> {
+pub(crate) fn run(
+    options: LaunchOptions,
+    prepared: Option<PreparedGame>,
+    notices: &[DiscNotice],
+) -> Result<(), UiError> {
     let event_loop = EventLoop::new().map_err(|e| UiError::EventLoop(e.to_string()))?;
     let mut app = App::build(options, prepared, false)?;
     let (pad, notice) = open_gamepad(app.options.gamepad, &app.options.config);
@@ -487,6 +493,7 @@ pub(crate) fn run(options: LaunchOptions, prepared: Option<PreparedGame>) -> Res
     if notice.is_some() {
         app.warn(text::GAMEPAD_UNAVAILABLE);
     }
+    app.say_disc_notices(notices);
     app.advise_cache();
     let proxy = event_loop.create_proxy();
     shutdown::set_waker(Some(Box::new(move || {
@@ -788,7 +795,7 @@ impl App {
             emulator.input_descriptors(),
             &options.dirs.cache_dir(),
             &core_id,
-            &text::HiddenFolders::of(&options.dirs, &options.config),
+            &text::HiddenFolders::of_launch(&options),
         );
         if let Some(line) = names_line {
             tracing::info!("{line}");
@@ -929,7 +936,7 @@ impl App {
             );
         }
         if let Some(notice) = emulator.prepared_media().and_then(|p| p.notice.as_ref()) {
-            let hidden = text::HiddenFolders::of(&options.dirs, &options.config);
+            let hidden = text::HiddenFolders::of_launch(&options);
             overlay.osd.push(
                 text::work_dir_notice(notice).map(|m| text::display_message(m, &hidden)),
                 OsdLevel::Warn,
@@ -941,7 +948,11 @@ impl App {
             && let Some(mut disks) = emulator.disks()
             && let Err(e) = disks.insert(disk)
         {
-            tracing::warn!("disk {} not inserted again: {e}", disk + 1);
+            tracing::warn!(
+                "disk {} not inserted again: {}",
+                disk + 1,
+                text::runtime_detail(&e)
+            );
         }
         let content_files = match &options.content {
             crate::GameContent::Files(f) => f.clone(),
@@ -1153,6 +1164,14 @@ impl App {
         self.apply_capture_effect(effect);
     }
 
+    /// Said like the other warnings of a launch; the cache only once ([`Self::advise_cache`]).
+    pub(crate) fn say_disc_notices(&mut self, notices: &[DiscNotice]) {
+        for notice in notices {
+            self.cache_advice_given |= matches!(notice, DiscNotice::OverLimit { .. });
+            self.warn(notice.message());
+        }
+    }
+
     /// The copies to keep are over the limit of the cache: said once, whether the preparation, the load or an added
     /// disk went over it.
     pub(crate) fn advise_cache(&mut self) {
@@ -1274,7 +1293,7 @@ impl App {
         let work_dir = self.emulator.work_dir();
         let orphans = work_dir.as_ref().filter(|d| d.is_dir()).map(|dir| {
             emu_runtime::orphan_copies(&saves_core_dir, dir).unwrap_or_else(|e| {
-                tracing::warn!("unused copies not listed: {e}");
+                tracing::warn!("unused copies not listed: {}", text::runtime_detail(&e));
                 Vec::new()
             })
         });
@@ -1333,7 +1352,7 @@ impl App {
                 });
             }
             Some(Err(e)) => {
-                tracing::warn!("added disk not removed: {e}");
+                tracing::warn!("added disk not removed: {}", text::runtime_detail(&e));
                 self.overlay.end_disk_dialog();
                 self.overlay
                     .set_notice(self.for_user(&text::disk_error(&e)));
@@ -1357,7 +1376,7 @@ impl App {
 
     /// A message about to be shown in game: one clean line, no absolute path ([`text::display_message`]).
     fn for_user(&self, message: &Message) -> Message {
-        let hidden = text::HiddenFolders::of(&self.options.dirs, &self.options.config);
+        let hidden = text::HiddenFolders::of_launch(&self.options);
         message.map(|m| text::display_message(m, &hidden))
     }
 
@@ -1369,7 +1388,10 @@ impl App {
                 self.overlay.set_notice(text::disk_adopted(name));
             }
             Some(Err(e)) => {
-                tracing::warn!("copy {name} not put back in the list: {e}");
+                tracing::warn!(
+                    "copy {name} not put back in the list: {}",
+                    text::runtime_detail(&e)
+                );
                 self.overlay
                     .set_notice(self.for_user(&text::disk_error(&e)));
             }
@@ -1385,13 +1407,13 @@ impl App {
         };
         match emu_runtime::remove_orphan_copies(&saves_core_dir, &dir, names) {
             Ok(bytes) => {
-                tracing::info!("{} unused copies deleted", names.len());
+                tracing::info!("unused copies deleted: {}", names.len());
                 self.overlay.end_disk_dialog();
                 self.overlay
                     .set_notice(text::copies_removed(names.len(), bytes));
             }
             Err(e) => {
-                tracing::warn!("unused copies not cleaned up: {e}");
+                tracing::warn!("unused copies not cleaned up: {}", text::runtime_detail(&e));
                 let shown = self.for_user(&text::clean_failed(&text::runtime_reason(&e)));
                 self.overlay.set_notice(shown);
             }
@@ -1685,11 +1707,11 @@ impl App {
         }
     }
 
-    fn flush_sram(&mut self) {
+    pub(crate) fn flush_sram(&mut self) {
         match self.emulator.flush_sram() {
             Ok(true) => tracing::info!("SRAM written: {}", file_name(&self.emulator.sram_path())),
             Ok(false) => {}
-            Err(e) => tracing::warn!("cannot write the SRAM: {e}"),
+            Err(e) => tracing::warn!("cannot write the SRAM: {}", text::runtime_detail(&e)),
         }
     }
 
@@ -2576,7 +2598,7 @@ impl App {
         if capture && let Some(path) = &self.options.dump_window {
             match w.capture().and_then(|f| f.write_png(path)) {
                 Ok(()) => tracing::info!("window captured: {}", file_name(path)),
-                Err(e) => tracing::warn!("cannot capture the window: {e}"),
+                Err(e) => tracing::warn!("cannot capture the window: {}", text::runtime_detail(&e)),
             }
         }
         if let Err(e) = w.swap_buffers() {
