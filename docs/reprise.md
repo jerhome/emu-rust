@@ -52,9 +52,12 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
     instant ; relancer suffit. Piste : faire repartir l'attente après l'extraction, comme `zip_copy.rs` (`MAX_BUILDS`).
 - **v8.1.1 publiée** le 2026-12-25 (tag sur `ec07a57`, accord de l'utilisateur), CI verte sur les trois systèmes, empreintes des
   paquets vérifiées ; #21 et #22 fermés. README refait ensuite (`de2da06`).
-- **Suite** : version suivante, 8.2 (ticket #23) : grill commencé le 2026-12-25 dans une autre session, branche `wip-8.2`,
-  worktree `../emu-rust-wt82`. `~/7z-essai-81` et les copies `emu-rust-wt81*` d'OVH sont à
-  supprimer (garder les jeux et cores de `-assets/tests` s'ils servent encore).
+- **8.2, interface en anglais (#23)**, branche `wip-8.2`, worktree `../emu-rust-wt82` (2026-12-25 21:27) : grill fini
+  (`docs/specs/v8.2-anglais-grill.md`, ADR 0028 acceptée, glossaire) ; spec écrite dans le ticket #23
+  (`ready-for-agent`). Tests : écrans d'emu-ui sans fenêtre et contrôles des textes (choix de l'utilisateur).
+  **Suite** : `/mattpocock-skills:to-tickets #23`.
+- Ménage de la 8.1 fait le 2026-12-25 (worktrees, copies OVH, `~/7z-essai-81`) ; gardé sur OVH :
+  `~/src/emu-rust-wt81-assets/tests` (cores et jeux libres pour les tests).
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 
