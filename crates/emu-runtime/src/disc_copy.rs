@@ -42,6 +42,12 @@ pub const MAX_DISC_BYTES: u64 = 2 << 30;
 /// Sub-folder of `<cache_dir>`. No core can have it: a dot is not allowed in their identifiers.
 pub(crate) const FOLDER: &str = "archived.discs";
 const MANIFEST: &str = "manifest";
+/// What the systems put by themselves in the folders they show.
+const SYSTEM_FILES: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
+/// Of the files that make a CD. Only for a folder whose manifest cannot be read.
+const DISC_EXTENSIONS: [&str; 12] = [
+    "cue", "iso", "chd", "pbp", "bin", "img", "wav", "mp3", "ogg", "flac", "ape", "raw",
+];
 const HEADER: &str = "emu-rust extracted disc 1";
 /// One line for each file of the archive, whose names take 120 bytes at most.
 const MAX_MANIFEST_BYTES: usize = 1 << 20;
@@ -151,7 +157,7 @@ pub fn find_disc(
 ///
 /// Every file is checked (size, CRC32) and the folder appears whole or not at all: after an error or a cancellation,
 /// what this call wrote has been removed. Older copies may have been deleted to make room, as in
-/// [`crate::prepare_launch`].
+/// [`crate::prepare_launch`]; the older CDs are even when that is not enough.
 pub fn extract_disc(
     source: &DiscSource<'_>,
     options: &PrepareOptions,
@@ -192,8 +198,10 @@ pub struct DiscsCleared {
 /// Deletes the CDs of the cache, each one under its lock; those in use are kept and counted. They come back at the same
 /// path when they are extracted again. Blocks: not for the interface thread.
 ///
-/// An error about one CD (no lock possible: it may be in use; something else in its folder) does not stop the others; the
-/// first one is returned at the end.
+/// A CD whose folder holds something else, such as a file the user added, is kept: it would not come back.
+///
+/// An error about one CD (that one; no lock possible: it may be in use) does not stop the others; the first one is
+/// returned at the end.
 pub fn clear_extracted_discs(cache_dir: &Path) -> io::Result<DiscsCleared> {
     let dir = cache_dir.join(FOLDER);
     let keys: BTreeSet<String> = our_folders(&dir)?
@@ -373,7 +381,7 @@ impl<'a> Work<'a> {
     fn offer(&self, plan: &Plan<'_>) -> Result<DiscLookup, RuntimeError> {
         self.check(plan)?;
         let folder = self.folder(plan);
-        let replaced = size_of(folder.clone());
+        let replaced = self.replaced(plan);
         let over_limit = self
             .room
             .foresee(plan.total, replaced, Some(&folder), self.means.cancel)
@@ -647,10 +655,10 @@ impl<'a> Work<'a> {
         let error = |e| self.error(e);
         self.check(plan)?;
         let folder = self.folder(plan);
-        let replaced = size_of(folder.clone());
+        let replaced = self.replaced(plan);
         let over_limit = self
             .room
-            .make(plan.total, replaced, Some(&folder), self.means.cancel)
+            .make_for_disc(plan.total, replaced, Some(&folder), self.means.cancel)
             .map_err(error)?;
         let hidden = self.new_hidden_dir(plan)?;
         crash::step();
@@ -775,10 +783,40 @@ impl<'a> Work<'a> {
         Ok(())
     }
 
-    /// Gives the folder its name. One that cannot be used is there: it is renamed first, to be deleted by a sweep.
+    /// What the user added to the folder of the CD, which cannot be used.
+    fn added(&self, plan: &Plan<'_>) -> io::Result<Vec<PathBuf>> {
+        added(&self.folder(plan), |name| {
+            plan.files.iter().any(|file| file.name == name)
+        })
+    }
+
+    /// Bytes of the folder that extracting the CD again gives back.
+    fn replaced(&self, plan: &Plan<'_>) -> u64 {
+        let size = |path: PathBuf| match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => size_of(path),
+            Ok(meta) if meta.is_file() => meta.len(),
+            _ => 0,
+        };
+        let kept = self.added(plan).unwrap_or_default().into_iter().map(size);
+        size_of(self.folder(plan)).saturating_sub(kept.sum())
+    }
+
+    /// Gives the folder its name. One that cannot be used is there: it is renamed first, to be deleted by a sweep, unless
+    /// the user added something to it.
     fn publish(&self, hidden: &Path, plan: &Plan<'_>) -> Result<(), ArchiveError> {
         let folder = self.folder(plan);
         if fs::symlink_metadata(&folder).is_ok() {
+            let added = self.added(plan).map_err(read_error)?;
+            // A folder or a link in place of a file of the CD: set aside, and no sweep deletes a folder that holds one.
+            let in_the_way = |path: &PathBuf| {
+                !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+                    && path
+                        .file_name()
+                        .is_some_and(|name| fs::symlink_metadata(hidden.join(name)).is_ok())
+            };
+            if !added.is_empty() && !added.iter().any(in_the_way) {
+                return replace_files(hidden, &folder).map_err(write_error);
+            }
             set_aside(&self.dir, &plan.key).map_err(write_error)?;
         }
         rename(hidden, &folder).map_err(write_error)?;
@@ -786,6 +824,26 @@ impl<'a> Work<'a> {
         sync_dir(&self.dir);
         Ok(())
     }
+}
+
+/// Moves the files of a CD just extracted to the folder it already has. What else is there never moves: a process that
+/// dies would leave it in a hidden folder, soon deleted. The manifest goes last: until then, each file is either what it
+/// was or what it must be, and the CD is extracted again.
+fn replace_files(hidden: &Path, folder: &Path) -> io::Result<()> {
+    let items: Vec<_> = fs::read_dir(hidden)?.collect::<io::Result<_>>()?;
+    for name in items.iter().map(fs::DirEntry::file_name) {
+        if name != MANIFEST {
+            rename(&hidden.join(&name), &folder.join(&name))?;
+            crash::step();
+        }
+    }
+    sync_dir(folder);
+    rename(&hidden.join(MANIFEST), &folder.join(MANIFEST))?;
+    crash::step();
+    sync_dir(folder);
+    // Empty. If it stays, the next sweep takes it.
+    let _ = fs::remove_dir(hidden);
+    Ok(())
 }
 
 /// Renames the folder of a CD, to be deleted by a sweep. After an error, it is untouched.
@@ -899,15 +957,51 @@ fn occupied(dir: &Path, key: &str) -> u64 {
         .fold(0, |sum, (path, _)| sum.saturating_add(size_of(path)))
 }
 
-/// Only files: we put nothing else there, and a folder could not be deleted entirely.
+/// Whether the folder holds only what comes back with the CD. Without a readable manifest, the extensions tell: a CD
+/// that nothing could delete would hold its place for good, and a file such as an `.sbi` is still seen.
 fn check_content(folder: &Path) -> io::Result<()> {
+    let is_of_a_cd = |name: &str| DISC_EXTENSIONS.iter().any(|e| has_ext(Path::new(name), e));
+    if added(folder, is_of_a_cd)?.is_empty() {
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "le dossier d'un CD extrait contient autre chose que le CD",
+    ))
+}
+
+/// What is in the folder of a CD and that neither we nor the system put there. `is_ours`: when no manifest tells which
+/// files are those of the CD.
+fn added(folder: &Path, is_ours: impl Fn(&str) -> bool) -> io::Result<Vec<PathBuf>> {
     check_folder(folder)?;
+    let manifest = Manifest::read(&folder.join(MANIFEST));
+    let is_known = |name: &str| {
+        name == MANIFEST
+            || is_temporary(name)
+            || SYSTEM_FILES.iter().any(|s| s.eq_ignore_ascii_case(name))
+            || match &manifest {
+                // A track that was left out is not ours.
+                Some(manifest) => {
+                    let mut files = manifest.files.iter();
+                    files.any(|file| file.written.is_some() && file.name == name)
+                }
+                None => is_ours(name),
+            }
+    };
+    let mut added = Vec::new();
     for item in fs::read_dir(folder)? {
-        if !item?.file_type()?.is_file() {
-            return Err(io::Error::other("unexpected content"));
+        let item = item?;
+        if !(item.file_type()?.is_file() && item.file_name().to_str().is_some_and(is_known)) {
+            added.push(item.path());
         }
     }
-    Ok(())
+    Ok(added)
+}
+
+/// A manifest whose writing was cut ([`write_atomic`]).
+fn is_temporary(name: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|name| name.strip_prefix(MANIFEST)?.strip_prefix(".tmp-"))
+        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Under the exclusive lock, once [`check_content`] has accepted the folder. An error means that it is untouched; what

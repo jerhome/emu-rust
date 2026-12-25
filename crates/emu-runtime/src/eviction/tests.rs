@@ -1123,6 +1123,15 @@ fn a_cd_being_played_is_kept_and_said_to_exceed_the_cache() {
     assert_eq!(names(&bench.cache("archived.discs")).len(), 5 + 1);
 }
 
+/// Names, and CRC32 of the bytes; a folder has none.
+fn content(dir: &Path) -> Vec<(String, Option<u32>)> {
+    let crc = |name: &String| Some(crc32fast::hash(&fs::read(dir.join(name)).ok()?));
+    names(dir)
+        .into_iter()
+        .map(|name| (name.clone(), crc(&name)))
+        .collect()
+}
+
 /// Whatever protected them in 8.1.0 still does.
 #[test]
 fn a_cd_never_takes_the_place_of_protected_floppies() {
@@ -1150,19 +1159,20 @@ fn a_cd_never_takes_the_place_of_protected_floppies() {
     for (what, protect) in cases {
         let mut bench = Bench::new();
         let kept = protect(&bench);
-        let before = names(&kept);
+        let before = content(&kept);
         let older = bench.played_cd("Older", 8, 5);
         // The CD goes, though it is the most recent.
         bench.bytes = size_of(kept.clone()) + DISK as u64;
-        assert_eq!(bench.extract_cd("New", 9).over_limit, None, "{what}");
-        assert!(!older.exists(), "{what}");
-        assert_eq!(names(&kept), before, "{what}");
-        // Even that would not do.
+        let new = bench.played_cd("New", 9, 3);
+        assert!(!WARNED.get() && !older.exists(), "{what}");
+        assert_eq!(content(&kept), before, "{what}");
+        // Even that would not do: the CD goes all the same, and only it.
         bench.bytes -= 1;
         let next = bench.extract_cd("Next", 10);
         let expected = size_of(kept.clone()) + DISK as u64;
         assert_eq!(next.over_limit, Some(expected), "{what}");
-        assert_eq!(names(&kept), before, "{what}");
+        assert!(!new.exists(), "{what}");
+        assert_eq!(content(&kept), before, "{what}");
     }
 }
 
@@ -1190,11 +1200,161 @@ fn what_exceeds_the_cache_is_counted_to_the_end() {
         bench.state(ST, &format!("{name}.state0"), None);
         kept += size_of(dir);
     }
+    // It could go, but for nothing: it stays, so it counts.
     let free = bench.played(ST, &bench.game("Free", 7), 1);
+    kept += size_of(free.clone());
     bench.bytes = DISK as u64 + 10;
     assert_eq!(bench.offer("New", 8).over_limit, Some(kept));
     assert_eq!(bench.extract_cd("New", 8).over_limit, Some(kept));
     assert!(free.is_dir(), "for nothing");
+}
+
+/// A floppy that must stay, older copies that could go, two CDs. The CDs, the oldest first, then the others.
+fn too_much_to_keep(bench: &mut Bench) -> ([PathBuf; 2], [PathBuf; 3]) {
+    let kept = bench.played(ST, &bench.game("Kept", 1), 1000);
+    bench.state(ST, "Kept.state0", None);
+    let floppy = bench.played(AMIGA, &bench.game("Floppy", 2), 900);
+    let dos = bench.played(DOS, &bench.game("Dos", 3), 800);
+    let recent = bench.played_cd("Recent", 4, 10);
+    let oldest = bench.played_cd("Oldest", 5, 700);
+    bench.bytes = DISK as u64 + 10;
+    ([oldest, recent], [kept, floppy, dos])
+}
+
+/// The cache would grow with each CD.
+#[test]
+fn the_older_cds_go_even_when_that_is_not_enough() {
+    let mut bench = Bench::new();
+    let (cds, others) = too_much_to_keep(&mut bench);
+    let freed: u64 = cds.iter().map(|cd| size_of(cd.clone())).sum();
+    let left = bench.used() - freed;
+    let expected = Some(left + DISK as u64);
+    assert_eq!(bench.offer("New", 6).over_limit, expected);
+    assert!(cds.iter().all(|cd| cd.is_dir()), "only foreseen");
+    let mut made = None;
+    let lines = logged(|| made = Some(bench.extract_cd("New", 6)));
+    assert_eq!(warnings(&lines), 1, "{lines:?}");
+    let made = made.unwrap();
+    assert_eq!(made.over_limit, expected);
+    assert!(!cds.iter().any(|cd| cd.exists()));
+    assert!(others.iter().all(|copy| copy.exists()));
+    let new = made.disc.content().parent().unwrap().to_owned();
+    assert_eq!(bench.used(), left + size_of(new.clone()));
+
+    // The one being played stays, and counts.
+    let expected = Some(bench.used() + DISK as u64);
+    assert_eq!(bench.offer("Next", 7).over_limit, expected);
+    assert_eq!(bench.extract_cd("Next", 7).over_limit, expected);
+    assert!(new.is_dir());
+    drop(made);
+    let expected = Some(left + DISK as u64);
+    assert_eq!(bench.extract_cd("Last", 8).over_limit, expected);
+    assert!(!new.exists() && others.iter().all(|copy| copy.exists()));
+}
+
+/// One that cannot be deleted stays in the size told.
+#[test]
+fn a_cd_that_stays_after_all_counts_in_what_exceeds_the_cache() {
+    let mut bench = Bench::new();
+    let ([oldest, recent], _) = too_much_to_keep(&mut bench);
+    let expected = bench.used() - size_of(recent.clone()) + DISK as u64;
+    // A file open in another program, on Windows.
+    REFUSED_RENAMES.set(10);
+    let made = bench.extract_cd("New", 6);
+    assert_eq!(REFUSED_RENAMES.get(), 0);
+    assert_eq!(made.over_limit, Some(expected));
+    assert!(oldest.is_dir() && !recent.exists());
+}
+
+#[test]
+fn the_older_cds_go_in_order_and_not_once_cancelled() {
+    for at in 1.. {
+        let mut bench = Bench::new();
+        let ([oldest, recent], others) = too_much_to_keep(&mut bench);
+        let (done, _) = stopped_at(at, || drop(bench.extract_cd("New", 6)));
+        assert!(!oldest.exists() || recent.is_dir(), "killed at {at}");
+        assert!(others.iter().all(|copy| copy.exists()), "killed at {at}");
+        if done.is_some() {
+            assert!(!recent.exists());
+            break;
+        }
+    }
+    let mut bench = Bench::new();
+    let (cds, _) = too_much_to_keep(&mut bench);
+    test_point::COUNT.set(0);
+    test_point::CANCEL_AT.set(1);
+    let error = bench.with_cd("New", 6, |source, options, cancel| {
+        extract_disc(source, options, &mut |_| {}, cancel).unwrap_err()
+    });
+    test_point::CANCEL_AT.set(0);
+    assert!(error.is_cancelled(), "{error}");
+    assert!(cds.iter().all(|cd| cd.is_dir()));
+}
+
+/// As in 8.1.0: only a CD makes the CDs go in vain. A cartridge takes nothing in the cache.
+#[test]
+fn no_cd_goes_for_nothing_when_something_else_needs_room() {
+    let mut bench = Bench::new();
+    let (cds, others) = too_much_to_keep(&mut bench);
+    let all_there = || cds.iter().chain(&others).all(|copy| copy.exists());
+    let cartridge = ContentSpec::File(bench.game("Cartridge", 6));
+    let identity = bench.identity(ST, &cartridge);
+    let extensions = ["st".to_owned()];
+    let (options, never) = (bench.options(), AtomicBool::new(false));
+    let ready = prepare_launch(
+        ST,
+        cartridge,
+        &identity,
+        &extensions,
+        &options,
+        &mut |_| {},
+        &never,
+    );
+    assert!(matches!(ready.unwrap().into_ready(), Ready::Extracted(_)));
+    assert!(all_there() && !WARNED.get());
+    for (core, name, fill) in [(ST, "New", 7), (DOS, "Other", 8)] {
+        WARNED.set(false);
+        bench.played(core, &bench.game(name, fill), 0);
+        assert!(all_there() && WARNED.get(), "{core}");
+    }
+}
+
+/// What the user puts beside a CD (an `.sbi`) would not come back with it.
+#[test]
+fn a_cd_with_a_file_of_the_user_is_kept_and_counted() {
+    for readable in [true, false] {
+        let mut bench = Bench::new();
+        let held = bench.played_cd("Held", 1, 1000);
+        fs::write(held.join("Disc.sbi"), b"mine").unwrap();
+        if !readable {
+            fs::write(held.join("manifest"), b"x").unwrap();
+            let next = bench.played_cd("Next", 2, 0);
+            cd_used_at(&next, workcopy::now_seconds() + 1000);
+        } else {
+            bench.played_cd("Next", 2, 500);
+        }
+        let before = content(&held);
+        bench.one_too_many();
+        assert_eq!(bench.extract_cd("New", 3).over_limit, None);
+        assert_eq!(content(&held), before);
+        assert_eq!(names(&bench.cache("archived.discs")).len(), 2 + 3);
+        bench.bytes = DISK as u64 + 10;
+        let expected = Some(size_of(held.clone()) + DISK as u64);
+        assert_eq!(bench.offer("Last", 4).over_limit, expected);
+        assert_eq!(bench.extract_cd("Last", 4).over_limit, expected);
+        assert_eq!(content(&held), before);
+
+        // Damaged: made again around that file, which stays and counts.
+        fs::write(held.join("Disc.iso"), b"short").unwrap();
+        let last = bench.played_cd("Last", 4, 10);
+        let expected = Some(4 + DISK as u64);
+        bench.bytes = DISK as u64 + 3;
+        assert_eq!(bench.offer("Held", 1).over_limit, expected);
+        assert_eq!(bench.extract_cd("Held", 1).over_limit, expected);
+        assert!(!last.exists());
+        assert_eq!(fs::read(held.join("Disc.sbi")).unwrap(), b"mine");
+        assert_eq!(fs::read(held.join("Disc.iso")).unwrap(), [1; DISK]);
+    }
 }
 
 /// What dead processes left goes with the extraction, not before the user has agreed.

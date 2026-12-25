@@ -8,7 +8,7 @@
 //! path: they go unless someone plays them.
 //!
 //! Nothing is deleted before enough has been found: when everything that may go would not do, all stays, and the new
-//! copies are made all the same.
+//! copies are made all the same. For a new CD only, the older CDs then go: the cache would grow with each one.
 
 use std::fs;
 use std::io;
@@ -45,6 +45,14 @@ pub(crate) enum Purpose {
     Foresee,
 }
 
+/// What the room is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Need {
+    /// Floppies, or a DOS game.
+    Copies,
+    Disc,
+}
+
 impl Room<'_> {
     /// Called when `needed` bytes are about to be written, under the lock of the copies they are for. `replaced`: bytes
     /// in place that the caller deletes next; `own`: the folder it completes or replaces.
@@ -60,7 +68,39 @@ impl Room<'_> {
         own: Option<&Path>,
         cancel: &AtomicBool,
     ) -> Result<Option<u64>, ArchiveError> {
-        let mut search = Search::new(self, Purpose::Delete, needed, replaced, own);
+        self.make_for(Need::Copies, needed, replaced, own, cancel)
+    }
+
+    /// [`Self::make`] for a CD: when there cannot be enough room, all the older CDs that may go do, and only them.
+    ///
+    /// Returns what the cache then holds, with the new CD, when that is more than its limit.
+    pub fn make_for_disc(
+        &self,
+        needed: u64,
+        replaced: u64,
+        own: Option<&Path>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<u64>, ArchiveError> {
+        self.make_for(Need::Disc, needed, replaced, own, cancel)
+    }
+
+    fn make_for(
+        &self,
+        need: Need,
+        needed: u64,
+        replaced: u64,
+        own: Option<&Path>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<u64>, ArchiveError> {
+        let mut search = Search::new(self, Purpose::Delete, need, needed, replaced, own);
+        let last_call = || {
+            test_point::reached(cancel);
+            crash::between_locks();
+            if is_cancelled(cancel) {
+                return Err(ArchiveError::Cancelled);
+            }
+            Ok(())
+        };
         // Again only when some of the chosen ones could not go after all: their size still counts.
         while search.total > self.bytes {
             let chosen = match self.choose(&mut search, cancel)? {
@@ -69,18 +109,21 @@ impl Room<'_> {
                     advise(kept, self.bytes);
                     return Ok(Some(kept));
                 }
+                Choice::OnlyDiscs(discs) => {
+                    last_call()?;
+                    self.let_discs_go(discs, &mut search, cancel)?;
+                    advise(search.total, self.bytes);
+                    return Ok(Some(search.total));
+                }
             };
-            test_point::reached(cancel);
-            crash::between_locks();
-            if is_cancelled(cancel) {
-                return Err(ArchiveError::Cancelled);
-            }
+            last_call()?;
             self.delete(chosen, &mut search, cancel)?;
         }
         Ok(None)
     }
 
-    /// What [`Self::make`] would return, without deleting anything. An estimate: the floppies are not read again.
+    /// What [`Self::make_for_disc`] would return, without deleting anything. An estimate: the floppies are not read
+    /// again.
     pub fn foresee(
         &self,
         needed: u64,
@@ -88,14 +131,44 @@ impl Room<'_> {
         own: Option<&Path>,
         cancel: &AtomicBool,
     ) -> Result<Option<u64>, ArchiveError> {
-        let mut search = Search::new(self, Purpose::Foresee, needed, replaced, own);
+        let purpose = Purpose::Foresee;
+        let mut search = Search::new(self, purpose, Need::Disc, needed, replaced, own);
         if search.total <= self.bytes {
             return Ok(None);
         }
         Ok(match self.choose(&mut search, cancel)? {
             Choice::Enough(_) => None,
             Choice::OverLimit(kept) => Some(kept),
+            Choice::OnlyDiscs(discs) => {
+                self.let_discs_go(discs, &mut search, cancel)?;
+                Some(search.total)
+            }
         })
+    }
+
+    /// One by one, each under its lock and checked again. To foresee, they are only taken off the total.
+    fn let_discs_go(
+        &self,
+        discs: Vec<Candidate>,
+        search: &mut Search,
+        cancel: &AtomicBool,
+    ) -> Result<(), ArchiveError> {
+        for disc in discs {
+            if is_cancelled(cancel) {
+                return Err(ArchiveError::Cancelled);
+            }
+            let Taken::New(_lock) = Locks::default().take(&disc) else {
+                continue;
+            };
+            if self.may_go(&disc, search.purpose, &mut search.unreadable, cancel)? {
+                let freed = match search.purpose {
+                    Purpose::Delete => disc.delete(),
+                    Purpose::Foresee => disc.size,
+                };
+                search.total = search.total.saturating_sub(freed);
+            }
+        }
+        Ok(())
     }
 
     /// The least recently used copies that make enough room. Deletes nothing.
@@ -110,6 +183,9 @@ impl Room<'_> {
                 None
             };
             let Some(candidate) = next else {
+                if search.need == Need::Disc {
+                    return Ok(Choice::OnlyDiscs(chosen.discs(&mut search.candidates)));
+                }
                 drop(chosen);
                 return self.count_kept(kept, search, cancel);
             };
@@ -126,10 +202,8 @@ impl Room<'_> {
                 continue;
             }
             freed += candidate.size;
-            if search.purpose == Purpose::Foresee {
-                continue;
-            }
             match lock {
+                _ if search.purpose == Purpose::Foresee => chosen.let_go.push(candidate),
                 Some(_) if chosen.locks.0.len() == MAX_LOCKS => chosen.let_go.push(candidate),
                 lock => {
                     let lock = lock.map(|l| (candidate.lock_file(), l));
@@ -356,6 +430,7 @@ fn is_as_extracted(
 /// The copies while they are gone through.
 struct Search {
     purpose: Purpose,
+    need: Need,
     /// What the cache would hold with the new copies, less what has been deleted.
     total: u64,
     /// Not looked at yet, the least recently used first.
@@ -370,6 +445,7 @@ impl Search {
     fn new(
         room: &Room<'_>,
         purpose: Purpose,
+        need: Need,
         needed: u64,
         replaced: u64,
         own: Option<&Path>,
@@ -383,6 +459,7 @@ impl Search {
         };
         Self {
             purpose,
+            need,
             total,
             left: candidates
                 .iter()
@@ -397,6 +474,8 @@ enum Choice {
     Enough(Chosen),
     /// Whatever is deleted: what stays, with the new copies.
     OverLimit(u64),
+    /// Same, for a CD: the older ones, to delete all the same. The least recently used first.
+    OnlyDiscs(Vec<Candidate>),
 }
 
 /// Copies about to go.
@@ -405,8 +484,19 @@ struct Chosen {
     /// Of `held`.
     locks: Locks,
     held: Vec<Candidate>,
-    /// Beyond [`MAX_LOCKS`].
+    /// Beyond [`MAX_LOCKS`], or only foreseen.
     let_go: Vec<Candidate>,
+}
+
+impl Chosen {
+    /// The CDs among them, then among those not looked at yet. The locks are released.
+    fn discs(self, next: &mut dyn Iterator<Item = Candidate>) -> Vec<Candidate> {
+        let chosen = self.held.into_iter().chain(self.let_go);
+        chosen
+            .chain(next)
+            .filter(|c| matches!(c.copy, Copies::Disc(_)))
+            .collect()
+    }
 }
 
 /// Copies that may be made again, to be checked.

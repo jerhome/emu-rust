@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use emu_runtime::{
     ContentSpec, DiscEntry, DiscLookup, DiscSource, ExtractedDisc, FixedCue, MediaPolicy,
@@ -169,6 +169,13 @@ fn zz_second_window() {
     drop(playing);
 }
 
+/// One test at a time. A process being started holds, until it becomes the other program, copies of all the files open
+/// here: the locks another test has just released would still be taken.
+fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct Window {
     child: Child,
     /// Closed, it ends the session.
@@ -220,6 +227,7 @@ impl Drop for Window {
 
 #[test]
 fn two_windows_share_the_copies_and_neither_deletes_those_of_the_other() {
+    let _alone = alone();
     let root = TestDir::new();
     let root = root.path();
     let disks = [("A.st", &b"disk a"[..]), ("B.st", b"disk b")];
@@ -271,6 +279,7 @@ fn two_windows_share_the_copies_and_neither_deletes_those_of_the_other() {
 /// Room is needed: the copies of the game played in the other window are intact and the oldest ones.
 #[test]
 fn a_window_does_not_make_room_with_the_copies_of_the_other() {
+    let _alone = alone();
     let root = TestDir::new();
     let root = root.path();
     let disk = [7; 5000];
@@ -316,6 +325,7 @@ fn cd_folders(root: &Path) -> Vec<String> {
 
 #[test]
 fn two_windows_play_the_same_cd() {
+    let _alone = alone();
     for kind in ["zip", "7z"] {
         let root = TestDir::new();
         let root = root.path();
@@ -341,6 +351,7 @@ fn two_windows_play_the_same_cd() {
 /// Neither to make room nor on request.
 #[test]
 fn a_window_does_not_delete_the_cd_of_the_other() {
+    let _alone = alone();
     for kind in ["zip", "7z"] {
         let root = TestDir::new();
         let root = root.path();
@@ -400,6 +411,7 @@ fn a_window_does_not_delete_the_cd_of_the_other() {
 /// The other window is extracting the CD: it is waited for, then found. Killed, it is replaced.
 #[test]
 fn a_cd_being_extracted_by_another_window_is_waited_for() {
+    let _alone = alone();
     for (kind, killed) in [("zip", false), ("zip", true), ("7z", false), ("7z", true)] {
         let root = TestDir::new();
         let root = root.path();

@@ -469,6 +469,106 @@ fn a_damaged_cd_is_extracted_again() {
     }
 }
 
+/// Damaged, with a file and a folder of the user in it.
+fn damaged_with_a_file_of_the_user(bench: &Bench, manifest: bool) -> (PathBuf, PathBuf) {
+    let archive = bench.put_cd(Kind::Zip, CD);
+    let dir = folder(&bench.extract(&archive, CD).unwrap());
+    fs::write(dir.join("Game.sbi"), b"mine").unwrap();
+    fs::create_dir(dir.join("folder")).unwrap();
+    fs::write(dir.join("folder").join("Track 1.bin"), b"mine too").unwrap();
+    fs::write(dir.join("Track 1.bin"), b"firs").unwrap();
+    if !manifest {
+        fs::remove_file(dir.join("manifest")).unwrap();
+    }
+    (archive, dir)
+}
+
+fn has_the_files_of_the_user(dir: &Path) -> bool {
+    let read = |path: PathBuf| fs::read(path).unwrap_or_default();
+    read(dir.join("Game.sbi")) == b"mine"
+        && read(dir.join("folder").join("Track 1.bin")) == b"mine too"
+}
+
+/// Made again around them, whatever stops it: nobody looks for a file in a hidden folder.
+#[test]
+fn what_the_user_added_survives_a_cd_extracted_again() {
+    let whole = |dir: &Path| {
+        assert!(has_the_files_of_the_user(dir));
+        assert_eq!(fs::read(dir.join("Game.cue")).unwrap(), FIXED);
+        assert_eq!(fs::read(dir.join("Track 1.bin")).unwrap(), b"first");
+        assert_eq!(names(dir).len(), 4 + 2);
+    };
+    for manifest in [true, false] {
+        for at in 1.. {
+            let bench = Bench::new();
+            let (archive, dir) = damaged_with_a_file_of_the_user(&bench, manifest);
+            assert!(bench.found(&archive, CD).is_none());
+            let (done, _) = stopped_at(at, || drop(bench.extract(&archive, CD).unwrap()));
+            assert!(has_the_files_of_the_user(&dir), "killed at {at}");
+            if bench.found(&archive, CD).is_some() {
+                whole(&dir);
+            }
+            bench.extract(&archive, CD).unwrap();
+            whole(&dir);
+            assert_eq!(visible(&bench.dir()).len(), 1, "killed at {at}");
+            if done.is_some() {
+                break;
+            }
+        }
+        let bench = Bench::new();
+        let (archive, dir) = damaged_with_a_file_of_the_user(&bench, manifest);
+        REFUSED_RENAMES.set(u32::MAX);
+        let refused = bench.extract(&archive, CD);
+        REFUSED_RENAMES.set(0);
+        refused.unwrap_err();
+        assert!(has_the_files_of_the_user(&dir));
+        assert_eq!(visible(&bench.dir()).len(), 1);
+    }
+}
+
+/// The `.cue` cites one track more than when the CD was extracted: the user had put a file there.
+#[test]
+fn a_track_takes_its_place_back_without_the_other_files_of_the_user() {
+    let bench = Bench::new();
+    let (archive, dir) = damaged_with_a_file_of_the_user(&bench, true);
+    fs::write(dir.join("Track 3.bin"), b"mine").unwrap();
+    let all = |_: &[u8], _: &[(String, String)]| {
+        Ok(FixedCue {
+            text: FIXED.to_vec(),
+            cited: vec![0, 1, 2],
+        })
+    };
+    let (main, tracks) = wanted(CD);
+    let source = DiscSource {
+        archive: &archive,
+        main,
+        tracks,
+        fix_cue: Some(&all),
+    };
+    bench.extract_as(&source).unwrap();
+    assert!(has_the_files_of_the_user(&dir));
+    assert_eq!(fs::read(dir.join("Track 3.bin")).unwrap(), b"never cited");
+}
+
+/// Nothing can be extracted over a folder: it goes aside with the rest, and nobody deletes it.
+#[test]
+fn a_folder_in_place_of_a_track_is_not_deleted() {
+    let bench = Bench::new();
+    let (archive, dir) = damaged_with_a_file_of_the_user(&bench, true);
+    fs::remove_file(dir.join("Track 1.bin")).unwrap();
+    fs::rename(dir.join("folder"), dir.join("Track 1.bin")).unwrap();
+    let disc = bench.extract(&archive, CD).unwrap();
+    assert_is_cd(&disc);
+    let aside = bench
+        .dir()
+        .join(work_lock::evicted_dir_name(&key(&disc), 0));
+    drop(disc);
+    let _ = clear_extracted_discs(&bench.options.cache_dir);
+    let mine = aside.join("Track 1.bin").join("Track 1.bin");
+    assert_eq!(fs::read(mine).unwrap(), b"mine too");
+    assert_eq!(fs::read(aside.join("Game.sbi")).unwrap(), b"mine");
+}
+
 // ---- what is not ours ----------------------------------------------------------------------------------------
 
 #[test]
@@ -1363,6 +1463,58 @@ fn a_cd_that_cannot_go_does_not_stop_the_others() {
     assert_eq!(cleared.unwrap(), expected);
     let archive = bench.put_cd(Kind::Zip, CD);
     assert_is_cd(&bench.found(&archive, CD).unwrap());
+}
+
+/// An `.sbi`, or a track the `.cue` does not cite: nobody could make it again.
+#[test]
+fn a_cd_with_a_file_of_the_user_is_not_cleared() {
+    for (added, manifest) in [
+        ("Game.sbi", true),
+        ("Track 3.bin", true),
+        ("Game.SBI", false),
+    ] {
+        let bench = Bench::new();
+        let cache = &bench.options.cache_dir;
+        let held = folder(&bench.extract(&bench.put_cd(Kind::Zip, CD), CD).unwrap());
+        fs::write(held.join(added), b"mine").unwrap();
+        if !manifest {
+            fs::write(held.join("manifest"), b"x").unwrap();
+        }
+        let made = bench.extract(&bench.put_cd(Kind::Zip, OTHER), OTHER);
+        let other = folder(&made.unwrap());
+        let before = names(&held);
+        let error = clear_extracted_discs(cache).unwrap_err().to_string();
+        assert!(error.contains("autre chose que le CD"), "{error}");
+        assert!(!other.exists(), "{added}");
+        assert_eq!(names(&held), before, "{added}");
+        let expected = DiscsUsage {
+            discs: 1,
+            bytes: size_of(held.clone()),
+        };
+        assert_eq!(extracted_discs(cache), expected);
+        // Taken back by the user.
+        fs::remove_file(held.join(added)).unwrap();
+        assert_eq!(clear_extracted_discs(cache).unwrap().removed, 1);
+        assert_eq!(visible(&bench.dir()), [""; 0]);
+    }
+}
+
+/// Neither the files of the system nor a manifest whose writing was cut.
+#[test]
+fn what_nobody_put_there_goes_with_the_cd() {
+    for manifest in [true, false] {
+        let bench = Bench::new();
+        let dir = folder(&bench.extract(&bench.put_cd(Kind::Zip, CD), CD).unwrap());
+        for name in [".DS_Store", "Thumbs.db", "Desktop.ini", ".manifest.tmp-42"] {
+            fs::write(dir.join(name), b"x").unwrap();
+        }
+        if !manifest {
+            fs::remove_file(dir.join("manifest")).unwrap();
+        }
+        let cleared = clear_extracted_discs(&bench.options.cache_dir).unwrap();
+        assert_eq!((cleared.removed, cleared.in_use), (1, 0));
+        assert_eq!(visible(&bench.dir()), [""; 0]);
+    }
 }
 
 #[cfg(unix)]
