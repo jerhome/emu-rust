@@ -80,7 +80,7 @@ l'application s'en souvient.
 | 8.5 | Arcade. Prévus aux essais : FinalBurn Neo (Neo Geo, CPS2), MAME 2003-Plus | prévue |
 | 8.6 | Ordinateurs. Prévus aux essais : Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | prévue |
 | 9.0 | Rendu matériel (cores 3D) | prévue |
-| 10.0 | Édition web, dans le navigateur (WASM), limitée aux machines 8 et 16 bits | prévue |
+| 10.0 | Édition web (WASM) et mobile, limitée aux machines 8 et 16 bits | à l'étude |
 
 Historique des versions : [CHANGELOG.md](CHANGELOG.md). Détail et versions suivantes : [docs/roadmap.md](docs/roadmap.md).
 
