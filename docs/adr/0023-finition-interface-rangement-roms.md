@@ -412,6 +412,9 @@ ignoré : piste 1 reconnue, sans autre piste qui la contredise ⇒ « Sûre » ;
 « Suggérée » ; sinon « ambiguë ». Jamais « Sûre » par extension seule. Un `.bin` seul dans une archive, sans empreinte
 DAT ni en-tête lisible, suit la même règle. Détail : ADR 0027, « Recalage sur la 8.0 », point 3. Le CD ainsi rangé
 reste refusé au lancement jusqu'à la 8.1.1.
+**Amendement du 2026-12-25 (8.1.1)** : ces règles ne valent plus pour un CD reconnu injouable. Des pistes de CD
+reconnues sans leur `.cue`, une archive à plusieurs CD et tout autre CD que le lancement refuse restent **en place**
+(unité « inconnue »), même si la piste 1 est reconnue ou si le nom est exact (ADR 0027, même point 3).
 
 - **Sûre** (bibliothèque, 1, 2, 3 ou 5) : cochée d'office.
 - **Suggérée** (4 ; jeu-dossier DOS ; zip pris pour du DOS ; **`.bin` sans en-tête**) : montrée **décochée**,
