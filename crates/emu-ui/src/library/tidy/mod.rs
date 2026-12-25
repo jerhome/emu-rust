@@ -88,17 +88,6 @@ pub(super) enum RowKind {
     Left,
 }
 
-/// An archive that goes to a system of discs: a CD. Said once the system is known, since those offered before may
-/// include others (DOS plays a `.cue` too).
-pub(super) fn is_archived_disc(u: &TidyUnit) -> bool {
-    emu_library::ARCHIVE_EXTENSIONS.contains(&u.extension.as_str())
-        && row_kind(u) != RowKind::Left
-        && u.system
-            .as_deref()
-            .and_then(emu_library::system)
-            .is_some_and(|s| s.disc)
-}
-
 pub(super) fn row_kind(u: &TidyUnit) -> RowKind {
     match &u.status {
         TidyStatus::Sure(_) => RowKind::Sure,

@@ -588,9 +588,6 @@ fn unit_row(ui: &mut Ui, p: &Preview, index: usize, actions: &mut Vec<Action>) {
     if p.is_bios_unit(u.id) {
         ui.colored_label(INFO, RichText::new(text::BIOS_UNIT).small());
     }
-    if super::is_archived_disc(u) {
-        ui.colored_label(INFO, RichText::new(text::ARCHIVED_DISC).small());
-    }
     if let Some((from, to)) = &u.system_change {
         ui.colored_label(ERROR, RichText::new(text::system_change(from, to)).small());
     }

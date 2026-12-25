@@ -436,32 +436,105 @@ fn a_cache_too_small_can_be_copied_and_is_in_the_journal() {
     });
 }
 
-/// A CD in an archive is tidied, but the preview says that it does not start.
+fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file(*name, options).unwrap();
+        std::io::Write::write_all(&mut writer, data).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+/// A CD in an archive is tidied into the folder of its console, then extracted and launched from there.
 #[test]
-fn the_preview_says_that_a_cd_in_an_archive_is_not_launched() {
-    let mut r = rig();
-    let roms = r.h.ui.dirs.root.join("roms");
-    crate::test_archive::write_7z(
-        &roms.join("Sonic CD.7z"),
-        &[
-            (
-                "Sonic CD.cue",
-                b"FILE \"Sonic CD.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n",
-            ),
-            ("Sonic CD.bin", b"not a track"),
-        ],
-    );
-    r.preview();
-    assert!(
-        !r.drawn().contains(tidy_text::ARCHIVED_DISC),
-        "not chosen yet"
-    );
-    r.press(&tidy_text::system_name("megacd"));
-    r.until(
-        "the choice",
-        |r| matches!(&r.h.ui.tidy.stage, Stage::Preview(p) if p.updating() == 0),
-    );
-    let seen = r.drawn();
-    let said = seen.matches(tidy_text::ARCHIVED_DISC).count();
-    assert_eq!(said, 1, "the CD, not the cartridge: {seen}");
+fn a_cd_in_an_archive_is_tidied_then_launched() {
+    let files: [(&str, &[u8]); 2] = [
+        (
+            "Sonic CD.cue",
+            b"FILE \"Sonic CD.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n",
+        ),
+        ("Sonic CD.bin", b"not a track"),
+    ];
+    for name in ["Sonic CD.zip", "Sonic CD.7z"] {
+        let mut r = rig();
+        // A core and a BIOS that are only files: nothing is loaded here.
+        let dirs = r.h.ui.dirs.clone();
+        std::fs::write(
+            dirs.cores
+                .join("info")
+                .join("genesis_plus_gx_libretro.info"),
+            "display_name = \"GPGX\"\nsupported_extensions = \"md|bin|cue|iso|chd|m3u\"\n",
+        )
+        .unwrap();
+        let suffix = std::env::consts::DLL_SUFFIX;
+        let core = dirs.cores.join(format!("genesis_plus_gx_libretro{suffix}"));
+        std::fs::write(core, b"not loaded").unwrap();
+        std::fs::write(dirs.system.join("bios_CD_J.bin"), b"not a BIOS").unwrap();
+        r.h.ui = LibraryUi::open(dirs.clone(), r.h.ui.config.clone(), false);
+        r.frame(Vec::new());
+        let loose = dirs.root.join("roms").join(name);
+        if name.ends_with(".7z") {
+            crate::test_archive::write_7z(&loose, &files);
+        } else {
+            std::fs::write(&loose, zip_of(&files)).unwrap();
+        }
+
+        r.preview();
+        r.press(&tidy_text::system_name("megacd"));
+        r.until(
+            "the choice",
+            |r| matches!(&r.h.ui.tidy.stage, Stage::Preview(p) if p.updating() == 0),
+        );
+        let seen = r.drawn();
+        assert!(!seen.contains("reste refusé au lancement"), "{seen}");
+        // The cartridge of the rig, and the CD.
+        r.press(&tidy_text::apply(2));
+        r.until("the report", |r| {
+            matches!(r.h.ui.tidy.stage, Stage::Report(_)) && r.h.ui.scan.is_none()
+        });
+        assert!(r.rom(&["megacd", name]) && !r.rom(&[name]));
+
+        // The first scan without a DAT offers to download one.
+        r.h.ui.dialog = None;
+        let archive = dirs.root.join("roms").join("megacd").join(name);
+        let game = r.h.ui.games.iter().find(|g| g.path == archive);
+        let id = game.expect("listed by the scan").id;
+        r.h.ui.set_page(Page::Home);
+        r.h.ui.refilter(Some(id));
+        r.h.ui.focus = Some(Focus::Grid);
+        r.frame(Vec::new());
+        r.key(Key::Enter);
+        r.until("the question", |r| r.h.ui.preparing());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !r.drawn().contains("est un CD dans une archive") {
+            assert!(Instant::now() < deadline, "never asked: {}", r.drawn());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // « Extraire » has the focus.
+        let mut events = r.h.key(Key::Enter);
+        let request = loop {
+            let launched = events.into_iter().find_map(|e| match e {
+                LibraryEvent::Launch(request) => Some(*request),
+                _ => None,
+            });
+            if let Some(request) = launched {
+                break request;
+            }
+            assert!(Instant::now() < deadline, "never launched: {}", r.drawn());
+            std::thread::sleep(Duration::from_millis(5));
+            events = r.h.frame(Vec::new());
+        };
+        match request.spec {
+            Some(ContentSpec::ArchivedDisc {
+                archive: from,
+                disc,
+            }) => {
+                assert_eq!(from, archive);
+                assert_eq!(disc.content().file_name().unwrap(), "Sonic CD.cue");
+                assert!(disc.content().is_file());
+            }
+            other => panic!("a CD out of an archive expected: {other:?}"),
+        }
+    }
 }

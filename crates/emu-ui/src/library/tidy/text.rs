@@ -160,10 +160,6 @@ pub fn resolved(system: &str) -> String {
     format!("résolu : {}", system_name(system))
 }
 
-/// Second line of a CD inside a `.zip` or `.7z`, which emu-rust tidies but does not extract yet (ADR 0027, 8.1.1).
-pub const ARCHIVED_DISC: &str = "CD dans une archive : le ranger ne suffit pas, ce jeu reste refusé au lancement en \
-                                 8.1. Décompressez-le pour y jouer.";
-
 pub const OTHER_SYSTEM: &str = "Autre système…";
 
 pub fn system_change(from: &str, to: &str) -> String {

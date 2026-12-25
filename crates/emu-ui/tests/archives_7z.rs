@@ -16,8 +16,6 @@ use sevenz::{Method, RawArchive};
 use test_dir::TestDir;
 
 const SCAN_TIME: Duration = Duration::from_secs(60);
-const ZIPPED_DISC: &str =
-    "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.";
 
 #[test]
 fn the_games_are_listed_and_the_refusals_explained() {
@@ -60,15 +58,13 @@ fn the_games_are_listed_and_the_refusals_explained() {
             sevenz::truncated(&good, good.len() / 2),
             "archive abîmée",
         ),
-        (
-            "disc.7z",
-            RawArchive::stored(&[("Dune.cue", b"FILE"), ("Dune.bin", rom)]).build(),
-            ZIPPED_DISC,
-        ),
     ];
     for (name, bytes, _) in &refused {
         fs::write(sub.join(name), bytes).unwrap();
     }
+    // A CD that neither its folder nor a DAT gives to a console: unclassified, not unread.
+    let disc = RawArchive::stored(&[("Dune.cue", b"FILE"), ("Dune.bin", rom)]).build();
+    fs::write(sub.join("disc.7z"), disc).unwrap();
     fs::write(sub.join("broken.zip"), b"not a zip").unwrap();
     fs::write(inside.join("inside.7z"), b"7z not really").unwrap();
 
@@ -78,7 +74,8 @@ fn the_games_are_listed_and_the_refusals_explained() {
     h.scan(SCAN_TIME);
     assert_eq!(h.games(), ["Good Game"]);
     let shown = h.drawn().join("\n");
-    assert!(shown.contains("8 fichiers non lus"), "{shown}");
+    assert!(shown.contains("7 fichiers non lus"), "{shown}");
+    assert!(shown.contains("Voir les fichiers non classés"), "{shown}");
     assert!(shown.contains("Voir les fichiers non lus"), "{shown}");
 
     h.open_scan_errors();
@@ -87,6 +84,7 @@ fn the_games_are_listed_and_the_refusals_explained() {
         let line = format!("sub/{name} : {reason}");
         assert!(text.contains(&line), "{line}\n--\n{text}");
     }
+    assert!(!text.contains("disc.7z"), "{text}");
     assert!(text.contains("roms/inside.7z : archive abîmée"), "{text}");
     assert!(
         text.contains("sub/broken.zip : archive illisible"),
