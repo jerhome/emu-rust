@@ -589,7 +589,7 @@ impl LibraryUi {
     /// « Changer de core »: the cores screen, where « Core utilisé » is chosen per system.
     fn change_core(&mut self) {
         self.set_page(super::Page::Cores);
-        self.set_status(text::CUSTOM_CHANGE_CORE_HINT, Level::Info);
+        self.set_status(Message::new(text::custom_change_core_hint), Level::Info);
     }
 
     /// At start-up: the notice of a previous run that stopped during a launch (the most recent one).

@@ -1047,6 +1047,7 @@ fn going_over_the_limit_is_said_before_and_after() {
     assert_eq!(kept.warnings, Vec::new());
 
     // 2.5 MB in all, 1.1 MB too many.
+    assert!(!r.h.ui.cache_advice_given);
     limit.store(1_400_000, Ordering::SeqCst);
     r.add("Next.zip", &pack_cd("zip", "Next", &track(1_300_000)));
     r.play_until_asked();
@@ -1065,7 +1066,8 @@ fn going_over_the_limit_is_said_before_and_after() {
     };
     let shown = warning.shown(Lang::Fr);
     assert!(
-        shown.starts_with("Le cache dépasse sa limite de 2000 Mo (3 Mo en tout)"),
+        shown.starts_with("Le cache dépasse sa limite de 2000 Mo (3 Mo en tout)")
+            && r.h.ui.cache_advice_given,
         "{shown}"
     );
     let logged = warning.log();

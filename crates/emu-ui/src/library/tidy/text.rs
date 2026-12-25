@@ -598,9 +598,9 @@ pub fn last_tidy(l: Lang, moved: u64, unix: i64) -> String {
     )
 }
 
-const DATE: Tr = Tr::new("%d/%m/%Y à %H:%M", "%b %-d, %Y at %H:%M");
+const DATE: Tr = Tr::new("%d/%m/%Y à %H:%M", "%Y-%m-%d at %H:%M");
 
-/// `JJ/MM/AAAA à HH:MM` in French, local time (the journal stores Unix seconds); UTC when the local offset is unknown.
+/// `JJ/MM/AAAA à HH:MM` in French, `YYYY-MM-DD at HH:MM` in English, local time (the journal stores Unix seconds); UTC when the local offset is unknown.
 fn local_date(l: Lang, unix: i64) -> String {
     use chrono::{Local, TimeZone, Utc};
     match Local.timestamp_opt(unix, 0).single() {

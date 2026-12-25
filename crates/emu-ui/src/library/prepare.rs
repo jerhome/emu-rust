@@ -742,6 +742,7 @@ impl LibraryUi {
             && let Some(total) = made.over_limit
         {
             let message = self.over_limit_text(total);
+            self.cache_advice_given = true;
             tracing::warn!("{}", message.log());
             self.set_status(message, Level::Warn);
         }

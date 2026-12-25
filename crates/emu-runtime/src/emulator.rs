@@ -1068,7 +1068,7 @@ impl Emulator {
             tracing::warn!(
                 saved = %header.core_version,
                 current = %version,
-                "savestate made with another core version; trying anyway"
+                "save state made with another core version; trying anyway"
             );
         }
         // A core may have partially applied a state it then rejects: put the current one back.

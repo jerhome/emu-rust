@@ -441,11 +441,13 @@ pub fn dat_unknown_system(l: Lang, name: &str) -> String {
     )
 }
 
+/// `date`: `YYYY-MM-DD HH:MM`.
 pub fn dat_info(l: Lang, entries: u64, date: &str) -> String {
+    let at = date.replacen(' ', " at ", 1);
     tr!(
         l,
         "{entries} entrées, importé le {date}",
-        "{entries} entries, imported on {date}"
+        "{entries} entries, imported on {at}"
     )
 }
 
@@ -1649,10 +1651,14 @@ pub const CUSTOM_TRY_CANCELLED: Tr = Tr::new(
 );
 pub const CUSTOM_FAILED_TITLE: Tr = Tr::new("L'essai du jeu a échoué", "The game test failed");
 pub const CUSTOM_CHANGE_CORE: Tr = Tr::new("Changer de core", "Change core");
-pub const CUSTOM_CHANGE_CORE_HINT: Tr = Tr::new(
-    "Choisissez un autre core pour ce système dans « Core utilisé », puis relancez le jeu.",
-    "Choose another core for this system in \"Core used for each system\", then launch the game again.",
-);
+pub fn custom_change_core_hint(l: Lang) -> String {
+    let title = crate::cores_ui::text::CORE_CHOICE_TITLE.get(l);
+    tr!(
+        l,
+        "Choisissez un autre core pour ce système dans « {title} », puis relancez le jeu.",
+        "Choose another core for this system in \"{title}\", then launch the game again."
+    )
+}
 pub const CRASH_NOTICE_TITLE: Tr = Tr::new("Arrêt inattendu", "Unexpected stop");
 pub const CUSTOM_BUSY: Tr = Tr::new(
     "Un essai de jeu est déjà en cours.",

@@ -1835,6 +1835,11 @@ mod tests {
         let t = text::undo_confirm(Lang::Fr, 4, 1_763_840_000);
         // Local time: the day may shift with the zone, not the month (2025-11-22 19:33 UTC).
         assert!(t.contains("11/2025 à "));
+        let en = text::undo_confirm(Lang::En, 4, 1_763_840_000);
+        assert!(en.contains(" of 2025-11-2"), "{en}");
+        let (_, time) = en.split_once(" at ").unwrap();
+        let time = time.split(' ').next().unwrap();
+        assert!(time.len() == 5 && time.contains(':'), "24 hours: {en}");
         assert!(t.contains("4 fichier(s)"));
         assert_eq!(text::apply(Lang::Fr, 3), "Ranger 3 jeu(x)");
         assert_eq!(text::CLOSE_WITHOUT_TIDY.get(Lang::Fr), "Fermer sans ranger");

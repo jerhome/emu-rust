@@ -291,7 +291,7 @@ impl Room<'_> {
             Err(what) => {
                 if purpose == Purpose::Delete {
                     tracing::warn!(
-                        "working copies kept, their savestates cannot be checked: {what}"
+                        "working copies kept, their save states cannot be checked: {what}"
                     );
                 }
                 unreadable.push(core_dir.clone());

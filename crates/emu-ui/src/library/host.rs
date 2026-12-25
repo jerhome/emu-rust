@@ -19,7 +19,7 @@ use super::{LaunchRequest, Level, LibraryEvent, LibraryUi, Page, text};
 use crate::app::{App, open_gamepad, pad_poll_interval};
 use crate::egui_layer::EguiLayer;
 use crate::gamepad::{GamepadInput, GamepadSettings, GamepadSource, NavKey, PadBackend, PadInfo};
-use crate::lang::Message;
+use crate::lang::{Message, Tr};
 use crate::launch_prepare::PreparedGame;
 use crate::{LaunchOptions, LibraryOptions, LibraryScreen, UiError};
 
@@ -194,6 +194,7 @@ impl Host {
                 if let Some(notice) = self.open_pad_if_needed() {
                     app.warn(notice);
                 }
+                self.library.advise_cache_in(&mut app);
                 app.set_gamepad(self.gamepad.take());
                 app.attach(event_loop, window, self.egui.take());
                 self.game = Some(Box::new(app));
@@ -219,7 +220,7 @@ impl Host {
 
     /// Opens the pad backend once. Only a real attempt (backend enabled) counts as "opened": a disabled pad is
     /// retried once it is enabled in the settings.
-    fn open_pad_if_needed(&mut self) -> Option<&'static str> {
+    fn open_pad_if_needed(&mut self) -> Option<Tr> {
         if !should_open_gamepad(
             self.gamepad_allowed,
             self.library.config().input.gamepad.enabled,
@@ -230,7 +231,7 @@ impl Host {
         self.gamepad_opened = true;
         let (pad, notice) = open_gamepad(self.gamepad_allowed, self.library.config());
         self.gamepad = pad;
-        notice
+        notice.map(|_| crate::ui::text::GAMEPAD_UNAVAILABLE)
     }
 
     /// Library navigation from the pad (D-pad / stick, Cross = Enter, Circle = Escape, with auto-repeat), the
@@ -288,6 +289,7 @@ impl Host {
         let Some(mut game) = self.game.take() else {
             return;
         };
+        self.library.cache_advice_from(&game);
         let back = game.detach();
         // The core is unloaded here: working copies can be deleted and the game loaded again.
         drop(game);
@@ -367,7 +369,10 @@ impl Host {
                 {
                     match window.capture().and_then(|f| f.write_png(path)) {
                         Ok(()) => tracing::info!("window captured"),
-                        Err(e) => tracing::warn!("cannot capture the window: {e}"),
+                        Err(e) => {
+                            let e = self.library.for_user(&Message::new(|_| e.to_string()));
+                            tracing::warn!("cannot capture the window: {}", e.log());
+                        }
                     }
                     event_loop.exit();
                 }

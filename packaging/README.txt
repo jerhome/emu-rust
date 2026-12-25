@@ -113,7 +113,7 @@ Données de test libres (outils de développement seulement, jamais distribuées
 PlayStation et 3DO (7.0) : rendu logiciel seulement (pas d'OpenGL ni Vulkan).
   Cores (écran Cores, buildbot libretro, HTTPS, vérifiés) : PlayStation = pcsx_rearmed (GPL-2.0, par défaut, rapide),
   swanstation (GPL-3.0, rendu logiciel) et mednafen_psx / Beetle PSX (GPL-2.0, précis, plus lent), au choix dans
-  « Core utilisé » ; 3DO = opera (licence LGPL modifiée, usage NON COMMERCIAL ; téléchargé à la demande, jamais redistribué).
+  « Core utilisé par système » ; 3DO = opera (licence LGPL modifiée, usage NON COMMERCIAL ; téléchargé à la demande, jamais redistribué).
   Contenus : PlayStation .cue (+ pistes) .chd .iso .pbp .m3u ; 3DO .cue .chd .iso. Rangez vos CD dans roms/psx/ et roms/3do/
   (un titre existe souvent sur plusieurs machines : un .chd hors dossier peut rester « non classé »). CD en .zip ou .7z : voir
   « Archives » plus haut.

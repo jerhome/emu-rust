@@ -997,6 +997,80 @@ fn a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad() {
     }
 }
 
+/// Each game has copies over the limit: said in the first one of the session only.
+#[test]
+fn a_cache_too_small_is_said_once_in_a_session() {
+    if in_child("a_cache_too_small_is_said_once_in_a_session", "st|m3u") {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let real = Preparer::default();
+        let small = Preparer {
+            needs: real.needs,
+            run: Arc::new(move |mut input, progress, cancel| {
+                input.options.archive_cache_bytes = 1;
+                (real.run)(input, progress, cancel)
+            }),
+        };
+        let mut h = dos_library(&bench, small);
+        let advised = |h: &mut Harness, name: &str| {
+            let (a, b) = (format!("{name} (Disk 1).st"), format!("{name} (Disk 2).st"));
+            let archive = format!("{name}.7z");
+            let file = bench.archive(&archive, &[(&a, b"disk a"), (&b, b"disk b")]);
+            launch(h, &bench, "hatari", &file);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let game = loop {
+                assert!(Instant::now() < deadline, "never launched");
+                let mut events = h.frame(Vec::new()).into_iter();
+                if let Some(LibraryEvent::LaunchPrepared(_, game)) = events.next() {
+                    break game;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            let mut app = build(options(&bench.dirs, &bench.core, &file), Some(*game));
+            h.ui.advise_cache_in(&mut app);
+            h.ui.cache_advice_from(&app);
+            let said = app.messages();
+            said.iter()
+                .filter(|m| m.contains("augmentez le cache"))
+                .count()
+        };
+        assert_eq!(advised(&mut h, "First"), 1);
+        assert_eq!(advised(&mut h, "Second"), 0);
+        h.ui.cache_advice_given = false;
+        assert_eq!(
+            advised(&mut h, "Third"),
+            1,
+            "the copies are over the limit each time"
+        );
+    }
+}
+
+/// The language is the one of the interface: the core keeps the options it was given.
+#[test]
+fn the_language_chosen_in_game_leaves_the_options_of_the_core() {
+    if in_child(
+        "the_language_chosen_in_game_leaves_the_options_of_the_core",
+        "st|m3u",
+    ) {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        let options = app.emulator().options();
+        let (key, value) = options
+            .iter()
+            .find_map(|o| {
+                let other = o.values.iter().find(|v| v.value != o.current)?;
+                Some((o.key.clone(), other.value.clone()))
+            })
+            .expect("a core with options");
+        app.emulator().set_option(&key, &value).unwrap();
+        let before = app.emulator().options();
+        assert_ne!(before, options);
+        for lang in [Lang::En, Lang::Fr] {
+            app.set_language(lang);
+            assert_eq!(app.emulator().options(), before);
+        }
+    }
+}
+
 /// The choice made in the menu: saved at once, given back to the library; a locked file is not touched.
 #[test]
 fn the_language_chosen_in_game_is_saved_and_given_back() {

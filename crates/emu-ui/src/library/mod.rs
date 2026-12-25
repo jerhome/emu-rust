@@ -319,6 +319,8 @@ pub(crate) struct LibraryUi {
     awaiting_core: Option<(CoreId, GameId)>,
     /// CD already extracted for the game whose core has to be installed: locked until then.
     kept_disc: Option<(GameId, ProbedDisc)>,
+    /// The user was told, since the start of the application, that the extracted copies exceed the cache.
+    cache_advice_given: bool,
     covers: Box<dyn CoverProvider>,
     /// The cover worker is spawned on the first frame (it needs the egui context to wake the loop).
     covers_started: bool,
@@ -464,6 +466,7 @@ impl LibraryUi {
             cores,
             awaiting_core: None,
             kept_disc: None,
+            cache_advice_given: false,
             covers: Box::new(Placeholder),
             covers_started: false,
             settings: settings::State::default(),
@@ -1477,6 +1480,17 @@ impl LibraryUi {
             tracing::warn!("history not saved: {e}");
         }
         self.cores.set_in_use(Some(request.core.clone()));
+    }
+
+    /// Copies over the limit of the cache: `app` says it, unless this session was told already.
+    pub(crate) fn advise_cache_in(&mut self, app: &mut crate::app::App) {
+        app.cache_advice_given |= self.cache_advice_given;
+        app.advise_cache();
+    }
+
+    /// The end of the game: it may have said it for a disk added from its menu.
+    pub(crate) fn cache_advice_from(&mut self, app: &crate::app::App) {
+        self.cache_advice_given |= app.cache_advice_given;
     }
 
     /// A game restarting keeps its core in use; only the configuration it edited comes back.
