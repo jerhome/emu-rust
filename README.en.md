@@ -78,7 +78,7 @@ For planned systems, the core and the files to provide may still change.
 custom systems: untested, with no guarantee.
 
 **Archives**: a game can stay in its `.zip` or `.7z`. A Mega CD, PlayStation or 3DO CD is extracted on first launch:
-a single CD per archive, 2 GB at most. Limits and details: [manual](docs/manuel.en.md).
+a single CD per archive, 2 GiB at most. Limits and details: [manual](docs/manuel.en.md).
 
 ## Controllers
 
