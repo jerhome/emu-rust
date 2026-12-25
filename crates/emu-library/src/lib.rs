@@ -3,6 +3,7 @@
 //! Contract: `docs/design/v1.0-bibliotheque.md` §6.1.
 
 pub mod archive;
+mod archived_disc;
 mod catalog;
 mod custom;
 mod dat;
@@ -17,6 +18,11 @@ mod scan;
 mod systems;
 mod tidy;
 
+pub use crate::archive::{MAX_DISC_ARCHIVE_BYTES, MAX_DISC_BYTES};
+pub use crate::archived_disc::{
+    ArchivedDisc, ArchivedDiscRefusal, ArchivedFile, RewrittenCue, archived_disc,
+    read_archived_disc, rewrite_cue,
+};
 pub use crate::catalog::{
     Catalog, CatalogLoad, DefinitionProblem, SwitchKind, SwitchProposal, catalog, install_catalog,
 };

@@ -12,8 +12,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) use crate::archive::is_cancelled;
 use crate::archive::{
-    ArchiveReader, CancelRead, Fault, Format, Listed, format_of, is_archive_ext, open_regular,
+    ArchiveReader, CancelRead, Fault, Format, Listed, MAX_ARCHIVE_FILE_BYTES,
+    MAX_DISC_ARCHIVE_BYTES, format_of, is_archive_ext, open_regular,
 };
+use crate::archived_disc::{ArchivedDisc, archived_disc, main_track};
 use crate::catalog::{Catalog, catalog};
 use crate::db::{
     DiscIndex, Identified, NameIndex, RedumpSet, SEGA_32X, dat_match, db_error, extension_of,
@@ -370,7 +372,7 @@ fn ambiguous_computer(
         .then_some(system.id.as_str())
 }
 
-const EXECUTABLE_EXTENSIONS: &[&str] = &["exe", "com", "bat"];
+pub(crate) const EXECUTABLE_EXTENSIONS: &[&str] = &["exe", "com", "bat"];
 /// Disc-like images of `dos` never hashed (like `DISC_EXTENSIONS`): identified by name.
 const NAME_ONLY_EXTENSIONS: &[&str] = &["ins", "vhd", "jrc"];
 /// Files of a game folder (or a lone image) hashed for the DOS DAT: bounds of design v4.0 §3.4.
@@ -1063,18 +1065,40 @@ fn analyze_archive(
     format: Format,
     max: u64,
     cancel: &AtomicBool,
+    discs: &DiscIndex,
     decode: Decode<'_>,
 ) -> Result<Analysis, Failure> {
     // Under a DOS folder, or a `.dosz`: a DOS game whatever the archive holds (design v4.0 §3.4).
     let folder_dos = folder_games_system(cat, &found.folders);
     let dosz = lower_ext(&found.path).as_deref() == Some("dosz");
     // The content of a DOS archive is never read: only its central directory, so no size limit for a zip.
-    let max_zip = if folder_dos.is_some() || dosz {
-        u64::MAX
-    } else {
-        MAX_ARCHIVE_SIZE
+    let dos_zip = format == Format::Zip && (folder_dos.is_some() || dosz);
+    let usual_max = match format {
+        _ if dos_zip => u64::MAX,
+        Format::Zip => MAX_ARCHIVE_SIZE,
+        Format::SevenZ => MAX_ARCHIVE_FILE_BYTES,
     };
-    let mut archive = ArchiveReader::open(&found.path, format, max_zip, cancel)?;
+    // Where the scan takes a CD: under `megacd/` (other systems and places, and the tidy: still refused).
+    let cd_folder = matches!(decode, Decode::Gated(_))
+        && matches!(
+            attribute_in(cat, "cue", &found.folders),
+            Attribution::Folder(s) if s.id == CD_32X_SYSTEM
+        );
+    // Past the usual bound, only an archive of a CD is taken.
+    let oversized = found.file_size > usual_max;
+    let max_file = if cd_folder {
+        usual_max.max(MAX_DISC_ARCHIVE_BYTES)
+    } else {
+        usual_max
+    };
+    let mut archive = ArchiveReader::open_bounded(&found.path, format, max_file, max_file, cancel)
+        .map_err(|fault| {
+            if oversized {
+                Fault::FileTooLarge
+            } else {
+                fault
+            }
+        })?;
     // First file entry with a catalog extension, as emu-runtime picks the first accepted entry.
     let mut chosen = None;
     let mut saw_empty = false;
@@ -1140,6 +1164,21 @@ fn analyze_archive(
         }
     }
     let dos = folder_dos.or_else(|| (dosz || saw_program).then(|| dos_system(cat)).flatten());
+    let console_cd = (cd_folder && dos.is_none())
+        .then(|| {
+            let entries: Vec<_> = archive.entries.iter().map(|e| e.info.clone()).collect();
+            archived_disc(&entries)
+        })
+        .flatten()
+        // A lone `.iso`, `.chd` or `.pbp` is not taken yet.
+        .filter(|cd| {
+            cd.as_ref().map_or(true, |d| {
+                lower_ext(Path::new(&d.main.entry)).is_some_and(|e| e == "cue")
+            })
+        });
+    if oversized && console_cd.is_none() {
+        return Err(Fault::FileTooLarge.into());
+    }
     // A disc is refused for what it is, below, whatever its compression.
     if let Some(fault) = denied.filter(|_| dos.is_some() || !saw_disc) {
         return Err(fault.into());
@@ -1170,6 +1209,26 @@ fn analyze_archive(
     }
     if computers.len() > 1 {
         return Err(Failure::MixedArchive);
+    }
+    if let Some(cd) = console_cd {
+        let disc = cd.map_err(|refusal| refusal.message().to_owned())?;
+        let needed = |name: &str| {
+            std::iter::once(&disc.main)
+                .chain(&disc.tracks)
+                .any(|f| f.entry == name)
+        };
+        let locked = archive
+            .entries
+            .iter()
+            .filter(|e| e.info.is_file && needed(&e.info.name))
+            .find_map(|e| e.info.access.fault());
+        if let Some(fault) = locked {
+            return Err(fault.into());
+        }
+        let Some(system) = cat.system(CD_32X_SYSTEM) else {
+            return Err(ZIPPED_DISC.to_owned().into());
+        };
+        return Ok(archived_disc_analysis(found, system, disc, discs));
     }
     if saw_disc || matches!(decode, Decode::Never(is_disc) if is_disc(&archive.entries)) {
         return Err(ZIPPED_DISC.to_owned().into());
@@ -1271,6 +1330,50 @@ fn analyze_archive(
         needs_32x: false,
         bare_bin,
     })
+}
+
+/// Row of the CD held by an archive (design v8.1 §9.3.2): identified from its main track as the header of the
+/// archive describes it, nothing decoded. The 32X mark comes from names only.
+fn archived_disc_analysis(
+    found: &Found,
+    system: &'static SystemInfo,
+    disc: ArchivedDisc,
+    discs: &DiscIndex,
+) -> Analysis {
+    let stem = stem_of(&found.path);
+    let set = discs.get(&system.id);
+    let (track, line) = main_track(&disc, set);
+    let hashes = track.and_then(|t| {
+        Some(RomHashes {
+            full: Hashes {
+                size: t.size,
+                crc32: t.crc32?,
+                sha1: None,
+            },
+            headerless: None,
+        })
+    });
+    let size = track.map_or(disc.main.size, |t| t.size);
+    let region = line
+        .or_else(|| set?.by_name(&stem))
+        .and_then(|e| e.region)
+        .or_else(|| region_from_name(&stem));
+    let matched = line.map(|e| (e.game.clone(), Identification::Crc32Size));
+    Analysis {
+        entry: Some(disc.main.entry),
+        size,
+        hashes,
+        rule: Rule::Disc {
+            system,
+            pinned: true,
+            matched,
+        },
+        stem,
+        region,
+        zip_disks: false,
+        needs_32x: false,
+        bare_bin: false,
+    }
 }
 
 /// Disk extensions of the computers that load several floppies (a zip of them is one multi-disk game).
@@ -1433,7 +1536,7 @@ fn analyze_file(
         return Err("extension inconnue".to_owned().into());
     };
     if let Some(format) = format_of(&found.path) {
-        return analyze_archive(cat, found, format, max, cancel, decode);
+        return analyze_archive(cat, found, format, max, cancel, discs, decode);
     }
     // Disc images first (never hashed, probed only), before the generic attribution of design v3.0 §3.5.2.
     if is_disc_image(&ext) {

@@ -1,0 +1,563 @@
+//! CDs of consoles in a `.zip` or `.7z` (8.1.1, design v8.1 §9.3.2): which files make the CD, the rewritten `.cue`,
+//! the Mega CD row of the scan and the 32X mark. Every case is played in both formats; archives are generated, never a
+//! real game.
+
+mod common;
+#[path = "../../../tests/support/sevenz.rs"]
+mod sevenz;
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+use common::{Base, noise, set_mtime, write, zip_bytes};
+use emu_library::archive::{ArchiveEntryInfo, EntryAccess, MAX_ARCHIVE_FILE_BYTES};
+use emu_library::{
+    ArchivedDisc, ArchivedDiscRefusal, Dat, DatEntry, DiscRegion, GameId, Identification,
+    LibraryError, MAX_DISC_ARCHIVE_BYTES, MAX_DISC_BYTES, archived_disc, read_archived_disc,
+    rewrite_cue,
+};
+use sevenz::Method;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Zip,
+    SevenZ,
+}
+
+const BOTH: [Format; 2] = [Format::Zip, Format::SevenZ];
+
+impl Format {
+    fn ext(self) -> &'static str {
+        match self {
+            Format::Zip => "zip",
+            Format::SevenZ => "7z",
+        }
+    }
+
+    fn pack(self, files: &[(&str, &[u8])]) -> Vec<u8> {
+        match self {
+            Format::SevenZ => sevenz::write(Method::Lzma2, true, files, &[]),
+            Format::Zip => zip_bytes(files),
+        }
+    }
+}
+
+const CUE: &[u8] = b"FILE \"Game (Track 1).bin\" BINARY\r\n  TRACK 01 MODE1/2352\r\n\
+FILE \"Game (Track 2).bin\" BINARY\r\n  TRACK 02 AUDIO\r\n";
+
+fn disc_files<'a>(data: &'a [u8], audio: &'a [u8]) -> [(&'a str, &'a [u8]); 3] {
+    [
+        ("Game/Game (Track 2).bin", audio),
+        ("Game/Game.cue", CUE),
+        ("Game/Game (Track 1).bin", data),
+    ]
+}
+
+fn megacd(fx: &Base, format: Format, stem: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let path = fx
+        .roms
+        .join("megacd")
+        .join(format!("{stem}.{}", format.ext()));
+    write(&path, &format.pack(files));
+    path
+}
+
+fn redump(game: &str, data: &[u8]) -> Dat {
+    Dat {
+        name: "test".into(),
+        version: None,
+        entries: vec![DatEntry {
+            game: game.into(),
+            rom_name: format!("{game} (Track 1).bin"),
+            size: data.len() as u64,
+            crc32: crc32fast::hash(data),
+            sha1: None,
+            serial: None,
+            region: Some("Europe".into()),
+        }],
+    }
+}
+
+// ---- which files make the CD ----
+
+fn info(name: &str, size: u64) -> ArchiveEntryInfo {
+    ArchiveEntryInfo {
+        name: name.into(),
+        size,
+        crc32: Some(7),
+        is_file: true,
+        access: EntryAccess::Readable,
+    }
+}
+
+fn disc_of(names: &[&str]) -> Option<Result<ArchivedDisc, ArchivedDiscRefusal>> {
+    let entries: Vec<_> = names.iter().map(|n| info(n, 10)).collect();
+    archived_disc(&entries)
+}
+
+fn names_of(disc: &ArchivedDisc) -> (&str, Vec<&str>) {
+    (
+        &disc.main.entry,
+        disc.tracks.iter().map(|t| t.entry.as_str()).collect(),
+    )
+}
+
+#[test]
+fn a_cue_and_its_tracks_are_one_cd() {
+    let disc = disc_of(&[
+        "d/b (Track 2).WAV",
+        "d/game.CUE",
+        "d/a.bin",
+        "d/c.iso",
+        "d/e.ogg",
+        "readme.txt",
+        "cover.png",
+        "list.m3u",
+    ])
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        names_of(&disc),
+        (
+            "d/game.CUE",
+            vec!["d/b (Track 2).WAV", "d/a.bin", "d/c.iso", "d/e.ogg"]
+        )
+    );
+    assert_eq!((disc.main.size, disc.main.crc32), (10, Some(7)));
+}
+
+#[test]
+fn a_single_image_is_a_cd_of_its_own() {
+    for name in ["x.iso", "x.chd", "x.PBP"] {
+        let disc = disc_of(&[name, "readme.txt"]).unwrap().unwrap();
+        assert_eq!(names_of(&disc), (name, vec![]), "{name}");
+    }
+}
+
+#[test]
+fn cartridges_floppies_dos_games_and_bare_tracks_are_no_cd() {
+    for names in [
+        &["game.md"][..],
+        &["a.adf", "b.adf"],
+        &["game.bin"],
+        &["t (Track 1).bin", "t (Track 2).bin"],
+        &["GAME.EXE", "GAME.cue", "GAME.iso"],
+        &["readme.txt"],
+        &[],
+    ] {
+        assert_eq!(disc_of(names), None, "{names:?}");
+    }
+}
+
+#[test]
+fn empty_entries_folders_and_unusable_names_are_ignored() {
+    let mut folder = info("other.cue", 10);
+    folder.is_file = false;
+    let entries = [
+        folder,
+        info("empty.cue", 0),
+        info("x/..", 10),
+        info("disc.chd", 10),
+    ];
+    let disc = archived_disc(&entries).unwrap().unwrap();
+    assert_eq!(names_of(&disc), ("disc.chd", vec![]));
+}
+
+#[test]
+fn several_cds_in_one_archive_are_refused() {
+    for names in [
+        &["a.cue", "a.bin", "b.cue", "b.bin"][..],
+        &["a.iso", "b.iso"],
+        &["a.chd", "b.pbp"],
+        &["a.cue", "a.bin", "b.chd"],
+        &["a.cue", "a.bin", "b.pbp"],
+    ] {
+        assert_eq!(
+            disc_of(names),
+            Some(Err(ArchivedDiscRefusal::SeveralDiscs)),
+            "{names:?}"
+        );
+    }
+}
+
+#[test]
+fn two_files_of_the_same_name_once_extracted_are_refused() {
+    for names in [
+        &["x.cue", "a/t.bin", "b\\T.BIN"][..],
+        &["game.cue", "a/x.bin", "b/x.bin"],
+    ] {
+        assert_eq!(
+            disc_of(names),
+            Some(Err(ArchivedDiscRefusal::SameName)),
+            "{names:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cd_over_the_size_limit_once_extracted_is_refused() {
+    let fits = [info("x.cue", 1), info("t.bin", MAX_DISC_BYTES - 1)];
+    assert!(archived_disc(&fits).unwrap().is_ok());
+    let over = [info("x.cue", 2), info("t.bin", MAX_DISC_BYTES - 1)];
+    assert_eq!(
+        archived_disc(&over),
+        Some(Err(ArchivedDiscRefusal::TooLarge))
+    );
+    let huge = [info("x.cue", u64::MAX), info("t.bin", u64::MAX)];
+    assert_eq!(
+        archived_disc(&huge),
+        Some(Err(ArchivedDiscRefusal::TooLarge))
+    );
+    assert_eq!((MAX_DISC_ARCHIVE_BYTES, MAX_DISC_BYTES), (2 << 30, 2 << 30));
+}
+
+#[test]
+fn refusals_are_french_sentences_without_path() {
+    use ArchivedDiscRefusal::*;
+    for r in [SeveralDiscs, TrackWithoutCue, SameName, TooLarge] {
+        let message = r.message();
+        assert!(
+            !message.is_empty() && !message.contains(['/', '\\']),
+            "{message}"
+        );
+    }
+    assert_eq!(
+        SeveralDiscs.message(),
+        "Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD."
+    );
+    assert_eq!(
+        TooLarge.message(),
+        "CD trop gros : 2 Gio au plus une fois extrait."
+    );
+}
+
+#[test]
+fn the_cd_is_read_from_the_file() {
+    for format in BOTH {
+        let fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        let path = megacd(&fx, format, "Game", &disc_files(&data, &audio));
+        let never = AtomicBool::new(false);
+        let disc = read_archived_disc(&path, &never).unwrap().unwrap().unwrap();
+        assert_eq!(disc.main.entry, "Game/Game.cue", "{format:?}");
+        assert_eq!(disc.tracks.len(), 2);
+        assert_eq!(disc.tracks[1].size, 4704);
+        assert_eq!(disc.tracks[1].crc32, Some(crc32fast::hash(&data)));
+
+        let cart = megacd(&fx, format, "Cart", &[("a.md", &data)]);
+        assert_eq!(read_archived_disc(&cart, &never).unwrap(), None);
+
+        let cancelled = AtomicBool::new(true);
+        let stopped = read_archived_disc(&path, &cancelled);
+        assert!(
+            matches!(stopped, Err(LibraryError::Cancelled)),
+            "{stopped:?}"
+        );
+
+        let broken = fx.roms.join(format!("broken.{}", format.ext()));
+        write(&broken, b"not an archive");
+        let error = read_archived_disc(&broken, &never);
+        assert!(
+            matches!(error, Err(LibraryError::Archive { .. })),
+            "{error:?}"
+        );
+        let absent = fx.roms.join(format!("absent.{}", format.ext()));
+        let error = read_archived_disc(&absent, &never);
+        assert!(matches!(error, Err(LibraryError::Io { .. })), "{error:?}");
+    }
+}
+
+// ---- the .cue ----
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+#[test]
+fn only_the_names_of_the_file_lines_change() {
+    let cue =
+        b"\xEF\xBB\xBFREM FILE \"kept\"\r\n  file \"sub\\A.bin\"   BINARY\r\nFILE b.BIN BINARY\n\
+FILE same.bin BINARY\r\n    INDEX 01 00:00:00\r\nFILE \"sub/A.bin\" BINARY";
+    let files = pairs(&[
+        ("d/same.bin", "same.bin"),
+        ("d/B.bin", "B_2.bin"),
+        ("d/a.bin", "a.bin"),
+        ("d/unused.bin", "unused.bin"),
+    ]);
+    let out = rewrite_cue(cue, &files).unwrap();
+    let expected: &[u8] =
+        b"\xEF\xBB\xBFREM FILE \"kept\"\r\n  file \"a.bin\"   BINARY\r\nFILE \"B_2.bin\" BINARY\n\
+FILE same.bin BINARY\r\n    INDEX 01 00:00:00\r\nFILE \"a.bin\" BINARY";
+    assert_eq!(
+        String::from_utf8_lossy(&out.text),
+        String::from_utf8_lossy(expected)
+    );
+    assert_eq!(out.text, expected);
+    assert_eq!(out.cited, [2, 1, 0]);
+}
+
+#[test]
+fn the_exact_name_wins_over_another_case() {
+    let files = pairs(&[("T.BIN", "upper"), ("t.bin", "lower")]);
+    let out = rewrite_cue(b"FILE \"t.bin\" BINARY\n", &files).unwrap();
+    assert_eq!(out.cited, [1]);
+    assert_eq!(out.text, b"FILE \"lower\" BINARY\n");
+}
+
+#[test]
+fn a_latin_1_cue_stays_latin_1_unless_a_name_does_not_fit() {
+    let cue = b"REM \xE9t\xE9\rFILE \"x/\xE9.bin\" BINARY\r";
+    let out = rewrite_cue(cue, &pairs(&[("é.bin", "è.bin")])).unwrap();
+    assert_eq!(out.text, b"REM \xE9t\xE9\rFILE \"\xE8.bin\" BINARY\r");
+    let out = rewrite_cue(cue, &pairs(&[("é.bin", "œ.bin")])).unwrap();
+    assert_eq!(out.text, "REM été\rFILE \"œ.bin\" BINARY\r".as_bytes());
+}
+
+#[test]
+fn an_unusable_cue_is_refused_without_any_path() {
+    let files = pairs(&[("t.bin", "t.bin")]);
+    let absent = rewrite_cue(b"FILE \"C:\\games\\gone.bin\" BINARY\n", &files).unwrap_err();
+    assert_eq!(
+        absent,
+        "le fichier .cue cite « gone.bin », absent de l'archive"
+    );
+    assert!(rewrite_cue(b"FILE \"../..\" BINARY\n", &files).is_err());
+    assert!(
+        rewrite_cue(b"FILE \"t.bin BINARY\n", &files).is_err(),
+        "no closing quote"
+    );
+    assert!(rewrite_cue(b"REM nothing\n", &files).is_err());
+    let mut big = b"FILE \"t.bin\" BINARY\n".to_vec();
+    big.resize(64 * 1024 + 1, b' ');
+    assert!(rewrite_cue(&big, &files).is_err());
+    let many: Vec<_> = (0..100).map(|i| format!("{i}.bin")).collect();
+    let files: Vec<_> = many.iter().map(|n| (n.clone(), n.clone())).collect();
+    let cue: String = many
+        .iter()
+        .map(|n| format!("FILE \"{n}\" BINARY\n"))
+        .collect();
+    assert!(rewrite_cue(cue.as_bytes(), &files).is_err());
+}
+
+// ---- the scan ----
+
+#[test]
+fn a_mega_cd_in_its_folder_is_listed_without_being_extracted() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        let path = megacd(&fx, format, "Game (Europe)", &disc_files(&data, &audio));
+        let report = fx.scan();
+        assert!(report.errors.is_empty(), "{format:?}: {report:?}");
+        assert_eq!((report.added, report.unclassified), (1, 0));
+        let g = fx.game(&format!("Game (Europe).{}", format.ext()));
+        assert_eq!(g.system, "megacd");
+        assert_eq!(g.path, path);
+        assert_eq!(g.entry.as_deref(), Some("Game/Game.cue"));
+        assert_eq!((g.size, g.crc32), (4704, Some(crc32fast::hash(&data))));
+        assert_eq!(g.sha1, None);
+        assert_eq!(g.title, "Game (Europe)");
+        assert_eq!(g.region, Some(DiscRegion::Europe));
+        assert!(!g.needs_32x);
+        assert!(g.media.is_empty());
+
+        let again = fx.scan();
+        assert_eq!((again.unchanged, again.added, again.updated), (1, 0, 0));
+        assert_eq!(fx.lib.games().unwrap(), [g]);
+    }
+}
+
+#[test]
+fn the_first_track_names_the_game_through_the_redump_dat() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        fx.lib
+            .import_dat("megacd", &redump("Dune (Europe)", &data), None)
+            .unwrap();
+        megacd(&fx, format, "dune", &disc_files(&data, &audio));
+        fx.scan();
+        let g = fx.game(&format!("dune.{}", format.ext()));
+        assert_eq!(g.title, "Dune (Europe)", "{format:?}");
+        assert_eq!(g.identification, Identification::Crc32Size);
+        assert_eq!(g.region, Some(DiscRegion::Europe));
+    }
+}
+
+#[test]
+fn the_first_track_is_the_only_one_or_the_one_named_track_1() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (a, b) = (noise(4704, 1), noise(2352, 2));
+        megacd(&fx, format, "only", &[("x.cue", CUE), ("x.bin", &a)]);
+        megacd(
+            &fx,
+            format,
+            "padded",
+            &[
+                ("x.cue", CUE),
+                ("z (Track 02).bin", &b),
+                ("z (Track 01).bin", &a),
+            ],
+        );
+        megacd(
+            &fx,
+            format,
+            "unnamed",
+            &[("x.cue", CUE), ("data.bin", &a), ("music.bin", &b)],
+        );
+        let report = fx.scan();
+        assert!(report.errors.is_empty(), "{report:?}");
+        for stem in ["only", "padded"] {
+            let g = fx.game(&format!("{stem}.{}", format.ext()));
+            assert_eq!(
+                (g.size, g.crc32),
+                (4704, Some(crc32fast::hash(&a))),
+                "{stem}"
+            );
+        }
+        let g = fx.game(&format!("unnamed.{}", format.ext()));
+        assert_eq!(g.crc32, None, "{format:?}");
+    }
+}
+
+#[test]
+fn a_32x_name_marks_the_cd_and_a_changed_archive_is_read_again() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        let path = megacd(
+            &fx,
+            format,
+            "Game (Sega CD 32X)",
+            &disc_files(&data, &audio),
+        );
+        fx.scan();
+        let name = format!("Game (Sega CD 32X).{}", format.ext());
+        assert!(fx.game(&name).needs_32x, "{format:?}");
+
+        let other = noise(7056, 3);
+        write(&path, &format.pack(&disc_files(&other, &audio)));
+        set_mtime(&path, 1_000);
+        assert_eq!(fx.scan().updated, 1);
+        assert_eq!(fx.game(&name).crc32, Some(crc32fast::hash(&other)));
+    }
+}
+
+#[test]
+fn an_archive_without_a_row_is_read_on_the_next_scan() {
+    // What 8.1.0 left behind: it refused the archive and stored nothing.
+    for format in BOTH {
+        let mut fx = Base::on_disk();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        megacd(&fx, format, "Old", &disc_files(&data, &audio));
+        fx.scan();
+        fx.sql("DELETE FROM game");
+        assert_eq!(fx.scan().added, 1, "{format:?}");
+    }
+}
+
+#[test]
+fn a_refused_mega_cd_archive_says_why() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let data = noise(4704, 1);
+        let two: [(&str, &[u8]); 4] = [
+            ("a.cue", CUE),
+            ("a.bin", &data),
+            ("b.cue", CUE),
+            ("b.bin", &data),
+        ];
+        megacd(&fx, format, "two", &two);
+        let same: [(&str, &[u8]); 3] = [("a.cue", CUE), ("x/t.bin", &data), ("y/t.bin", &data)];
+        megacd(&fx, format, "same", &same);
+        let report = fx.scan();
+        assert!(fx.lib.games().unwrap().is_empty(), "{format:?}");
+        let error = |stem: &str| {
+            let name = format!("{stem}.{}", format.ext());
+            report
+                .errors
+                .iter()
+                .find(|(p, _)| p.file_name().unwrap() == name.as_str())
+                .map(|(_, m)| m.as_str())
+        };
+        assert_eq!(
+            error("two"),
+            Some(ArchivedDiscRefusal::SeveralDiscs.message())
+        );
+        assert_eq!(error("same"), Some(ArchivedDiscRefusal::SameName.message()));
+    }
+}
+
+#[test]
+fn an_encrypted_track_refuses_the_cd() {
+    let mut fx = Base::in_memory();
+    let data = noise(4704, 1);
+    let mut zip = zip_bytes(&[("a.cue", CUE), ("a.bin", &data)]);
+    // Bit 0 of the flags of the second central directory record.
+    let records: Vec<usize> = zip
+        .windows(4)
+        .enumerate()
+        .filter(|(_, w)| *w == b"PK\x01\x02")
+        .map(|(i, _)| i)
+        .collect();
+    zip[records[1] + 8] |= 1;
+    write(&fx.roms.join("megacd").join("locked.zip"), &zip);
+    let report = fx.scan();
+    assert!(fx.lib.games().unwrap().is_empty());
+    assert!(
+        report.errors[0].1.starts_with("archive chiffrée"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_cd_archive_may_exceed_the_bound_of_the_other_archives() {
+    let mut fx = Base::in_memory();
+    let (data, audio) = (noise(4704, 1), noise(2352, 2));
+    for (stem, files) in [
+        ("cd", &disc_files(&data, &audio)[..]),
+        ("cart", &[("a.md", &data[..])][..]),
+    ] {
+        // Trailing bytes are harmless in a .7z; the file stays sparse.
+        let path = megacd(&fx, Format::SevenZ, stem, files);
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_len(MAX_ARCHIVE_FILE_BYTES + 1).unwrap();
+    }
+    let report = fx.scan();
+    assert!(fx.find("cd.7z").is_some(), "{report:?}");
+    assert!(fx.find("cart.7z").is_none());
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(report.errors[0].1, "archive trop grosse");
+}
+
+// ---- the 32X mark found once the CD is extracted ----
+
+#[test]
+fn the_32x_mark_is_stored_for_an_unchanged_file_only() {
+    let mut fx = Base::in_memory();
+    let (data, audio) = (noise(4704, 1), noise(2352, 2));
+    let path = megacd(&fx, Format::SevenZ, "Game", &disc_files(&data, &audio));
+    fx.scan();
+    let id = fx.game("Game.7z").id;
+    assert!(!fx.lib.set_needs_32x(GameId(id.0 + 100)).unwrap());
+
+    let original = fs::metadata(&path).unwrap().modified().unwrap();
+    set_mtime(&path, 1_000);
+    assert!(!fx.lib.set_needs_32x(id).unwrap(), "another date");
+    assert!(!fx.game("Game.7z").needs_32x);
+
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let size = file.metadata().unwrap().len();
+    file.set_len(size + 1).unwrap();
+    file.set_modified(original).unwrap();
+    assert!(!fx.lib.set_needs_32x(id).unwrap(), "another size");
+
+    file.set_len(size).unwrap();
+    file.set_modified(original).unwrap();
+    assert!(fx.lib.set_needs_32x(id).unwrap());
+    assert!(fx.game("Game.7z").needs_32x);
+}
