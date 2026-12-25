@@ -73,9 +73,9 @@ l'application s'en souvient.
 
 | Version | Contenu | État |
 |---|---|---|
-| 8.0, 8.1 | Jeux et CD en archive | livrées |
+| 8.0, 8.1 | Supports de stockage archivés/compressés | livrées |
 | 8.2 | Interface en anglais | prévue |
-| 8.3 | Confort au quotidien | prévue |
+| 8.3 | Confort au quotidien : écrans moins denses (onglets, volet repliable), jaquettes mieux trouvées, fiche « Infos » d'un jeu | prévue |
 | 8.4 | Machines à CD. Prévues aux essais : PC Engine CD, Amiga CD32, Neo Geo CD | prévue |
 | 8.5 | Arcade. Prévus aux essais : FinalBurn Neo (Neo Geo, CPS2), MAME 2003-Plus | prévue |
 | 8.6 | Ordinateurs. Prévus aux essais : Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | prévue |
