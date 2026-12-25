@@ -64,6 +64,10 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 | ZX Spectrum | prévu en 8.6 | — | à choisir | **à fournir** |
 | Apple II | prévu en 8.6 | — | à trouver | **à fournir** |
 | Atari 800 | prévu en 8.6 | — | atari800 | **à fournir** |
+| Nintendo 64 | prévu en 9.1 | — | mupen64plus_next | aucun |
+| Dreamcast | prévu en 9.2 | — | flycast | facultatif, à vérifier |
+| PSP | prévu en 9.4 | — | ppsspp | aucun, à vérifier |
+| Saturn | prévu en 9.4 | — | à choisir | à préciser |
 
 Pour les systèmes prévus, le core et les fichiers à fournir peuvent encore changer.
 
