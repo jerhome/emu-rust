@@ -27,7 +27,7 @@ use crate::GameContent;
 use crate::archived_disc::{DiscFailure, FoundDisc, ProbedDisc};
 use crate::content::{has_7z_ext, has_zip_ext, playlist_lists_7z};
 use crate::cores_ui;
-use crate::lang::Message;
+use crate::lang::{self, Lang, Message};
 use crate::launch_prepare::{
     ContentInput, Plan, PrepareInput, PreparedGame, ResolvedLaunch, core_extensions,
     may_need_preparation, needs_plan, plan, prepare_options, throttled,
@@ -308,7 +308,8 @@ impl LibraryUi {
                 Ok(None) => return Some(request),
                 Err(e) => {
                     let why = crate::ui::text::launch_error(&e);
-                    let message = self.for_user(&text::launch_failed(&request.title, &why).into());
+                    let why = why.shown(Lang::Fr);
+                    let message = self.for_user(&text::launch_failed(&request.title, why).into());
                     self.abort_preparation(message);
                     return None;
                 }
@@ -547,10 +548,9 @@ impl LibraryUi {
             ui.vertical(|ui| match progress.filter(|p| p.total > 0 && !cancelling) {
                 #[allow(clippy::cast_precision_loss)] // display only
                 Some(p) => {
-                    ui.add(
-                        ProgressBar::new(p.done as f32 / p.total as f32)
-                            .text(cores_ui::text::progress(p.done, Some(p.total))),
-                    );
+                    ui.add(ProgressBar::new(p.done as f32 / p.total as f32).text(
+                        cores_ui::text::progress(lang::of(ui.ctx()), p.done, Some(p.total)),
+                    ));
                     let entry = crate::ui::text::sanitize_core_line(&p.entry);
                     ui.add(Label::new(RichText::new(entry).small().weak()).truncate());
                 }
@@ -784,7 +784,7 @@ impl LibraryUi {
     fn disc_failed(&mut self, title: &str, failure: &DiscFailure) {
         match failure {
             DiscFailure::Cancelled => self.end_cancelled_with(text::DISC_CANCELLED),
-            DiscFailure::Refused(why) => self.fail_preparation(title, &why.as_str().into()),
+            DiscFailure::Refused(why) => self.fail_preparation(title, why),
         }
     }
 
@@ -849,7 +849,7 @@ impl LibraryUi {
                     &input.spec,
                     &e,
                 );
-                self.fail_preparation(&request.title, &why.into());
+                self.fail_preparation(&request.title, &why);
             }
             None => self.fail_preparation(&request.title, &text::PREPARE_STOPPED.into()),
         }

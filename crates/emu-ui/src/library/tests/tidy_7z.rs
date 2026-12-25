@@ -146,7 +146,7 @@ impl Rig {
     /// Settings, « Ranger les ROMs… », then the preview.
     fn preview(&mut self) {
         self.h.ui.set_page(Page::Settings);
-        self.press(tidy_text::OPEN_TIDY);
+        self.press(tidy_text::OPEN_TIDY.get(Lang::Fr));
         self.until("the preview", |r| {
             matches!(r.h.ui.tidy.stage, Stage::Preview(_))
         });
@@ -167,7 +167,7 @@ fn a_tidying_and_its_undo_are_refused_during_an_extraction() {
     let mut r = rig();
     list(&r.metroid().path);
     r.h.ui.set_page(Page::Settings);
-    r.focus(tidy_text::OPEN_TIDY);
+    r.focus(tidy_text::OPEN_TIDY.get(Lang::Fr));
     launch_then_enter(&mut r);
     assert!(r.status().contains(IN_PROGRESS), "{}", r.status());
     assert!(matches!(r.h.ui.tidy.stage, Stage::Idle));
@@ -377,7 +377,7 @@ fn a_cache_too_small_can_be_copied_and_is_in_the_journal() {
         let logged = LogBuffer::global()
             .snapshot(0)
             .into_iter()
-            .any(|l| l.level == LogLevel::Error && l.message.contains(&message));
+            .any(|l| l.level == LogLevel::Error && l.message.contains("takes 2501 MB"));
         assert!(logged, "in the Journal");
         r.press(crate::ui::text::COPY.get(Lang::Fr));
         assert_eq!(r.message(), message, "still open");

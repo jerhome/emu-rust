@@ -60,7 +60,13 @@ fn altered_core_is_never_loaded() {
     let LaunchCheck::Failed(CoreError::Tampered { .. }) = &check else {
         panic!("{check:?}");
     };
-    assert!(check.blocking_message().unwrap().contains("Réinstaller"));
+    assert!(
+        check
+            .blocking_message()
+            .unwrap()
+            .shown(crate::lang::Lang::Fr)
+            .contains("Réinstaller")
+    );
     // Not held in use: the user may reinstall it.
     assert!(manager.remove(&id("gambatte")).is_ok());
 }
@@ -115,7 +121,13 @@ fn plan_launch_picks_installed_proposes_or_gives_up() {
         GameNeeds::default(),
     );
     assert!(matches!(check, LaunchCheck::NoCore));
-    assert!(check.blocking_message().unwrap().contains("Aucun core"));
+    assert!(
+        check
+            .blocking_message()
+            .unwrap()
+            .shown(crate::lang::Lang::Fr)
+            .contains("Aucun core")
+    );
     // Game Boy: gambatte is installed but altered → refused, never silently replaced by another core.
     let check = plan_launch(
         manager,
@@ -380,7 +392,11 @@ fn remove_and_pin_run_in_jobs() {
     cores.manager().unwrap().set_in_use(Some(id("gambatte")));
     cores.apply(RowAction::Remove(id("gambatte")), &ctx);
     settle(&ctx, &mut cores);
-    assert!(cores.errors[&id("gambatte")].contains("utilisation"));
+    assert!(
+        cores.errors[&id("gambatte")]
+            .shown(crate::lang::Lang::Fr)
+            .contains("utilisation")
+    );
 }
 
 #[test]
@@ -402,7 +418,11 @@ fn rollback_of_altered_core_offers_reinstall() {
     cores.apply(RowAction::Rollback(id("gambatte")), &ctx);
     settle(&ctx, &mut cores);
     assert!(cores.offer_reinstall.contains(&id("gambatte")));
-    assert!(cores.errors[&id("gambatte")].contains("Réinstaller"));
+    assert!(
+        cores.errors[&id("gambatte")]
+            .shown(crate::lang::Lang::Fr)
+            .contains("Réinstaller")
+    );
     // The row renders with the button; starting an install clears the offer.
     let _ = pass(&ctx, &mut cores);
     cores.apply(RowAction::Install(id("gambatte")), &ctx);

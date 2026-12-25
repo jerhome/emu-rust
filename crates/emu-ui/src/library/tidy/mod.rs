@@ -480,7 +480,11 @@ pub(super) struct TidyUi {
     pub back_to: Option<super::Page>,
     /// The switch analysis finished: the preview needs the settings (read by the page, which owns the config).
     pub switch_ready: Option<Box<switch::SwitchAnalysis>>,
+    /// What the user changed in the settings during a run, to write once it is over.
+    pub kept_changes: Vec<ConfigChange>,
 }
+
+pub(super) type ConfigChange = Box<dyn Fn(&mut crate::config::Config)>;
 
 impl TidyUi {
     pub(super) fn busy(&self) -> bool {
@@ -488,6 +492,10 @@ impl TidyUi {
             self.stage,
             Stage::Analysing { .. } | Stage::SwitchAnalysing { .. } | Stage::Running { .. }
         )
+    }
+
+    pub(super) fn running(&self) -> bool {
+        matches!(self.stage, Stage::Running { .. })
     }
 
     /// Drains the workers; `true` when something changed.

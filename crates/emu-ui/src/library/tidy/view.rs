@@ -9,7 +9,7 @@ use emu_library::{KeysChoice, SwitchProposal};
 use super::exec::{self, Job, Outcome, RunKind, SwitchRun};
 use super::switch::{self, SwitchMode, SwitchPreview};
 use super::{Choice, Group, Preview, RowKind, Stage, UndoAsk, row_kind, selectable, text};
-use crate::lang;
+use crate::lang::{self, Message};
 use crate::library::{ERROR, Level, LibraryUi, Page, WARNING, notify, weak};
 
 const INFO: egui::Color32 = crate::theme::ACCENT;
@@ -132,14 +132,36 @@ impl LibraryUi {
     /// The switch (or its undo) reached its end: the settings file changed, the catalog is to be published, then
     /// the library is scanned again under it.
     fn after_switch(&mut self) {
-        match crate::config::Config::load(&self.dirs.config_file) {
-            Ok(config) => self.config = config,
-            Err(e) => tracing::warn!("réglages relus après la bascule : {e}"),
-        }
+        self.reread_config();
         self.reload_games();
         self.request_catalog_publication(Some(
             crate::library::custom_systems::AfterPublish::Rescan,
         ));
+    }
+
+    /// The settings a run wrote, with what the user changed meanwhile, which is saved.
+    fn reread_config(&mut self) {
+        let changes = std::mem::take(&mut self.tidy.kept_changes);
+        match crate::config::Config::load(&self.dirs.config_file) {
+            Ok(config) => {
+                self.config = config;
+                for change in &changes {
+                    change(&mut self.config);
+                }
+                if !changes.is_empty() {
+                    self.save_config();
+                }
+            }
+            // Never written over: the file may hold what the run changed.
+            Err(e) => {
+                let e = e.to_string();
+                tracing::warn!("config.toml could not be read again: {e}");
+                if !changes.is_empty() {
+                    let message = Message::new(|l| crate::library::text::save_failed(l, &e));
+                    self.set_status(message, Level::Warn);
+                }
+            }
+        }
     }
 
     /// Capture mode is still analysing (the window is captured once the preview is there).
@@ -156,10 +178,13 @@ impl LibraryUi {
             if !*undo {
                 task.cancel();
             }
-            if !task.wait_end(EXIT_WAIT) {
-                tracing::warn!("{}", text::EXIT_UNFINISHED);
-            }
+            let ended = task.wait_end(EXIT_WAIT);
             self.tidy.stage = Stage::Idle;
+            if !ended {
+                tracing::warn!("{}", text::EXIT_UNFINISHED);
+            } else if !self.tidy.kept_changes.is_empty() {
+                self.reread_config();
+            }
         }
     }
 
@@ -186,6 +211,10 @@ impl LibraryUi {
         if let Some(msg) = super::refusal(self.tidy_busy_state()) {
             self.set_status(msg.to_owned(), Level::Warn);
             return;
+        }
+        // The run may write the settings: what is not saved yet would be lost.
+        if std::mem::take(&mut self.settings.dirty) {
+            self.save_config();
         }
         let undo = matches!(job, Job::Undo { .. });
         let task = exec::spawn_run(self.dirs.clone(), job, notify(ctx));
@@ -218,6 +247,9 @@ impl LibraryUi {
             if exec::settings_may_have_changed(outcome) {
                 self.after_switch();
             } else {
+                if !std::mem::take(&mut self.tidy.kept_changes).is_empty() {
+                    self.save_config();
+                }
                 // Rows were relocated by the run: reload them, then rescan so that the library matches the disk.
                 self.reload_games();
                 self.start_scan(ui.ctx());
@@ -514,7 +546,10 @@ fn bios_section(ui: &mut Ui, p: &Preview, actions: &mut Vec<Action>) {
             }
         });
     }
-    weak(ui, crate::cores_ui::text::NEVER_DOWNLOADED);
+    weak(
+        ui,
+        crate::cores_ui::text::NEVER_DOWNLOADED.get(lang::of(ui.ctx())),
+    );
     ui.separator();
 }
 
@@ -770,7 +805,7 @@ fn report(
             ui.add_space(6.0);
             crate::copyable::copy_button_labelled(
                 ui,
-                crate::ui::text::COPY_REPORT,
+                crate::ui::text::COPY_REPORT.get(lang::of(ui.ctx())),
                 &exec::report_text(lang::of(ui.ctx()), out),
             );
         });

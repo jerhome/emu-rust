@@ -8,6 +8,8 @@ use std::path::Path;
 use emu_assets::bios::{FirmwareAlias, FirmwareCatalogue, Identification, identify_firmware};
 use emu_assets::cores::{PS1_BIOS, Ps1Region, ps1_region_for_name, ps1_wrong_region};
 
+use crate::lang::{Lang, Tr, tr};
+
 /// Cores that look the canonical `scph550x.bin` names up (the targets of an alias).
 pub const PS1_CORES: &str = "swanstation, beetle_psx et pcsx_rearmed";
 
@@ -19,11 +21,11 @@ pub struct Ps1Seen {
     pub copy_of: Option<String>,
 }
 
-pub fn region_label(region: Ps1Region) -> &'static str {
+pub fn region_label(region: Ps1Region) -> Tr {
     match region {
-        Ps1Region::Japan => "Japon",
-        Ps1Region::Usa => "USA",
-        Ps1Region::Europe => "Europe",
+        Ps1Region::Japan => Tr::new("Japon", "Japan"),
+        Ps1Region::Usa => Tr::same("USA"),
+        Ps1Region::Europe => Tr::same("Europe"),
     }
 }
 
@@ -73,7 +75,7 @@ pub fn scan(system_dir: &Path) -> BTreeMap<String, Ps1Seen> {
 pub fn present_suffix(seen: &Ps1Seen) -> String {
     let mut s = String::new();
     if let Some(r) = seen.region {
-        s.push_str(&format!(", {}", region_label(r)));
+        s.push_str(&format!(", {}", region_label(r).get(Lang::Fr)));
     }
     if let Some(model) = &seen.copy_of {
         s.push_str(&format!(", copie de {model}"));
@@ -86,20 +88,20 @@ pub fn alias_line(alias: &FirmwareAlias) -> String {
     format!(
         "{} ({}) — copie sous {}, utilisée par {PS1_CORES}",
         alias.revision,
-        region_label(alias.region),
+        region_label(alias.region).get(Lang::Fr),
         alias.name
     )
 }
 
 /// « BIOS d'une autre région » refinement of a wrong hash on a canonical name, `None` otherwise.
-pub fn wrong_region_text(wanted: &str, md5: &[u8; 16]) -> Option<String> {
+pub fn wrong_region_text(l: Lang, wanted: &str, md5: &[u8; 16]) -> Option<String> {
     let found = ps1_wrong_region(wanted, md5)?;
     let expected = Ps1Region::from_canonical_file(wanted)?;
-    Some(format!(
-        "BIOS d'une autre région ({}) : {} attendu ici ({})",
-        region_label(found),
-        region_label(expected),
-        wanted
+    let (found, expected) = (region_label(found).get(l), region_label(expected).get(l));
+    Some(tr!(
+        l,
+        "BIOS d'une autre région ({found}) : {expected} attendu ici ({wanted})",
+        "BIOS of another region ({found}): {expected} expected here ({wanted})"
     ))
 }
 
@@ -164,14 +166,14 @@ mod tests {
     #[test]
     fn wrong_region_text_only_for_a_known_other_region() {
         let europe = md5_of("scph1002.bin");
-        let t = wrong_region_text("scph5501.bin", &europe).unwrap();
+        let t = wrong_region_text(Lang::Fr, "scph5501.bin", &europe).unwrap();
         assert!(
             t.contains("autre région (Europe)") && t.contains("USA"),
             "{t}"
         );
-        assert_eq!(wrong_region_text("scph5502.bin", &europe), None);
-        assert_eq!(wrong_region_text("scph5501.bin", &[0; 16]), None);
-        assert_eq!(wrong_region_text("autre.bin", &europe), None);
+        assert_eq!(wrong_region_text(Lang::Fr, "scph5502.bin", &europe), None);
+        assert_eq!(wrong_region_text(Lang::Fr, "scph5501.bin", &[0; 16]), None);
+        assert_eq!(wrong_region_text(Lang::Fr, "autre.bin", &europe), None);
     }
 
     #[test]

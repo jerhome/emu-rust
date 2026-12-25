@@ -16,10 +16,10 @@ use emu_assets::jobs::{Job, JobEvent};
 
 use super::{DOWNLOAD_TIMEOUT, ERROR, GOOD, WARNING, text};
 use crate::config::DataDirs;
-use crate::lang::Lang;
+use crate::lang::{self, Lang, Message};
 
 /// Opens the free BIOS manager of the system directory (no network). Shared with the CLI.
-pub fn open_free_bios_manager(dirs: &DataDirs) -> Result<Arc<FreeBiosManager>, String> {
+pub fn open_free_bios_manager(dirs: &DataDirs) -> Result<Arc<FreeBiosManager>, Message> {
     let http = HttpClient::new(HttpConfig {
         timeout: DOWNLOAD_TIMEOUT,
         ..HttpConfig::default()
@@ -27,7 +27,7 @@ pub fn open_free_bios_manager(dirs: &DataDirs) -> Result<Arc<FreeBiosManager>, S
     .map_err(|e| format!("client HTTP : {e}"))?;
     FreeBiosManager::open(&dirs.system, http)
         .map(Arc::new)
-        .map_err(|e| format!("BIOS libres : {e}"))
+        .map_err(|e| format!("BIOS libres : {e}").into())
 }
 
 struct Install {
@@ -43,7 +43,7 @@ pub(crate) struct BiosDone {
     pub bios: String,
     pub variant: String,
     pub ok: bool,
-    pub error: Option<String>,
+    pub error: Option<Message>,
 }
 
 pub(crate) struct BiosUi {
@@ -207,7 +207,7 @@ impl BiosUi {
             bios: id,
             variant: install.variant,
             ok: result.is_ok(),
-            error,
+            error: error.map(Message::from),
         });
         self.dirty = true;
     }
@@ -246,7 +246,11 @@ impl BiosUi {
         for i in 0..self.catalogue.len() {
             self.row(ui, ctx, i);
         }
-        ui.label(RichText::new(text::BIOS_NOTE).small().weak());
+        ui.label(
+            RichText::new(text::bios_note(lang::of(ui.ctx())))
+                .small()
+                .weak(),
+        );
     }
 
     fn row(&mut self, ui: &mut Ui, ctx: &egui::Context, i: usize) {
@@ -294,7 +298,7 @@ impl BiosUi {
             ui.colored_label(color, status);
             if bios.variants.len() > 1 {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(text::BIOS_VARIANT);
+                    ui.label(text::BIOS_VARIANT.get(lang::of(ui.ctx())));
                     self.variant_picker(ui, i, !busy);
                 });
             }
@@ -305,10 +309,10 @@ impl BiosUi {
                     ui.label(if soundfont {
                         text::SOUNDFONT_INSTALLING
                     } else {
-                        text::BIOS_INSTALLING
+                        text::BIOS_INSTALLING.get(lang::of(ui.ctx()))
                     });
                     if let Some(p) = progress {
-                        ui.label(text::progress(p.done, p.total));
+                        ui.label(text::progress(lang::of(ui.ctx()), p.done, p.total));
                     }
                     if ui.button(text::CANCEL).clicked() {
                         self.cancel();

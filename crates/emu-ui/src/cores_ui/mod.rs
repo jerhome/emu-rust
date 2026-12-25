@@ -39,7 +39,7 @@ use self::rows::{Checks, CoreRow, CoreState, RowFilter, Scope, recommended_missi
 use crate::Config;
 use crate::config::DataDirs;
 use crate::config_library::CoresConfig;
-use crate::lang::Lang;
+use crate::lang::{self, Lang, Message};
 use crate::ui::text::sanitize_core_text;
 
 /// Core zips are large: the default 60 s of cover downloads is too short.
@@ -50,7 +50,7 @@ const GOOD: Color32 = crate::theme::OK;
 const INFO: Color32 = crate::theme::ACCENT;
 
 /// Opens the core manager for `dirs` / `config` (no network). Shared with the CLI.
-pub fn open_core_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreManager>, String> {
+pub fn open_core_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreManager>, Message> {
     let platform = Platform::current().ok_or(
         "gestionnaire de cores indisponible sur cette plate-forme (cores manuels uniquement)",
     )?;
@@ -70,7 +70,7 @@ pub fn open_core_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreMan
     };
     CoreManager::open(core_dirs, platform, source, http)
         .map(Arc::new)
-        .map_err(|e| format!("gestionnaire de cores : {e}"))
+        .map_err(|e| format!("gestionnaire de cores : {e}").into())
 }
 
 /// Built-in preferences plus `[cores.preferred]` (keys are library system ids, converted to database names).
@@ -169,12 +169,12 @@ pub(crate) enum InstallState {
     /// Downloading: `(done, total)` bytes once known.
     Running(Option<(u64, Option<u64>)>),
     /// The last attempt failed; message ready to show.
-    Failed(String),
+    Failed(Message),
 }
 
 pub(crate) struct CoresUi {
     manager: Option<Arc<CoreManager>>,
-    init_error: Option<String>,
+    init_error: Option<Message>,
     system_dir: std::path::PathBuf,
     prefs: CorePreferences,
     snapshot: Option<Snapshot>,
@@ -182,7 +182,7 @@ pub(crate) struct CoresUi {
     filter: RowFilter,
     refresh: Option<Job<Result<RemoteCatalog, CoreError>>>,
     refresh_progress: Option<Progress>,
-    refresh_error: Option<String>,
+    refresh_error: Option<Message>,
     installs: BTreeMap<CoreId, Running>,
     ops: BTreeMap<CoreId, Op>,
     /// Cores whose rollback found an altered file: the row offers « Réinstaller ».
@@ -191,7 +191,7 @@ pub(crate) struct CoresUi {
     completed: Vec<(CoreId, bool)>,
     /// Installs waiting for the first catalog.
     queued: Vec<CoreId>,
-    errors: BTreeMap<CoreId, String>,
+    errors: BTreeMap<CoreId, Message>,
     confirm_remove: Option<CoreId>,
     detail: Option<CoreId>,
     /// Firmware of the core shown in `detail`, computed once when it opens (MD5 of BIOS files: not per frame).
@@ -226,7 +226,7 @@ impl CoresUi {
             preferences(&config.cores),
         );
         let bios = open_free_bios_manager(dirs)
-            .inspect_err(|e| tracing::warn!("{e}"))
+            .inspect_err(|e| tracing::warn!("{}", e.log()))
             .ok();
         ui.bios = BiosUi::new(bios, config.computer.emutos_variant.as_deref());
         ui.set_cache_dir(dirs.cache_dir());
@@ -236,7 +236,7 @@ impl CoresUi {
 
     pub(crate) fn new(
         manager: Option<Arc<CoreManager>>,
-        init_error: Option<String>,
+        init_error: Option<Message>,
         system_dir: std::path::PathBuf,
         prefs: CorePreferences,
     ) -> Self {
@@ -330,8 +330,8 @@ impl CoresUi {
     }
 
     /// Last failed catalog refresh (no network, server down): queued installs were dropped.
-    pub(crate) fn refresh_error(&self) -> Option<&str> {
-        self.refresh_error.as_deref()
+    pub(crate) fn refresh_error(&self) -> Option<&Message> {
+        self.refresh_error.as_ref()
     }
 
     /// Installs `id` now, or as soon as the catalog is known (checked first when there is none).
@@ -441,7 +441,7 @@ impl CoresUi {
                 }
                 Err(e) => {
                     self.queued.clear();
-                    self.refresh_error = Some(text::error(&e));
+                    self.refresh_error = Some(text::error(&e).into());
                 }
             }
         }
@@ -466,7 +466,7 @@ impl CoresUi {
             self.dirty = true;
             self.completed.push((id.clone(), result.is_ok()));
             if let Err(e) = result {
-                self.errors.insert(id, text::error(&e));
+                self.errors.insert(id, text::error(&e).into());
             }
         }
         let mut finished: Vec<(CoreId, OpKind, Result<(), CoreError>)> = Vec::new();
@@ -491,11 +491,11 @@ impl CoresUi {
                 Ok(()) => {}
                 Err(CoreError::Tampered { .. }) if kind == OpKind::Rollback => {
                     self.errors
-                        .insert(id.clone(), text::ROLLBACK_TAMPERED.to_owned());
+                        .insert(id.clone(), text::ROLLBACK_TAMPERED.into());
                     self.offer_reinstall.insert(id);
                 }
                 Err(e) => {
-                    self.errors.insert(id, text::error(&e));
+                    self.errors.insert(id, text::error(&e).into());
                 }
             }
         }
@@ -621,7 +621,7 @@ impl CoresUi {
         if self.manager.is_none() {
             ui.colored_label(ERROR, text::NO_MANAGER);
             if let Some(e) = &self.init_error {
-                ui.label(e);
+                ui.label(e.shown(lang::of(ui.ctx())));
             }
             if ui.button(text::BACK).clicked() || escape {
                 event = Some(CoresEvent::Back);
@@ -735,7 +735,10 @@ impl CoresUi {
             {
                 self.start_refresh(ctx);
             }
-            if ui.button(text::IMPORT_BUTTON).clicked() {
+            if ui
+                .button(text::IMPORT_BUTTON.get(lang::of(ui.ctx())))
+                .clicked()
+            {
                 self.import.start(None);
             }
             if ui.button(text::ADD_BUTTON).clicked() {
@@ -768,7 +771,7 @@ impl CoresUi {
             ui.horizontal(|ui| {
                 ui.label(text::REFRESHING);
                 match self.refresh_progress {
-                    Some(p) => ui.label(text::progress(p.done, p.total)),
+                    Some(p) => ui.label(text::progress(lang::of(ui.ctx()), p.done, p.total)),
                     None => ui.spinner(),
                 };
             });
@@ -777,7 +780,8 @@ impl CoresUi {
             }
         }
         if let Some(e) = &self.refresh_error {
-            crate::copyable::message(ui, ERROR, e);
+            let l = lang::of(ui.ctx());
+            crate::copyable::message(ui, ERROR, e.shown(l));
         }
     }
 
@@ -847,7 +851,7 @@ impl CoresUi {
                 } else {
                     text::IMPORT_BUTTON
                 };
-                if ui.small_button(label).clicked() {
+                if ui.small_button(label.get(lang::of(ui.ctx()))).clicked() {
                     self.import.start(Some(wanted.to_owned()));
                 }
             }
@@ -895,14 +899,21 @@ impl CoresUi {
                     ui.label(label.weak());
                 } else {
                     ui.colored_label(INFO, label);
-                    if ui.small_button(text::IMPORT_BUTTON).clicked() {
+                    if ui
+                        .small_button(text::IMPORT_BUTTON.get(lang::of(ui.ctx())))
+                        .clicked()
+                    {
                         import = Some(file.clone());
                     }
                 }
             });
         }
         if lines.iter().any(|(_, _, s)| *s != HintState::Present) {
-            ui.label(RichText::new(text::NEVER_DOWNLOADED).small().weak());
+            ui.label(
+                RichText::new(text::NEVER_DOWNLOADED.get(lang::of(ui.ctx())))
+                    .small()
+                    .weak(),
+            );
         }
         if let Some(file) = import {
             self.import.start(Some(file));
@@ -1083,7 +1094,8 @@ impl CoresUi {
             }
             self.enhancement_lines(ui, &row.id);
             if let Some(e) = self.errors.get(&row.id) {
-                crate::copyable::message(ui, ERROR, e);
+                let l = lang::of(ui.ctx());
+                crate::copyable::message(ui, ERROR, e.shown(l));
             }
             let op = self.ops.get(&row.id).map(|o| o.kind);
             if op.is_none()
@@ -1105,11 +1117,11 @@ impl CoresUi {
                             ui.add(
                                 egui::ProgressBar::new(f)
                                     .desired_width(240.0)
-                                    .text(text::progress(done, Some(t))),
+                                    .text(text::progress(lang::of(ui.ctx()), done, Some(t))),
                             );
                         }
                         Some(p) => {
-                            ui.label(text::progress(p.done, p.total));
+                            ui.label(text::progress(lang::of(ui.ctx()), p.done, p.total));
                         }
                         None => {
                             ui.spinner();

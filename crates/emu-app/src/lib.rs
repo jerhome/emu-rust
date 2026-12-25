@@ -156,7 +156,7 @@ fn build_options(cli: cli::Cli, lang: Lang) -> Result<emu_ui::LaunchOptions, Str
         // DOS: a game folder (snapshot built here, with progress) or `JEU/START.EXE`; `.conf` refused.
         [one] => match emu_ui::dos_cli_content(one, &core, &config) {
             Some(content) => {
-                let content = content?;
+                let content = content.map_err(|e| e.shown(lang).to_owned())?;
                 let mut percent = Percent::default();
                 let built = emu_ui::prepare_dos_snapshot(
                     &core,
@@ -166,7 +166,7 @@ fn build_options(cli: cli::Cli, lang: Lang) -> Result<emu_ui::LaunchOptions, Str
                     &mut |done, total| percent.show(done, total),
                 );
                 percent.end();
-                built?;
+                built.map_err(|e| e.shown(lang).to_owned())?;
                 content
             }
             None => emu_ui::GameContent::Files(cli.roms),
@@ -299,9 +299,12 @@ fn report(
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             if let Some(message) = emu_ui::extraction_error(&e) {
-                return fail(flavor, &message);
+                return fail(flavor, message.shown(Lang::Fr));
             }
-            let mut message = e.to_string();
+            let mut message = match &e {
+                emu_ui::UiError::Content(message) => message.shown(Lang::Fr).to_owned(),
+                other => other.to_string(),
+            };
             if matches!(e, emu_ui::UiError::Runtime(_)) {
                 message = format!("{message}\n{}", diagnostics::failure_hint(e.core_error()));
             }

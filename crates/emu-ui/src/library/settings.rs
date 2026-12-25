@@ -10,7 +10,7 @@ use emu_library::systems;
 
 use super::{Level, LibraryUi, Page, text, weak};
 use crate::config_library::{IgdbConfig, MIN_ARCHIVE_CACHE_MB, ScreenScraperConfig};
-use crate::lang;
+use crate::lang::{self, Tr};
 
 const KNOWN_SOURCES: [&str; 3] = ["libretro", "screenscraper", "igdb"];
 
@@ -87,7 +87,7 @@ pub(super) fn sources_from_rows(rows: &[(String, bool)]) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn secret_label(s: &Secret) -> &'static str {
+pub(super) fn secret_label(s: &Secret) -> Tr {
     if s.is_empty() {
         text::SECRET_UNSET
     } else {
@@ -203,7 +203,7 @@ impl LibraryUi {
         });
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                let back = ui.button(text::BACK);
+                let back = ui.button(crate::ui::text::BACK.get(lang::of(ui.ctx())));
                 if std::mem::take(&mut self.settings.focus_first) {
                     back.request_focus();
                 }
@@ -281,17 +281,23 @@ impl LibraryUi {
             if ui
                 .add_enabled(
                     !self.capture,
-                    Button::new(super::tidy::text::CREATE_FOLDERS),
+                    Button::new(super::tidy::text::CREATE_FOLDERS.get(lang::of(ui.ctx()))),
                 )
                 .clicked()
             {
                 self.create_system_folders();
             }
-            if ui.button(super::tidy::text::OPEN_TIDY).clicked() {
+            if ui
+                .button(super::tidy::text::OPEN_TIDY.get(lang::of(ui.ctx())))
+                .clicked()
+            {
                 self.start_tidy(ctx);
             }
         });
-        weak(ui, super::tidy::text::TIDY_SETTINGS_NOTE);
+        weak(
+            ui,
+            super::tidy::text::TIDY_SETTINGS_NOTE.get(lang::of(ui.ctx())),
+        );
         let mut remove = None;
         for (i, root) in self.config.library.roots.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -416,7 +422,7 @@ impl LibraryUi {
             if ui
                 .add_enabled(
                     self.dat_download.is_none() && self.db.is_some() && !self.capture,
-                    Button::new(text::DAT_DOWNLOAD),
+                    Button::new(text::DAT_DOWNLOAD.get(lang::of(ui.ctx()))),
                 )
                 .clicked()
             {
@@ -677,7 +683,7 @@ impl LibraryUi {
                     action = Some(false);
                 }
             } else {
-                ui.label(RichText::new(state).italics());
+                ui.label(RichText::new(state.get(lang::of(ui.ctx()))).italics());
                 if ui.button(text::SECRET_EDIT).clicked() {
                     self.settings.editing = Some(field);
                     self.settings.secret_buf.clear();

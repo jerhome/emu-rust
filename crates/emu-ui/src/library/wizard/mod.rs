@@ -694,13 +694,13 @@ impl LibraryUi {
                                 ui.spinner();
                                 ui.label(text::CORES_DOWNLOADING.get(l));
                                 if let Some((done, total)) = progress {
-                                    ui.label(cores_ui::text::progress(done, total));
+                                    ui.label(cores_ui::text::progress(l, done, total));
                                 }
                             })
                             .response
                         }
                         (None, Some(InstallState::Failed(e))) => {
-                            ui.colored_label(theme::ERROR, text::cores_failed(l, &e))
+                            ui.colored_label(theme::ERROR, text::cores_failed(l, e.shown(l)))
                         }
                         (None, Some(InstallState::Idle)) => {
                             offline |= p.core.as_ref().is_some_and(|c| w.requested.contains(c));
@@ -741,7 +741,7 @@ impl LibraryUi {
         if let Some(e) = self.cores.refresh_error()
             && offline
         {
-            ui.colored_label(theme::ERROR, text::cores_offline(l, e));
+            ui.colored_label(theme::ERROR, text::cores_offline(l, e.shown(l)));
             if ui.button(text::CORES_RETRY.get(l)).clicked() {
                 *action = Action::Install;
             }
@@ -792,7 +792,7 @@ impl LibraryUi {
                     }
                 });
             }
-            weak(ui, text::PAD_NOTE.get(l));
+            weak(ui, &text::pad_note(l));
         }
         ui.add_space(theme::SP_M);
         weak(ui, text::BIOS_REMINDER.get(l));

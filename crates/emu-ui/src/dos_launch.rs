@@ -8,6 +8,7 @@ use emu_assets::cores::{CoreId, CorePreferences};
 use emu_runtime::{SnapshotLimits, core_id_from_path, snapshot_folder};
 
 use crate::computer::dos::{self, DosPlan};
+use crate::lang::Message;
 use crate::{Config, DataDirs, GameContent};
 
 /// Content of `--rom <path>` for the core at `core`: a folder game (`JEU/` or `JEU/START.EXE`) for a core that
@@ -16,7 +17,7 @@ pub fn dos_cli_content(
     path: &Path,
     core: &Path,
     config: &Config,
-) -> Option<Result<GameContent, String>> {
+) -> Option<Result<GameContent, Message>> {
     let prefs = crate::cores_ui::preferences(&config.cores);
     let id = CoreId::new(&core_id_from_path(core));
     dos::cli_content(path, &prefs, id.as_ref())
@@ -30,7 +31,7 @@ pub fn prepare_dos_snapshot(
     dirs: &DataDirs,
     config: &Config,
     progress: &mut dyn FnMut(u64, u64),
-) -> Result<bool, String> {
+) -> Result<bool, Message> {
     if !matches!(content, GameContent::Folder { .. }) {
         return Ok(false);
     }

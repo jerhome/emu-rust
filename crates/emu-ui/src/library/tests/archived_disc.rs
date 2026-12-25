@@ -746,7 +746,7 @@ fn a_refused_archive_is_explained_without_a_path() {
             ),
             (
                 Some(&cartridge),
-                format!("« Dune » : {}", crate::LaunchRefusal::ArchivedDisc.message()),
+                format!("« Dune » : {}", crate::LaunchRefusal::ArchivedDisc.message().get(Lang::Fr)),
             ),
         ];
         for (content, expected) in cases {
@@ -976,7 +976,10 @@ fn a_cd_of_another_system_is_refused() {
             r.until("the refusal", |r| r.h.ui.dialog.is_some());
             assert_eq!(
                 r.message(),
-                format!("« Dune » : {}", crate::LaunchRefusal::ForeignDisc.message())
+                format!(
+                    "« Dune » : {}",
+                    crate::LaunchRefusal::ForeignDisc.message().get(Lang::Fr)
+                )
             );
             assert!(r.launched.is_empty());
         }

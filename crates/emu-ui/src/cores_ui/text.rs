@@ -2,7 +2,7 @@
 
 use emu_assets::cores::{CoreError, FirmwareState};
 
-use crate::lang::Lang;
+use crate::lang::{Lang, Tr, tr};
 
 pub const TITLE: &str = "Cores";
 pub const BACK: &str = "Retour";
@@ -100,7 +100,7 @@ pub fn firmware_summary(missing: usize, wrong: usize) -> String {
 /// [`firmware_state`] of the file `path`: a wrong hash on a PlayStation region name says which region the dump is.
 pub fn firmware_state_for(path: &str, state: &FirmwareState) -> String {
     if let FirmwareState::WrongHash { md5 } = state
-        && let Some(t) = crate::ps1_bios::wrong_region_text(path, md5)
+        && let Some(t) = crate::ps1_bios::wrong_region_text(Lang::Fr, path, md5)
     {
         return t;
     }
@@ -194,8 +194,10 @@ pub fn firmware_detail_state(
 // ---- Original files (7.1, ADR 0023 §5) ------------------------------------------------------------------------
 
 pub const ENHANCED_BY: &str = "Peut être amélioré par un fichier d'origine :";
-pub const NEVER_DOWNLOADED: &str =
-    "emu-rust ne télécharge jamais ce fichier ; il doit provenir de votre propre machine.";
+pub const NEVER_DOWNLOADED: Tr = Tr::new(
+    "emu-rust ne télécharge jamais ce fichier ; il doit provenir de votre propre machine.",
+    "emu-rust never downloads this file; it must come from your own machine.",
+);
 
 /// « gba_bios.bin (Game Boy Advance) — absent · écran de démarrage… ». `file`, `system` and `benefit` come from
 /// `cores.toml` and the catalogue (trusted, embedded).
@@ -217,8 +219,8 @@ pub fn enhancement_line(
 
 // ---- « Importer un BIOS… » (design v3.0 §2.2) -------------------------------------------------------------
 
-pub const IMPORT_BUTTON: &str = "Importer un BIOS…";
-pub const IMPORT_KICKSTART: &str = "Importer un Kickstart…";
+pub const IMPORT_BUTTON: Tr = Tr::new("Importer un BIOS…", "Import a BIOS…");
+pub const IMPORT_KICKSTART: Tr = Tr::new("Importer un Kickstart…", "Import a Kickstart…");
 pub const IMPORT_ONE: &str = "Importer…";
 pub const IMPORT_TITLE: &str = "Importer un BIOS";
 pub const IMPORT_NATIVE_OPEN: &str = "Choisissez le fichier dans la fenêtre du système…";
@@ -312,8 +314,11 @@ pub fn recommended_on(platforms: &[emu_assets::cores::Platform]) -> Option<Strin
     (!names.is_empty()).then(|| format!("recommandé sur {}", names.join(", ")))
 }
 
-pub fn progress(done: u64, total: Option<u64>) -> String {
-    let mib = |n: u64| format!("{:.1} Mio", n as f64 / (1024.0 * 1024.0));
+pub fn progress(l: Lang, done: u64, total: Option<u64>) -> String {
+    let mib = |n: u64| {
+        let n = n as f64 / (1024.0 * 1024.0);
+        tr!(l, "{n:.1} Mio", "{n:.1} MiB")
+    };
     match total {
         Some(t) if t > 0 => format!("{} / {}", mib(done), mib(t)),
         _ => mib(done),
@@ -355,10 +360,12 @@ pub fn no_core_for_system() -> &'static str {
 }
 
 /// A custom system whose core wants hardware rendering (planned for 9.0).
-pub fn hardware_render(core: &str) -> String {
-    format!(
+pub fn hardware_render(l: Lang, core: &str) -> String {
+    tr!(
+        l,
         "Le core « {} » demande un rendu matériel (OpenGL ou Vulkan), prévu en 9.0. Il ne peut pas être lancé \
          pour l'instant.",
+        "The core \"{}\" needs hardware rendering (OpenGL or Vulkan), planned for 9.0. It cannot be launched for now.",
         crate::ui::text::sanitize_core_line(core)
     )
 }
@@ -366,7 +373,7 @@ pub fn hardware_render(core: &str) -> String {
 // ---- free BIOS (ADR 0015 §2) -------------------------------------------------------------------------------
 
 pub const BIOS_SECTION: &str = "BIOS et SoundFont libres";
-pub const BIOS_VARIANT: &str = "Variante";
+pub const BIOS_VARIANT: Tr = Tr::new("Variante", "Variant");
 pub const BIOS_INSTALL: &str = "Installer";
 pub const BIOS_REINSTALL: &str = "Installer cette variante";
 pub const BIOS_REMOVE: &str = "Supprimer";
@@ -382,11 +389,23 @@ pub const BIOS_INSTALLED_OK: &str = "BIOS libre installé.";
 pub const BIOS_REMOVED: &str = "BIOS libre supprimé.";
 pub const BIOS_NOT_REMOVED: &str =
     "Rien à supprimer : le fichier n'a pas été installé par emu-rust ou a été modifié.";
-pub const BIOS_INSTALLING: &str = "Téléchargement du BIOS libre…";
-pub const BIOS_NOTE: &str = "Téléchargés seulement sur votre demande, vérifiés par empreinte SHA-256. EmuTOS \
-                             (SourceForge) : la langue fixe aussi la disposition du clavier de la machine (français = \
-                             AZERTY). GeneralUser GS (GitHub, licence GeneralUser GS v2.0, libre) : musique MIDI des \
-                             jeux DOS ; les ROM MT-32 se placent avec « Importer un BIOS… ».";
+pub const BIOS_INSTALLING: Tr = Tr::new(
+    "Téléchargement du BIOS libre…",
+    "Downloading the free BIOS…",
+);
+pub fn bios_note(l: Lang) -> String {
+    tr!(
+        l,
+        "Téléchargés seulement sur votre demande, vérifiés par empreinte SHA-256. EmuTOS (SourceForge) : la langue \
+         fixe aussi la disposition du clavier de la machine (français = AZERTY). GeneralUser GS (GitHub, licence \
+         GeneralUser GS v2.0, libre) : musique MIDI des jeux DOS ; les ROM MT-32 se placent avec « {} ».",
+        "Downloaded only when you ask, checked with their SHA-256 hash. EmuTOS (SourceForge): the language also sets \
+         the keyboard layout of the machine (French = AZERTY). GeneralUser GS (GitHub, GeneralUser GS v2.0 license, \
+         free): MIDI music of DOS games; add the MT-32 ROMs with \"{}\".",
+        IMPORT_BUTTON.get(l)
+    )
+}
+
 pub const SOUNDFONT_REPLACE_CONFIRM: &str = "Remplacer le SoundFont existant (fichier non installé par emu-rust, ou \
                                              modifié depuis) ? Votre fichier sera renommé en « .user-<date> », \
                                              jamais effacé. Confirmer ?";
@@ -430,10 +449,13 @@ pub fn bios_error(e: &emu_assets::bios::BiosError) -> String {
     format!("Échec : {e}")
 }
 
-pub fn bios_offer(name: &str, license: &str, game: &str) -> String {
-    format!(
+pub fn bios_offer(l: Lang, name: &str, license: &str, game: &str) -> String {
+    tr!(
+        l,
         "« {game} » a besoin d'un TOS. Installer {name} ({license}, libre, ~2 Mo depuis SourceForge) ? \
-         Sinon, copiez votre propre TOS sous le nom tos.img dans le dossier des BIOS."
+         Sinon, copiez votre propre TOS sous le nom tos.img dans le dossier des BIOS.",
+        "\"{game}\" needs a TOS. Install {name} ({license}, free, ~2 MB from SourceForge)? Otherwise, copy your own \
+         TOS to the BIOS folder under the name tos.img."
     )
 }
 

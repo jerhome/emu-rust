@@ -134,7 +134,6 @@ pub const FIRMWARE_NOTE: &str =
     "Les BIOS ne sont jamais téléchargés : copiez-les dans le dossier des BIOS.";
 
 pub const SETTINGS_TITLE: &str = "Réglages de la bibliothèque";
-pub const BACK: &str = "Retour";
 pub const SAVE: &str = "Enregistrer";
 pub const SAVED: Tr = Tr::new("Réglages enregistrés.", "Settings saved.");
 pub const LOCKED: Tr = Tr::new(
@@ -155,7 +154,7 @@ pub const DAT_PATH_HINT: &str = "Chemin d'un fichier .dat (clrmamepro)";
 pub const DAT_IMPORT: &str = "Importer le DAT";
 pub const DAT_SYSTEM: &str = "Système";
 pub const DAT_AUTO: &str = "détection automatique";
-pub const DAT_DOWNLOAD: &str = "Mettre à jour la base (DAT)";
+pub const DAT_DOWNLOAD: Tr = Tr::new("Mettre à jour la base (DAT)", "Update the database (DAT)");
 pub const DAT_DOWNLOAD_NOTE: &str =
     "Télécharge les DAT No-Intro de libretro-database (seulement s'ils ont changé).";
 pub const COVERS_TITLE: &str = "Jaquettes";
@@ -165,8 +164,8 @@ pub const SOURCE_DOWN: &str = "Descendre";
 pub const CREDENTIALS_TITLE: &str = "Identifiants";
 pub const CREDENTIALS_NOTE: &str = "Les mots de passe ne sont jamais affichés ; ils sont enregistrés dans \
                                     config.toml (lisible par vous seul).";
-pub const SECRET_SET: &str = "défini";
-pub const SECRET_UNSET: &str = "non défini";
+pub const SECRET_SET: Tr = Tr::new("défini", "set");
+pub const SECRET_UNSET: Tr = Tr::new("non défini", "not set");
 pub const SECRET_EDIT: &str = "Modifier";
 pub const SECRET_CLEAR: &str = "Effacer";
 pub const SECRET_OK: &str = "Valider";
@@ -429,7 +428,12 @@ pub fn fallback_body(game: &str, label: &str, wanted: &str, others: &[String]) -
         return format!(
             "« {} » : {}",
             clean(game),
-            crate::ui::text::core_fallback_warning(&clean(label), &clean(wanted), &others)
+            crate::ui::text::core_fallback_warning(
+                Lang::Fr,
+                &clean(label),
+                &clean(wanted),
+                &others
+            )
         );
     }
     format!(

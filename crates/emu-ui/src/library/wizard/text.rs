@@ -208,11 +208,17 @@ pub const PAD_NONE: Tr = Tr::new(
     "Aucune manette détectée. Branchez-la maintenant, ou configurez-la plus tard dans Réglages > Manette.",
     "No controller detected. Plug one in now, or set it up later in Settings > Controller.",
 );
-pub const PAD_NOTE: Tr = Tr::new(
-    "Une DualShock 4 fonctionne sans réglage. « Configurer » apprend les boutons d'une autre manette.",
-    "A DualShock 4 works without any setup. \"Configure\" learns the buttons of another controller.",
-);
 pub const PAD_CONFIGURE: Tr = Tr::new("Configurer", "Set up");
+
+pub fn pad_note(l: Lang) -> String {
+    let configure = PAD_CONFIGURE.get(l);
+    tr!(
+        l,
+        "Une DualShock 4 fonctionne sans réglage. « {configure} » apprend les boutons d'une autre manette.",
+        "A DualShock 4 works without any setup. \"{configure}\" learns the buttons of another controller."
+    )
+}
+
 pub const JOURNAL_REMINDER: Tr = Tr::new(
     "En bas de chaque écran, le bouton « Journal » montre les messages techniques, à copier pour signaler un problème.",
     "At the bottom of every screen, the \"Log\" button shows the technical messages, to copy when you report a problem.",

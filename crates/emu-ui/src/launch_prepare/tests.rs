@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use emu_runtime::ArchiveError;
 
 use super::*;
+use crate::lang::Lang;
 use crate::test_dir::TestDir;
 
 fn options(dir: &TestDir, core: &str, file: PathBuf) -> LaunchOptions {
@@ -148,17 +149,20 @@ fn the_errors_after_the_extraction_are_in_french_and_clean() {
         name: "a\u{202E}b\n.sfc".to_owned(),
     };
     let shown = text::launch_error(&UiError::Runtime(refused));
+    let shown = shown.shown(Lang::Fr);
     assert!(shown.contains("n'accepte pas le fichier"), "{shown}");
     assert!(shown.contains("a b .sfc"), "{shown}");
     // A load without preparation while the scan decodes: the user can only try again.
     let busy = UiError::Runtime(extraction(ArchiveError::Busy));
     let expected = "Zelda.7z : analyse d'une autre archive en cours, réessayez dans un instant";
-    assert_eq!(text::launch_error(&busy), expected);
-    assert_eq!(crate::extraction_error(&busy).as_deref(), Some(expected));
+    let shown = text::launch_error(&busy);
+    assert_eq!(shown.shown(Lang::Fr), expected);
+    assert_eq!(crate::extraction_error(&busy), Some(shown));
     let full = RuntimeError::DiskFull {
         path: PathBuf::from("private").join("copy.st"),
     };
     let shown = text::preparation_error(&full);
+    let shown = shown.shown(Lang::Fr);
     assert!(
         shown.contains("copy.st") && !shown.contains("private"),
         "{shown}"
@@ -288,7 +292,10 @@ fn the_command_line_refuses_an_unprotected_copy_and_points_to_the_library() {
             &AtomicBool::new(false),
         )
         .unwrap_err();
-        assert_eq!(error, format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED));
+        assert_eq!(
+            error,
+            format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED.get(Lang::Fr))
+        );
     }
 }
 
@@ -378,7 +385,7 @@ fn a_dos_playlist_of_7z_is_refused_unless_the_core_reads_them() {
     let refused = |options: &LaunchOptions| {
         resolve_launch(&ContentInput::from(options))
             .err()
-            .is_some_and(|e| e.to_string().contains(text::DOS_7Z_IN_LIST))
+            .is_some_and(|e| e.to_string().contains(text::DOS_7Z_IN_LIST.get(Lang::En)))
     };
     for extensions in ["zip|m3u|bat", "zip|m3u|bat|7z"] {
         write_info(&options, "dosbox_pure", extensions);
@@ -390,7 +397,10 @@ fn a_dos_playlist_of_7z_is_refused_unless_the_core_reads_them() {
     }
     write_info(&options, "dosbox_pure", "zip|m3u|bat");
     let error = prepared_spec(&options).unwrap_err();
-    assert!(error.contains(text::DOS_7Z_IN_LIST), "{error}");
+    assert!(
+        error.contains(text::DOS_7Z_IN_LIST.get(Lang::Fr)),
+        "{error}"
+    );
     // From the menu, during the game.
     let added = |name: &str, path: &str| {
         refuses_added_disk(&options.dirs, &options.config, name, Path::new(path))
@@ -797,7 +807,9 @@ mod archived_disc {
                 let error = run(&DiscPreparer::default(), &mut o, false)
                     .result
                     .unwrap_err();
-                let why = crate::content::LaunchRefusal::ForeignDisc.message();
+                let why = crate::content::LaunchRefusal::ForeignDisc
+                    .message()
+                    .get(Lang::Fr);
                 assert_eq!(error, format!("Dune.{format} : {why}"));
                 assert_eq!(o.spec, None);
             }

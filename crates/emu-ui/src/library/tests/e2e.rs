@@ -352,14 +352,14 @@ fn an_unprotected_copy_is_played_on_a_temporary_one() {
 
         let refused = prepare_game(&normal, &mut |_, _| {}).unwrap_err();
         assert!(
-            refused.contains(crate::ui::text::LAUNCH_UNPROTECTED),
+            refused.contains(crate::ui::text::LAUNCH_UNPROTECTED.get(Lang::Fr)),
             "{refused}"
         );
         let mut app = play_anyway(&mut h, &bench.core, &file, true);
         assert!(!app.can_reset_disks(), "nothing of this game to reset");
         // Save, then load, from the keyboard or the pad.
         let said = app.try_states();
-        let why = crate::ui::text::STATES_REFUSED;
+        let why = crate::ui::text::STATES_REFUSED.get(Lang::Fr);
         assert_eq!(said.iter().filter(|m| *m == why).count(), 2, "{said:?}");
         assert!(app.reset_restart().is_err());
         assert_eq!(app.emulator().work_dir(), None);
@@ -618,7 +618,7 @@ fn a_dos_list_of_7z_is_refused_from_every_side() {
         keen(&bench, "Keen.7z");
         let list = bench.root.join("Keen.m3u");
         std::fs::write(&list, "Keen.7z\n").unwrap();
-        let why = crate::ui::text::DOS_7Z_IN_LIST;
+        let why = crate::ui::text::DOS_7Z_IN_LIST.get(Lang::Fr);
 
         let options = options(&bench.dirs, &bench.core, &list);
         let error = prepare_game(&options, &mut |_, _| {}).unwrap_err();
@@ -639,7 +639,7 @@ fn a_dos_list_of_7z_is_refused_from_every_side() {
         let added = keen(&bench, "Disk2.7z");
         assert_eq!(
             app.add_disk_from_menu(added),
-            Some(crate::ui::text::DOS_7Z_ADDED)
+            Some(crate::ui::text::DOS_7Z_ADDED.get(Lang::Fr))
         );
         assert_eq!(app.emulator().disks().map(|mut d| d.slots()), before);
     }
@@ -676,7 +676,7 @@ fn added_disks_of(bench: &Bench, content: GameContent, extra: &str, offered: boo
         .unwrap();
     lock.lock().unwrap();
     let app = play();
-    let why = crate::ui::text::ADDED_DISKS_NOT_RESTORED;
+    let why = crate::ui::text::ADDED_DISKS_NOT_RESTORED.get(Lang::Fr);
     assert!(
         app.messages().iter().any(|m| m == why),
         "{:?}",
@@ -724,7 +724,7 @@ fn a_replaced_archive_says_to_rename_it() {
         let file = bench.disks("st");
         drop(bench.play(&file));
         std::fs::write(&file, b"7z of a kind only the core knows").unwrap();
-        let advice = crate::ui::text::REPLACED_ARCHIVE;
+        let advice = crate::ui::text::REPLACED_ARCHIVE.get(Lang::Fr);
 
         let cli = prepare_game(&options(&bench.dirs, &bench.core, &file), &mut |_, _| {});
         let error = cli.unwrap_err();
@@ -883,7 +883,8 @@ fn a_state_of_before_the_note_is_asked_about_for_the_cores_that_keep_paths() {
             let mut app = bench.play(&bench.disks(ext));
             let said = app.try_states();
             assert!(
-                said.iter().any(|m| m == &crate::ui::text::state_loaded(0)),
+                said.iter()
+                    .any(|m| m == &crate::ui::text::state_loaded(Lang::Fr, 0)),
                 "{said:?}"
             );
             // As a version before 8.1 wrote it.
@@ -979,7 +980,7 @@ fn a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad() {
             }
             assert!(!app.overlay.is_open(), "{what}: back to the game");
             let said = app.messages();
-            let expected = crate::ui::text::state_loaded(0);
+            let expected = crate::ui::text::state_loaded(Lang::Fr, 0);
             let last = &said[..said.len() - before];
             assert_eq!(last.contains(&expected), loaded, "{what}: {last:?}");
             assert_eq!(last.len(), usize::from(loaded), "{what}: {last:?}");

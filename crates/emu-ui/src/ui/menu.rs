@@ -98,7 +98,7 @@ pub(super) fn show(
             actions.push(UiAction::LoadState);
         }
         if !states {
-            ui.label(RichText::new(text::STATES_REFUSED).weak());
+            ui.label(RichText::new(text::STATES_REFUSED.get(lang::of(ui.ctx()))).weak());
         }
         ui.separator();
 
@@ -152,10 +152,15 @@ pub(super) fn show(
                 actions.push(UiAction::Open(Screen::Computer));
             }
         }
-        if button(ui, text::KEYS, true, &mut false) {
+        if button(ui, text::KEYS.get(lang::of(ui.ctx())), true, &mut false) {
             actions.push(UiAction::Open(Screen::Keys));
         }
-        if button(ui, text::CORE_OPTIONS, true, &mut false) {
+        if button(
+            ui,
+            text::CORE_OPTIONS.get(lang::of(ui.ctx())),
+            true,
+            &mut false,
+        ) {
             actions.push(UiAction::Open(Screen::CoreOptions));
         }
         if button(ui, text::HELP, true, &mut false) {

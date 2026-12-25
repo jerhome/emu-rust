@@ -18,7 +18,7 @@ pub(super) fn show(
     actions: &mut Vec<UiAction>,
 ) {
     let l = lang::of(ctx);
-    screen_window(ctx, text::KEYS, |ui, max_height| {
+    screen_window(ctx, text::KEYS.get(l), |ui, max_height| {
         locked_banner(ui, data, overlay, actions);
         let w = ui.available_width();
         let profile_text = match overlay.profile {
@@ -68,7 +68,7 @@ pub(super) fn show(
                             let button = row.button;
                             if !row.used_by_core && !unused_header_shown {
                                 unused_header_shown = true;
-                                ui.label(RichText::new(text::KEYS_UNUSED_BY_CORE).strong());
+                                ui.label(RichText::new(text::KEYS_UNUSED_BY_CORE.get(l)).strong());
                                 ui.end_row();
                             }
                             if row.used_by_core {
@@ -105,7 +105,7 @@ pub(super) fn show(
         let notice = overlay
             .notice
             .as_ref()
-            .map_or(text::KEYS_HINT, |n| n.shown(l));
+            .map_or(text::KEYS_HINT.get(l), |n| n.shown(l));
         ui.label(RichText::new(notice).strong());
         let resp = ui.add(Button::new(text::KEYS_RESTORE).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut false);

@@ -20,6 +20,7 @@ use crate::custom::{
     probe_core, probe_outcome,
 };
 use crate::dry_run::DryRunCommand;
+use crate::lang::{self, Lang};
 use crate::ui::text::sanitize_core_text;
 
 /// What the add flow asks of its host.
@@ -227,7 +228,9 @@ impl CoresUi {
     ) -> Stage {
         match self.install_state(&core) {
             InstallState::Queued | InstallState::Running(_) => Stage::Installing { core, machines },
-            InstallState::Failed(why) => self.back_to_list(Some(text::add_install_failed(&why))),
+            InstallState::Failed(why) => {
+                self.back_to_list(Some(text::add_install_failed(why.shown(Lang::Fr))))
+            }
             InstallState::Idle if self.core_installed(&core) => {
                 self.start_probe(core, machines, ctx)
             }
@@ -250,14 +253,14 @@ impl CoresUi {
             move |_, cancel| {
                 let path = manager
                     .verified_path(&target)
-                    .map_err(|e| ProbeFailure::Failed(text::error(&e)))?;
+                    .map_err(|e| ProbeFailure::Failed(text::error(&e).into()))?;
                 let Some(cache) = cache else {
-                    return Err(ProbeFailure::NotRun(text::ADD_NO_CACHE.to_owned()));
+                    return Err(ProbeFailure::NotRun(text::ADD_NO_CACHE.into()));
                 };
                 let command = match command {
                     Some(command) => command,
                     None => DryRunCommand::current_exe()
-                        .map_err(|e| ProbeFailure::NotRun(e.to_string()))?,
+                        .map_err(|e| ProbeFailure::NotRun(e.to_string().into()))?,
                 };
                 probe_outcome(probe_core(&command, &cache, &system_dir, &path, &|| {
                     cancel.is_cancelled()
@@ -280,9 +283,7 @@ impl CoresUi {
             }
         }
         if result.is_none() && job.is_finished() {
-            result = Some(Err(ProbeFailure::Failed(
-                text::ADD_TASK_INTERRUPTED.to_owned(),
-            )));
+            result = Some(Err(ProbeFailure::Failed(text::ADD_TASK_INTERRUPTED.into())));
         }
         let Some(result) = result else {
             return Stage::Probing {
@@ -295,14 +296,14 @@ impl CoresUi {
             Ok(report) => Some(report),
             // The child could not even start: the `.info` alone is used, the core is not at fault.
             Err(ProbeFailure::NotRun(why)) => {
-                tracing::warn!("sonde du core {core} non lancée : {why}");
+                tracing::warn!("sonde du core {core} non lancée : {}", why.log());
                 None
             }
             Err(ProbeFailure::HardwareRender) => {
-                return self.back_to_list(Some(text::hardware_render(core.as_str())));
+                return self.back_to_list(Some(text::hardware_render(Lang::Fr, core.as_str())));
             }
             Err(ProbeFailure::Failed(why)) => {
-                return self.back_to_list(Some(text::add_failed_probe(&why)));
+                return self.back_to_list(Some(text::add_failed_probe(why.shown(Lang::Fr))));
             }
             Err(ProbeFailure::Cancelled) => return self.back_to_list(None),
         };
@@ -611,7 +612,7 @@ impl CoresUi {
                 }
                 InstallState::Running(Some((done, total))) => {
                     ui.label(text::ADD_INSTALLING);
-                    ui.label(text::progress(done, total));
+                    ui.label(text::progress(lang::of(ui.ctx()), done, total));
                 }
                 _ => {
                     ui.spinner();

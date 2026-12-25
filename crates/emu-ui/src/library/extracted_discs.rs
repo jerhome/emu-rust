@@ -7,6 +7,7 @@ use emu_runtime::{DiscsCleared, DiscsUsage, clear_extracted_discs, extracted_dis
 use super::prepare::swallow_held_keys;
 use super::worker::Task;
 use super::{LibraryUi, notify, text, weak};
+use crate::lang::{self, Message};
 
 /// The result, and what is left: an error says nothing of the CDs that were deleted before or after it.
 type Cleared = (Result<DiscsCleared, String>, DiscsUsage);
@@ -24,7 +25,7 @@ pub(super) struct State {
     keys_held: bool,
     /// Gives the focus to « Annuler », or back to the button that asked.
     focus: bool,
-    message: Option<String>,
+    message: Option<Message>,
 }
 
 impl State {
@@ -50,7 +51,7 @@ impl State {
             return;
         };
         if usage == DiscsUsage::default() {
-            self.message = Some(text::DISCS_NONE.to_owned());
+            self.message = Some(text::DISCS_NONE.into());
         } else {
             self.message = None;
             self.asking = true;
@@ -68,17 +69,17 @@ impl LibraryUi {
             let message = match done {
                 Some((Ok(done), left)) => {
                     state.usage = Some(left);
-                    text::discs_cleared(done.removed, done.freed, done.in_use, done.kept)
+                    text::discs_cleared(done.removed, done.freed, done.in_use, done.kept).into()
                 }
                 Some((Err(e), left)) => {
                     state.usage = Some(left);
                     let message = self.for_user(&text::discs_clear_failed(&e).into());
                     tracing::warn!("{}", message.log());
-                    message.shown(self.config.language()).to_owned()
+                    message
                 }
                 None => {
                     state.stale = true;
-                    text::DISCS_CLEAR_STOPPED.to_owned()
+                    text::DISCS_CLEAR_STOPPED.into()
                 }
             };
             self.extracted_discs.message = Some(message);
@@ -147,7 +148,7 @@ impl LibraryUi {
         if state.clearing.is_some() {
             weak(ui, text::DISCS_CLEARING);
         } else if let Some(message) = &state.message {
-            weak(ui, message.clone());
+            weak(ui, message.shown(lang::of(ui.ctx())));
         }
         if clear {
             self.clear_extracted_discs(&ui.ctx().clone());

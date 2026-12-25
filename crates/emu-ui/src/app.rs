@@ -183,11 +183,12 @@ impl Restart {
             }
             Err(ResetFailed { disks_reset, error }) => {
                 let why = crate::ui::text::preparation_error(&error);
+                let why = why.shown(Lang::Fr);
                 let message = clean(
                     &if disks_reset {
-                        text::reset_partly_failed(title, &why)
+                        text::reset_partly_failed(title, why)
                     } else {
-                        text::reset_failed(title, &why)
+                        text::reset_failed(title, why)
                     }
                     .into(),
                 );
@@ -1365,9 +1366,9 @@ impl App {
             }
             Err(e) => {
                 tracing::warn!("nettoyage des copies : {e}");
-                self.overlay.set_notice(
-                    self.for_user(&text::clean_failed(&text::runtime_reason(&e)).into()),
-                );
+                self.overlay.set_notice(self.for_user(
+                    &text::clean_failed(&text::runtime_reason(&e).shown(Lang::Fr)).into(),
+                ));
             }
         }
         self.refresh_disks();
@@ -1681,7 +1682,6 @@ impl App {
                 self.overlay.osd.info(text::CONFIG_SAVED, now);
             }
             Err(e) => {
-                tracing::warn!("configuration non enregistrée : {e}");
                 let msg = if self.options.config.is_locked() {
                     text::CONFIG_LOCKED.into()
                 } else {
@@ -1942,7 +1942,9 @@ impl App {
             Ok(()) => {
                 self.warn_states_once();
                 tracing::info!("état {} chargé", self.slot);
-                self.overlay.osd.info(text::state_loaded(self.slot), now);
+                self.overlay
+                    .osd
+                    .info(Message::new(|l| text::state_loaded(l, self.slot)), now);
                 true
             }
             Err(e) => {
@@ -2931,9 +2933,9 @@ pub(crate) fn launch_text(
     cli: Option<&str>,
     game: &GameOptions,
     kind: M3uLaunch,
-) -> Result<(Option<String>, Option<String>), String> {
+) -> Result<(Option<String>, Option<String>), Message> {
     if let Some(text) = cli {
-        validate_launch(kind, text.trim()).map_err(|e| format!("--launch : {e}"))?;
+        validate_launch(kind, text.trim()).map_err(|e| e.map(|e| format!("--launch : {e}")))?;
         return Ok((Some(text.trim().to_owned()), None));
     }
     let Some(text) = game.media.launch.as_deref().map(str::trim) else {
@@ -2942,8 +2944,8 @@ pub(crate) fn launch_text(
     match validate_launch(kind, text) {
         Ok(()) => Ok((Some(text.to_owned()), None)),
         Err(e) => {
-            tracing::warn!("[media] launch ignoré : {e}");
-            Ok((None, Some(text::launch_ignored(&e))))
+            tracing::warn!("[media] launch ignoré : {}", e.log());
+            Ok((None, Some(text::launch_ignored(e.shown(Lang::Fr)))))
         }
     }
 }
@@ -3087,6 +3089,7 @@ mod tests {
         assert!(
             launch_text(Some("RUN"), &game, M3uLaunch::None)
                 .unwrap_err()
+                .log()
                 .starts_with("--launch")
         );
         assert_eq!(

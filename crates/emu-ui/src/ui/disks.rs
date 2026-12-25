@@ -206,7 +206,7 @@ fn forget_dialog(
         return;
     }
     if disk.inserted {
-        ui.colored_label(WARN, text::DISKS_INSERTED_REFUSED);
+        ui.colored_label(WARN, text::DISKS_INSERTED_REFUSED.get(l));
     }
     if button_row(ui, w, text::CANCEL, true, &mut overlay.focus_first) {
         overlay.disk_forget = None;

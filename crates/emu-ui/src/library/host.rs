@@ -19,6 +19,7 @@ use super::{LaunchRequest, Level, LibraryEvent, LibraryUi, Page, text};
 use crate::app::{App, open_gamepad, pad_poll_interval};
 use crate::egui_layer::EguiLayer;
 use crate::gamepad::{GamepadInput, GamepadSettings, GamepadSource, NavKey, PadBackend, PadInfo};
+use crate::lang::Lang;
 use crate::launch_prepare::PreparedGame;
 use crate::{LaunchOptions, LibraryOptions, LibraryScreen, UiError};
 
@@ -201,10 +202,11 @@ impl Host {
             Err(e) => {
                 // The core's own explanation when it gave one (design v6.0 §2.1), else the error itself.
                 let why = crate::ui::text::launch_error(&e);
+                let why = why.shown(Lang::Fr);
                 let msg = if crate::extraction_error(&e).is_some() {
-                    text::game_failed(&request.title, &why)
+                    text::game_failed(&request.title, why)
                 } else {
-                    text::launch_failed(&request.title, &why)
+                    text::launch_failed(&request.title, why)
                 };
                 let msg = self.library.for_user(&msg.into());
                 tracing::warn!("{}", msg.log());
@@ -316,7 +318,7 @@ impl Host {
         }
         let error = back
             .error
-            .map(|e| crate::ui::text::launch_error(&e).into())
+            .map(|e| crate::ui::text::launch_error(&e))
             .or(reset_failed)
             .map(|m| self.library.for_user(&m));
         self.library.game_over(Some(back.config), error);

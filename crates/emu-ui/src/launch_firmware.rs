@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use emu_assets::LocalizedText;
 use emu_assets::cores::{
     CoreId, CorePreferences, FirmwareCheck, FirmwareState, FirmwareVariant, KnownFirmware,
     check_core_firmware,
@@ -15,7 +16,7 @@ use crate::computer::amiga::{
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
 use crate::game_options::GameOptions;
-use crate::lang::{Lang, Message};
+use crate::lang::Message;
 use crate::{Config, DataDirs, GameContent};
 
 /// Defaults of the model options of puae / puae2021 (core option definitions).
@@ -52,7 +53,7 @@ pub(crate) enum FirmwareDecision {
     Launch,
     /// File absent, the core's built-in ROM is used; first launch of this game: warn once.
     FallbackFirstTime {
-        label: String,
+        label: LocalizedText,
         wanted: String,
         /// Other files of the table present (`FirmwareCheck::others_present`: a BIOS of another region).
         others: Vec<String>,
@@ -365,8 +366,8 @@ pub(crate) fn decide(check: &FirmwareCheck, aros_acknowledged: bool) -> Firmware
         }
         KickstartPlan::Aros { first_time: true } => {
             let label = match &check.state {
-                FirmwareState::CoreFallback { label } => Lang::Fr.pick(label).to_owned(),
-                _ => String::new(),
+                FirmwareState::CoreFallback { label } => label.clone(),
+                _ => LocalizedText::same(""),
             };
             FirmwareDecision::FallbackFirstTime {
                 label,
@@ -504,7 +505,7 @@ pub(crate) fn firmware_setup_for(
     }
     FirmwareSetup {
         computed,
-        notice: crate::ui::text::firmware_launch_notice(&decision).map(Message::from),
+        notice: crate::ui::text::firmware_launch_notice(&decision),
         acknowledged_now,
     }
 }
@@ -540,7 +541,6 @@ pub fn prepare_launch_firmware(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use emu_assets::LocalizedText;
 
     #[test]
     fn zip_extensions_refuse_fifo_and_bound_entries() {

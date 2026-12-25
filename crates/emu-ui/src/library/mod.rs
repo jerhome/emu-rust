@@ -137,7 +137,7 @@ enum Dialog {
     },
     Message(Message),
     /// Information after a user action (« CD 32X » mark): title `CD32X_TITLE`, « OK ».
-    Notice(String),
+    Notice(Message),
     /// First scan without any DAT: offer the download (ADR 0014 design §1).
     OfferDat,
     /// 3.0 firmware check (design v3.0 §2.1): fallback warned once per game, wrong or missing file.
@@ -829,9 +829,19 @@ impl LibraryUi {
     /// Interface in `lang` from the next frame on, and at the next starts (a locked file: this session only, said on
     /// the status line).
     fn set_language(&mut self, lang: Lang, ctx: &egui::Context) {
-        self.config.ui.language = Some(lang);
-        self.save_config();
+        self.change_config(move |c| c.ui.language = Some(lang));
         ctx.request_repaint();
+    }
+
+    /// A change that may come while a switch rewrites `config.toml` in the background: used at once, and written when
+    /// the switch is over.
+    fn change_config(&mut self, change: impl Fn(&mut Config) + 'static) {
+        change(&mut self.config);
+        if self.tidy.running() {
+            self.tidy.kept_changes.push(Box::new(change));
+        } else {
+            self.save_config();
+        }
     }
 
     /// « Ce jeu est un CD 32X » / « Ce n'est pas un CD 32X » for the selected game (ADR 0024 §2, §4): toggles the
@@ -866,7 +876,7 @@ impl LibraryUi {
         } else {
             text::cd32x_unmarked(&game.title, same)
         };
-        self.open_dialog(Dialog::Notice(message));
+        self.open_dialog(Dialog::Notice(message.into()));
     }
 
     // ---- launch flow -------------------------------------------------------------------------------------
@@ -1002,7 +1012,7 @@ impl LibraryUi {
                             // `prepare_launch` marked the core in use.
                             cores_ui::release(&manager);
                         }
-                        let msg = text::game_failed(&args.title, refusal.message());
+                        let msg = text::game_failed(&args.title, refusal.message().get(Lang::Fr));
                         self.open_dialog(Dialog::Message(msg.into()));
                         return;
                     }
@@ -1078,8 +1088,9 @@ impl LibraryUi {
             other => {
                 let msg = other
                     .blocking_message()
-                    .unwrap_or_else(|| text::LAUNCH_FAILED_TITLE.to_owned());
-                self.open_dialog(Dialog::Message(text::game_failed(&title, &msg).into()));
+                    .unwrap_or_else(|| text::LAUNCH_FAILED_TITLE.into());
+                let msg = text::game_failed(&title, msg.shown(Lang::Fr));
+                self.open_dialog(Dialog::Message(msg.into()));
             }
         }
     }
@@ -1362,11 +1373,9 @@ impl LibraryUi {
         for event in self.cores.take_add_events() {
             match event {
                 cores_ui::AddEvent::ContentAccepted(core) => {
-                    self.config
-                        .custom_systems
-                        .content_accepted
-                        .insert(core.to_string());
-                    self.save_config();
+                    self.change_config(move |c| {
+                        c.custom_systems.content_accepted.insert(core.to_string());
+                    });
                 }
                 cores_ui::AddEvent::Drafts(drafts) => self.add_custom_systems(drafts),
             }
@@ -1559,7 +1568,7 @@ impl LibraryUi {
         } else if self.dat_download.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(text::DAT_DOWNLOAD);
+                ui.label(text::DAT_DOWNLOAD.get(lang::of(ui.ctx())));
             });
         }
         if let Some(p) = &self.scan_progress {
@@ -1597,8 +1606,8 @@ impl LibraryUi {
             self.cores.mark_dirty();
             self.forget_firmware_banner();
             if done.ok && done.bios == "emutos" && !self.capture {
-                self.config.computer.emutos_variant = Some(done.variant.clone());
-                self.save_config();
+                let variant = done.variant.clone();
+                self.change_config(move |c| c.computer.emutos_variant = Some(variant.clone()));
             }
             if let Some(Dialog::FreeBios {
                 installing: true, ..
@@ -1613,9 +1622,9 @@ impl LibraryUi {
                     if let Some(m) = self.cores.manager() {
                         cores_ui::release(m);
                     }
-                    let msg = done.error.unwrap_or_default();
+                    let msg = done.error.unwrap_or_else(|| "".into());
                     self.open_dialog(Dialog::Message(
-                        text::launch_failed(&request.title, &msg).into(),
+                        text::launch_failed(&request.title, msg.shown(Lang::Fr)).into(),
                     ));
                 }
             }
@@ -1640,25 +1649,27 @@ impl LibraryUi {
         let progress = self.cores.bios.progress();
         let (mut install, mut cancel, mut anyway) = (false, escape, false);
         let bios_ui = &mut self.cores.bios;
+        let l = lang::of(ctx);
         egui::Modal::new(egui::Id::unique("library-bios-dialog")).show(ctx, |ui| {
             ui.set_max_width(560.0);
             ui.heading(text::LAUNCH_FIRMWARE_TITLE);
             ui.label(cores_ui::text::bios_offer(
+                l,
                 &info.name,
                 &info.license,
                 &title,
             ));
             ui.horizontal(|ui| {
-                ui.label(cores_ui::text::BIOS_VARIANT);
+                ui.label(cores_ui::text::BIOS_VARIANT.get(l));
                 bios_ui.variant_picker(ui, index, !installing);
             });
             ui.add_space(8.0);
             if installing {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(cores_ui::text::BIOS_INSTALLING);
+                    ui.label(cores_ui::text::BIOS_INSTALLING.get(l));
                     if let Some(p) = progress {
-                        ui.label(cores_ui::text::progress(p.done, p.total));
+                        ui.label(cores_ui::text::progress(l, p.done, p.total));
                     }
                     let c = ui.button(text::LAUNCH_CANCEL);
                     if focus {
@@ -1677,7 +1688,7 @@ impl LibraryUi {
                 cancel |= c.clicked();
                 anyway = ui.button(text::LAUNCH_ANYWAY).clicked();
             });
-            ui.label(RichText::new(cores_ui::text::BIOS_NOTE).small().weak());
+            ui.label(RichText::new(cores_ui::text::bios_note(l)).small().weak());
         });
         if install && !self.cores.bios.busy() {
             self.cores
@@ -1775,7 +1786,7 @@ impl LibraryUi {
                     text::LAUNCH_FAILED_TITLE,
                     m.shown(lang::of(ui.ctx())).to_owned(),
                 ),
-                Dialog::Notice(m) => (text::CD32X_TITLE, m.clone()),
+                Dialog::Notice(m) => (text::CD32X_TITLE, m.shown(lang::of(ui.ctx())).to_owned()),
                 Dialog::FreeBios { .. }
                 | Dialog::Firmware3 { .. }
                 | Dialog::Custom(_)
@@ -1903,7 +1914,7 @@ impl LibraryUi {
                 others,
             } => (
                 text::fallback_title(wanted),
-                text::fallback_body(&request.title, label, wanted, others),
+                text::fallback_body(&request.title, Lang::Fr.pick(label), wanted, others),
                 wanted.clone(),
             ),
             FirmwareDecision::WrongHash { wanted, .. } => (
@@ -1964,7 +1975,7 @@ impl LibraryUi {
                 } else {
                     cores_ui::text::IMPORT_BUTTON
                 };
-                let first = ui.button(label);
+                let first = ui.button(label.get(lang::of(ui.ctx())));
                 import = first.clicked();
                 let mut default = first;
                 if !first_time {

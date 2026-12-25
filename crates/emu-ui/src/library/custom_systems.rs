@@ -20,6 +20,7 @@ use super::tidy::text as tidy_text;
 use super::worker::FoundDat;
 use super::{Dialog, Level, LibraryUi, notify, text, weak};
 use crate::cores_ui;
+use crate::lang::{self, Message};
 
 /// Files of the games found under `roms/<id>/` that the refusal lists at most.
 const GAMES_LISTED: usize = 20;
@@ -265,9 +266,9 @@ pub(super) enum Confirm {
 
 enum EditJob {
     /// Extensions read again from the core.
-    Recalc(Job<Result<Vec<String>, String>>),
+    Recalc(Job<Result<Vec<String>, Message>>),
     /// DAT sources found for the database name.
-    Search(Job<Result<Vec<FoundDat>, String>>),
+    Search(Job<Result<Vec<FoundDat>, Message>>),
 }
 
 pub(super) struct Edit {
@@ -278,7 +279,7 @@ pub(super) struct Edit {
     pub(super) igdb: String,
     /// BIOS files the cores announce, plus those already ignored: « ne plus avertir ».
     firmware: Vec<String>,
-    pub(super) error: Option<String>,
+    pub(super) error: Option<Message>,
     focus: bool,
     job: Option<EditJob>,
 }
@@ -777,7 +778,7 @@ impl LibraryUi {
         let draft = match built {
             Ok(draft) => draft,
             Err(message) => {
-                edit.error = Some(message);
+                edit.error = Some(message.into());
                 return;
             }
         };
@@ -790,7 +791,7 @@ impl LibraryUi {
         // Deleted while the form was open (a job of the form can end later): never written again.
         if view.load.catalog.custom(&id).is_none() {
             if let Some(edit) = &mut self.custom_systems.edit {
-                edit.error = Some(text::EDIT_DEFINITION_GONE.to_owned());
+                edit.error = Some(text::EDIT_DEFINITION_GONE.into());
             }
             return;
         }
@@ -805,9 +806,8 @@ impl LibraryUi {
             }
             Err(e) => {
                 let error = self.for_user(&text::edit_validation(&e.to_string()).into());
-                let shown = error.shown(self.config.language()).to_owned();
                 if let Some(edit) = &mut self.custom_systems.edit {
-                    edit.error = Some(shown);
+                    edit.error = Some(error);
                 }
             }
         }
@@ -821,14 +821,14 @@ impl LibraryUi {
             return;
         };
         let Some(manager) = self.cores.manager().cloned() else {
-            edit.error = Some(text::RECALC_NEEDS_CORE.to_owned());
+            edit.error = Some(text::RECALC_NEEDS_CORE.into());
             return;
         };
         let Some(core) = edit.draft.cores.first().and_then(|c| CoreId::new(c)) else {
             return;
         };
         if !manager.installed().iter().any(|c| c.id == core) {
-            edit.error = Some(text::RECALC_NEEDS_CORE.to_owned());
+            edit.error = Some(text::RECALC_NEEDS_CORE.into());
             return;
         }
         edit.error = None;
@@ -838,23 +838,25 @@ impl LibraryUi {
             "recalc",
             notify(ctx),
             move |_, cancel| {
-                let path = manager.verified_path(&core).map_err(|e| e.to_string())?;
-                let command =
-                    crate::dry_run::DryRunCommand::current_exe().map_err(|e| e.to_string())?;
+                let path = manager
+                    .verified_path(&core)
+                    .map_err(|e| Message::from(e.to_string()))?;
+                let command = crate::dry_run::DryRunCommand::current_exe()
+                    .map_err(|e| Message::from(e.to_string()))?;
                 let verdict =
                     crate::custom::probe_core(&command, &cache, &system_dir, &path, &|| {
                         cancel.is_cancelled()
                     });
                 match crate::custom::probe_outcome(verdict) {
                     Ok(report) => Ok(emu_library::cartridge_extensions(&report.extensions)),
-                    Err(crate::custom::ProbeFailure::HardwareRender) => {
-                        Err(cores_ui::text::hardware_render(core.as_str()))
-                    }
+                    Err(crate::custom::ProbeFailure::HardwareRender) => Err(Message::new(|l| {
+                        cores_ui::text::hardware_render(l, core.as_str())
+                    })),
                     Err(
                         crate::custom::ProbeFailure::NotRun(why)
                         | crate::custom::ProbeFailure::Failed(why),
                     ) => Err(why),
-                    Err(crate::custom::ProbeFailure::Cancelled) => Err(String::new()),
+                    Err(crate::custom::ProbeFailure::Cancelled) => Err("".into()),
                 }
             },
         )));
@@ -876,10 +878,12 @@ impl LibraryUi {
             "dat-search",
             notify(ctx),
             move |_, cancel| {
-                let client = emu_assets::http::HttpClient::new(http).map_err(|e| e.to_string())?;
+                let client = emu_assets::http::HttpClient::new(http)
+                    .map_err(|e| Message::from(e.to_string()))?;
                 super::worker::search_dats(&client, &base, &dest, &database, &|| {
                     cancel.is_cancelled()
                 })
+                .map_err(Message::from)
             },
         )));
     }
@@ -904,7 +908,7 @@ impl LibraryUi {
                     })
                     .or_else(|| {
                         job.is_finished()
-                            .then(|| Err(text::recalc_failed(text::TASK_INTERRUPTED)))
+                            .then(|| Err(text::recalc_failed(text::TASK_INTERRUPTED).into()))
                     }),
             ),
             EditJob::Search(job) => (
@@ -917,7 +921,7 @@ impl LibraryUi {
                     })
                     .or_else(|| {
                         job.is_finished()
-                            .then(|| Err(text::search_failed(text::TASK_INTERRUPTED)))
+                            .then(|| Err(text::search_failed(text::TASK_INTERRUPTED).into()))
                     }),
             ),
         };
@@ -955,15 +959,14 @@ impl LibraryUi {
                 }
             }
             // The user gave up (empty message): nothing to say.
-            Err(message) if message.is_empty() => {}
+            Err(message) if message.log().is_empty() => {}
             Err(message) => {
                 let shown = if recalc {
-                    text::recalc_failed(&message)
+                    message.map(text::recalc_failed)
                 } else {
                     message
                 };
-                let shown = self.for_user(&shown.into());
-                let shown = shown.shown(self.config.language()).to_owned();
+                let shown = self.for_user(&shown);
                 if let Some(edit) = &mut self.custom_systems.edit {
                     edit.error = Some(shown);
                 }
@@ -1229,7 +1232,7 @@ impl LibraryUi {
                 weak(ui, text::EDIT_NO_DATABASE);
             }
             if let Some(error) = &edit.error {
-                crate::copyable::message(ui, super::ERROR, error);
+                crate::copyable::message(ui, super::ERROR, error.shown(lang::of(ui.ctx())));
             }
             ui.horizontal_wrapped(|ui| {
                 if ui

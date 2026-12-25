@@ -7,7 +7,7 @@ use crate::keyboard::PadStyle;
 use winit::keyboard::KeyCode;
 
 use crate::hotkeys::HotkeyAction;
-use crate::lang::{Lang, Tr, plural, tr};
+use crate::lang::{Lang, Message, Tr, plural, tr};
 
 pub const MENU_TITLE: &str = "Menu";
 pub const RESUME: &str = "Reprendre";
@@ -17,8 +17,8 @@ pub const SAVE_STATE: &str = "Sauvegarder l'état";
 pub const LOAD_STATE: &str = "Charger l'état";
 pub const SLOT_EMPTY: &str = "vide";
 pub const HELP: &str = "Aide";
-pub const KEYS: &str = "Configuration des touches";
-pub const CORE_OPTIONS: &str = "Options du core";
+pub const KEYS: Tr = Tr::new("Configuration des touches", "Key bindings");
+pub const CORE_OPTIONS: Tr = Tr::new("Options du core", "Core options");
 pub const QUIT: &str = "Quitter";
 pub const BACK_TO_LIBRARY: &str = "Retour à la bibliothèque";
 pub const BACK: Tr = Tr::new("Retour", "Back");
@@ -33,7 +33,10 @@ pub const PROFILE_DEFAULT: &str = "défaut (tous les cores)";
 pub const KEYS_PLAYER: &str = "Manette";
 pub const KEYS_UNBOUND: &str = "—";
 pub const KEYS_RESTORE: &str = "Rétablir la disposition intégrée";
-pub const KEYS_HINT: &str = "Entrée sur un bouton puis appuyer sur la touche voulue.";
+pub const KEYS_HINT: Tr = Tr::new(
+    "Entrée sur un bouton puis appuyer sur la touche voulue.",
+    "Press Enter on a button, then press the key you want.",
+);
 pub const KEYS_CLEARED: &str = "Liaison effacée.";
 pub const KEYS_CANCELLED: &str = "Réassignation annulée.";
 pub const KEYS_RESTORED: &str = "Disposition intégrée rétablie.";
@@ -83,8 +86,8 @@ pub fn state_saved(slot: u8) -> String {
     format!("État {slot} sauvegardé.")
 }
 
-pub fn state_loaded(slot: u8) -> String {
-    format!("État {slot} chargé.")
+pub fn state_loaded(l: Lang, slot: u8) -> String {
+    tr!(l, "État {slot} chargé.", "State {slot} loaded.")
 }
 
 pub fn state_save_failed(slot: u8, e: &dyn std::fmt::Display) -> String {
@@ -460,28 +463,42 @@ pub fn dos_folder_refused(core: &str) -> String {
     )
 }
 
-pub fn dos_start_invalid(name: &str) -> String {
-    format!(
+pub fn dos_start_invalid(l: Lang, name: &str) -> String {
+    tr!(
+        l,
         "« {} » n'est pas un programme de la racine du jeu (nom court en .exe, .com ou .bat).",
+        "\"{}\" is not a program at the root of the game (short name ending in .exe, .com or .bat).",
         sanitize_core_text(name)
     )
 }
 
-pub fn dos_snapshot_failed(e: &emu_runtime::RuntimeError) -> String {
+pub fn dos_snapshot_failed(e: &emu_runtime::RuntimeError) -> Message {
     use emu_runtime::RuntimeError as E;
-    match e {
-        E::SnapshotTooLarge { limit } => format!(
+    Message::new(|l| match e {
+        E::SnapshotTooLarge { limit } => tr!(
+            l,
             "Dossier de jeu trop gros pour être préparé (limite : {}).",
-            format_size(Lang::Fr, *limit)
+            "The game folder is too big to be prepared (limit: {}).",
+            format_size(l, *limit)
         ),
-        E::SnapshotCancelled => "Préparation du jeu annulée.".to_owned(),
-        E::UnrepresentableName(p) => format!(
+        E::SnapshotCancelled => tr!(
+            l,
+            "Préparation du jeu annulée.",
+            "Game preparation canceled."
+        ),
+        E::UnrepresentableName(p) => tr!(
+            l,
             "Nom de fichier impossible à préparer : {}",
+            "File name that cannot be prepared: {}",
             sanitize_core_text(&p.display().to_string())
         ),
-        E::InvalidStart(s) => dos_start_invalid(s),
-        other => format!("Préparation du jeu impossible : {other}"),
-    }
+        E::InvalidStart(s) => dos_start_invalid(l, s),
+        other => tr!(
+            l,
+            "Préparation du jeu impossible : {other}",
+            "The game could not be prepared: {other}"
+        ),
+    })
 }
 
 // ---- computer systems (ADR 0015) ---------------------------------------------------------------------------
@@ -616,7 +633,10 @@ pub const MOUSE_FALLBACK: &str =
     "Souris sans capture (mode de repli) : gardez le pointeur sur l'image.";
 pub const STATES_DISKS_WARNING: &str = "Attention : l'état sauvegardé ne contient pas les disquettes ; \
                                         recharger un état après des écritures disque peut être incohérent.";
-pub const NO_DISK_CONTROL: &str = "Ce core ne permet pas de changer de disquette.";
+pub const NO_DISK_CONTROL: Tr = Tr::new(
+    "Ce core ne permet pas de changer de disquette.",
+    "This core cannot change disks.",
+);
 pub const GAME_OPTIONS_LOCKED: &str =
     "Options du jeu invalides : fichier conservé, changements non enregistrés.";
 
@@ -739,58 +759,93 @@ pub fn is_kickstart(wanted: &str) -> bool {
     wanted.to_ascii_lowercase().starts_with("kick")
 }
 
-pub fn firmware_launch_notice(d: &crate::launch_firmware::FirmwareDecision) -> Option<String> {
+pub fn firmware_launch_notice(d: &crate::launch_firmware::FirmwareDecision) -> Option<Message> {
     use crate::launch_firmware::FirmwareDecision as D;
-    match d {
-        D::Launch => None,
+    if matches!(d, D::Launch) {
+        return None;
+    }
+    let import = |l| {
+        tr!(
+            l,
+            "Importez votre BIOS depuis l'écran « {} » (« {} »).",
+            "Import your BIOS from the \"{}\" screen (\"{}\").",
+            crate::cores_ui::text::TITLE,
+            crate::cores_ui::text::IMPORT_BUTTON.get(l)
+        )
+    };
+    Some(Message::new(|l| match d {
+        D::Launch => String::new(),
+        D::FallbackFirstTime { label, wanted, .. } if is_kickstart(wanted) => tr!(
+            l,
+            "{wanted} absent : {}, compatibilité limitée. {}",
+            "{wanted} is missing: {}, limited compatibility. {}",
+            l.pick(label),
+            import(l)
+        ),
         D::FallbackFirstTime {
             label,
             wanted,
             others,
-        } => Some(if is_kickstart(wanted) {
-            format!(
-                "{wanted} absent : {label}, compatibilité limitée. Importez votre BIOS depuis l'écran « Cores » \
-                 (« Importer un BIOS… »)."
-            )
-        } else {
-            format!(
-                "{} Importez votre BIOS depuis l'écran « Cores » (« Importer un BIOS… »).",
-                core_fallback_warning(label, wanted, others)
-            )
-        }),
-        D::WrongHash { wanted, md5 } => {
-            Some(match crate::ps1_bios::wrong_region_text(wanted, md5) {
-                Some(region) => format!("{wanted} : {region}. Le jeu peut ne pas démarrer."),
-                None => format!(
-                    "{wanted} ne correspond à aucune version connue : le jeu peut ne pas démarrer."
-                ),
-            })
-        }
-        D::Missing { wanted } => Some(format!(
-            "BIOS absent : {wanted}. Le jeu peut ne pas démarrer."
-        )),
-        D::Unreadable { wanted, error } => Some(format!("BIOS illisible ({wanted}) : {error}")),
-    }
+        } => format!(
+            "{} {}",
+            core_fallback_warning(l, l.pick(label), wanted, others),
+            import(l)
+        ),
+        D::WrongHash { wanted, md5 } => match crate::ps1_bios::wrong_region_text(l, wanted, md5) {
+            Some(region) => tr!(
+                l,
+                "{wanted} : {region}. Le jeu peut ne pas démarrer.",
+                "{wanted}: {region}. The game may not start."
+            ),
+            None => tr!(
+                l,
+                "{wanted} ne correspond à aucune version connue : le jeu peut ne pas démarrer.",
+                "{wanted} matches no known version: the game may not start."
+            ),
+        },
+        D::Missing { wanted } => tr!(
+            l,
+            "BIOS absent : {wanted}. Le jeu peut ne pas démarrer.",
+            "Missing BIOS: {wanted}. The game may not start."
+        ),
+        D::Unreadable { wanted, error } => tr!(
+            l,
+            "BIOS illisible ({wanted}) : {error}",
+            "Unreadable BIOS ({wanted}): {error}"
+        ),
+    }))
 }
 
 /// Warning of `CoreFallback` for a core that replaces the missing BIOS by its own (design v7.0 §3.5; shown once per
 /// game): the wanted file, and the other files of the table already present (`FirmwareCheck::others_present`,
 /// e.g. a BIOS of another region). `label` is the core's `builtin_firmware` label.
-pub fn core_fallback_warning(label: &str, wanted: &str, others_present: &[String]) -> String {
-    let mut text = String::from(
-        "BIOS absent : le core utilise son remplaçant intégré, certains jeux peuvent ne pas fonctionner",
+pub fn core_fallback_warning(
+    l: Lang,
+    label: &str,
+    wanted: &str,
+    others_present: &[String],
+) -> String {
+    let label = match label.trim() {
+        "" => String::new(),
+        label => format!(" ({label})"),
+    };
+    let mut text = tr!(
+        l,
+        "BIOS absent : le core utilise son remplaçant intégré, certains jeux peuvent ne pas fonctionner{label}.",
+        "Missing BIOS: the core uses its built-in replacement, some games may not work{label}."
     );
-    let label = label.trim();
-    if !label.is_empty() {
-        text.push_str(&format!(" ({label})"));
-    }
-    text.push('.');
     if !wanted.is_empty() {
-        text.push_str(&format!(" Fichier attendu : {wanted}."));
+        text.push_str(&tr!(
+            l,
+            " Fichier attendu : {wanted}.",
+            " Expected file: {wanted}."
+        ));
     }
     if !others_present.is_empty() {
-        text.push_str(&format!(
+        text.push_str(&tr!(
+            l,
             " Présent mais d'une autre région : {}.",
+            " Present but from another region: {}.",
             others_present.join(", ")
         ));
     }
@@ -798,19 +853,23 @@ pub fn core_fallback_warning(label: &str, wanted: &str, others_present: &[String
 }
 
 /// `retro_load_game` refused, with the core's own explanation (design v6.0 §2.1).
-pub fn core_rejected(core_error: &str) -> String {
-    format!(
+pub fn core_rejected(l: Lang, core_error: &str) -> String {
+    tr!(
+        l,
         "le core a refusé le jeu : {}",
+        "the core refused the game: {}",
         sanitize_core_text(core_error)
     )
 }
 
 /// Error of a launch, with what to do for the cases the player can fix.
 /// A core that stays in memory (dosbox_pure) is reloaded from a private copy (ADR 0022); the copy failed.
-pub fn core_copy_failed(path: &std::path::Path, e: &dyn std::fmt::Display) -> String {
-    format!(
+pub fn core_copy_failed(l: Lang, path: &std::path::Path, e: &dyn std::fmt::Display) -> String {
+    tr!(
+        l,
         "Ce core ne peut pas être rechargé dans cette session (copie de {} impossible : {e}). Quittez puis \
          relancez emu-rust.",
+        "This core cannot be loaded again in this session ({} could not be copied: {e}). Quit and restart emu-rust.",
         path.display()
     )
 }
@@ -824,9 +883,12 @@ pub fn reset_failed(title: &str, why: &str) -> String {
 }
 
 /// A working copy that cannot be locked, on the command line: the confirmation only exists in the library.
-pub const LAUNCH_UNPROTECTED: &str = "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit serait \
-                                      perdu en quittant. Lancez ce jeu depuis la bibliothèque, qui propose de jouer \
-                                      quand même.";
+pub const LAUNCH_UNPROTECTED: Tr = Tr::new(
+    "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit serait \
+     perdu en quittant. Lancez ce jeu depuis la bibliothèque, qui propose de jouer \
+     quand même.",
+    "the working copy of the game cannot be protected: what the game writes would be lost when you quit. Launch this game from the library, which offers to play anyway.",
+);
 
 /// The reset stopped after the floppies.
 pub fn reset_partly_failed(title: &str, why: &str) -> String {
@@ -855,26 +917,41 @@ pub const DISC_32X_OTHER_CORE: &str = "Ce CD demande la 32X, que seul le core pi
                                        core demandé.";
 
 /// After the reason of an archive that could not be opened, when floppies were taken out of it before.
-pub const REPLACED_ARCHIVE: &str = "Si vous avez remplacé cette archive par une autre, renommez la nouvelle : les \
-                                    disquettes déjà extraites de l'ancienne restent conservées.";
+pub const REPLACED_ARCHIVE: Tr = Tr::new(
+    "Si vous avez remplacé cette archive par une autre, renommez la nouvelle : les \
+     disquettes déjà extraites de l'ancienne restent conservées.",
+    "If you replaced this archive with another one, rename the new one: the disks already extracted from the old one are kept.",
+);
 
 /// Savestates in a « Jouer quand même » session: a state may hold the path of the temporary copies.
-pub const STATES_REFUSED: &str =
-    "Partie « Jouer quand même » : pas de sauvegarde d'état, ni à enregistrer ni à charger.";
-pub const RESET_UNPROTECTED: &str =
-    "Partie « Jouer quand même » : ses disquettes temporaires ne se réinitialisent pas.";
-pub const ADDED_DISKS_NOT_RESTORED: &str = "Disquettes ajoutées absentes : une autre fenêtre utilise leur dossier. \
-     Elles sont conservées et reviendront au prochain lancement.";
+pub const STATES_REFUSED: Tr = Tr::new(
+    "Partie « Jouer quand même » : pas de sauvegarde d'état, ni à enregistrer ni à charger.",
+    "\"Play anyway\" session: states can be neither saved nor loaded.",
+);
+pub const RESET_UNPROTECTED: Tr = Tr::new(
+    "Partie « Jouer quand même » : ses disquettes temporaires ne se réinitialisent pas.",
+    "\"Play anyway\" session: its temporary disks cannot be reset.",
+);
+pub const ADDED_DISKS_NOT_RESTORED: Tr = Tr::new(
+    "Disquettes ajoutées absentes : une autre fenêtre utilise leur dossier. \
+     Elles sont conservées et reviendront au prochain lancement.",
+    "Added disks are missing: another window is using their folder. They are kept and will be back at the next launch.",
+);
 
-pub const DOS_7Z_IN_LIST: &str = "ce jeu DOS cite une archive .7z dans une liste de disques, ce que son core ne sait \
-                                  pas lire : lancez l'archive seule, ou décompressez-la.";
-pub const DOS_7Z_ADDED: &str =
-    "Ce core DOS ne lit pas les .7z : décompressez l'archive avant de l'ajouter.";
+pub const DOS_7Z_IN_LIST: Tr = Tr::new(
+    "ce jeu DOS cite une archive .7z dans une liste de disques, ce que son core ne sait \
+     pas lire : lancez l'archive seule, ou décompressez-la.",
+    "this DOS game lists a .7z archive among its disks, which its core cannot read: launch the archive on its own, or unpack it.",
+);
+pub const DOS_7Z_ADDED: Tr = Tr::new(
+    "Ce core DOS ne lit pas les .7z : décompressez l'archive avant de l'ajouter.",
+    "This DOS core cannot read .7z files: unpack the archive before adding it.",
+);
 pub const DOS_CACHE_LINK: &str =
     "le dossier from-7z du cache est un lien ou un fichier : rien n'y a été supprimé";
 
 /// « Jeu.7z : why », for a refusal of the command line (no title there).
-pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String {
+pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &Message) -> Message {
     let name = files
         .iter()
         .find(|f| crate::content::has_7z_ext(f))
@@ -882,123 +959,191 @@ pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &str) -> String
         .and_then(|f| f.file_name())
         .map(|n| sanitize_core_line(&n.to_string_lossy()))
         .unwrap_or_default();
-    format!("{name} : {why}")
+    Message::new(|l| about_file(l, &name, why.shown(l)))
+}
+
+fn about_file(l: Lang, name: &str, why: &str) -> String {
+    tr!(l, "{name} : {why}", "{name}: {why}")
 }
 
 /// The errors about a file taken out of an archive; `None` for the others.
-pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<String> {
+pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message> {
+    extraction_reason(Lang::Fr, e)?;
+    Some(Message::new(|l| {
+        extraction_reason(l, e).unwrap_or_default()
+    }))
+}
+
+fn extraction_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Option<String> {
     use emu_runtime::RuntimeError as E;
-    match e {
-        // A read or a write that failed for now; the runtime's own messages of this kind are French already.
+    Some(match e {
+        // A read or a write that failed for now; the runtime's own messages of this kind say enough.
         E::Extraction {
             archive,
             source: emu_runtime::ArchiveError::Io(io),
-        } if io.get_ref().is_none() => Some(format!(
+        } if io.get_ref().is_none() => tr!(
+            l,
             "{} : lecture ou écriture impossible pour le moment ({io}) : réessayez.",
+            "{}: cannot be read or written for now ({io}): try again.",
             sanitize_core_line(archive)
-        )),
+        ),
         E::Extraction { archive, source } => {
-            Some(format!("{} : {source}", sanitize_core_line(archive)))
+            about_file(l, &sanitize_core_line(archive), &source.to_string())
         }
         E::CacheTooSmall {
             archive,
             needed,
             limit,
-        } => Some(format!(
+        } => tr!(
+            l,
             "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
              Réglages.",
+            "{}: once unpacked, this game takes {}, more than the cache ({}): make the cache bigger in the Settings.",
             sanitize_core_line(archive),
-            in_mo(*needed),
-            in_mo(*limit)
-        )),
-        E::DiscSheet { archive, reason } => Some(format!(
-            "{} : {}.",
-            sanitize_core_line(archive),
-            sanitize_core_line(reason)
-        )),
-        E::PreparedFileRefused { name } => Some(format!(
+            in_mb(l, *needed),
+            in_mb(l, *limit)
+        ),
+        E::DiscSheet { archive, reason } => {
+            let reason = format!("{}.", sanitize_core_line(reason));
+            about_file(l, &sanitize_core_line(archive), &reason)
+        }
+        E::PreparedFileRefused { name } => tr!(
+            l,
             "le core n'accepte pas le fichier sorti de l'archive ({}). Mettez le core à jour ou choisissez-en un autre \
              (écran Cores).",
+            "the core does not accept the file taken out of the archive ({}). Update the core or choose another one \
+             (Cores screen).",
             sanitize_core_line(name)
-        )),
-        E::WorkingCopiesInUse { game } => Some(format!(
-            "copies de travail de « {} » utilisées par une autre fenêtre : réessayez.",
-            sanitize_core_line(game)
-        )),
-        E::UnprotectedCopy | E::UnprotectedSavedCopy => Some(
-            "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit pourrait être perdu."
-                .to_owned(),
         ),
-        _ => None,
-    }
+        E::WorkingCopiesInUse { game } => tr!(
+            l,
+            "copies de travail de « {} » utilisées par une autre fenêtre : réessayez.",
+            "another window is using the working copies of \"{}\": try again.",
+            sanitize_core_line(game)
+        ),
+        E::UnprotectedCopy | E::UnprotectedSavedCopy => tr!(
+            l,
+            "la copie de travail du jeu ne peut pas être protégée : ce que le jeu écrit pourrait être perdu.",
+            "the working copy of the game cannot be protected: what the game writes could be lost."
+        ),
+        _ => return None,
+    })
 }
 
 /// Why a game could not be extracted, without the folder of the file.
-pub(crate) fn preparation_error(e: &emu_runtime::RuntimeError) -> String {
+pub(crate) fn preparation_error(e: &emu_runtime::RuntimeError) -> Message {
     runtime_reason(e)
 }
 
 /// A runtime error in French, without any folder. The detail of the runtime, in English, goes to the Journal.
-pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> String {
+pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> Message {
+    if known_reason(Lang::En, e).is_err() {
+        tracing::warn!("detail: {}", sanitize_core_line(&e.to_string()));
+    }
+    Message::new(|l| known_reason(l, e).unwrap_or_else(|vague| vague))
+}
+
+/// `Err`: the shown text leaves out the detail, for the Journal only.
+fn known_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Result<String, String> {
     use emu_runtime::{LibretroError as L, RuntimeError as E};
     let name = |path: &std::path::Path| {
         path.file_name()
             .map(|n| sanitize_core_line(&n.to_string_lossy()))
             .unwrap_or_default()
     };
-    let logged = |shown: String| {
-        tracing::warn!("détail : {}", sanitize_core_line(&e.to_string()));
-        shown
-    };
-    if let Some(shown) = extraction_error(e) {
-        return shown;
+    if let Some(shown) = extraction_reason(l, e) {
+        return Ok(shown);
     }
-    match e {
+    Ok(match e {
         E::Io { path, source } | E::Libretro(L::Io { path, source }) => {
-            format!("{} : {source}", name(path))
+            about_file(l, &name(path), &source.to_string())
         }
-        E::DiskFull { path } => format!(
+        E::DiskFull { path } => tr!(
+            l,
             "disque plein pendant l'écriture de {} : libérez de la place puis relancez.",
+            "the disk is full, {} could not be written: free some space and try again.",
             name(path)
         ),
-        E::DiskInserted => DISKS_INSERTED_REFUSED.to_owned(),
-        E::DiskListFull { .. } => DISKS_LIST_FULL.to_owned(),
-        E::NoDiskControl => NO_DISK_CONTROL.to_owned(),
-        E::UnprotectedSession => RESET_UNPROTECTED.to_owned(),
-        E::InvalidStart(start) => dos_start_invalid(start),
-        E::SnapshotCancelled => "préparation annulée.".to_owned(),
-        E::SnapshotTooLarge { .. } => "jeu trop gros pour être préparé.".to_owned(),
-        E::UnrepresentableName(path) => {
-            format!("nom de fichier impossible à préparer : {}", name(path))
-        }
-        E::NoContentInArchive(path) => format!(
+        E::DiskInserted => DISKS_INSERTED_REFUSED.get(l).to_owned(),
+        E::DiskListFull { .. } => DISKS_LIST_FULL.get(l).to_owned(),
+        E::NoDiskControl => NO_DISK_CONTROL.get(l).to_owned(),
+        E::UnprotectedSession => RESET_UNPROTECTED.get(l).to_owned(),
+        E::InvalidStart(start) => dos_start_invalid(l, start),
+        E::SnapshotCancelled => tr!(l, "préparation annulée.", "preparation canceled."),
+        E::SnapshotTooLarge { .. } => tr!(
+            l,
+            "jeu trop gros pour être préparé.",
+            "the game is too big to be prepared."
+        ),
+        E::UnrepresentableName(path) => tr!(
+            l,
+            "nom de fichier impossible à préparer : {}",
+            "file name that cannot be prepared: {}",
+            name(path)
+        ),
+        E::NoContentInArchive(path) => tr!(
+            l,
             "{} : aucun fichier de l'archive n'est accepté par le core.",
+            "{}: the core accepts no file of the archive.",
             name(path)
         ),
-        E::ContentTooLarge { path, size } => {
-            format!(
-                "{} : trop gros ({}).",
-                name(path),
-                format_size(Lang::Fr, *size)
-            )
+        E::ContentTooLarge { path, size } => tr!(
+            l,
+            "{} : trop gros ({}).",
+            "{}: too big ({}).",
+            name(path),
+            format_size(l, *size)
+        ),
+        E::Archive { path, .. } => {
+            return Err(tr!(
+                l,
+                "{} : archive illisible.",
+                "{}: unreadable archive.",
+                name(path)
+            ));
         }
-        E::Archive { path, .. } => logged(format!("{} : archive illisible.", name(path))),
-        E::RemovalRefused { path, .. } => logged(format!(
-            "suppression de {} refusée : rien n'a été supprimé.",
-            name(path)
-        )),
+        E::RemovalRefused { path, .. } => {
+            return Err(tr!(
+                l,
+                "suppression de {} refusée : rien n'a été supprimé.",
+                "{} may not be deleted: nothing was deleted.",
+                name(path)
+            ));
+        }
         E::InvalidMediaSet(_) => {
-            logged("cette liste de disquettes n'est pas utilisable.".to_owned())
+            return Err(tr!(
+                l,
+                "cette liste de disquettes n'est pas utilisable.",
+                "this list of disks cannot be used."
+            ));
         }
-        E::InvalidLaunch(_) => logged("commande de lancement non valide.".to_owned()),
-        E::Libretro(_) => logged("le core a refusé l'opération.".to_owned()),
-        _ => logged("erreur inattendue (détail dans le Journal).".to_owned()),
-    }
+        E::InvalidLaunch(_) => {
+            return Err(tr!(
+                l,
+                "commande de lancement non valide.",
+                "invalid start command."
+            ));
+        }
+        E::Libretro(_) => {
+            return Err(tr!(
+                l,
+                "le core a refusé l'opération.",
+                "the core refused the operation."
+            ));
+        }
+        _ => {
+            return Err(tr!(
+                l,
+                "erreur inattendue (détail dans le Journal).",
+                "unexpected error (details in the Log)."
+            ));
+        }
+    })
 }
 
 /// An archive a DOS game cannot be made of (design v8.1 §3.3); `None` for the other errors. The conversion bounds
 /// only the depth of the folders.
-pub(crate) fn dos_archive_failed(archive: &str, e: &emu_runtime::RuntimeError) -> Option<String> {
+pub(crate) fn dos_archive_failed(archive: &str, e: &emu_runtime::RuntimeError) -> Option<Message> {
     use emu_runtime::RuntimeError as E;
     let why = match e {
         E::UnrepresentableName(path) => {
@@ -1008,41 +1153,65 @@ pub(crate) fn dos_archive_failed(archive: &str, e: &emu_runtime::RuntimeError) -
                 matches!(c, "" | "." | "..")
                     || c.contains(|c: char| c.is_control() || c == ':' || c == '\\')
             });
-            let reason = if impossible {
-                "a un nom impossible (caractère comme « : »)"
-            } else {
-                "a le même nom qu'un autre, aux majuscules près"
-            };
-            format!("le fichier « {} » {reason}.", sanitize_core_line(&entry))
+            let entry = sanitize_core_line(&entry);
+            Message::new(|l| {
+                if impossible {
+                    tr!(
+                        l,
+                        "le fichier « {entry} » a un nom impossible (caractère comme « : »).",
+                        "the file \"{entry}\" has an impossible name (a character such as \":\")."
+                    )
+                } else {
+                    tr!(
+                        l,
+                        "le fichier « {entry} » a le même nom qu'un autre, aux majuscules près.",
+                        "the file \"{entry}\" has the same name as another one, but for the capitals."
+                    )
+                }
+            })
         }
-        E::SnapshotTooLarge { limit } => {
-            format!("dossiers imbriqués trop profondément ({limit} niveaux au plus).")
-        }
+        E::SnapshotTooLarge { limit } => Message::new(|l| {
+            tr!(
+                l,
+                "dossiers imbriqués trop profondément ({limit} niveaux au plus).",
+                "folders nested too deep (at most {limit} levels)."
+            )
+        }),
         _ => return None,
     };
-    Some(format!(
-        "{} : {why} Rien n'a été converti.",
-        sanitize_core_line(archive)
-    ))
+    let archive = sanitize_core_line(archive);
+    Some(Message::new(|l| {
+        let why = why.shown(l);
+        tr!(
+            l,
+            "{archive} : {why} Rien n'a été converti.",
+            "{archive}: {why} Nothing was converted."
+        )
+    }))
 }
 
-pub fn launch_error(e: &crate::UiError) -> String {
+pub fn launch_error(e: &crate::UiError) -> Message {
+    use crate::UiError as U;
+    use emu_runtime::{LibretroError as L, RuntimeError as E};
     if let Some(core_error) = e.core_error() {
-        return core_rejected(core_error);
+        return Message::new(|l| core_rejected(l, core_error));
     }
     match e {
-        crate::UiError::Runtime(e) if extraction_error(e).is_some() => preparation_error(e),
-        crate::UiError::Runtime(emu_runtime::RuntimeError::DiskFull { path }) => format!(
-            "Disque plein : la copie de travail ({}) n'a pas pu être écrite. Libérez de la place puis relancez.",
-            path.display()
-        ),
-        crate::UiError::Runtime(emu_runtime::RuntimeError::DiskListFull { .. }) => {
-            DISKS_LIST_FULL.to_owned()
+        U::Content(message) => message.clone(),
+        U::Runtime(e) if extraction_error(e).is_some() => preparation_error(e),
+        U::Runtime(E::DiskFull { path }) => Message::new(|l| {
+            tr!(
+                l,
+                "Disque plein : la copie de travail ({}) n'a pas pu être écrite. Libérez de la place puis relancez.",
+                "The disk is full: the working copy ({}) could not be written. Free some space and try again.",
+                path.display()
+            )
+        }),
+        U::Runtime(E::DiskListFull { .. }) => DISKS_LIST_FULL.into(),
+        U::Runtime(E::Libretro(L::CoreCopy { path, source })) => {
+            Message::new(|l| core_copy_failed(l, path, source))
         }
-        crate::UiError::Runtime(emu_runtime::RuntimeError::Libretro(
-            emu_runtime::LibretroError::CoreCopy { path, source },
-        )) => core_copy_failed(path, source),
-        other => other.to_string(),
+        other => other.to_string().into(),
     }
 }
 
@@ -1154,9 +1323,14 @@ pub const DISKS_FORGET: &str = "Retirer de la liste (la copie est gardée)";
 pub const DISKS_FORGET_DELETE: &str = "Retirer et supprimer la copie…";
 pub const DISKS_FORGET_DELETE_YES: &str = "Oui, supprimer la copie";
 pub const CANCEL: &str = "Annuler";
-pub const DISKS_INSERTED_REFUSED: &str =
-    "Cette disquette est dans le lecteur : éjectez-la d'abord pour la retirer.";
-pub const DISKS_LIST_FULL: &str = "Liste pleine : retirez d'abord une disquette ajoutée.";
+pub const DISKS_INSERTED_REFUSED: Tr = Tr::new(
+    "Cette disquette est dans le lecteur : éjectez-la d'abord pour la retirer.",
+    "This disk is in the drive: eject it before removing it.",
+);
+pub const DISKS_LIST_FULL: Tr = Tr::new(
+    "Liste pleine : retirez d'abord une disquette ajoutée.",
+    "The list is full: remove an added disk first.",
+);
 pub const DISKS_CLEAN: &str = "Nettoyer les copies…";
 pub const DISKS_CLEAN_TITLE: &str = "Copies non utilisées";
 pub const DISKS_CLEAN_INTRO: &str = "Fichiers du dossier des copies que rien n'utilise (anciennes versions, \
@@ -1168,8 +1342,9 @@ pub const DISKS_CLEAN_YES: &str = "Oui, supprimer";
 pub const STALE_PLAYLIST: &str = "ancienne liste .m3u";
 
 /// Millions of bytes, rounded up: the unit of the setting `[library] archive_cache_mb`.
-fn in_mo(bytes: u64) -> String {
-    format!("{} Mo", bytes.div_ceil(1_000_000))
+fn in_mb(l: Lang, bytes: u64) -> String {
+    let millions = bytes.div_ceil(1_000_000);
+    tr!(l, "{millions} Mo", "{millions} MB")
 }
 
 /// `1,4 Mo`, `720 Ko`, `12 octets`; `1.4 MB`, `720 KB`, `12 bytes`.
@@ -1292,15 +1467,15 @@ pub fn clean_failed(e: &dyn std::fmt::Display) -> String {
 pub fn disk_error(e: &emu_runtime::RuntimeError) -> String {
     use emu_runtime::RuntimeError as E;
     match e {
-        E::DiskInserted => DISKS_INSERTED_REFUSED.to_owned(),
-        E::DiskListFull { .. } => DISKS_LIST_FULL.to_owned(),
+        E::DiskInserted => DISKS_INSERTED_REFUSED.get(Lang::Fr).to_owned(),
+        E::DiskListFull { .. } => DISKS_LIST_FULL.get(Lang::Fr).to_owned(),
         E::DiskFull { path } => format!(
             "Disque plein : {} n'a pas pu être écrit (copie partielle supprimée).",
             path.file_name()
                 .map(|n| sanitize_core_line(&n.to_string_lossy()))
                 .unwrap_or_default()
         ),
-        other => disk_failed(&runtime_reason(other)),
+        other => disk_failed(&runtime_reason(other).shown(Lang::Fr)),
     }
 }
 
@@ -1319,7 +1494,7 @@ pub const LOG_HINT: &str = "PgUp / PgDn : défiler · Échap : retour";
 pub const RECENT_MESSAGES: &str = "Derniers messages";
 pub const COPY: Tr = Tr::new("Copier", "Copy");
 /// « Ranger les ROMs… » report: the whole report as plain text.
-pub const COPY_REPORT: &str = "Copier le rapport";
+pub const COPY_REPORT: Tr = Tr::new("Copier le rapport", "Copy the report");
 pub const COPIED: Tr = Tr::new("Copié", "Copied");
 pub const LOG_COPY_ALL: &str = "Copier le journal";
 
@@ -1542,10 +1717,10 @@ mod tests {
         let full = emu_runtime::RuntimeError::DiskListFull {
             max: emu_runtime::MAX_MEDIA_IMAGES,
         };
-        assert_eq!(disk_error(&full), DISKS_LIST_FULL);
+        assert_eq!(disk_error(&full), DISKS_LIST_FULL.get(Lang::Fr));
         assert_eq!(
             disk_error(&emu_runtime::RuntimeError::DiskInserted),
-            DISKS_INSERTED_REFUSED
+            DISKS_INSERTED_REFUSED.get(Lang::Fr)
         );
         let other = emu_runtime::RuntimeError::InvalidMediaSet("other".into());
         assert!(disk_error(&other).starts_with("Changement de disquette impossible"));
@@ -1612,7 +1787,8 @@ mod tests {
             needed: 3_221_225_473,
             limit: 2_000_000_000,
         };
-        let shown = preparation_error(&e);
+        let error = preparation_error(&e);
+        let shown = error.shown(Lang::Fr);
         assert!(shown.starts_with("Ke en .7z : "), "{shown}");
         assert!(
             shown.contains("augmentez le cache dans les Réglages"),
@@ -1623,7 +1799,12 @@ mod tests {
             shown.contains("occupe 3222 Mo, plus que le cache (2000 Mo)"),
             "{shown}"
         );
-        assert_eq!(extraction_error(&e), Some(shown));
+        let english = error.shown(Lang::En);
+        assert!(
+            english.contains("takes 3222 MB, more than the cache (2000 MB)"),
+            "{english}"
+        );
+        assert_eq!(extraction_error(&e), Some(error));
     }
 
     #[test]
@@ -1634,7 +1815,10 @@ mod tests {
                 "un dossier occupe la place",
             )),
         };
-        assert_eq!(preparation_error(&e), "a.7z : un dossier occupe la place");
+        assert_eq!(
+            preparation_error(&e).shown(Lang::Fr),
+            "a.7z : un dossier occupe la place"
+        );
     }
 
     #[test]
@@ -1675,8 +1859,8 @@ mod tests {
             let english = e.to_string();
             for shown in [
                 disk_error(&e),
-                preparation_error(&e),
-                clean_failed(&runtime_reason(&e)),
+                preparation_error(&e).shown(Lang::Fr).to_owned(),
+                clean_failed(&runtime_reason(&e).shown(Lang::Fr)),
             ] {
                 assert!(!shown.contains(&english), "{shown}");
                 let detail = ["not a ", "line break", "invalid ", "shader"];
@@ -1693,16 +1877,16 @@ mod tests {
         };
         let expected =
             "copies de travail de « Ga me 2 » utilisées par une autre fenêtre : réessayez.";
-        assert_eq!(preparation_error(&e), expected);
-        assert_eq!(extraction_error(&e).as_deref(), Some(expected));
+        assert_eq!(preparation_error(&e).shown(Lang::Fr), expected);
+        assert_eq!(extraction_error(&e), Some(preparation_error(&e)));
     }
 
     #[test]
     fn core_fallback_warning_text() {
-        let t = core_fallback_warning("HLE", "scph5501.bin", &[]);
+        let t = core_fallback_warning(Lang::Fr, "HLE", "scph5501.bin", &[]);
         assert!(t.starts_with("BIOS absent : le core utilise son remplaçant intégré"));
         assert!(t.contains("scph5501.bin") && t.contains("(HLE)") && !t.contains("région"));
-        let t = core_fallback_warning("", "scph5501.bin", &["scph5502.bin".into()]);
+        let t = core_fallback_warning(Lang::Fr, "", "scph5501.bin", &["scph5502.bin".into()]);
         assert!(t.contains("scph5502.bin") && !t.contains("()"));
     }
 
@@ -1712,20 +1896,25 @@ mod tests {
     fn fallback_notice_console_and_kickstart() {
         use crate::launch_firmware::FirmwareDecision as D;
         let ps = firmware_launch_notice(&D::FallbackFirstTime {
-            label: "BIOS HLE (intégré au core)".into(),
+            label: emu_assets::LocalizedText::new(
+                "BIOS HLE (intégré au core)",
+                "HLE BIOS (built into the core)",
+            ),
             wanted: "scph5502.bin".into(),
             others: vec!["scph5501.bin".into()],
         })
         .unwrap();
+        let ps = ps.shown(Lang::Fr);
         assert!(ps.starts_with("BIOS absent : le core utilise son remplaçant intégré"));
         assert!(ps.contains("scph5502.bin") && ps.contains("scph5501.bin"));
         assert!(ps.contains("Importer un BIOS"));
         let kick = firmware_launch_notice(&D::FallbackFirstTime {
-            label: "AROS".into(),
+            label: emu_assets::LocalizedText::same("AROS"),
             wanted: "kick34005.A500".into(),
             others: Vec::new(),
         })
         .unwrap();
+        let kick = kick.shown(Lang::Fr);
         assert!(kick.starts_with("kick34005.A500 absent : AROS"));
         assert!(
             pad_mode_row(true).contains("DualShock") && pad_mode_row(false).contains("Numérique")
@@ -1757,7 +1946,7 @@ pub(crate) fn same_name(a: &str, b: &str) -> bool {
 }
 
 /// Subtitle above the buttons the core did not name (control screen of a custom system).
-pub const KEYS_UNUSED_BY_CORE: &str = "Non utilisés par le core";
+pub const KEYS_UNUSED_BY_CORE: Tr = Tr::new("Non utilisés par le core", "Not used by the core");
 
 /// Journal line at the start of a game: how many button names the core announced, and which (`list` is empty
 /// when none).

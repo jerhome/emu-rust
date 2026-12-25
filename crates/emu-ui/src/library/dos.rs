@@ -17,7 +17,7 @@ use super::{Dialog, Focus, LaunchRequest, LibraryEvent, LibraryUi, notify, text}
 use crate::GameContent;
 use crate::computer::dos::{self, DosPlan};
 use crate::cores_ui;
-use crate::lang::Message;
+use crate::lang::{Lang, Message};
 
 /// Snapshot being built for a launch.
 pub(super) struct SnapshotTask {
@@ -77,7 +77,7 @@ impl LibraryUi {
         let spec = match dos::spec_for_content(&request.content, &prefs, &request.core) {
             Ok(spec) => spec,
             Err(e) => {
-                self.abort_launch(text::launch_failed(&request.title, &e));
+                self.abort_launch(text::launch_failed(&request.title, e.shown(Lang::Fr)));
                 return None;
             }
         };
@@ -124,7 +124,7 @@ impl LibraryUi {
                 None
             }
             Err(e) => {
-                self.abort_launch(text::launch_failed(&request.title, &e));
+                self.abort_launch(text::launch_failed(&request.title, e.shown(Lang::Fr)));
                 None
             }
         }
@@ -176,7 +176,7 @@ impl LibraryUi {
                 }
                 Err(e) => self.abort_launch(text::launch_failed(
                     &task.request.title,
-                    &crate::ui::text::dos_snapshot_failed(&e),
+                    crate::ui::text::dos_snapshot_failed(&e).shown(Lang::Fr),
                 )),
             }
             return;
@@ -191,10 +191,9 @@ impl LibraryUi {
             match task.progress.and_then(|p| p.total.map(|t| (p.done, t))) {
                 #[allow(clippy::cast_precision_loss)] // display only
                 Some((done, total)) if total > 0 => {
-                    ui.add(
-                        ProgressBar::new(done as f32 / total as f32)
-                            .text(cores_ui::text::progress(done, Some(total))),
-                    );
+                    ui.add(ProgressBar::new(done as f32 / total as f32).text(
+                        cores_ui::text::progress(crate::lang::of(ui.ctx()), done, Some(total)),
+                    ));
                 }
                 _ => {
                     ui.spinner();

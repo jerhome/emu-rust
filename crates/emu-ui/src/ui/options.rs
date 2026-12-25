@@ -19,7 +19,7 @@ pub(super) fn show(
     actions: &mut Vec<UiAction>,
 ) {
     let l = lang::of(ctx);
-    screen_window(ctx, text::CORE_OPTIONS, |ui, max_height| {
+    screen_window(ctx, text::CORE_OPTIONS.get(l), |ui, max_height| {
         locked_banner(ui, data, overlay, actions);
         let w = ui.available_width();
         if let Some(launch) = &data.eightbit.launch
@@ -168,7 +168,7 @@ fn launch_editor(
     }
     let checked = validate_launch(launch.kind, buffer.trim());
     if let Err(e) = &checked {
-        ui.colored_label(crate::theme::WARN, e);
+        ui.colored_label(crate::theme::WARN, e.shown(l));
     }
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let save = ui.add_enabled(

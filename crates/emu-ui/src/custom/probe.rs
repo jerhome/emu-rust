@@ -8,6 +8,7 @@ use emu_runtime::DryRunRequest;
 use crate::dry_run::{
     DRY_RUN_FRAMES, DRY_RUN_TIMEOUT, DryRunCommand, DryRunDir, DryRunVerdict, run_dry_run_until,
 };
+use crate::lang::Message;
 
 /// Why a probe gave nothing the definition can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,9 +16,9 @@ pub(crate) enum ProbeFailure {
     /// The core asks for hardware rendering: planned for 9.0, nothing is written.
     HardwareRender,
     /// The child could not start: the `.info` alone is used (the core is not at fault).
-    NotRun(String),
+    NotRun(Message),
     /// The core crashed, hung or refused to load.
-    Failed(String),
+    Failed(Message),
     /// The wait was given up.
     Cancelled,
 }
@@ -53,15 +54,15 @@ pub(crate) fn probe_outcome(
     match verdict {
         DryRunVerdict::Passed(report) => Ok(report),
         DryRunVerdict::HardwareRender(_) => Err(ProbeFailure::HardwareRender),
-        DryRunVerdict::SpawnFailed(why) => Err(ProbeFailure::NotRun(why)),
+        DryRunVerdict::SpawnFailed(why) => Err(ProbeFailure::NotRun(why.into())),
         DryRunVerdict::Cancelled => Err(ProbeFailure::Cancelled),
         DryRunVerdict::Crashed { code } => Err(ProbeFailure::Failed(
-            crate::library::text::custom_failed_crashed(code),
+            crate::library::text::custom_failed_crashed(code).into(),
         )),
         DryRunVerdict::TimedOut => Err(ProbeFailure::Failed(
-            crate::library::text::CUSTOM_FAILED_TIMEOUT.to_owned(),
+            crate::library::text::CUSTOM_FAILED_TIMEOUT.into(),
         )),
-        DryRunVerdict::LoadFailed(message) => Err(ProbeFailure::Failed(message)),
-        other => Err(ProbeFailure::NotRun(format!("{other:?}"))),
+        DryRunVerdict::LoadFailed(message) => Err(ProbeFailure::Failed(message.into())),
+        other => Err(ProbeFailure::NotRun(format!("{other:?}").into())),
     }
 }

@@ -24,6 +24,7 @@ use crate::dry_run::{
     run_dry_run_until,
 };
 use crate::dry_run_log::{DryRunKey, DryRunLog, core_sha256};
+use crate::lang::{self, Message};
 
 /// What a dry run came to.
 #[derive(Debug)]
@@ -87,7 +88,7 @@ pub(super) enum CustomDialog {
     /// The dry run failed: another core (default) or the launch anyway.
     Failed {
         request: LaunchRequest,
-        reason: String,
+        reason: Message,
     },
     /// The previous run stopped during a launch.
     Crash { text: String, untested: bool },
@@ -201,7 +202,9 @@ impl LibraryUi {
         }
         let info = self.cores.manager().and_then(|m| m.info(&request.core));
         if let Some(check) = cores_ui::hardware_check(info.as_ref(), &request.core) {
-            let message = check.blocking_message().unwrap_or_default();
+            let message = check
+                .blocking_message()
+                .unwrap_or_else(|| text::LAUNCH_FAILED_TITLE.into());
             self.abort_launch(message);
             return None;
         }
@@ -347,11 +350,11 @@ impl LibraryUi {
             mut key,
             ..
         } = task;
-        let failed = |request: LaunchRequest, reason: String| {
+        let failed = |request: LaunchRequest, reason: Message| {
             Dialog::Custom(CustomDialog::Failed { request, reason })
         };
         let Some((tried, sha)) = result else {
-            let dialog = failed(request, text::custom_failed_crashed(None));
+            let dialog = failed(request, text::custom_failed_crashed(None).into());
             self.open_dialog(dialog);
             return;
         };
@@ -379,19 +382,20 @@ impl LibraryUi {
                 self.clear_and_launch(request);
             }
             Tried::Verdict(DryRunVerdict::HardwareRender(_)) => {
-                self.abort_launch(cores_ui::text::hardware_render(request.core.as_str()));
+                let core = request.core.as_str();
+                self.abort_launch(Message::new(|l| cores_ui::text::hardware_render(l, core)));
             }
             Tried::Verdict(DryRunVerdict::Crashed { code }) => {
-                let dialog = failed(request, text::custom_failed_crashed(code));
+                let dialog = failed(request, text::custom_failed_crashed(code).into());
                 self.open_dialog(dialog);
             }
             Tried::Verdict(DryRunVerdict::TimedOut) => {
-                let dialog = failed(request, text::CUSTOM_FAILED_TIMEOUT.to_owned());
+                let dialog = failed(request, text::CUSTOM_FAILED_TIMEOUT.into());
                 self.open_dialog(dialog);
             }
             Tried::Verdict(DryRunVerdict::LoadFailed(message)) => {
                 let message = self.for_user(&message.into());
-                let reason = text::custom_failed_load(message.shown(self.config.language()));
+                let reason = message.map(text::custom_failed_load);
                 let dialog = failed(request, reason);
                 self.open_dialog(dialog);
             }
@@ -449,7 +453,10 @@ impl LibraryUi {
                     }
                     (text::CUSTOM_UNTESTED_TITLE, body)
                 }
-                CustomDialog::Failed { reason, .. } => (text::CUSTOM_FAILED_TITLE, reason.clone()),
+                CustomDialog::Failed { reason, .. } => (
+                    text::CUSTOM_FAILED_TITLE,
+                    reason.shown(lang::of(ui.ctx())).to_owned(),
+                ),
                 CustomDialog::Crash { text, .. } => (text::CRASH_NOTICE_TITLE, text.clone()),
             };
             ui.heading(title);

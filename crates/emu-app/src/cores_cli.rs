@@ -15,6 +15,7 @@ use emu_ui::assets::cores::{
     FirmwareVariant, KnownFirmware, Origin, check_core_firmware,
 };
 use emu_ui::assets::http::{CancelToken, Progress};
+use emu_ui::lang::Lang;
 use emu_ui::{BiosIdentified, ROM_KEY_NAME};
 use emu_ui::{Config, DataDirs};
 
@@ -24,7 +25,7 @@ use crate::cli::CoresAction;
 const CATALOG_MAX_AGE_SECS: u64 = 3600;
 
 pub fn open_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreManager>, String> {
-    emu_ui::open_core_manager(dirs, config)
+    emu_ui::open_core_manager(dirs, config).map_err(|e| e.shown(Lang::Fr).to_owned())
 }
 
 /// Ids are lower case (`CoreId::new` refuses capitals): `Gambatte` is accepted as `gambatte`.
@@ -355,7 +356,7 @@ fn check_bios(manager: &CoreManager, dirs: &DataDirs, id: Option<&str>) -> Resul
 }
 
 fn list_bios(dirs: &DataDirs) -> Result<(), String> {
-    let manager = emu_ui::open_free_bios_manager(dirs)?;
+    let manager = emu_ui::open_free_bios_manager(dirs).map_err(|e| e.shown(Lang::Fr).to_owned())?;
     println!("Dossier des BIOS : {}", dirs.system.display());
     for bios in builtin_free_bios() {
         let state = match manager.state(&bios) {
@@ -585,7 +586,7 @@ fn install_bios(
             .or_else(|| bios.preferred_variant(None))
             .ok_or("catalogue de BIOS vide")?,
     };
-    let manager = emu_ui::open_free_bios_manager(dirs)?;
+    let manager = emu_ui::open_free_bios_manager(dirs).map_err(|e| e.shown(Lang::Fr).to_owned())?;
     let policy = if replace {
         ReplacePolicy::BackupAndReplace
     } else {

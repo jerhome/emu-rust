@@ -465,7 +465,7 @@ fn secrets_are_never_prefilled_nor_drawn() {
     out.textures_delta.clear();
     let drawn = format!("{:?}", out.shapes);
     assert!(!drawn.contains("hunter2"));
-    assert!(drawn.contains(text::SECRET_SET) || drawn.contains("défini"));
+    assert!(drawn.contains(text::SECRET_SET.get(Lang::Fr)) || drawn.contains("défini"));
     // « Modifier » opens an empty masked field.
     *h.ui.secret_mut(SecretField::SsPassword) = Secret::new("hunter2-ui");
     h.ui.settings.editing = Some(SecretField::SsPassword);
@@ -972,7 +972,7 @@ fn zipped_cd_is_refused_before_loading() {
     match &h.ui.dialog {
         Some(Dialog::Message(m)) => assert!(
             m.shown(Lang::Fr)
-                .contains(crate::LaunchRefusal::ArchivedDisc.message()),
+                .contains(crate::LaunchRefusal::ArchivedDisc.message().get(Lang::Fr)),
             "{m:?}"
         ),
         _ => panic!("refusal message expected"),
@@ -1808,6 +1808,7 @@ fn cd32x_key_marks_saves_and_unmarks() {
     let Some(Dialog::Notice(m)) = &h.ui.dialog else {
         panic!("message expected");
     };
+    let m = m.shown(Lang::Fr);
     assert!(m.contains("picodrive") && m.contains(".brm"), "{m}");
     assert!(m.contains("autres disques"), "{m}");
     assert_eq!(h.ui.cd32x_help(), Some(text::CD32X_KEY_OFF));
@@ -1837,6 +1838,7 @@ fn cd32x_message_counts_games_sharing_the_file_name() {
     let Some(Dialog::Notice(m)) = &h.ui.dialog else {
         panic!("message expected");
     };
+    let m = m.shown(Lang::Fr);
     assert!(
         m.contains("2 jeux Mega CD portent ce nom de fichier"),
         "{m}"
@@ -2115,7 +2117,7 @@ fn a_form_saved_after_its_system_was_deleted_writes_nothing() {
             .edit
             .as_ref()
             .expect("the form stays open");
-    assert_eq!(edit.error.as_deref(), Some(text::EDIT_DEFINITION_GONE));
+    assert_eq!(edit.error, Some(text::EDIT_DEFINITION_GONE.into()));
     assert!(
         !dir.join("fine.toml").exists(),
         "the definition is not written back"
@@ -2473,8 +2475,8 @@ fn amiga_banner_tells_a_wrong_kickstart() {
     assert_eq!(banner.wanted, "kick34005.A500");
     assert_eq!(banner.lines.len(), 1);
     assert!(
-        banner.lines[0].contains("md5 inattendu"),
-        "{}",
+        banner.lines[0].shown(Lang::Fr).contains("md5 inattendu"),
+        "{:?}",
         banner.lines[0]
     );
 }

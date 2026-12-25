@@ -172,7 +172,7 @@ impl LibraryUi {
                     } else {
                         super::WARNING
                     };
-                    ui.colored_label(color, &banner.text);
+                    ui.colored_label(color, banner.text.shown(lang::of(ui.ctx())));
                     if ui
                         .add_enabled(!dialog_open, egui::Button::new(text::FIRMWARE_IMPORT))
                         .clicked()
@@ -181,7 +181,7 @@ impl LibraryUi {
                     }
                 });
                 for line in &banner.lines {
-                    super::weak(ui, line);
+                    super::weak(ui, line.shown(lang::of(ui.ctx())));
                 }
             }
             if let Some(game) = self

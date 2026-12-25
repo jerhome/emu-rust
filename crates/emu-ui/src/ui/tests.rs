@@ -642,7 +642,7 @@ fn key_labels(painted: &[Painted]) -> Vec<&Painted> {
     labels
         .into_iter()
         .skip_while(|p| !is_up(p))
-        .take_while(|p| p.text != text::KEYS_HINT)
+        .take_while(|p| p.text != text::KEYS_HINT.get(Lang::Fr))
         .collect()
 }
 
@@ -669,7 +669,7 @@ fn keys_screen_shows_the_names_of_handy_then_the_unused_buttons_in_grey() {
         "Start — Pause",
         "Select — Rotate screen",
     ];
-    let header = at(text::KEYS_UNUSED_BY_CORE);
+    let header = at(text::KEYS_UNUSED_BY_CORE.get(Lang::Fr));
     for label in named {
         assert!(
             at(label) < header,
@@ -701,7 +701,11 @@ fn keys_screen_without_names_is_unchanged() {
         .map(|b| PadStyle::Generic.button_name(*b))
         .collect();
     assert_eq!(texts, expected);
-    assert!(painted.iter().all(|p| p.text != text::KEYS_UNUSED_BY_CORE));
+    assert!(
+        painted
+            .iter()
+            .all(|p| p.text != text::KEYS_UNUSED_BY_CORE.get(Lang::Fr))
+    );
     assert!(key_labels(&painted).iter().all(|p| !p.weak));
 }
 
@@ -1276,6 +1280,6 @@ fn states_refused_are_greyed_and_explained() {
     assert!(
         f.painted(&mut o)
             .iter()
-            .any(|t| t.text == text::STATES_REFUSED)
+            .any(|t| t.text == text::STATES_REFUSED.get(Lang::Fr))
     );
 }

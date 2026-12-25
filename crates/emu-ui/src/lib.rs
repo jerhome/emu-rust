@@ -283,9 +283,9 @@ pub enum UiError {
     #[error("event loop error: {0}")]
     EventLoop(String),
     /// Content refused before loading (DOS: `.conf`, folder for a core that does not read folders, bad start
-    /// program). The message is in French, ready to show.
-    #[error("{0}")]
-    Content(String),
+    /// program). The message is ready to show.
+    #[error("{}", .0.log())]
+    Content(lang::Message),
 }
 
 impl UiError {
@@ -388,8 +388,8 @@ pub fn user_message(
     ui::text::display_message(message, &hidden)
 }
 
-/// French message, ready to show, for an error about the file taken out of an archive; `None` for the other errors.
-pub fn extraction_error(e: &UiError) -> Option<String> {
+/// Message, ready to show, for an error about the file taken out of an archive; `None` for the other errors.
+pub fn extraction_error(e: &UiError) -> Option<lang::Message> {
     match e {
         UiError::Runtime(e) => ui::text::extraction_error(e),
         _ => None,

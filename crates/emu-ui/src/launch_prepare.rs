@@ -87,7 +87,7 @@ fn plain_spec(input: &ContentInput<'_>) -> Result<ContentSpec, UiError> {
                 && lists_7z_among_disks(input.content)
                 && !core_reads_7z(input.dirs, input.config, &core_id)
             {
-                return Err(UiError::Content(text::DOS_7Z_IN_LIST.to_owned()));
+                return Err(UiError::Content(text::DOS_7Z_IN_LIST.into()));
             }
             dos::spec_for_content(input.content, &prefs, &id).map_err(UiError::Content)
         }
@@ -291,7 +291,7 @@ pub(crate) fn preparation_failure(
     save_name: &str,
     spec: &ContentSpec,
     e: &RuntimeError,
-) -> String {
+) -> Message {
     if let ContentSpec::ZipCopy { archive } = spec {
         let name = archive.file_name().unwrap_or_default().to_string_lossy();
         if let Some(why) = text::dos_archive_failed(&name, e) {
@@ -306,7 +306,7 @@ pub(crate) fn preparation_failure(
         .join(format!("{save_name}.disks"))
         .is_dir();
     if unreadable && extracted && core_reads_7z(dirs, config, core_id) {
-        format!("{why}. {}", text::REPLACED_ARCHIVE)
+        Message::new(|l| format!("{}. {}", why.shown(l), text::REPLACED_ARCHIVE.get(l)))
     } else {
         why
     }
@@ -383,7 +383,8 @@ fn prepare_with(
         return Ok(GamePreparation::NotNeeded);
     }
     let hidden = text::HiddenFolders::for_files(&options.dirs, &options.config, files);
-    let say = |message: &str| text::display_message(message, &hidden);
+    let lang = options.config.language();
+    let say = |message: &Message| text::display_message(message.shown(lang), &hidden);
     let core_id = core_id_from_path(&options.core);
     let prefs = crate::cores_ui::preferences(&options.config.cores);
     let id = CoreId::new(&core_id);
@@ -410,9 +411,9 @@ fn prepare_with(
             resolved,
         }))),
         Err(e) if e.is_cancelled() => Ok(GamePreparation::Cancelled),
-        Err(RuntimeError::UnprotectedCopy | RuntimeError::UnprotectedSavedCopy) => {
-            Err(say(&text::archive_refused(files, text::LAUNCH_UNPROTECTED)))
-        }
+        Err(RuntimeError::UnprotectedCopy | RuntimeError::UnprotectedSavedCopy) => Err(say(
+            &text::archive_refused(files, &text::LAUNCH_UNPROTECTED.into()),
+        )),
         Err(e) => Err(say(&preparation_failure(
             &options.dirs,
             &options.config,
@@ -492,6 +493,7 @@ fn prepare_disc_with(
         Ok(None) | Err(_) => return Ok(DiscPreparation::NotADisc),
     }
     let files = std::slice::from_ref(&archive);
+    let lang = options.config.language();
     let hidden = text::HiddenFolders::for_files(&options.dirs, &options.config, files);
     let prepare = prepare_options(&options.dirs, &options.config);
     let mut over_limit_said = false;
@@ -515,12 +517,12 @@ fn prepare_disc_with(
         Ok(_) | Err(DiscFailure::Cancelled) => return Ok(DiscPreparation::Cancelled),
         Err(DiscFailure::Refused(why)) => {
             let name = archive.file_name().unwrap_or_default().to_string_lossy();
-            let why = if why.starts_with(name.as_ref()) {
+            let why = if why.log().starts_with(name.as_ref()) {
                 why
             } else {
                 text::archive_refused(files, &why)
             };
-            return Err(text::display_message(&why, &hidden));
+            return Err(text::display_message(why.shown(lang), &hidden));
         }
     };
     // Only the extraction may find the cache too full: the offer was an estimate.
@@ -529,8 +531,8 @@ fn prepare_disc_with(
     }
     let prefs = crate::cores_ui::preferences(&options.config.cores);
     if is_of_another_console(options, &prefs, &core, probed.disc.content()) {
-        let why = text::archive_refused(files, LaunchRefusal::ForeignDisc.message());
-        return Err(text::display_message(&why, &hidden));
+        let why = text::archive_refused(files, &LaunchRefusal::ForeignDisc.message().into());
+        return Err(text::display_message(why.shown(lang), &hidden));
     }
     let needs_32x = probed.needs_32x
         || (name_says_32x(&archive, probed.disc.content())

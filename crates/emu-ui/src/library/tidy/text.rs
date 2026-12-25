@@ -4,7 +4,7 @@ use std::path::Path;
 
 use emu_library::{TidyBlock, TidyReason};
 
-use crate::lang::Lang;
+use crate::lang::{Lang, Tr};
 
 fn clean(s: &str) -> String {
     crate::ui::text::sanitize_core_text(s)
@@ -27,10 +27,16 @@ pub fn root_path(p: &Path) -> String {
     }
 }
 
-pub const CREATE_FOLDERS: &str = "Créer les dossiers des systèmes";
-pub const OPEN_TIDY: &str = "Ranger les ROMs…";
-pub const TIDY_SETTINGS_NOTE: &str = "Range le dossier des ROMs d'emu-rust (pas les autres dossiers) : un aperçu \
-                                      est montré, rien n'est déplacé sans votre accord.";
+pub const CREATE_FOLDERS: Tr = Tr::new(
+    "Créer les dossiers des systèmes",
+    "Create the system folders",
+);
+pub const OPEN_TIDY: Tr = Tr::new("Ranger les ROMs…", "Organize ROMs…");
+pub const TIDY_SETTINGS_NOTE: Tr = Tr::new(
+    "Range le dossier des ROMs d'emu-rust (pas les autres dossiers) : un aperçu \
+     est montré, rien n'est déplacé sans votre accord.",
+    "Organizes the ROM folder of emu-rust (not the other folders): a preview is shown, nothing is moved without your approval.",
+);
 
 pub fn folders_created(n: usize) -> String {
     match n {

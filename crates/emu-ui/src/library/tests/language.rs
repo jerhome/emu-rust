@@ -1,9 +1,14 @@
 //! The language of the interface: chosen in the wizard, in the settings and with the footer, kept, said when it cannot
 //! be. Driven with the keys a pad also sends, but for Tab.
 
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
 use super::*;
 use crate::gamepad::NavKey;
 use crate::library::host::egui_key;
+use crate::library::tidy::{Stage, exec};
+use crate::library::worker::Task;
 use crate::ui::language::LABEL;
 
 const FOOTER: &str = "FR / EN";
@@ -171,19 +176,145 @@ fn two_languages_are_drawn_side_by_side() {
         Lang::Fr => ("Bienvenue dans emu-rust", "Welcome to emu-rust"),
         Lang::En => ("Welcome to emu-rust", "Bienvenue"),
     };
-    let start = std::sync::Barrier::new(2);
+    let ((to_en, from_fr), (to_fr, from_en)) = (mpsc::channel(), mpsc::channel());
+    let sides = [(Lang::Fr, to_en, from_en), (Lang::En, to_fr, from_fr)];
     std::thread::scope(|threads| {
-        for lang in Lang::ALL {
-            let start = &start;
+        for (lang, ready, other) in sides {
             threads.spawn(move || {
                 let mut h = player(lang);
                 h.ui.open_wizard();
                 let (here, gone) = expected(lang);
-                start.wait();
+                ready.send(()).expect("the other language still runs");
+                // An error, not an endless wait, when the other thread panicked.
+                other.recv().expect("the other language started");
                 for _ in 0..20 {
                     shows(&mut h, here, gone);
                 }
             });
         }
     });
+}
+
+/// A run of the tidy page that reads `config.toml`, waits for the sender, then writes it with a preferred core more,
+/// as a switch does.
+fn background_run(h: &mut Harness, kind: exec::RunKind) -> mpsc::Sender<()> {
+    let (finish, held) = mpsc::channel::<()>();
+    let path = h.ui.dirs.config_file.clone();
+    let task: exec::RunTask = Task::spawn("switch-test", Arc::new(|| {}), move |_, _| {
+        let _ = held.recv();
+        if kind != exec::RunKind::Tidy {
+            let mut config = Config::load(&path).unwrap();
+            let preferred = &mut config.cores.preferred;
+            preferred.insert("snes".to_owned(), "bsnes".to_owned());
+            config.save(&path).unwrap();
+        }
+        exec::Outcome::new(kind)
+    });
+    h.ui.tidy.stage = Stage::Running {
+        task,
+        progress: None,
+        undo: false,
+    };
+    h.ui.set_page(Page::Tidy);
+    finish
+}
+
+fn on_disk(h: &Harness) -> Config {
+    Config::load(&h.ui.dirs.config_file).unwrap()
+}
+
+#[track_caller]
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < limit, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[track_caller]
+fn until_report(h: &mut Harness) {
+    until("the report", || {
+        h.texts(Vec::new());
+        matches!(h.ui.tidy.stage, Stage::Report(_))
+    });
+}
+
+fn finished(h: &Harness, finish: &mpsc::Sender<()>) {
+    finish.send(()).unwrap();
+    until("the switch", || {
+        on_disk(h).cores.preferred.contains_key("snes")
+    });
+}
+
+/// English, and the core the switch wrote, on the disk and in the window.
+#[track_caller]
+fn nothing_lost(h: &Harness) {
+    let config = on_disk(h);
+    assert_eq!(config.language(), Lang::En);
+    let core = config.cores.preferred.get("snes").map(String::as_str);
+    assert_eq!(core, Some("bsnes"), "what the switch wrote");
+    assert_eq!(h.ui.config, config);
+}
+
+#[test]
+fn a_language_chosen_in_the_log_after_a_switch_keeps_what_it_wrote() {
+    for leave in [false, true] {
+        let mut h = player(Lang::Fr);
+        let finish = background_run(&mut h, exec::RunKind::Switch);
+        h.ui.open_journal();
+        finished(&h, &finish);
+        h.use_button(FOOTER);
+        assert_eq!(h.ui.config.language(), Lang::En, "used at once");
+        if leave {
+            h.ui.finish_tidy_before_exit();
+        } else {
+            h.key(Key::Escape);
+            until_report(&mut h);
+        }
+        nothing_lost(&h);
+    }
+}
+
+#[test]
+fn a_language_chosen_on_the_tidy_page_during_a_switch_keeps_what_it_writes() {
+    // Before the switch writes, or in the frame that learns its end.
+    for written in [false, true] {
+        let mut h = player(Lang::Fr);
+        let finish = background_run(&mut h, exec::RunKind::Switch);
+        h.focus(FOOTER, &[Key::Tab]);
+        if written {
+            finished(&h, &finish);
+        }
+        h.activate();
+        assert_eq!(h.ui.config.language(), Lang::En, "used at once");
+        if !written {
+            assert_eq!(on_disk(&h).language(), Lang::Fr, "the file is the switch's");
+            finished(&h, &finish);
+        }
+        until_report(&mut h);
+        nothing_lost(&h);
+    }
+}
+
+#[test]
+fn a_language_chosen_while_files_are_tidied_is_saved_after() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Tidy);
+    h.use_button(FOOTER);
+    finish.send(()).unwrap();
+    until_report(&mut h);
+    assert_eq!(on_disk(&h).language(), Lang::En);
+}
+
+#[test]
+fn settings_not_saved_yet_are_before_a_run_that_reads_them_again() {
+    let mut h = player(Lang::Fr);
+    h.ui.set_page(Page::Settings);
+    h.ui.config.library.scan_on_start = true;
+    h.ui.settings.dirty = true;
+    let ctx = h.ctx.clone();
+    h.ui.start_end_run(&ctx);
+    until_report(&mut h);
+    assert!(on_disk(&h).library.scan_on_start && h.ui.config.library.scan_on_start);
 }
