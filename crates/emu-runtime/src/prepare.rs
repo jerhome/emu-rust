@@ -78,6 +78,13 @@ pub struct PrepareProgress<'a> {
 pub struct PreparedLaunch(Ready);
 
 impl PreparedLaunch {
+    /// What the cache holds with the copies just made, in bytes, when that is more than its limit whatever is deleted;
+    /// same meaning as [`crate::DiscExtraction::over_limit`]. The log does not advise the user any more: the caller
+    /// does.
+    pub fn over_limit(&self) -> Option<u64> {
+        todo!("8.2, step 3, runtime-av")
+    }
+
     pub(crate) fn into_ready(self) -> Ready {
         self.0
     }

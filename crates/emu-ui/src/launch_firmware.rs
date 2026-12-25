@@ -15,6 +15,7 @@ use crate::computer::amiga::{
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
 use crate::game_options::GameOptions;
+use crate::lang::Lang;
 use crate::{Config, DataDirs, GameContent};
 
 /// Defaults of the model options of puae / puae2021 (core option definitions).
@@ -364,7 +365,7 @@ pub(crate) fn decide(check: &FirmwareCheck, aros_acknowledged: bool) -> Firmware
         }
         KickstartPlan::Aros { first_time: true } => {
             let label = match &check.state {
-                FirmwareState::CoreFallback { label } => label.clone(),
+                FirmwareState::CoreFallback { label } => Lang::Fr.pick(label).to_owned(),
                 _ => String::new(),
             };
             FirmwareDecision::FallbackFirstTime {
@@ -539,6 +540,7 @@ pub fn prepare_launch_firmware(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use emu_assets::LocalizedText;
 
     #[test]
     fn zip_extensions_refuse_fifo_and_bound_entries() {
@@ -697,7 +699,7 @@ mod tests {
         assert_eq!(
             decide(
                 &check(FirmwareState::Builtin {
-                    label: "ROM".into()
+                    label: LocalizedText::same("ROM")
                 }),
                 false
             ),

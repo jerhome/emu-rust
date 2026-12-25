@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use crate::LocalizedText;
+
 use super::info::is_safe_relative_path;
 use super::{CoreId, CoreInfo, Platform};
 
@@ -656,8 +658,8 @@ pub struct RequiredFirmware {
 pub struct OptionalFirmware {
     /// Relative to the system directory (`is_safe_relative_path`, checked when the file is parsed).
     pub file: String,
-    /// French, shown as is (« musique Roland MT-32 »).
-    pub benefit: String,
+    /// Shown as is (« musique Roland MT-32 »).
+    pub benefit: LocalizedText,
     /// `true`: proposed even when the installed `.info` does not list the file (the core reads it from the
     /// system directory without declaring it, e.g. dosbox_pure and the Roland ROMs).
     #[serde(default)]
@@ -669,8 +671,8 @@ pub struct OptionalFirmware {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuiltinFirmware {
-    pub label: String,
-    pub notice: String,
+    pub label: LocalizedText,
+    pub notice: LocalizedText,
 }
 
 /// Checks and converts one `[cores.<core>]` table (the file is embedded, but its rules are those later
@@ -696,11 +698,6 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
         return Err(format!(
             "game_saves sans {{game}} pour {core} : {pattern} (exige save_scope = \"game\")"
         ));
-    }
-    if let Some(b) = &entry.builtin_firmware
-        && (b.label.trim().is_empty() || b.notice.trim().is_empty())
-    {
-        return Err(format!("builtin_firmware incomplet pour {core}"));
     }
     let mut required_firmware = BTreeMap::new();
     for (system, req) in entry.required_firmware {
@@ -1536,8 +1533,8 @@ vice_x64sc|working_copy|core||{game}.save*.d64";
             assert_eq!(prefs.media_direct(&c), ["ipf", "lha"]);
             assert_eq!(prefs.game_save_patterns(&c), ["{game}.save*.adf"]);
             let builtin = prefs.builtin_firmware(&c).unwrap();
-            assert_eq!(builtin.label, "AROS (intégré au core)");
-            assert!(builtin.notice.contains("AROS Public License 1.1"));
+            assert_eq!(builtin.label.fr, "AROS (intégré au core)");
+            assert!(builtin.notice.en.contains("AROS Public License 1.1"));
             let req = prefs.required_firmware(&c, "Commodore - Amiga").unwrap();
             assert_eq!(req.system, "Commodore - Amiga");
             assert_eq!(req.variant, FirmwareVariant::Model);
@@ -1598,7 +1595,7 @@ vice_x64sc|working_copy|core||{game}.save*.d64";
     #[test]
     fn v3_keys_are_checked() {
         let parse = |t: &str| CorePreferences::parse(&format!("[systems]\n[cores.x]\n{t}"));
-        let builtin = "builtin_firmware = { label = \"L\", notice = \"N\" }\n";
+        let builtin = "builtin_firmware = { label = { fr = \"L\", en = \"L\" }, notice = { fr = \"N\", en = \"N\" } }\n";
         let table = |extra: &str| {
             format!(
                 "{builtin}[cores.x.required_firmware.S]\nvariant = \"region\"\ndefault = \"E\"\n{extra}\
@@ -1620,7 +1617,7 @@ vice_x64sc|working_copy|core||{game}.save*.d64";
         );
         assert!(parse(&table("fallback = { option = \"a b\", value = \"v\" }\n")).is_err());
         assert!(parse(&table("").replace("variant = \"region\"", "variant = \"os\"")).is_err());
-        assert!(parse("builtin_firmware = { label = \"\", notice = \"N\" }\n").is_err());
+        assert!(parse("builtin_firmware = { label = { fr = \"\", en = \"L\" }, notice = { fr = \"N\", en = \"N\" } }\n").is_err());
         // media_direct: lower-cased, deduplicated, plain extensions only.
         let p = parse("media_direct = [\"IPF\", \"ipf\", \"lha\"]\n").unwrap();
         assert_eq!(p.media_direct(&id("x")), ["ipf", "lha"]);

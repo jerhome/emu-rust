@@ -270,7 +270,7 @@ pub struct CoreManager {
     http: HttpClient,
     known_firmware: KnownFirmware,
     /// md5 of the free BIOS images of `data/free_bios.toml` (`FirmwareState::Free`).
-    free_firmware: Vec<(String, [u8; 16], String)>,
+    free_firmware: Vec<(String, [u8; 16], crate::LocalizedText)>,
     /// Never held during a download or while hashing a core.
     state: Mutex<State>,
     /// Serializes [`CoreManager::refresh`] (held during its downloads; the UI thread never takes it).

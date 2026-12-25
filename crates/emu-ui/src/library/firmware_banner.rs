@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use super::{LibraryUi, cd32x, grid, text};
 use crate::content::content_spec;
 use crate::game_options::{GameOptions, game_options_path};
+use crate::lang::Lang;
 use crate::{GameContent, cores_ui};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +48,13 @@ pub(crate) fn banner(advice: &FirmwareAdvice) -> Option<Banner> {
         lines: advice
             .files
             .iter()
-            .map(|f| text::firmware_advice_line(&f.name, state_label(&f.state), &f.benefit))
+            .map(|f| {
+                text::firmware_advice_line(
+                    &f.name,
+                    state_label(&f.state),
+                    Lang::Fr.pick(&f.benefit),
+                )
+            })
             .collect(),
         required,
         wanted: first.name.clone(),
@@ -205,6 +212,7 @@ impl LibraryUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use emu_assets::LocalizedText;
 
     fn advice(files: &[(&str, AdviceNeed, FirmwareState)]) -> FirmwareAdvice {
         FirmwareAdvice {
@@ -214,7 +222,7 @@ mod tests {
                 .map(|(name, need, state)| AdviceFile {
                     name: (*name).into(),
                     need: *need,
-                    benefit: "écran de démarrage".into(),
+                    benefit: LocalizedText::new("écran de démarrage", "startup screen"),
                     state: state.clone(),
                 })
                 .collect(),

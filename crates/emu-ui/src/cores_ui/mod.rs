@@ -39,6 +39,7 @@ use self::rows::{Checks, CoreRow, CoreState, RowFilter, Scope, recommended_missi
 use crate::Config;
 use crate::config::DataDirs;
 use crate::config_library::CoresConfig;
+use crate::lang::Lang;
 use crate::ui::text::sanitize_core_text;
 
 /// Core zips are large: the default 60 s of cover downloads is too short.
@@ -820,7 +821,7 @@ impl CoresUi {
                     ui.colored_label(
                         INFO,
                         RichText::new(text::core_fallback_files(
-                            label,
+                            Lang::Fr.pick(label),
                             wanted,
                             files,
                             &check.others_present,
@@ -876,7 +877,7 @@ impl CoresUi {
                         &f.file,
                         &system_name(&e.database),
                         hint_state(&f.state),
-                        &f.benefit,
+                        Lang::Fr.pick(&f.benefit),
                     ),
                     hint_state(&f.state),
                 )
@@ -1073,7 +1074,10 @@ impl CoresUi {
                 ui.colored_label(WARNING, RichText::new(fw).small());
             }
             if let Some(check) = &row.required {
-                let notice = self.prefs.builtin_firmware(&row.id).map(|b| b.notice);
+                let notice = self
+                    .prefs
+                    .builtin_firmware(&row.id)
+                    .map(|b| Lang::Fr.pick(&b.notice).to_owned());
                 let files = region_files(&self.prefs, &row.id);
                 self.required_line(ui, check, notice.as_deref(), &files);
             }

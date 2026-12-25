@@ -21,6 +21,16 @@ Une ligne du Journal est la même dans la page Journal, le fichier `logs/emu-rus
 - La langue de l'interface ne change ni une partie, ni une sauvegarde, ni une option de core : les machines émulées
   suivent toujours la langue du système.
 
+## Forme retenue (contrat du 2026-12-25, `docs/design/v8.2-langue.md`)
+
+- Les deux versions d'un texte sont écrites côte à côte dans le code (`Tr::new`, `tr!`) et la langue est un
+  **paramètre**, jamais une valeur globale au processus ; pendant le dessin, elle est rangée dans le contexte egui.
+- Un message qui va aussi au Journal porte ses deux versions (`Message`) : la langue de l'interface à l'écran, l'anglais
+  au Journal.
+- Exception à « les autres crates n'écrivent qu'en anglais » : les libellés des fichiers de données (BIOS), et les
+  quelques textes fixes qui les accompagnent, sont exposés par `emu-assets` en deux versions (`LocalizedText`). `emu-ui`
+  choisit.
+
 ## Options écartées
 
 - **Traduire toutes les causes, ou seulement celles où l'utilisateur peut agir** : il faut remplacer des dizaines de
@@ -32,6 +42,7 @@ Une ligne du Journal est la même dans la page Journal, le fichier `logs/emu-rus
 ## Conséquences
 
 - L'interface française perd des explications qu'elle donne aujourd'hui en français (archive protégée par un mot de
-  passe, raisons du rapport de rangement) : elles passent en anglais. Une cause peut être traduite plus tard, une par une.
+  passe, raisons du rapport de rangement) : elles passent en anglais. Une cause peut être traduite plus tard, une par
+  une.
 - Un conseil qui demande une action de l'utilisateur ne peut plus être donné seulement au Journal : `emu-ui` l'affiche
   aussi à l'écran, traduit.

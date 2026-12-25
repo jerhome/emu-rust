@@ -698,6 +698,12 @@ impl Emulator {
         crate::added::session_work_dir(self)
     }
 
+    /// Same as [`PreparedLaunch::over_limit`], for the copies the load made itself: `None` after [`Self::load_prepared`],
+    /// whose caller already knows.
+    pub fn cache_over_limit(&self) -> Option<u64> {
+        todo!("8.2, step 3, runtime-av")
+    }
+
     /// The working copies are temporary ([`crate::UnprotectedCopy::UseTemporary`]): nothing written on the disks is
     /// kept, and [`Self::save_state`], [`Self::load_state`] and [`Self::work_dir_to_reset`] are refused with
     /// [`RuntimeError::UnprotectedSession`].

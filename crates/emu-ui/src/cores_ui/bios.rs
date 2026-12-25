@@ -16,6 +16,7 @@ use emu_assets::jobs::{Job, JobEvent};
 
 use super::{DOWNLOAD_TIMEOUT, ERROR, GOOD, WARNING, text};
 use crate::config::DataDirs;
+use crate::lang::Lang;
 
 /// Opens the free BIOS manager of the system directory (no network). Shared with the CLI.
 pub fn open_free_bios_manager(dirs: &DataDirs) -> Result<Arc<FreeBiosManager>, String> {
@@ -220,7 +221,7 @@ impl BiosUi {
     ) -> egui::Response {
         let label = self
             .variant(i)
-            .map_or_else(String::new, |v| v.label.clone());
+            .map_or_else(String::new, |v| Lang::Fr.pick(&v.label).to_owned());
         let resp = ui.add_enabled(enabled, Button::new(format!("<  {label}  >")));
         let delta = crate::ui::stepper(ui, &resp);
         let n = self.catalogue.get(i).map_or(0, |b| b.variants.len());
@@ -274,17 +275,16 @@ impl BiosUi {
             let (status, color) = match &state {
                 FreeBiosState::Missing => (text::BIOS_MISSING.to_owned(), Color32::GRAY),
                 FreeBiosState::Installed { variant } => (
-                    text::bios_installed(
-                        &bios
-                            .variant(variant)
-                            .map_or_else(|| variant.clone(), |v| bios.label(v)),
-                    ),
+                    text::bios_installed(&bios.variant(variant).map_or_else(
+                        || variant.clone(),
+                        |v| Lang::Fr.pick(&bios.label(v)).to_owned(),
+                    )),
                     GOOD,
                 ),
                 FreeBiosState::UserFile { md5 } => {
                     match bios.variants.iter().find(|v| v.md5 == *md5) {
                         // A free image copied by hand: fine for the cores, just not managed here.
-                        Some(v) => (text::bios_user_copy(&bios.label(v)), GOOD),
+                        Some(v) => (text::bios_user_copy(Lang::Fr.pick(&bios.label(v))), GOOD),
                         None => (text::bios_user_file(&bios.install_as), WARNING),
                     }
                 }

@@ -4,6 +4,15 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-25 21:53 (Mac) — 8.2 (#23) en cours sur `wip-8.2`
+
+- **Étape 1 (contrat) faite** : `docs/design/v8.2-langue.md` (forme des textes, règle du premier lancement, vocabulaire,
+  découpage des lots), ADR 0028 complétée. Code : `emu-ui/src/lang.rs`, `emu-assets/src/localized.rs`, libellés des BIOS
+  déjà en deux versions. fmt et clippy verts ; tests d'emu-assets, emu-ui et emu-app verts (pas ceux d'emu-runtime :
+  deux signatures seulement).
+- **Étape 2 en cours** (`ui`) : langue enregistrée, choix dans l'assistant, les Réglages et le pied de page.
+- README (feuille de route) mis à jour aussi sur `main` (`0acd956`), même contenu.
+
 ## État au 2026-12-25 — v8.1.1 publiée, essai réel fait
 
 - **Essai réel fait sur le Mac** (fiche <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc>, bilan dans le #19) : aucun

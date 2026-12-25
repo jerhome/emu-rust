@@ -42,6 +42,7 @@ use crate::cores::{ArchiveError, ExtractLimits, MAX_FIRMWARE_SIZE, extract_core}
 use crate::dat::write_atomic;
 use crate::error::AssetError;
 use crate::http::{CancelToken, HttpClient, HttpConfig, Progress};
+use crate::localized::LocalizedText;
 
 /// Largest free BIOS archive accepted (EmuTOS 512k zip: 3.7 MB).
 pub const MAX_BIOS_ARCHIVE_BYTES: u64 = 16 * 1024 * 1024;
@@ -143,7 +144,7 @@ pub struct BiosVariant {
     /// `192fr`, `192us`, `1024k`…
     pub id: String,
     /// Shown in the UI (« EmuTOS 192 Ko — français (ST/STE) »).
-    pub label: String,
+    pub label: LocalizedText,
     /// BCP 47 language tag used to preselect the variant (`fr`, `en-GB`), `None` for multilingual images.
     pub language: Option<String>,
     pub archive: String,
@@ -197,9 +198,14 @@ impl FreeBios {
     }
 
     /// Text for `FirmwareState::Free` and the UI (« EmuTOS 192 Ko — français (ST/STE), version 1.4 »).
-    pub fn label(&self, variant: &BiosVariant) -> String {
-        format!("{}, version {}", variant.label, self.version)
+    pub fn label(&self, variant: &BiosVariant) -> LocalizedText {
+        with_version(&variant.label, &self.version)
     }
+}
+
+/// « , version <version> » is written the same way in both languages.
+fn with_version(label: &LocalizedText, version: &str) -> LocalizedText {
+    label.map(|text| format!("{text}, version {version}"))
 }
 
 /// Catalogue embedded in the binary. Panics only if the embedded file is invalid (unit-tested).
@@ -260,7 +266,7 @@ pub fn find_free_bios(id: &str) -> Result<FreeBios, BiosError> {
 
 /// `(install_as, md5, label)` of every BIOS variant: the input of `cores::check_firmware`, so that a free image
 /// under the expected name is `FirmwareState::Free` whoever copied it there. SoundFonts are not firmware: skipped.
-pub fn free_firmware_md5(catalogue: &[FreeBios]) -> Vec<(String, [u8; 16], String)> {
+pub fn free_firmware_md5(catalogue: &[FreeBios]) -> Vec<(String, [u8; 16], LocalizedText)> {
     catalogue
         .iter()
         .filter(|b| b.kind == FreeBiosKind::Bios)
@@ -337,7 +343,7 @@ struct ArchiveEntry {
 #[serde(deny_unknown_fields)]
 struct VariantEntry {
     id: String,
-    label: String,
+    label: LocalizedText,
     #[serde(default)]
     language: Option<String>,
     archive: String,
@@ -599,6 +605,18 @@ struct ManifestEntry {
     installed_unix: u64,
 }
 
+/// The label of the catalogue, in both languages; the one text of the manifest for a variant that is no longer there.
+fn installed_label(catalogue: &[FreeBios], entry: &ManifestEntry) -> LocalizedText {
+    catalogue
+        .iter()
+        .find(|b| b.id == entry.bios)
+        .and_then(|b| b.variant(&entry.variant))
+        .map_or_else(
+            || LocalizedText::same(&entry.label),
+            |v| with_version(&v.label, &entry.version),
+        )
+}
+
 /// Installs, checks and removes free BIOS files in the system directory. Manifest:
 /// `<system>/.emu-rust-bios.toml` (`[[installed]]`: `file`, `bios`, `variant`, `version`, `label`, `sha256`,
 /// `md5`, `installed_unix`). `Send + Sync`; methods take `&self`; network only in `install` (blocking: worker
@@ -781,20 +799,21 @@ impl FreeBiosManager {
 
     /// md5 of every installed free BIOS file still intact, for `check_firmware` (state `FirmwareState::Free`):
     /// `(path relative to the system directory, md5, label)`. SoundFonts of the embedded catalogue are skipped.
-    pub fn installed_md5(&self) -> Vec<(String, [u8; 16], String)> {
-        let soundfonts: BTreeSet<String> = builtin_free_bios()
-            .into_iter()
+    pub fn installed_md5(&self) -> Vec<(String, [u8; 16], LocalizedText)> {
+        let catalogue = builtin_free_bios();
+        let soundfonts: BTreeSet<&str> = catalogue
+            .iter()
             .filter(|b| b.kind != FreeBiosKind::Bios)
-            .map(|b| b.id)
+            .map(|b| b.id.as_str())
             .collect();
         self.read_manifest()
             .installed
             .into_iter()
-            .filter(|e| is_plain_file_name(&e.file) && !soundfonts.contains(&e.bios))
+            .filter(|e| is_plain_file_name(&e.file) && !soundfonts.contains(e.bios.as_str()))
             .filter_map(|e| {
                 let (sha256, md5) = hash_file(&self.system_dir.join(&e.file)).ok()?;
                 (hex(&sha256) == e.sha256 && parse_hex::<16>(&e.md5) == Some(md5))
-                    .then_some((e.file, md5, e.label))
+                    .then(|| (e.file.clone(), md5, installed_label(&catalogue, &e)))
             })
             .collect()
     }
@@ -893,7 +912,8 @@ impl FreeBiosManager {
             bios: bios.id.clone(),
             variant: variant.id.clone(),
             version: bios.version.clone(),
-            label: bios.label(variant),
+            // The file format of 8.1 is kept: one text, the French one.
+            label: bios.label(variant).fr,
             sha256: hex(&variant.sha256),
             md5: hex(&variant.md5),
             installed_unix: unix_now(),
@@ -909,7 +929,7 @@ impl FreeBiosManager {
             }
             return Err(e.into());
         }
-        tracing::info!("{} installé : {}", bios.label(variant), target.display());
+        tracing::info!("{} installé : {}", bios.label(variant).fr, target.display());
         Ok(target)
     }
 

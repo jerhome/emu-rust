@@ -17,6 +17,7 @@ use crate::config_library::{
     CoresConfig, CoversConfig, CredentialsConfig, LibraryConfig, MIN_ARCHIVE_CACHE_MB,
 };
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile};
+use crate::lang::Lang;
 
 /// Profile used when a core has no profile of its own.
 pub const DEFAULT_PROFILE: &str = "default";
@@ -496,6 +497,11 @@ impl Config {
             path: path.to_path_buf(),
             source,
         })
+    }
+
+    /// Language of the interface: the only source, for the screens as for what is made between two frames.
+    pub fn language(&self) -> Lang {
+        self.ui.language.unwrap_or(Lang::Fr)
     }
 
     pub fn is_locked(&self) -> bool {

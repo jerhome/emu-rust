@@ -140,10 +140,10 @@ fn describe(status: &FirmwareStatus) -> String {
         FirmwareState::Missing => "absent".to_owned(),
         FirmwareState::WrongHash { .. } => "empreinte inattendue".to_owned(),
         FirmwareState::Unverified => "présent (non vérifiable)".to_owned(),
-        FirmwareState::Free { label } => format!("BIOS libre : {label}"),
+        FirmwareState::Free { label } => format!("BIOS libre : {}", label.fr),
         FirmwareState::Unreadable(e) => format!("illisible : {e}"),
-        FirmwareState::CoreFallback { label } => fallback_text(label),
-        FirmwareState::Builtin { label } => format!("intégré au core : {label}"),
+        FirmwareState::CoreFallback { label } => fallback_text(&label.fr),
+        FirmwareState::Builtin { label } => format!("intégré au core : {}", label.fr),
     };
     format!("  {} ({kind}) : {state}", status.spec.path)
 }
@@ -243,10 +243,12 @@ fn describe_required(line: &RequiredLine) -> String {
         FirmwareState::Missing => "absent".to_owned(),
         FirmwareState::WrongHash { .. } => "empreinte inattendue".to_owned(),
         FirmwareState::Unverified => "présent (non vérifiable)".to_owned(),
-        FirmwareState::Free { label } => format!("BIOS libre : {label}"),
+        FirmwareState::Free { label } => format!("BIOS libre : {}", label.fr),
         FirmwareState::Unreadable(e) => format!("illisible : {e}"),
-        FirmwareState::CoreFallback { label } => fallback_text(label),
-        FirmwareState::Builtin { label } => return format!("  ROM intégrée au core : {label}"),
+        FirmwareState::CoreFallback { label } => fallback_text(&label.fr),
+        FirmwareState::Builtin { label } => {
+            return format!("  ROM intégrée au core : {}", label.fr);
+        }
     };
     match &line.region {
         Some(_) if line.all_regions => format!("  toutes régions : {wanted} : {state}"),
@@ -382,7 +384,7 @@ fn list_bios(dirs: &DataDirs) -> Result<(), String> {
             } else {
                 ""
             };
-            println!("  {}{mark} : {}", v.id, v.label);
+            println!("  {}{mark} : {}", v.id, v.label.fr);
         }
     }
     list_required(dirs);
@@ -436,7 +438,7 @@ fn list_required(dirs: &DataDirs) {
                 .builtin_firmware(core)
                 .filter(|_| req.fallback.is_some())
             {
-                println!("  sans fichier : {} (compatibilité limitée)", b.label);
+                println!("  sans fichier : {} (compatibilité limitée)", b.label.fr);
             }
         }
     }
@@ -589,7 +591,7 @@ fn install_bios(
     } else {
         ReplacePolicy::Refuse
     };
-    println!("{} ({}) : {}", bios.name, bios.license, variant.label);
+    println!("{} ({}) : {}", bios.name, bios.license, variant.label.fr);
     let mut progress = progress_printer(format!("Téléchargement de {}", bios.name));
     let result = manager.install(
         &bios,

@@ -2,6 +2,8 @@
 
 use emu_assets::cores::{CoreError, FirmwareState};
 
+use crate::lang::Lang;
+
 pub const TITLE: &str = "Cores";
 pub const BACK: &str = "Retour";
 pub const REFRESH: &str = "Vérifier les mises à jour";
@@ -114,12 +116,15 @@ pub fn firmware_state(state: &FirmwareState) -> String {
             format!("hash incorrect (md5 {hex})")
         }
         FirmwareState::Unverified => "présent (non vérifiable)".to_owned(),
-        FirmwareState::Free { label } => format!("BIOS libre installé ({label})"),
+        FirmwareState::Free { label } => {
+            format!("BIOS libre installé ({})", Lang::Fr.pick(label))
+        }
         FirmwareState::Unreadable(e) => format!("illisible : {e}"),
         FirmwareState::CoreFallback { label } => {
+            let label = Lang::Fr.pick(label);
             format!("absent : {label} utilisé à la place (original recommandé)")
         }
-        FirmwareState::Builtin { label } => format!("intégré au core ({label})"),
+        FirmwareState::Builtin { label } => format!("intégré au core ({})", Lang::Fr.pick(label)),
     }
 }
 

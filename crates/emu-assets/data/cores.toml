@@ -86,7 +86,7 @@ japan = "bios_CD_J.bin"
 [cores.picodrive]
 media_direct = ["cue", "chd", "iso"]
 multi_disc = "disk_control"                       # same m3u limitation as genesis_plus_gx
-builtin_firmware = { label = "Démarrage 32X assuré par le core picodrive (aucun BIOS Sega)", notice = "picodrive n'intègre aucune image du BIOS 32X de Sega : il génère au démarrage un court code de remplacement écrit par ses auteurs et fait lui-même le travail du BIOS (licence MAME non commerciale du core). Aucun fichier à fournir ; un BIOS 32X déposé dans system/ serait ignoré." }
+builtin_firmware = { label = { fr = "Démarrage 32X assuré par le core picodrive (aucun BIOS Sega)", en = "32X startup handled by the picodrive core (no Sega BIOS)" }, notice = { fr = "picodrive n'intègre aucune image du BIOS 32X de Sega : il génère au démarrage un court code de remplacement écrit par ses auteurs et fait lui-même le travail du BIOS (licence MAME non commerciale du core). Aucun fichier à fournir ; un BIOS 32X déposé dans system/ serait ignoré.", en = "picodrive contains no image of Sega's 32X BIOS: at startup it generates a short replacement code written by its authors and does the work of the BIOS itself (the core's non-commercial MAME license). No file to provide; a 32X BIOS placed in system/ would be ignored." } }
 
 [cores.picodrive.featured_options]
 "Sega - 32X" = ["picodrive_input1", "picodrive_drc", "picodrive_region", "picodrive_aspect"]
@@ -108,7 +108,7 @@ japan = "bios_CD_J.bin"
 media = "working_copy"                            # writes into the floppy images (puae_floppy_write_redirect off)
 media_direct = ["ipf", "lha"]                     # IPF read-only (capsimg), WHDLoad archives never written
 game_saves = ["{game}.save*.adf"]                 # #SAVEDISK: floppies created by the core
-builtin_firmware = { label = "AROS (intégré au core)", notice = "AROS — AROS Public License 1.1, fourni par le core puae." }
+builtin_firmware = { label = { fr = "AROS (intégré au core)", en = "AROS (built into the core)" }, notice = { fr = "AROS — AROS Public License 1.1, fourni par le core puae.", en = "AROS — AROS Public License 1.1, provided by the puae core." } }
 options = { puae_mapper_select = "---", puae_mapper_mouse_toggle = "---", puae_physicalmouse = "enabled", puae_floppy_write_redirect = "disabled" }
 
 [cores.puae.required_firmware."Commodore - Amiga"]
@@ -135,7 +135,7 @@ A4040 = "kick40068.A4000"
 media = "working_copy"                            # writes into the floppy images (puae_floppy_write_redirect off)
 media_direct = ["ipf", "lha"]                     # IPF read-only (capsimg), WHDLoad archives never written
 game_saves = ["{game}.save*.adf"]                 # #SAVEDISK: floppies created by the core
-builtin_firmware = { label = "AROS (intégré au core)", notice = "AROS — AROS Public License 1.1, fourni par le core puae2021." }
+builtin_firmware = { label = { fr = "AROS (intégré au core)", en = "AROS (built into the core)" }, notice = { fr = "AROS — AROS Public License 1.1, fourni par le core puae2021.", en = "AROS — AROS Public License 1.1, provided by the puae2021 core." } }
 recommended_on = ["macos"]                        # user decision of 2026-11-21: « recommandé sur Mac »
 options = { puae_mapper_select = "---", puae_mapper_mouse_toggle = "---", puae_physicalmouse = "enabled", puae_floppy_write_redirect = "disabled" }
 
@@ -209,7 +209,7 @@ save_scope = "game"
 game_saves = ["*.sav"]
 fastforward_override = true
 m3u_launch = "command"
-builtin_firmware = { label = "ROM Amstrad intégrées au core", notice = "Amstrad has kindly given its permission for its copyrighted material to be redistributed but Amstrad retains its copyright. Parts © Locomotive Software, CP/M © Digital Research." }
+builtin_firmware = { label = { fr = "ROM Amstrad intégrées au core", en = "Amstrad ROMs built into the core" }, notice = { fr = "Amstrad has kindly given its permission for its copyrighted material to be redistributed but Amstrad retains its copyright. Parts © Locomotive Software, CP/M © Digital Research.", en = "Amstrad has kindly given its permission for its copyrighted material to be redistributed but Amstrad retains its copyright. Parts © Locomotive Software, CP/M © Digital Research." } }
 layout_option = { option = "cap32_lang_layout", map = { fr = "french", es = "spanish" }, fallback = "english" }
 
 [cores.cap32.featured_options]
@@ -229,7 +229,7 @@ fastforward_override = true
 variable_state_size = true
 m3u_launch = "program"
 game_saves = ["{game}.save*.d64"]                 # #SAVEDISK: of the working .m3u (named after the game)
-builtin_firmware = { label = "ROM Commodore intégrées au core VICE", notice = "KERNAL, BASIC, CHARGEN et DOS 1541 © Commodore Business Machines, fournis par le core VICE ; statut de licence incertain (acceptées par l'utilisateur, usage personnel)." }
+builtin_firmware = { label = { fr = "ROM Commodore intégrées au core VICE", en = "Commodore ROMs built into the VICE core" }, notice = { fr = "KERNAL, BASIC, CHARGEN et DOS 1541 © Commodore Business Machines, fournis par le core VICE ; statut de licence incertain (acceptées par l'utilisateur, usage personnel).", en = "KERNAL, BASIC, CHARGEN and DOS 1541 © Commodore Business Machines, provided by the VICE core; uncertain license status (accepted by the user, personal use)." } }
 options = { vice_mapper_joyport_switch = "---", vice_mapper_reset = "---", vice_mapper_select = "---", vice_mapper_statusbar = "---", vice_datasette_hotkeys = "enabled", vice_mapper_datasette_start = "RETROK_F13", vice_mapper_datasette_stop = "RETROK_F14", vice_mapper_datasette_rewind = "RETROK_F15", vice_mapper_datasette_forward = "---", vice_mapper_datasette_reset = "---", vice_autoloadwarp = "enabled" }
 
 [cores.vice_x64.featured_options]
@@ -246,7 +246,7 @@ fastforward_override = true
 variable_state_size = true
 m3u_launch = "program"
 game_saves = ["{game}.save*.d64"]                 # #SAVEDISK: of the working .m3u (named after the game)
-builtin_firmware = { label = "ROM Commodore intégrées au core VICE", notice = "KERNAL, BASIC, CHARGEN et DOS 1541 © Commodore Business Machines, fournis par le core VICE ; statut de licence incertain (acceptées par l'utilisateur, usage personnel)." }
+builtin_firmware = { label = { fr = "ROM Commodore intégrées au core VICE", en = "Commodore ROMs built into the VICE core" }, notice = { fr = "KERNAL, BASIC, CHARGEN et DOS 1541 © Commodore Business Machines, fournis par le core VICE ; statut de licence incertain (acceptées par l'utilisateur, usage personnel).", en = "KERNAL, BASIC, CHARGEN and DOS 1541 © Commodore Business Machines, provided by the VICE core; uncertain license status (accepted by the user, personal use)." } }
 options = { vice_mapper_joyport_switch = "---", vice_mapper_reset = "---", vice_mapper_select = "---", vice_mapper_statusbar = "---", vice_datasette_hotkeys = "enabled", vice_mapper_datasette_start = "RETROK_F13", vice_mapper_datasette_stop = "RETROK_F14", vice_mapper_datasette_rewind = "RETROK_F15", vice_mapper_datasette_forward = "---", vice_mapper_datasette_reset = "---", vice_autoloadwarp = "enabled" }
 
 [cores.vice_x64sc.featured_options]
@@ -279,7 +279,7 @@ options = { pcsx_rearmed_memcard2 = "none" }
 game_saves = ["{game}.srm"]                            # memory card 1 (SAVE_RAM, written by the frontend)
 save_family = "psx-memcard"
 pad_devices = { digital = 1, dualshock = 517, default = "digital" }
-builtin_firmware = { label = "BIOS HLE (intégré au core)", notice = "BIOS HLE de PCSX-ReARMed (GPLv2), fourni par le core." }
+builtin_firmware = { label = { fr = "BIOS HLE (intégré au core)", en = "HLE BIOS (built into the core)" }, notice = { fr = "BIOS HLE de PCSX-ReARMed (GPLv2), fourni par le core.", en = "HLE BIOS of PCSX-ReARMed (GPLv2), provided by the core." } }
 
 [cores.pcsx_rearmed.featured_options]
 "Sony - PlayStation" = ["pcsx_rearmed_region", "pcsx_rearmed_bios", "pcsx_rearmed_show_bios_bootlogo", "pcsx_rearmed_memcard2", "pcsx_rearmed_dithering", "pcsx_rearmed_frameskip_type", "pcsx_rearmed_drc"]
@@ -299,7 +299,7 @@ options = { swanstation_GPU_Renderer = "Software" }        # hardware rendering 
 game_saves = ["{game}.srm"]                            # memory card 1 (SAVE_RAM, written by the frontend)
 save_family = "psx-memcard"
 pad_devices = { digital = 1, dualshock = 261, default = "digital" }
-builtin_firmware = { label = "OpenBIOS (intégré au core)", notice = "OpenBIOS (projet PCSX-Redux), fourni par le core ; licence MIT (pcsx-redux/nugget) (ADR 0021)." }
+builtin_firmware = { label = { fr = "OpenBIOS (intégré au core)", en = "OpenBIOS (built into the core)" }, notice = { fr = "OpenBIOS (projet PCSX-Redux), fourni par le core ; licence MIT (pcsx-redux/nugget) (ADR 0021).", en = "OpenBIOS (PCSX-Redux project), provided by the core; MIT license (pcsx-redux/nugget) (ADR 0021)." } }
 
 [cores.swanstation.featured_options]
 "Sony - PlayStation" = ["swanstation_Console_Region", "swanstation_BIOS_PatchFastBoot", "swanstation_MemoryCards_Card2Type", "swanstation_Controller1_AnalogDPadInDigitalMode", "swanstation_CPU_ExecutionMode"]
@@ -319,7 +319,7 @@ options = { beetle_psx_enable_memcard1 = "disabled" }
 game_saves = ["{game}.srm", "{game}.*.mcr"]       # SAVE_RAM card 1 + mednafen-method cards
 save_family = "psx-memcard"
 pad_devices = { digital = 1, dualshock = 517, default = "digital" }
-builtin_firmware = { label = "OpenBIOS (intégré au core)", notice = "OpenBIOS (projet PCSX-Redux), fourni par le core ; licence MIT (pcsx-redux/nugget) (ADR 0021)." }
+builtin_firmware = { label = { fr = "OpenBIOS (intégré au core)", en = "OpenBIOS (built into the core)" }, notice = { fr = "OpenBIOS (projet PCSX-Redux), fourni par le core ; licence MIT (pcsx-redux/nugget) (ADR 0021).", en = "OpenBIOS (PCSX-Redux project), provided by the core; MIT license (pcsx-redux/nugget) (ADR 0021)." } }
 
 [cores.mednafen_psx.featured_options]
 "Sony - PlayStation" = ["beetle_psx_region", "beetle_psx_skip_bios", "beetle_psx_enable_memcard1", "beetle_psx_cpu_dynarec", "beetle_psx_dither_mode"]
@@ -337,7 +337,7 @@ europe = "scph5502.bin"
 media_direct = ["cue", "chd", "iso", "bin"]
 options = { opera_bios = "panafz10.bin" }                  # the user's BIOS when present (option value = file name)
 game_saves = ["opera/per_game/{game}.*.srm"]
-builtin_firmware = { label = "Opera Boot (intégré au core)", notice = "Opera Boot — GPL-2.0-only, projet trapexit/opera-boot, fourni par le core opera." }
+builtin_firmware = { label = { fr = "Opera Boot (intégré au core)", en = "Opera Boot (built into the core)" }, notice = { fr = "Opera Boot — GPL-2.0-only, projet trapexit/opera-boot, fourni par le core opera.", en = "Opera Boot — GPL-2.0-only, trapexit/opera-boot project, provided by the opera core." } }
 
 [cores.opera.featured_options]
 "The 3DO Company - 3DO" = ["opera_bios", "opera_font", "opera_region", "opera_nvram_storage", "opera_cpu_overclock", "opera_high_resolution", "opera_active_devices"]
@@ -356,11 +356,11 @@ europe = "panafz10.bin"
 # Never downloaded. Inert when the installed .info does not list the file (names checked against the
 # libretro-super .info: mgba firmware0 = gba_bios.bin; gambatte firmware0/1 = gb_bios.bin / gbc_bios.bin).
 [cores.mgba.optional_firmware]
-"Nintendo - Game Boy Advance" = [{ file = "gba_bios.bin", benefit = "écran de démarrage et comportement du BIOS d'origine" }]
+"Nintendo - Game Boy Advance" = [{ file = "gba_bios.bin", benefit = { fr = "écran de démarrage et comportement du BIOS d'origine", en = "startup screen and behavior of the original BIOS" } }]
 
 [cores.gambatte.optional_firmware]
-"Nintendo - Game Boy" = [{ file = "gb_bios.bin", benefit = "séquence de démarrage d'origine" }]
-"Nintendo - Game Boy Color" = [{ file = "gbc_bios.bin", benefit = "séquence de démarrage et palettes d'origine" }]
+"Nintendo - Game Boy" = [{ file = "gb_bios.bin", benefit = { fr = "séquence de démarrage d'origine", en = "original startup sequence" } }]
+"Nintendo - Game Boy Color" = [{ file = "gbc_bios.bin", benefit = { fr = "séquence de démarrage et palettes d'origine", en = "original startup sequence and palettes" } }]
 
 # Roland ROMs read by dosbox_pure from the system directory (pairs: CONTROL + PCM; MT32_* or CM32L_*). The .info
 # declares no firmware, hence outside_info. Names confirmed locally by the libretro System.dat (ADR 0018) and the dosbox_core .info
@@ -370,8 +370,8 @@ europe = "panafz10.bin"
 # Linux file names are case-sensitive: upper case.
 [cores.dosbox_pure.optional_firmware]
 "DOS" = [
-  { file = "MT32_CONTROL.ROM", benefit = "musique Roland MT-32 (avec MT32_PCM.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", outside_info = true },
-  { file = "MT32_PCM.ROM", benefit = "musique Roland MT-32 (avec MT32_CONTROL.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", outside_info = true },
-  { file = "CM32L_CONTROL.ROM", benefit = "musique Roland CM-32L (avec CM32L_PCM.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", outside_info = true },
-  { file = "CM32L_PCM.ROM", benefit = "musique Roland CM-32L (avec CM32L_CONTROL.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", outside_info = true },
+  { file = "MT32_CONTROL.ROM", benefit = { fr = "musique Roland MT-32 (avec MT32_PCM.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", en = "Roland MT-32 music (with MT32_PCM.ROM); also choose the MIDI device in the dosbox_pure options (dosbox_pure_midi); file name in UPPERCASE on Linux" }, outside_info = true },
+  { file = "MT32_PCM.ROM", benefit = { fr = "musique Roland MT-32 (avec MT32_CONTROL.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", en = "Roland MT-32 music (with MT32_CONTROL.ROM); also choose the MIDI device in the dosbox_pure options (dosbox_pure_midi); file name in UPPERCASE on Linux" }, outside_info = true },
+  { file = "CM32L_CONTROL.ROM", benefit = { fr = "musique Roland CM-32L (avec CM32L_PCM.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", en = "Roland CM-32L music (with CM32L_PCM.ROM); also choose the MIDI device in the dosbox_pure options (dosbox_pure_midi); file name in UPPERCASE on Linux" }, outside_info = true },
+  { file = "CM32L_PCM.ROM", benefit = { fr = "musique Roland CM-32L (avec CM32L_CONTROL.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", en = "Roland CM-32L music (with CM32L_CONTROL.ROM); also choose the MIDI device in the dosbox_pure options (dosbox_pure_midi); file name in UPPERCASE on Linux" }, outside_info = true },
 ]
