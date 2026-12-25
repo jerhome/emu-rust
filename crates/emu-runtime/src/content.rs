@@ -8,6 +8,7 @@ use std::path::Path;
 
 use emu_libretro::{GameSource, SystemInfo};
 use zip::ZipArchive;
+use zip::result::ZipError;
 
 use crate::content_dir::ContentDir;
 use crate::emulator::MAX_CONTENT_SIZE;
@@ -107,31 +108,45 @@ pub(crate) fn open_archive(
     limits: Limits,
 ) -> Result<ZipArchive<BufReader<File>>, RuntimeError> {
     let file = File::open(path).map_err(|e| io_error(path, e))?;
-    let archive_size = file.metadata().map_err(|e| io_error(path, e))?.len();
+    open_archive_file(file, limits).map_err(|e| match e {
+        OpenFailure::TooLarge(size) => RuntimeError::ContentTooLarge {
+            path: path.to_path_buf(),
+            size,
+        },
+        OpenFailure::TooManyEntries(n) => archive_error(path, format!("too many entries ({n})")),
+        OpenFailure::Io(e) => io_error(path, e),
+        OpenFailure::Zip(e) => archive_error(path, e),
+    })
+}
+
+/// Why [`open_archive_file`] refused a file.
+pub(crate) enum OpenFailure {
+    /// Size of the file.
+    TooLarge(u64),
+    TooManyEntries(u64),
+    Io(io::Error),
+    Zip(ZipError),
+}
+
+/// [`open_archive`] on a file that is already open.
+pub(crate) fn open_archive_file(
+    mut file: File,
+    limits: Limits,
+) -> Result<ZipArchive<BufReader<File>>, OpenFailure> {
+    let archive_size = file.metadata().map_err(OpenFailure::Io)?.len();
     // The file size alone does not bound the central directory that `ZipArchive::new` parses into memory
     // (a small archive can announce millions of entries), so the declared count is checked first.
     if archive_size > limits.max_archive_size {
-        return Err(RuntimeError::ContentTooLarge {
-            path: path.to_path_buf(),
-            size: archive_size,
-        });
+        return Err(OpenFailure::TooLarge(archive_size));
     }
-    let mut file = file;
-    match declared_entries(&mut file, archive_size) {
-        Ok(Some(n)) if n > limits.max_entries as u64 => {
-            return Err(archive_error(path, format!("too many entries ({n})")));
-        }
-        Ok(_) => {}
-        Err(e) => return Err(io_error(path, e)),
+    match declared_entries(&mut file, archive_size).map_err(OpenFailure::Io)? {
+        Some(n) if n > limits.max_entries as u64 => return Err(OpenFailure::TooManyEntries(n)),
+        _ => {}
     }
-    file.seek(SeekFrom::Start(0))
-        .map_err(|e| io_error(path, e))?;
-    let archive = ZipArchive::new(BufReader::new(file)).map_err(|e| archive_error(path, e))?;
+    file.seek(SeekFrom::Start(0)).map_err(OpenFailure::Io)?;
+    let archive = ZipArchive::new(BufReader::new(file)).map_err(OpenFailure::Zip)?;
     if archive.len() > limits.max_entries {
-        return Err(archive_error(
-            path,
-            format!("too many entries ({})", archive.len()),
-        ));
+        return Err(OpenFailure::TooManyEntries(archive.len() as u64));
     }
     Ok(archive)
 }

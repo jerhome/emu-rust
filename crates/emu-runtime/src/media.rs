@@ -20,6 +20,7 @@ use zip::ZipArchive;
 use crate::archive::ArchiveError;
 use crate::content::{self, ArchiveEntry, Limits, io_error};
 use crate::content_dir::ContentDir;
+use crate::disc_copy::ExtractedDisc;
 use crate::emulator::Emulator;
 use crate::error::RuntimeError;
 use crate::eviction::Room;
@@ -69,6 +70,12 @@ pub enum ContentSpec {
     /// `zip_copy_path(<cache_dir>/<core_id>, GameIdentity::save_name)`, made by [`crate::prepare_launch`] when it is
     /// absent or out of date. Saves and states follow `archive`.
     ZipCopy { archive: PathBuf },
+    /// A CD taken out of `archive` by [`crate::extract_disc`], handed over in place and kept until the core is unloaded.
+    /// Saves, options and states follow `archive`.
+    ArchivedDisc {
+        archive: PathBuf,
+        disc: ExtractedDisc,
+    },
 }
 
 /// Game name (saves, states, working copies of disks added from the menu) of a `ContentSpec::NoGame` session.

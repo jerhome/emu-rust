@@ -44,6 +44,8 @@ pub(crate) type Fill<'a> = dyn FnMut(&mut dyn Write) -> Result<(), ArchiveError>
 /// Bounds on what the archive declares.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Bounds {
+    /// The archive file.
+    pub archive: u64,
     pub entries: usize,
     /// Decoded size of one entry.
     pub entry: u64,
@@ -54,6 +56,7 @@ pub(crate) struct Bounds {
 impl Bounds {
     /// Cartridges and floppies.
     const LAUNCH: Self = Self {
+        archive: MAX_ARCHIVE_FILE_BYTES,
         entries: MAX_7Z_ENTRIES,
         entry: MAX_CONTENT_SIZE,
         block: MAX_COPY_BYTES,
@@ -69,6 +72,7 @@ pub(crate) struct Listed<'a> {
     pub path: &'a str,
     pub kind: ListedKind,
     pub size: u64,
+    pub crc32: Option<u32>,
     /// Nanoseconds since the Unix epoch.
     pub mtime: Option<u128>,
 }
@@ -96,7 +100,7 @@ impl<'c> SevenZ<'c> {
     ) -> Result<Self, ArchiveError> {
         let file = open_regular(path).map_err(read_error)?;
         let size = file.metadata().map_err(read_error)?.len();
-        if size > MAX_ARCHIVE_FILE_BYTES {
+        if size > bounds.archive {
             return Err(ArchiveError::FileTooLarge);
         }
         // An unwinding panic of the parser condemns the archive, not the application.
@@ -163,6 +167,7 @@ impl<'c> SevenZ<'c> {
                     ListedKind::File
                 },
                 size: f.size,
+                crc32: u32::try_from(f.crc).ok().filter(|_| f.has_crc),
                 mtime: f
                     .has_last_modified_date
                     .then(|| u64::from(f.last_modified_date).checked_sub(UNIX_EPOCH_NT))
@@ -729,7 +734,7 @@ pub(crate) mod test_point {
     }
 
     #[cfg(not(test))]
-    pub(super) fn written() -> io::Result<()> {
+    pub(crate) fn written() -> io::Result<()> {
         Ok(())
     }
 
@@ -770,7 +775,7 @@ pub(crate) mod test_point {
     }
 
     #[cfg(test)]
-    pub(super) fn written() -> io::Result<()> {
+    pub(crate) fn written() -> io::Result<()> {
         WRITES.set(WRITES.get() + 1);
         match WRITE_ERROR.get() {
             Some(kind) if WRITES.get() == 2 => Err(kind.into()),

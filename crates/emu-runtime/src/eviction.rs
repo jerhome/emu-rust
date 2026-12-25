@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::archive::ArchiveError;
 use crate::crash;
+use crate::disc_copy;
 use crate::identity::is_registered;
 use crate::media::{is_disk_file_name, remove_folder, sweep};
 use crate::saves::{STATE_SLOTS, read_state_header};
@@ -391,7 +392,12 @@ impl Found {
                 }
             }
         }
-        for (core_dir, _) in subfolders(room.cache_dir) {
+        for (core_dir, name) in subfolders(room.cache_dir) {
+            // The CDs, common to all cores: counted, none is a candidate.
+            if name == disc_copy::FOLDER {
+                found.total = found.total.saturating_add(size_of(core_dir));
+                continue;
+            }
             let (size, copies) = old_copies(&core_dir);
             found.total = found.total.saturating_add(size);
             found.dos.extend(copies);
@@ -464,7 +470,7 @@ fn sweep_leftovers(core_dir: &Path) {
     }
 }
 
-fn size_of(dir: PathBuf) -> u64 {
+pub(crate) fn size_of(dir: PathBuf) -> u64 {
     let mut size = 0u64;
     let mut dirs = vec![dir];
     while let Some(dir) = dirs.pop() {

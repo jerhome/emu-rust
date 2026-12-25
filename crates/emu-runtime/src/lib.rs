@@ -12,6 +12,7 @@ mod content;
 mod content_dir;
 mod crash;
 mod dialog;
+mod disc_copy;
 mod diskorder;
 mod dry_run;
 mod emulator;
@@ -60,6 +61,10 @@ pub use crate::audio_ring::{
 pub use crate::content::archive_entry_names;
 pub use crate::content_dir::{sweep_stale_in, sweep_stale_temp_dirs};
 pub use crate::dialog::fatal_dialog;
+pub use crate::disc_copy::{
+    DiscEntry, DiscExtraction, DiscLookup, DiscOffer, DiscSource, ExtractedDisc, FixCue, FixedCue,
+    MAX_DISC_ARCHIVE_BYTES, MAX_DISC_BYTES, extract_disc, find_disc,
+};
 pub use crate::dry_run::{
     DryRunOutcome, DryRunReport, DryRunRequest, dry_run, suppress_crash_dialogs,
 };

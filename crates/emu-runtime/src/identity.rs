@@ -144,6 +144,13 @@ impl IdentityRequest<'_> {
         identity.core_save_dir = core_save_dir(self.saves_core_dir, &base, 1, self.scope);
         identity
     }
+
+    /// Applies the scope of the core without narrowing the one the content asked for.
+    pub fn widen_scope(&mut self, scope: SaveScope) {
+        if scope == SaveScope::Game {
+            self.scope = scope;
+        }
+    }
 }
 
 /// `GET_SAVE_DIRECTORY` of a game: the per-game sub-folder for a homonym, or for every game under
@@ -182,14 +189,25 @@ pub fn identity_request_for<'a>(
             Some(dir.as_path()),
         ),
         // The `.7z`, never the copy.
-        ContentSpec::ZipCopy { archive } => (game_name_from_path(archive), Some(archive.as_path())),
+        ContentSpec::ZipCopy { archive } | ContentSpec::ArchivedDisc { archive, .. } => {
+            (game_name_from_path(archive), Some(archive.as_path()))
+        }
+    };
+    let scope = match spec {
+        // Some cores name files after the `.cue`: two archives that each hold a `disc.cue` would share them.
+        ContentSpec::ArchivedDisc { archive, disc }
+            if disc.content().file_stem() != archive.file_stem() =>
+        {
+            SaveScope::Game
+        }
+        _ => SaveScope::Core,
     };
     IdentityRequest {
         saves_core_dir,
         states_core_dir,
         base_name,
         primary,
-        scope: SaveScope::Core,
+        scope,
     }
 }
 

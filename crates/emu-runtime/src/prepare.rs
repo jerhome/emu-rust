@@ -34,7 +34,7 @@ const POLL: Duration = Duration::from_millis(100);
 const DIRECT_GATE_WAIT: Duration = Duration::from_secs(2);
 /// Longest wait for another window making or deleting the copies of the same game: on a worker thread, then where
 /// nothing can cancel it.
-const COPIES_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const COPIES_WAIT: Duration = Duration::from_secs(10);
 const DIRECT_COPIES_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone)]
@@ -516,7 +516,9 @@ fn extract(means: &Means<'_>, path: &Path, extensions: &[String]) -> Result<Take
 /// File of the content that names it in messages.
 fn first_file(spec: &ContentSpec) -> &Path {
     let path = match spec {
-        ContentSpec::File(path) | ContentSpec::ZipCopy { archive: path } => Some(path),
+        ContentSpec::File(path)
+        | ContentSpec::ZipCopy { archive: path }
+        | ContentSpec::ArchivedDisc { archive: path, .. } => Some(path),
         ContentSpec::Media { set, .. } => set.images.first().or(set.playlist.as_ref()),
         ContentSpec::Folder { dir, .. } => Some(dir),
         ContentSpec::NoGame => None,
