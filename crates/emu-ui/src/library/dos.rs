@@ -17,6 +17,7 @@ use super::{Dialog, Focus, LaunchRequest, LibraryEvent, LibraryUi, notify, text}
 use crate::GameContent;
 use crate::computer::dos::{self, DosPlan};
 use crate::cores_ui;
+use crate::lang::Message;
 
 /// Snapshot being built for a launch.
 pub(super) struct SnapshotTask {
@@ -130,11 +131,11 @@ impl LibraryUi {
     }
 
     /// The launch stops before the game: the core marked in use by `plan_launch` is released.
-    pub(super) fn abort_launch(&mut self, message: String) {
+    pub(super) fn abort_launch(&mut self, message: impl Into<Message>) {
         if let Some(m) = self.cores.manager() {
             cores_ui::release(m);
         }
-        self.open_dialog(Dialog::Message(message));
+        self.open_dialog(Dialog::Message(message.into()));
     }
 
     /// « Préparation du jeu… » window; on success the launch goes on.
@@ -321,7 +322,11 @@ impl LibraryUi {
                     } else if ui.button(text::DOS_BY_DEFAULT).clicked() {
                         choice = Some(Choice::Default);
                     }
-                    if ui.button(crate::ui::text::BACK).clicked() || escape {
+                    if ui
+                        .button(crate::ui::text::BACK.get(crate::lang::of(ui.ctx())))
+                        .clicked()
+                        || escape
+                    {
                         choice = Some(Choice::Back);
                     }
                 }

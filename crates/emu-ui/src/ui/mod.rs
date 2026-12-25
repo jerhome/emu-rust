@@ -9,6 +9,7 @@ mod computer;
 mod disks;
 pub(crate) mod footer;
 mod keys;
+pub(crate) mod language;
 pub(crate) mod log_panel;
 mod menu;
 mod options;
@@ -33,6 +34,7 @@ use crate::config::{Config, DEFAULT_PROFILE, Hotkeys};
 use crate::game_identity::StateDoubts;
 use crate::hotkeys::HotkeyAction;
 use crate::keyboard::{KeyMap, PadStyle, is_modifier_key};
+use crate::lang::{self, Lang, Message};
 
 /// Which `[input.keyboard.<profile>]` the key screen edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +220,7 @@ pub enum UiAction {
     /// Load slot `n` after the player confirmed a state that may come from another file of the same name.
     ConfirmLoadState(u8),
     Open(Screen),
+    SetLanguage(Lang),
     Back,
     Quit,
     SetOption {
@@ -406,7 +409,7 @@ pub struct Overlay {
     profile: Profile,
     port: usize,
     capture: Option<JoypadButton>,
-    notice: Option<String>,
+    notice: Option<Message>,
     confirm_unlock: bool,
     confirm_reset: bool,
     /// « Réinitialiser les modifications du jeu… » asked from the menu (DOS).
@@ -466,7 +469,7 @@ impl Overlay {
     pub fn open(&mut self, screen: Screen) {
         if screen == Screen::Help && self.screen != Some(Screen::Help) {
             // In-game: the useful sections first (keys, then saves).
-            self.help.open(Some("clavier"));
+            self.help.open(Some(crate::help::KEYBOARD));
         }
         if screen == Screen::Journal {
             self.log_panel.open();
@@ -508,7 +511,7 @@ impl Overlay {
     /// Menu key / « Retour »: cancels a key capture, else goes up one level (sub-screen → menu → closed).
     pub fn back(&mut self) {
         if self.capture.take().is_some() {
-            self.notice = Some(text::KEYS_CANCELLED.to_owned());
+            self.notice = Some(text::KEYS_CANCELLED.into());
             return;
         }
         match self.screen {
@@ -566,17 +569,17 @@ impl Overlay {
         self.capture.map(|b| (self.profile, self.port, b))
     }
 
-    pub fn end_capture(&mut self, notice: String) {
+    pub fn end_capture(&mut self, notice: impl Into<Message>) {
         self.capture = None;
-        self.notice = Some(notice);
+        self.notice = Some(notice.into());
     }
 
     #[cfg(all(test, unix))]
     pub(crate) fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
+        self.notice.as_ref().map(|n| n.shown(Lang::Fr))
     }
 
-    pub fn set_notice(&mut self, notice: impl Into<String>) {
+    pub fn set_notice(&mut self, notice: impl Into<Message>) {
         self.notice = Some(notice.into());
     }
 
@@ -611,7 +614,8 @@ pub fn show(ctx: &Context, overlay: &mut Overlay, data: &UiData<'_>) -> Vec<UiAc
                     .show(ctx, |ui| {
                         ui.set_min_size(rect.size());
                         ui.set_max_size(rect.size());
-                        crate::help::show(ui, crate::help::manual(), &mut overlay.help)
+                        let manual = crate::help::manual(lang::of(ctx));
+                        crate::help::show(ui, manual, &mut overlay.help)
                     })
                     .inner;
                 if closed {
@@ -703,15 +707,16 @@ fn locked_banner(
     if !data.config.is_locked() {
         return;
     }
-    ui.colored_label(crate::theme::WARN, text::CONFIG_LOCKED);
+    let l = lang::of(ui.ctx());
+    ui.colored_label(crate::theme::WARN, text::CONFIG_LOCKED.get(l));
     if overlay.confirm_unlock {
         ui.horizontal(|ui| {
             ui.label(text::UNLOCK_CONFIRM);
-            if ui.button(text::YES).clicked() {
+            if ui.button(text::YES.get(l)).clicked() {
                 overlay.confirm_unlock = false;
                 actions.push(UiAction::UnlockConfig);
             }
-            if ui.button(text::NO).clicked() {
+            if ui.button(text::NO.get(l)).clicked() {
                 overlay.confirm_unlock = false;
             }
         });

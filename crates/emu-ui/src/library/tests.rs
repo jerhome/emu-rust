@@ -10,6 +10,7 @@ use emu_library::{Game, GameId, Identification, Library, ScanOptions, systems};
 use super::grid::{Nav, columns_for, detect_dat_system, launch_extension, step, system_counts};
 use super::settings::{SecretField, secret_label, source_rows, sources_from_rows};
 use super::*;
+use crate::lang::Lang;
 use emu_assets::Secret;
 
 fn repo_root() -> PathBuf {
@@ -174,9 +175,113 @@ impl Harness {
         out
     }
 
+    /// One frame and the texts it shows, with their place. The screen is tall enough for the whole settings page: what
+    /// is scrolled out of view is not drawn.
+    fn texts(&mut self, events: Vec<Event>) -> Vec<(String, egui::Rect)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let raw = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 4000.0),
+            )),
+            focused: true,
+            time: Some(self.ctx.cumulative_pass_nr() as f64 * 0.016),
+            events,
+            ..RawInput::default()
+        };
+        let ui = &mut self.ui;
+        let mut run = self.ctx.run_ui(raw, |root| {
+            ui.show(root);
+        });
+        run.textures_delta.clear();
+        let mut out = Vec::new();
+        run.shapes.iter().for_each(|c| collect(&c.shape, &mut out));
+        out
+    }
+
+    /// The first frame of a window only measures it.
+    fn read(&mut self) -> String {
+        self.texts(Vec::new());
+        let texts = self.texts(Vec::new());
+        texts.into_iter().map(|(t, _)| t + "\n").collect()
+    }
+
+    /// Goes to the button `label` with `keys`, pressed in turn.
+    fn focus(&mut self, label: &str, keys: &[Key]) {
+        for key in keys.iter().cycle().take(400) {
+            let texts = self.texts(Vec::new());
+            let place = texts.iter().find(|(t, _)| t == label).map(|(_, r)| *r);
+            let focused = self.ctx.memory(|m| m.focused());
+            if let Some(place) = place {
+                if focused
+                    .and_then(|id| self.ctx.read_response(id))
+                    .is_some_and(|r| r.rect.contains(place.center()) && r.rect.height() < 60.0)
+                {
+                    return;
+                }
+                for pressed in [true, false] {
+                    self.texts(vec![Event::Key {
+                        key: *key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }]);
+                }
+            }
+        }
+        panic!("never focused: {label}\n{}", self.read());
+    }
+
     fn selected_title(&self) -> String {
         self.ui.selected_game().unwrap().title.clone()
     }
+}
+
+/// What `emu-app` does before it opens the library.
+fn started(root: &Path, system: &str, capture: bool) -> LibraryUi {
+    let dirs = DataDirs::under(root);
+    dirs.create_all().unwrap();
+    let mut config = Config::load_or_default(&dirs.config_file);
+    crate::lang::settle_language(&dirs, &mut config, Some(system));
+    config.library.scan_on_start = false;
+    // Already purged: the purge would write the file too.
+    config.library.covers_missing_reset = COVERS_MISSING_RESET;
+    LibraryUi::open(dirs, config, capture)
+}
+
+#[test]
+fn a_new_installation_closed_at_once_keeps_its_language() {
+    let tmp = tempfile::tempdir().unwrap();
+    drop(started(tmp.path(), "en-US", false));
+    let again = started(tmp.path(), "fr-FR", false);
+    assert_eq!(again.config.language(), Lang::En);
+}
+
+#[test]
+fn an_existing_installation_stays_in_french_without_a_first_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = DataDirs::under(tmp.path());
+    drop(Library::open(&dirs.library_db).unwrap());
+    let ui = started(tmp.path(), "en-US", false);
+    assert_eq!(ui.config.language(), Lang::Fr);
+    assert!(!dirs.config_file.exists());
+}
+
+#[test]
+fn a_capture_does_not_write_the_language() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ui = started(tmp.path(), "en-US", true);
+    assert_eq!(ui.config.language(), Lang::En);
+    assert!(!ui.dirs.config_file.exists());
 }
 
 #[test]
@@ -327,7 +432,7 @@ fn game_over_returns_home_and_records_history() {
     h.ui.game_over(Some(config), Some("boom".into()));
     assert_eq!(h.ui.page, Page::Home);
     assert_eq!(h.ui.config.video.scale, 5);
-    assert!(matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m == "boom"));
+    assert!(matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m.log() == "boom"));
     h.ui.view = View::Recent;
     h.ui.refilter(None);
     assert_eq!(h.ui.visible.len(), 1);
@@ -866,8 +971,9 @@ fn zipped_cd_is_refused_before_loading() {
     h.ui.launch_game(g);
     match &h.ui.dialog {
         Some(Dialog::Message(m)) => assert!(
-            m.contains(crate::LaunchRefusal::ArchivedDisc.message()),
-            "{m}"
+            m.shown(Lang::Fr)
+                .contains(crate::LaunchRefusal::ArchivedDisc.message()),
+            "{m:?}"
         ),
         _ => panic!("refusal message expected"),
     }
@@ -1116,7 +1222,7 @@ fn missing_kickstart_warns_once_then_launches_with_aros() {
         GameContent::Files(vec![game.clone()]),
         true,
     );
-    let request = |core: CoreId, core_path: PathBuf, warnings: Vec<String>| LaunchRequest {
+    let request = |core: CoreId, core_path: PathBuf, warnings: Vec<Message>| LaunchRequest {
         game: None,
         title: "Game".into(),
         core,
@@ -1178,7 +1284,7 @@ fn consoles_keep_the_info_check() {
         GameContent::Files(vec![PathBuf::from("/r/g.gb")]),
         false,
     );
-    let request = |core: CoreId, core_path: PathBuf, warnings: Vec<String>| LaunchRequest {
+    let request = |core: CoreId, core_path: PathBuf, warnings: Vec<Message>| LaunchRequest {
         game: None,
         title: "G".into(),
         core,
@@ -2249,6 +2355,40 @@ fn the_edit_form_turns_into_a_draft_or_says_what_is_wrong() {
     assert!(apply_edit(without_core, "A", "fic", "", "").is_err());
 }
 
+/// The same failure: in the language of the player on screen, in English in the Journal, without the data folder.
+#[test]
+fn a_failure_is_shown_in_the_language_of_the_player_and_logged_in_english() {
+    let mut h = harness(true);
+    let root = h.ui.dirs.root.clone();
+    let game = root.join("roms").join("snes").join("lost-game.sfc");
+    let failure = Message::new(|l| {
+        crate::lang::tr!(
+            l,
+            "Lecture impossible : {}",
+            "Cannot read the file: {}",
+            game.display()
+        )
+    });
+    let journal = archived_disc::journal_of(|| {
+        h.ui.set_status(failure.clone(), Level::Error);
+    });
+    let line = journal
+        .iter()
+        .find(|l| l.message.contains("lost-game.sfc"))
+        .expect("logged");
+    assert!(line.message.starts_with("Cannot read the file: "));
+    let hidden = root.to_string_lossy().into_owned();
+    assert!(!line.message.contains(&hidden), "{}", line.message);
+    let shown = h.ui.status.clone().unwrap().0;
+    assert!(shown.starts_with("Lecture impossible : "), "{shown}");
+    assert!(!shown.contains(&hidden), "{shown}");
+
+    h.ui.config.ui.language = Some(Lang::En);
+    h.ui.set_status(failure, Level::Error);
+    let shown = &h.ui.status.as_ref().unwrap().0;
+    assert!(shown.starts_with("Cannot read the file: "), "{shown}");
+}
+
 #[test]
 fn messages_shown_to_the_user_leave_out_the_data_folder() {
     let mut h = harness(true);
@@ -2262,10 +2402,11 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
         "{shown}"
     );
     assert!(shown.contains("a.sfc"), "{shown}");
-    h.ui.open_dialog(Dialog::Message(msg));
+    h.ui.open_dialog(Dialog::Message(msg.into()));
     let Some(Dialog::Message(shown)) = &h.ui.dialog else {
         panic!("message expected");
     };
+    let shown = shown.shown(Lang::Fr);
     assert!(
         !shown.contains(&root.to_string_lossy().into_owned()),
         "{shown}"
@@ -2276,6 +2417,7 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
 mod archived_disc;
 #[cfg(unix)]
 mod e2e;
+mod language;
 mod prepare;
 mod tidy_7z;
 

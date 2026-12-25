@@ -8,6 +8,7 @@ use super::{
     screen_window, stepper, text,
 };
 use crate::computer::eightbit::validate_launch;
+use crate::lang;
 
 const ROW_HEIGHT: f32 = 24.0;
 
@@ -17,6 +18,7 @@ pub(super) fn show(
     data: &UiData<'_>,
     actions: &mut Vec<UiAction>,
 ) {
+    let l = lang::of(ctx);
     screen_window(ctx, text::CORE_OPTIONS, |ui, max_height| {
         locked_banner(ui, data, overlay, actions);
         let w = ui.available_width();
@@ -127,12 +129,12 @@ pub(super) fn show(
                 actions.push(UiAction::Restart);
             }
         }
-        let resp = ui.add(Button::new(text::BACK).min_size([w, ROW_HEIGHT].into()));
+        let resp = ui.add(Button::new(text::BACK.get(l)).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut overlay.focus_first);
         if resp.clicked() {
             actions.push(UiAction::Back);
         }
-        ui.label(RichText::new(text::NAV_HINT).small().weak());
+        ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
     });
 }
 
@@ -148,6 +150,7 @@ fn launch_editor(
     let Some(buffer) = overlay.launch_edit.as_mut() else {
         return false;
     };
+    let l = lang::of(ui.ctx());
     let (title, hint) = match launch.kind {
         M3uLaunch::Program => (text::LAUNCH_PROGRAM, text::LAUNCH_PROGRAM_HINT),
         _ => (text::LAUNCH_COMMAND, text::LAUNCH_COMMAND_HINT),
@@ -177,12 +180,12 @@ fn launch_editor(
         overlay.launch_edit = None;
         overlay.focus_first = true;
     }
-    let back = ui.add(Button::new(text::BACK).min_size([w, ROW_HEIGHT].into()));
+    let back = ui.add(Button::new(text::BACK.get(l)).min_size([w, ROW_HEIGHT].into()));
     if back.clicked() {
         overlay.launch_edit = None;
         overlay.focus_first = true;
     }
-    ui.label(RichText::new(text::NAV_HINT).small().weak());
+    ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
     true
 }
 

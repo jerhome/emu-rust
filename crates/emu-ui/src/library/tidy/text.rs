@@ -4,6 +4,8 @@ use std::path::Path;
 
 use emu_library::{TidyBlock, TidyReason};
 
+use crate::lang::Lang;
+
 fn clean(s: &str) -> String {
     crate::ui::text::sanitize_core_text(s)
 }
@@ -98,7 +100,7 @@ pub const NOTHING_TO_DO: &str = "Rien à ranger : tout est déjà dans le dossie
 pub fn summary(units: usize, files: usize, bytes: u64, dirs: usize) -> String {
     format!(
         "Cochés : {units} jeu(x), {files} fichier(s), {} · {dirs} dossier(s) de destination",
-        crate::ui::text::format_size(bytes)
+        crate::ui::text::format_size(Lang::Fr, bytes)
     )
 }
 

@@ -3,6 +3,8 @@
 use egui::{Button, Context, Grid, RichText, ScrollArea};
 use emu_runtime::MAX_PORTS;
 
+use crate::lang;
+
 use super::{
     Overlay, Profile, UiAction, UiData, locked_banner, nav, profile_map, screen_window, stepper,
     text,
@@ -15,6 +17,7 @@ pub(super) fn show(
     data: &UiData<'_>,
     actions: &mut Vec<UiAction>,
 ) {
+    let l = lang::of(ctx);
     screen_window(ctx, text::KEYS, |ui, max_height| {
         locked_banner(ui, data, overlay, actions);
         let w = ui.available_width();
@@ -81,7 +84,7 @@ pub(super) fn show(
                                     text::KEYS_UNBOUND.to_owned()
                                 } else {
                                     keys.into_iter()
-                                        .map(text::key_label)
+                                        .map(|k| text::key_label(l, k))
                                         .collect::<Vec<_>>()
                                         .join(", ")
                                 }
@@ -91,25 +94,29 @@ pub(super) fn show(
                             nav(&resp, &mut false);
                             if resp.clicked() {
                                 overlay.capture = Some(button);
-                                overlay.notice = Some(text::keys_capture(style, port, button));
+                                overlay.notice =
+                                    Some(text::keys_capture(style, port, button).into());
                             }
                             ui.end_row();
                         }
                     });
             });
         ui.separator();
-        let notice = overlay.notice.as_deref().unwrap_or(text::KEYS_HINT);
+        let notice = overlay
+            .notice
+            .as_ref()
+            .map_or(text::KEYS_HINT, |n| n.shown(l));
         ui.label(RichText::new(notice).strong());
         let resp = ui.add(Button::new(text::KEYS_RESTORE).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut false);
         if resp.clicked() {
             actions.push(UiAction::RestoreKeys(overlay.profile));
         }
-        let resp = ui.add(Button::new(text::BACK).min_size([w, ROW_HEIGHT].into()));
+        let resp = ui.add(Button::new(text::BACK.get(l)).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut false);
         if resp.clicked() {
             actions.push(UiAction::Back);
         }
-        ui.label(RichText::new(text::NAV_HINT).small().weak());
+        ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
     });
 }

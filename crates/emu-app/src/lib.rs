@@ -10,8 +10,10 @@ mod terminal_macos;
 mod text;
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use emu_ui::lang::Lang;
 
 /// Exit code of a command-line usage error (unknown option, missing value...), in both flavors.
 const USAGE_ERROR_CODE: u8 = 2;
@@ -139,11 +141,11 @@ fn prepare(
     Ok((dirs, config))
 }
 
-fn build_options(cli: cli::Cli) -> Result<emu_ui::LaunchOptions, String> {
+fn build_options(cli: cli::Cli, lang: Lang) -> Result<emu_ui::LaunchOptions, String> {
     let (dirs, config) = prepare(cli.data_dir, cli.system_dir, cli.save_dir)?;
     // The game's path may be one an interrupted ROM tidying moved (ADR 0023 §4.5); a capture never moves files.
     start_up(&dirs, cli.dump_window.is_none());
-    let config = reread_config(&dirs, config);
+    let config = settled_config(&dirs, config, lang);
     let core = match cli.core {
         cli::CoreSpec::Path(path) => path,
         cli::CoreSpec::Managed(id) => cores_cli::managed_core_path(&id, &dirs, &config)?,
@@ -370,6 +372,22 @@ fn reread_config(dirs: &emu_ui::DataDirs, loaded: emu_ui::Config) -> emu_ui::Con
     emu_ui::Config::load(&dirs.config_file).unwrap_or(loaded)
 }
 
+/// `config.toml` as it is before anything writes under `root`, with the language settled (ADR 0028).
+fn early_config(root: &Path, system_locale: Option<&str>) -> emu_ui::Config {
+    let dirs = emu_ui::DataDirs::under(root);
+    let mut config = emu_ui::Config::load_or_default(&dirs.config_file);
+    emu_ui::lang::settle_language(&dirs, &mut config, system_locale);
+    config
+}
+
+/// [`reread_config`], with the language of [`early_config`] when the file does not say: by now the folder no longer
+/// tells a new installation from an old one.
+fn settled_config(dirs: &emu_ui::DataDirs, loaded: emu_ui::Config, lang: Lang) -> emu_ui::Config {
+    let mut config = reread_config(dirs, loaded);
+    config.ui.language.get_or_insert(lang);
+    config
+}
+
 /// The whole program; `flavor` says which executable runs it.
 pub fn run(flavor: Flavor) -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -384,11 +402,13 @@ pub fn run(flavor: Flavor) -> ExitCode {
     let root = parsed.as_ref().ok().and_then(early_root);
     // Read again by `prepare`; a broken file is reported there, once tracing is up. The 7.1.0-rc.1 key
     // `[interface] console` is read as `show_terminal` by `Config::load`.
-    let show_terminal = root.as_deref().is_some_and(|r| {
-        emu_ui::Config::load_or_default(&emu_ui::DataDirs::under(r).config_file)
-            .app
-            .show_terminal
-    });
+    let locale = emu_ui::lang::system_locale();
+    let early = root.as_deref().map(|r| early_config(r, locale.as_deref()));
+    let lang = early.as_ref().map_or_else(
+        || Lang::of_system(locale.as_deref()),
+        emu_ui::Config::language,
+    );
+    let show_terminal = early.is_some_and(|c| c.app.show_terminal);
     let relaunch = relaunch_for_terminal(flavor, parsed.as_ref().ok(), &args, show_terminal);
     if relaunch == Ok(true) {
         return ExitCode::SUCCESS;
@@ -430,7 +450,7 @@ pub fn run(flavor: Flavor) -> ExitCode {
             Ok((dirs, config)) => {
                 // An interrupted ROM tidying is finished before the library opens (ADR 0023 §4.5).
                 start_up(&dirs, l.dump_window.is_none());
-                let config = reread_config(&dirs, config);
+                let config = settled_config(&dirs, config, lang);
                 install_signal_handler();
                 let shown = (dirs.clone(), config.clone());
                 let clean = |message: &str| {
@@ -453,7 +473,7 @@ pub fn run(flavor: Flavor) -> ExitCode {
             }
             Err(e) => fail(flavor, &e),
         },
-        Ok(cli::Command::Run(c)) => match build_options(*c) {
+        Ok(cli::Command::Run(c)) => match build_options(*c, lang) {
             Ok(options) => {
                 // Before the extraction: Ctrl+C stops it cleanly too.
                 install_signal_handler();
@@ -508,6 +528,27 @@ mod tests {
                 format!("{:?}", ExitCode::from(2))
             );
         }
+    }
+
+    #[test]
+    fn the_language_settled_at_the_start_survives_the_second_reading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = emu_ui::DataDirs::under(tmp.path());
+        let write = |text: &str| std::fs::write(&dirs.config_file, text).unwrap();
+        let early = early_config(tmp.path(), Some("en-US"));
+        assert_eq!(early.language(), Lang::En);
+        // Nothing written, then a file written by the start-up, without a language.
+        let settled = || settled_config(&dirs, emu_ui::Config::default(), early.language());
+        assert_eq!(settled().ui.language, Some(Lang::En));
+        write("[ui]\nwizard_done = true\n");
+        assert_eq!(settled().ui.language, Some(Lang::En));
+        assert!(settled().ui.wizard_done);
+        write("[ui]\nlanguage = \"fr\"\n");
+        assert_eq!(settled().ui.language, Some(Lang::Fr));
+        // An installation of 8.1, on the same English system.
+        write("[ui]\nwizard_done = true\n");
+        let early = early_config(tmp.path(), Some("en-US"));
+        assert_eq!(early.language(), Lang::Fr);
     }
 
     #[test]

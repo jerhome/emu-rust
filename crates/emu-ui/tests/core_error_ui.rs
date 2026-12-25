@@ -13,6 +13,7 @@ use std::process::Command;
 
 use emu_runtime::{ContentSpec, Emulator, EmulatorOptions, SaveScope};
 use emu_ui::assets::cores::CorePreferences;
+use emu_ui::lang::Lang;
 use emu_ui::{Config, DataDirs, GameContent, UiError, content_spec, resolve_game};
 use mock_core::Variant;
 
@@ -87,6 +88,7 @@ fn refused_disc_shows_the_core_error_naming_the_checked_bios() {
         &root.join("options.toml"),
     );
     let notice = setup.notice.expect("BIOS missing notice");
+    let notice = notice.shown(Lang::Fr);
     assert!(notice.contains("bios_CD_E.bin"), "{notice}");
 
     let prefs = CorePreferences::builtin();

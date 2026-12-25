@@ -7,6 +7,7 @@ use crate::keyboard::PadStyle;
 use winit::keyboard::KeyCode;
 
 use crate::hotkeys::HotkeyAction;
+use crate::lang::{Lang, Tr, plural, tr};
 
 pub const MENU_TITLE: &str = "Menu";
 pub const RESUME: &str = "Reprendre";
@@ -20,8 +21,11 @@ pub const KEYS: &str = "Configuration des touches";
 pub const CORE_OPTIONS: &str = "Options du core";
 pub const QUIT: &str = "Quitter";
 pub const BACK_TO_LIBRARY: &str = "Retour à la bibliothèque";
-pub const BACK: &str = "Retour";
-pub const NAV_HINT: &str = "Flèches / Tab : naviguer · Entrée : valider · Échap : retour";
+pub const BACK: Tr = Tr::new("Retour", "Back");
+pub const NAV_HINT: Tr = Tr::new(
+    "Flèches / Tab : naviguer · Entrée : valider · Échap : retour",
+    "Arrow keys / Tab: move · Enter: select · Esc: back",
+);
 
 pub const KEYS_PROFILE: &str = "Profil";
 pub const PROFILE_CORE: &str = "ce core";
@@ -41,14 +45,17 @@ pub const OPTIONS_DEFAULTS: &str = "Rétablir les valeurs par défaut";
 pub const OPTIONS_HINT: &str =
     "Gauche / Droite ou Entrée : changer la valeur (appliquée tout de suite).";
 
-pub const CONFIG_LOCKED: &str = "config.toml est invalide : les changements valent pour cette session \
-                                 mais ne seront pas enregistrés (le fichier n'est pas modifié).";
+pub const CONFIG_LOCKED: Tr = Tr::new(
+    "config.toml est invalide : les changements valent pour cette session mais ne seront pas enregistrés (le fichier \
+     n'est pas modifié).",
+    "config.toml is invalid: changes apply to this session but will not be saved (the file is left as it is).",
+);
 pub const UNLOCK: &str = "Remplacer config.toml par les réglages actuels…";
 pub const UNLOCK_CONFIRM: &str = "Le fichier invalide sera écrasé. Confirmer ?";
 pub const UNLOCK_DONE: &str = "config.toml remplacé par les réglages actuels.";
-pub const YES: &str = "Oui, remplacer";
-pub const NO: &str = "Non";
-pub const CONFIG_SAVED: &str = "Configuration enregistrée.";
+pub const YES: Tr = Tr::new("Oui, remplacer", "Yes, replace");
+pub const NO: Tr = Tr::new("Non", "No");
+pub const CONFIG_SAVED: Tr = Tr::new("Configuration enregistrée.", "Configuration saved.");
 pub const PAUSED: &str = "Pause";
 pub const RESUMED: &str = "Reprise";
 pub const FAST_FORWARD_ON: &str = "Avance rapide";
@@ -57,7 +64,7 @@ pub const RESET_DONE: &str = "Jeu réinitialisé.";
 pub const STATS_TITLE: &str = "Statistiques (F3)";
 
 pub fn menu_hint(key: KeyCode) -> String {
-    format!("{} : menu", key_label(key))
+    format!("{} : menu", key_label(Lang::Fr, key))
 }
 
 pub fn port_label(port: usize) -> String {
@@ -95,8 +102,12 @@ pub fn slot_selected(slot: u8, info: Option<&str>) -> String {
     }
 }
 
-pub fn config_save_failed(e: &dyn std::fmt::Display) -> String {
-    format!("Configuration non enregistrée : {e}")
+pub fn config_save_failed(l: Lang, e: &dyn std::fmt::Display) -> String {
+    tr!(
+        l,
+        "Configuration non enregistrée : {e}",
+        "Configuration not saved: {e}"
+    )
 }
 
 pub fn option_failed(e: &dyn std::fmt::Display) -> String {
@@ -114,7 +125,7 @@ pub fn keys_capture(style: PadStyle, port: usize, button: JoypadButton) -> Strin
 pub fn keys_bound(style: PadStyle, key: KeyCode, port: usize, button: JoypadButton) -> String {
     format!(
         "{} = {} {}.",
-        key_label(key),
+        key_label(Lang::Fr, key),
         port_label(port),
         style.button_name(button)
     )
@@ -128,7 +139,7 @@ pub fn keys_moved(
 ) -> String {
     format!(
         "Conflit : {} était liée à {} {} ; elle passe à {} {}.",
-        key_label(key),
+        key_label(Lang::Fr, key),
         port_label(from.0),
         style.button_name(from.1),
         port_label(to.0),
@@ -139,7 +150,7 @@ pub fn keys_moved(
 pub fn keys_refused(key: KeyCode, action: HotkeyAction) -> String {
     format!(
         "{} est réservée au raccourci « {} » : choisir une autre touche.",
-        key_label(key),
+        key_label(Lang::Fr, key),
         hotkey_label(action)
     )
 }
@@ -196,43 +207,43 @@ pub fn hotkey_label(action: HotkeyAction) -> &'static str {
 }
 
 /// Readable key name; falls back to the winit name without its `Key` / `Digit` prefix.
-pub fn key_label(key: KeyCode) -> String {
+pub fn key_label(l: Lang, key: KeyCode) -> String {
     use KeyCode as K;
     let fixed = match key {
-        K::ArrowUp => "Flèche haut",
-        K::ArrowDown => "Flèche bas",
-        K::ArrowLeft => "Flèche gauche",
-        K::ArrowRight => "Flèche droite",
-        K::Enter => "Entrée",
-        K::NumpadEnter => "Entrée (pavé num.)",
-        K::Space => "Espace",
-        K::Backspace => "Retour arrière",
-        K::Escape => "Échap",
-        K::Tab => "Tab",
-        K::ShiftLeft => "Maj gauche",
-        K::ShiftRight => "Maj droite",
-        K::ControlLeft => "Ctrl gauche",
-        K::ControlRight => "Ctrl droite",
-        K::AltLeft => "Alt",
-        K::AltRight => "Alt Gr",
-        K::Delete => "Suppr",
-        K::Insert => "Inser",
-        K::PageUp => "Page préc.",
-        K::PageDown => "Page suiv.",
-        K::Home => "Début",
-        K::End => "Fin",
-        _ => "",
+        K::ArrowUp => Tr::new("Flèche haut", "Up arrow"),
+        K::ArrowDown => Tr::new("Flèche bas", "Down arrow"),
+        K::ArrowLeft => Tr::new("Flèche gauche", "Left arrow"),
+        K::ArrowRight => Tr::new("Flèche droite", "Right arrow"),
+        K::Enter => Tr::new("Entrée", "Enter"),
+        K::NumpadEnter => Tr::new("Entrée (pavé num.)", "Enter (numpad)"),
+        K::Space => Tr::new("Espace", "Space"),
+        K::Backspace => Tr::new("Retour arrière", "Backspace"),
+        K::Escape => Tr::new("Échap", "Esc"),
+        K::Tab => Tr::same("Tab"),
+        K::ShiftLeft => Tr::new("Maj gauche", "Left Shift"),
+        K::ShiftRight => Tr::new("Maj droite", "Right Shift"),
+        K::ControlLeft => Tr::new("Ctrl gauche", "Left Ctrl"),
+        K::ControlRight => Tr::new("Ctrl droite", "Right Ctrl"),
+        K::AltLeft => Tr::same("Alt"),
+        K::AltRight => Tr::same("Alt Gr"),
+        K::Delete => Tr::new("Suppr", "Del"),
+        K::Insert => Tr::new("Inser", "Ins"),
+        K::PageUp => Tr::new("Page préc.", "Page Up"),
+        K::PageDown => Tr::new("Page suiv.", "Page Down"),
+        K::Home => Tr::new("Début", "Home"),
+        K::End => Tr::new("Fin", "End"),
+        _ => {
+            let name = format!("{key:?}");
+            if let Some(rest) = name.strip_prefix("Numpad") {
+                return tr!(l, "{rest} (pavé num.)", "{rest} (numpad)");
+            }
+            return name
+                .strip_prefix("Key")
+                .or_else(|| name.strip_prefix("Digit"))
+                .map_or_else(|| name.clone(), str::to_owned);
+        }
     };
-    if !fixed.is_empty() {
-        return fixed.to_owned();
-    }
-    let name = format!("{key:?}");
-    if let Some(rest) = name.strip_prefix("Numpad") {
-        return format!("{rest} (pavé num.)");
-    }
-    name.strip_prefix("Key")
-        .or_else(|| name.strip_prefix("Digit"))
-        .map_or_else(|| name.clone(), str::to_owned)
+    fixed.get(l).to_owned()
 }
 
 /// `YYYY-MM-DD HH:MM` (UTC) from Unix seconds, without a date crate.
@@ -461,7 +472,7 @@ pub fn dos_snapshot_failed(e: &emu_runtime::RuntimeError) -> String {
     match e {
         E::SnapshotTooLarge { limit } => format!(
             "Dossier de jeu trop gros pour être préparé (limite : {}).",
-            format_size(*limit)
+            format_size(Lang::Fr, *limit)
         ),
         E::SnapshotCancelled => "Préparation du jeu annulée.".to_owned(),
         E::UnrepresentableName(p) => format!(
@@ -598,7 +609,7 @@ pub fn launch_ignored(error: &str) -> String {
 pub fn joystick_launch_hint(host: KeyCode) -> String {
     format!(
         "Joystick : ZQSD + J / K · {} + J : clavier",
-        key_label(host)
+        key_label(Lang::Fr, host)
     )
 }
 pub const MOUSE_FALLBACK: &str =
@@ -637,14 +648,17 @@ pub fn vkbd_title(machine: &str) -> String {
 }
 
 pub fn host_hint(host: KeyCode) -> String {
-    let h = key_label(host);
+    let h = key_label(Lang::Fr, host);
     format!(
         "{h} : menu · {h} + J : clavier / joystick · {h} + K : clavier virtuel · {h} + M : souris"
     )
 }
 
 pub fn mouse_captured(host: KeyCode) -> String {
-    format!("Souris capturée — {} pour libérer", key_label(host))
+    format!(
+        "Souris capturée — {} pour libérer",
+        key_label(Lang::Fr, host)
+    )
 }
 
 /// Disk menu entry: « CD… » for a system of CDs (design v6.0 §3.5).
@@ -962,7 +976,11 @@ pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> String {
             name(path)
         ),
         E::ContentTooLarge { path, size } => {
-            format!("{} : trop gros ({}).", name(path), format_size(*size))
+            format!(
+                "{} : trop gros ({}).",
+                name(path),
+                format_size(Lang::Fr, *size)
+            )
         }
         E::Archive { path, .. } => logged(format!("{} : archive illisible.", name(path))),
         E::RemovalRefused { path, .. } => logged(format!(
@@ -1047,7 +1065,7 @@ pub fn sensitivity_value(v: f32) -> String {
 pub fn host_key_line(host: KeyCode) -> String {
     format!(
         "Touche hôte : {} ([hotkeys] host_key dans config.toml ; Cmd droit = SuperRight)",
-        key_label(host)
+        key_label(Lang::Fr, host)
     )
 }
 
@@ -1154,20 +1172,18 @@ fn in_mo(bytes: u64) -> String {
     format!("{} Mo", bytes.div_ceil(1_000_000))
 }
 
-/// `1,4 Mo`, `720 Ko`, `12 octets`.
-pub fn format_size(bytes: u64) -> String {
+/// `1,4 Mo`, `720 Ko`, `12 octets`; `1.4 MB`, `720 KB`, `12 bytes`.
+pub fn format_size(l: Lang, bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * 1024;
-    let tenths = |unit: u64| {
-        let t = (u128::from(bytes) * 10 + u128::from(unit) / 2) / u128::from(unit);
-        format!("{},{}", t / 10, t % 10)
-    };
     if bytes >= MB {
-        format!("{} Mo", tenths(MB))
+        let tenths = (u128::from(bytes) * 10 + u128::from(MB) / 2) / u128::from(MB);
+        let (whole, tenth) = (tenths / 10, tenths % 10);
+        tr!(l, "{whole},{tenth} Mo", "{whole}.{tenth} MB")
     } else if bytes >= KB {
-        format!("{} Ko", bytes.div_ceil(KB))
+        tr!(l, "{} Ko", "{} KB", bytes.div_ceil(KB))
     } else {
-        format!("{bytes} octets")
+        tr!(l, "{bytes} octets", "{bytes} bytes")
     }
 }
 
@@ -1181,7 +1197,11 @@ fn format_time(t: Option<std::time::SystemTime>) -> String {
 
 /// Row of an added disk: name, size, and whether its source file is gone (the progress is in the copy).
 pub fn added_disk_label(name: &str, size: u64, source_missing: bool, inserted: bool) -> String {
-    let mut label = format!("{} — {}", sanitize_core_text(name), format_size(size));
+    let mut label = format!(
+        "{} — {}",
+        sanitize_core_text(name),
+        format_size(Lang::Fr, size)
+    );
     if source_missing {
         label.push_str(" — fichier d'origine absent");
     }
@@ -1204,7 +1224,7 @@ pub fn forget_delete_confirm(
         "Supprimer définitivement la copie {} ({}, modifiée le {}) ? La progression enregistrée sur cette \
          disquette sera perdue ; votre fichier d'origine n'est pas touché.",
         sanitize_core_text(name),
-        format_size(size),
+        format_size(Lang::Fr, size),
         format_time(modified)
     )
 }
@@ -1241,7 +1261,7 @@ pub fn orphan_label(
     format!(
         "{}{kind} — {} — {}",
         sanitize_core_text(name),
-        format_size(size),
+        format_size(Lang::Fr, size),
         format_time(modified)
     )
 }
@@ -1253,14 +1273,14 @@ pub fn clean_delete_button(count: usize) -> String {
 pub fn clean_confirm(count: usize, bytes: u64) -> String {
     format!(
         "Supprimer définitivement {count} fichier(s) ({}) ? Une copie peut contenir une disquette de sauvegarde.",
-        format_size(bytes)
+        format_size(Lang::Fr, bytes)
     )
 }
 
 pub fn copies_removed(count: usize, bytes: u64) -> String {
     format!(
         "{count} fichier(s) supprimé(s) ({} libérés).",
-        format_size(bytes)
+        format_size(Lang::Fr, bytes)
     )
 }
 
@@ -1286,7 +1306,7 @@ pub fn disk_error(e: &emu_runtime::RuntimeError) -> String {
 
 // ---- Footer, « Journal » and copyable messages (ADR 0023 §1, §3) ----------------------------------------------
 
-pub const LOG_BUTTON: &str = "Journal";
+pub const LOG_BUTTON: Tr = Tr::new("Journal", "Log");
 pub const LOG_TITLE: &str = "Journal";
 pub const LOG_FILTER_ERRORS: &str = "Erreurs";
 pub const LOG_FILTER_WARNINGS: &str = "Avertissements";
@@ -1297,10 +1317,10 @@ pub const LOG_FILE_IN_USE: &str =
     "fichier journal utilisé par une autre instance : cette session n'est pas enregistrée";
 pub const LOG_HINT: &str = "PgUp / PgDn : défiler · Échap : retour";
 pub const RECENT_MESSAGES: &str = "Derniers messages";
-pub const COPY: &str = "Copier";
+pub const COPY: Tr = Tr::new("Copier", "Copy");
 /// « Ranger les ROMs… » report: the whole report as plain text.
 pub const COPY_REPORT: &str = "Copier le rapport";
-pub const COPIED: &str = "Copié";
+pub const COPIED: Tr = Tr::new("Copié", "Copied");
 pub const LOG_COPY_ALL: &str = "Copier le journal";
 
 /// Footer line: `emu-rust <version> — dev by claude@jerhome`.
@@ -1309,21 +1329,22 @@ pub fn footer_credit(version: &str, credit: &str) -> String {
 }
 
 /// Label of the footer button: the unread errors and warnings, when there are some.
-pub(crate) fn log_button_label(errors: u32, warnings: u32) -> String {
+pub(crate) fn log_button_label(l: Lang, errors: u32, warnings: u32) -> String {
+    let button = LOG_BUTTON.get(l);
+    let s = |n: u32| plural(l, n.into());
+    let errors_text = tr!(l, "{errors} erreur{}", "{errors} error{}", s(errors));
+    let warnings_text = tr!(
+        l,
+        "{warnings} avertissement{}",
+        "{warnings} warning{}",
+        s(warnings)
+    );
     match (errors, warnings) {
-        (0, 0) => LOG_BUTTON.to_owned(),
-        (e, 0) => format!("{LOG_BUTTON} ({e} erreur{})", plural(e)),
-        (0, w) => format!("{LOG_BUTTON} ({w} avertissement{})", plural(w)),
-        (e, w) => format!(
-            "{LOG_BUTTON} ({e} erreur{}, {w} avertissement{})",
-            plural(e),
-            plural(w)
-        ),
+        (0, 0) => button.to_owned(),
+        (_, 0) => format!("{button} ({errors_text})"),
+        (0, _) => format!("{button} ({warnings_text})"),
+        _ => format!("{button} ({errors_text}, {warnings_text})"),
     }
-}
-
-fn plural(n: u32) -> &'static str {
-    if n > 1 { "s" } else { "" }
 }
 
 /// Where the log folder is when it cannot be opened (container, no file manager).
@@ -1461,6 +1482,10 @@ mod tests {
             ("bios_import.rs", include_str!("../bios_import.rs")),
             ("ps1_bios.rs", include_str!("../ps1_bios.rs")),
             ("docs/manuel.md", include_str!("../../../../docs/manuel.md")),
+            (
+                "docs/manuel.en.md",
+                include_str!("../../../../docs/manuel.en.md"),
+            ),
         ];
         for (name, src) in sources {
             for (n, line) in src.lines().enumerate() {
@@ -1506,9 +1531,10 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(format_size(12), "12 octets");
-        assert_eq!(format_size(737_280), "720 Ko");
-        assert_eq!(format_size(1_474_560), "1,4 Mo");
+        let sizes = |n| Lang::ALL.map(|l| format_size(l, n));
+        assert_eq!(sizes(12), ["12 octets", "12 bytes"]);
+        assert_eq!(sizes(737_280), ["720 Ko", "720 KB"]);
+        assert_eq!(sizes(1_474_560), ["1,4 Mo", "1.4 MB"]);
     }
 
     #[test]
@@ -1570,11 +1596,13 @@ mod tests {
 
     #[test]
     fn key_labels() {
-        assert_eq!(key_label(KeyCode::KeyZ), "Z");
-        assert_eq!(key_label(KeyCode::Digit3), "3");
-        assert_eq!(key_label(KeyCode::F2), "F2");
-        assert_eq!(key_label(KeyCode::Numpad4), "4 (pavé num.)");
-        assert_eq!(key_label(KeyCode::ArrowUp), "Flèche haut");
+        let labels = |key| Lang::ALL.map(|l| key_label(l, key));
+        assert_eq!(labels(KeyCode::KeyZ), ["Z", "Z"]);
+        assert_eq!(labels(KeyCode::Digit3), ["3", "3"]);
+        assert_eq!(labels(KeyCode::F2), ["F2", "F2"]);
+        assert_eq!(labels(KeyCode::Numpad4), ["4 (pavé num.)", "4 (numpad)"]);
+        assert_eq!(labels(KeyCode::ArrowUp), ["Flèche haut", "Up arrow"]);
+        assert_eq!(labels(KeyCode::Escape), ["Échap", "Esc"]);
     }
 
     #[test]

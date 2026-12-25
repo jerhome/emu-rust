@@ -15,7 +15,7 @@ use crate::computer::amiga::{
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
 use crate::game_options::GameOptions;
-use crate::lang::Lang;
+use crate::lang::{Lang, Message};
 use crate::{Config, DataDirs, GameContent};
 
 /// Defaults of the model options of puae / puae2021 (core option definitions).
@@ -398,7 +398,7 @@ pub struct FirmwareSetup {
     /// configuration, never written.
     pub computed: Vec<(String, String)>,
     /// OSD message for the start of the game (fallback first time, wrong or missing file).
-    pub notice: Option<String>,
+    pub notice: Option<Message>,
     /// The fallback warning was given now: `aros_acknowledged` was set in the game's options.
     pub acknowledged_now: bool,
 }
@@ -504,7 +504,7 @@ pub(crate) fn firmware_setup_for(
     }
     FirmwareSetup {
         computed,
-        notice: crate::ui::text::firmware_launch_notice(&decision),
+        notice: crate::ui::text::firmware_launch_notice(&decision).map(Message::from),
         acknowledged_now,
     }
 }
@@ -953,7 +953,11 @@ mod tests {
             &prefs,
             &mut options,
         );
-        assert!(setup.notice.is_some_and(|n| n.contains("bios_CD_J.bin")));
+        assert!(
+            setup
+                .notice
+                .is_some_and(|n| n.log().contains("bios_CD_J.bin"))
+        );
     }
 
     #[test]
@@ -1023,7 +1027,7 @@ mod tests {
         let missing = Path::new("/nonexistent/Sonic.7z");
         assert_eq!(setup("genesis_plus_gx", missing).notice, None);
         let cue = setup("genesis_plus_gx", Path::new("/nonexistent/Dune.cue"));
-        assert!(cue.notice.is_some_and(|n| n.contains("bios_CD_")));
+        assert!(cue.notice.is_some_and(|n| n.log().contains("bios_CD_")));
     }
 
     #[test]

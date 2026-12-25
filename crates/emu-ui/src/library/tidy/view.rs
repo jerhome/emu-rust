@@ -9,6 +9,7 @@ use emu_library::{KeysChoice, SwitchProposal};
 use super::exec::{self, Job, Outcome, RunKind, SwitchRun};
 use super::switch::{self, SwitchMode, SwitchPreview};
 use super::{Choice, Group, Preview, RowKind, Stage, UndoAsk, row_kind, selectable, text};
+use crate::lang;
 use crate::library::{ERROR, Level, LibraryUi, Page, WARNING, notify, weak};
 
 const INFO: egui::Color32 = crate::theme::ACCENT;
@@ -721,6 +722,7 @@ fn report(
     end_due_section(ui, &out.last, actions);
     last_tidy_lines(ui, &out.last);
     for m in &out.messages {
+        let m = m.shown(lang::of(ui.ctx()));
         crate::copyable::message(ui, WARNING, &exec::shown_message(out, m));
     }
     let shown = |p: &std::path::Path| exec::shown_path(out, p);
@@ -769,7 +771,7 @@ fn report(
             crate::copyable::copy_button_labelled(
                 ui,
                 crate::ui::text::COPY_REPORT,
-                &exec::report_text(out),
+                &exec::report_text(lang::of(ui.ctx()), out),
             );
         });
 }

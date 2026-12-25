@@ -47,12 +47,14 @@ use crate::archived_disc::{DiscPreparer, ProbedDisc};
 use crate::config::{Config, DataDirs};
 use crate::config_library::COVERS_MISSING_RESET;
 use crate::cores_ui::{self, CoresEvent, CoresUi, LaunchCheck};
+use crate::lang::{self, Lang, Message};
 use crate::launch_firmware::{
     FirmwareDecision, GameFacts, LaunchFirmware, check_launch_firmware, decide_launch,
     fallback_option,
 };
 use crate::launch_prepare::{PreparedGame, Preparer};
 use crate::platform::{FolderOutcome, FolderPlan, plan_open_folder, spawn_open_folder};
+use crate::ui::footer::FooterAction;
 
 const WARNING: Color32 = crate::theme::WARN;
 const ERROR: Color32 = crate::theme::ERROR;
@@ -90,7 +92,7 @@ pub(crate) struct LaunchRequest {
     /// System of kind `computer` (ADR 0015).
     pub computer: bool,
     /// Shown in the game's OSD (optional BIOS missing…).
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
     /// libretro database name of the game's system: firmware table, « Réglages » section and « CD » menu of
     /// `App::build` (a Mega Drive game under genesis_plus_gx gets no Mega CD table). `None`: from the content.
     pub system: Option<String>,
@@ -133,7 +135,7 @@ enum Dialog {
         core: CoreId,
         game_id: GameId,
     },
-    Message(String),
+    Message(Message),
     /// Information after a user action (« CD 32X » mark): title `CD32X_TITLE`, « OK ».
     Notice(String),
     /// First scan without any DAT: offer the download (ADR 0014 design §1).
@@ -282,7 +284,7 @@ pub(crate) struct LibraryUi {
     journal: crate::ui::log_panel::LogPanel,
     db: Option<Library>,
     /// Persistent banner: base recovered or unavailable.
-    db_banner: Option<String>,
+    db_banner: Option<Message>,
     games: Vec<Game>,
     has_dat: bool,
     filter: GameFilter,
@@ -390,14 +392,23 @@ impl LibraryUi {
     pub(crate) fn open(dirs: DataDirs, config: Config, capture: bool) -> Self {
         // The library lives on the interface thread: listing a `.7z` there would freeze the window.
         crate::sevenz_names::never_list_on_this_thread();
+        // Before the database exists: without the file, the next start would take this installation for an old one and
+        // go back to French.
+        if !capture
+            && !config.is_locked()
+            && !crate::lang::already_installed(&dirs)
+            && let Err(e) = config.save(&dirs.config_file)
+        {
+            tracing::warn!("first save of config.toml failed: {e}");
+        }
         let (db, db_banner) = match Library::open(&dirs.library_db) {
             Ok((db, OpenOutcome::Recovered { quarantined })) => {
-                (Some(db), Some(text::recovered(&quarantined)))
+                (Some(db), Some(text::recovered(&quarantined).into()))
             }
             Ok((db, _)) => (Some(db), None),
             Err(e) => {
                 tracing::warn!("bibliothèque indisponible : {e}");
-                (None, Some(text::db_error(&e.to_string())))
+                (None, Some(text::db_error(&e.to_string()).into()))
             }
         };
         let mut config = config;
@@ -596,16 +607,19 @@ impl LibraryUi {
     }
 
     /// A message about to be shown: one clean line, no absolute path ([`crate::ui::text::display_message`]).
-    fn for_user(&self, message: &str) -> String {
+    fn for_user(&self, message: &Message) -> Message {
         let hidden = crate::ui::text::HiddenFolders::of(&self.dirs, &self.config);
-        crate::ui::text::display_message(message, &hidden)
+        message.map(|m| crate::ui::text::display_message(m, &hidden))
     }
 
-    fn set_status(&mut self, message: String, level: Level) {
+    /// In the language of now: a line that comes later replaces it, so it is not translated again.
+    fn set_status(&mut self, message: impl Into<Message>, level: Level) {
+        let message = self.for_user(&message.into());
         if level == Level::Error {
-            tracing::warn!("{message}");
+            tracing::warn!("{}", message.log());
         }
-        self.status = Some((self.for_user(&message), level));
+        let shown = message.shown(self.config.language()).to_owned();
+        self.status = Some((shown, level));
     }
 
     /// The reasons go to the Journal and to « Voir les fichiers non lus ».
@@ -796,19 +810,28 @@ impl LibraryUi {
         }
         match self.config.save(&self.dirs.config_file) {
             Ok(()) => {
-                self.set_status(text::SAVED.to_owned(), Level::Info);
+                self.set_status(text::SAVED, Level::Info);
                 true
             }
             Err(e) => {
                 let msg = if self.config.is_locked() {
-                    text::LOCKED.to_owned()
+                    text::LOCKED.into()
                 } else {
-                    text::save_failed(&e.to_string())
+                    let e = e.to_string();
+                    Message::new(|l| text::save_failed(l, &e))
                 };
                 self.set_status(msg, Level::Warn);
                 false
             }
         }
+    }
+
+    /// Interface in `lang` from the next frame on, and at the next starts (a locked file: this session only, said on
+    /// the status line).
+    fn set_language(&mut self, lang: Lang, ctx: &egui::Context) {
+        self.config.ui.language = Some(lang);
+        self.save_config();
+        ctx.request_repaint();
     }
 
     /// « Ce jeu est un CD 32X » / « Ce n'est pas un CD 32X » for the selected game (ADR 0024 §2, §4): toggles the
@@ -927,7 +950,7 @@ impl LibraryUi {
     /// [`Self::launch`] once the `.7z` of the game is listed, or its CD extracted.
     fn launch_listed(&mut self, args: LaunchArgs) {
         let Some(manager) = self.cores.manager().cloned() else {
-            self.open_dialog(Dialog::Message(text::NO_MANAGER.to_owned()));
+            self.open_dialog(Dialog::Message(text::NO_MANAGER.into()));
             return;
         };
         let prefs = cores_ui::preferences(&self.config.cores);
@@ -940,7 +963,7 @@ impl LibraryUi {
                 .is_some_and(|g| cd32x::effective_needs_32x(g, &self.config.library.cd32x));
         let over_limit = extracted
             .and_then(|d| d.over_limit)
-            .map(|total| self.over_limit_text(total));
+            .map(|total| Message::from(self.over_limit_text(total)));
         let explicit = self.explicit_core(&args.system_id);
         let needs = cores_ui::GameNeeds {
             needs_32x,
@@ -980,7 +1003,7 @@ impl LibraryUi {
                             cores_ui::release(&manager);
                         }
                         let msg = text::game_failed(&args.title, refusal.message());
-                        self.open_dialog(Dialog::Message(msg));
+                        self.open_dialog(Dialog::Message(msg.into()));
                         return;
                     }
                 }
@@ -989,7 +1012,7 @@ impl LibraryUi {
         };
         let title = args.title.clone();
         let game_id = args.game_id;
-        let request = |core: CoreId, core_path: PathBuf, warnings: Vec<String>| LaunchRequest {
+        let request = |core: CoreId, core_path: PathBuf, warnings: Vec<Message>| LaunchRequest {
             game: args.game_id,
             title: args.title.clone(),
             core,
@@ -1013,7 +1036,7 @@ impl LibraryUi {
                 let warnings = if names.is_empty() {
                     Vec::new()
                 } else {
-                    vec![text::firmware_warning(&names)]
+                    vec![text::firmware_warning(&names).into()]
                 };
                 self.events
                     .push(LibraryEvent::Launch(Box::new(request(id, path, warnings))));
@@ -1026,7 +1049,9 @@ impl LibraryUi {
                     needs_32x,
                 }),
                 // The desktop is not a library game: the core is installed from the cores screen.
-                None => self.open_dialog(Dialog::Message(text::desktop_needs_core(core.as_str()))),
+                None => self.open_dialog(Dialog::Message(
+                    text::desktop_needs_core(core.as_str()).into(),
+                )),
             },
             LaunchCheck::FirmwareMissing { id, path, missing } => {
                 let free = database
@@ -1048,13 +1073,13 @@ impl LibraryUi {
             LaunchCheck::Failed(emu_assets::cores::CoreError::Tampered { id, .. }) => match game_id
             {
                 Some(game_id) => self.open_dialog(Dialog::Reinstall { core: id, game_id }),
-                None => self.open_dialog(Dialog::Message(text::tampered(id.as_str()))),
+                None => self.open_dialog(Dialog::Message(text::tampered(id.as_str()).into())),
             },
             other => {
                 let msg = other
                     .blocking_message()
                     .unwrap_or_else(|| text::LAUNCH_FAILED_TITLE.to_owned());
-                self.open_dialog(Dialog::Message(text::game_failed(&title, &msg)));
+                self.open_dialog(Dialog::Message(text::game_failed(&title, &msg).into()));
             }
         }
     }
@@ -1115,7 +1140,7 @@ impl LibraryUi {
         check: LaunchCheck,
         args: &LaunchArgs,
         spec: Option<&ContentSpec>,
-        request: &dyn Fn(CoreId, PathBuf, Vec<String>) -> LaunchRequest,
+        request: &dyn Fn(CoreId, PathBuf, Vec<Message>) -> LaunchRequest,
     ) -> Option<LaunchCheck> {
         let (id, path) = match &check {
             LaunchCheck::Ready { id, path, .. } | LaunchCheck::FirmwareMissing { id, path, .. } => {
@@ -1380,7 +1405,7 @@ impl LibraryUi {
     }
 
     /// Back from a game (or a failed load): core released, config taken back, error shown.
-    pub(crate) fn game_over(&mut self, config: Option<Config>, error: Option<String>) {
+    pub(crate) fn game_over(&mut self, config: Option<Config>, error: Option<Message>) {
         self.forget_firmware_banner();
         if let Some(manager) = self.cores.manager() {
             cores_ui::release(manager);
@@ -1428,6 +1453,7 @@ impl LibraryUi {
     /// One frame of the library; returns what the host must do.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Vec<LibraryEvent> {
         let ctx = ui.ctx().clone();
+        lang::set(&ctx, self.config.language());
         if std::mem::take(&mut self.scan_on_open) {
             self.start_scan(&ctx);
         }
@@ -1452,12 +1478,16 @@ impl LibraryUi {
         self.poll_folder();
         self.help_shortcuts(ui);
         // First bottom panel: the lowest one on every page (ADR 0023 §1).
-        if crate::ui::footer::panel(ui) && self.dialog.is_none() {
-            self.open_journal();
+        match crate::ui::footer::panel(ui) {
+            _ if self.dialog.is_some() => {}
+            Some(FooterAction::OpenLog) => self.open_journal(),
+            Some(FooterAction::SetLanguage(lang)) => self.set_language(lang, &ctx),
+            None => {}
         }
         match self.page {
             Page::Help => {
-                if crate::help::show(ui, crate::help::manual(), &mut self.help) {
+                let manual = crate::help::manual(self.config.language());
+                if crate::help::show(ui, manual, &mut self.help) {
                     self.close_help();
                 }
             }
@@ -1522,7 +1552,7 @@ impl LibraryUi {
 
     fn status_line(&self, ui: &mut Ui) {
         if let Some(b) = &self.db_banner {
-            crate::copyable::message(ui, WARNING, b);
+            crate::copyable::message(ui, WARNING, b.shown(lang::of(ui.ctx())));
         }
         if let Some(p) = &self.dat_progress {
             ui.label(text::dat_downloading(&p.system, p.done, p.total));
@@ -1533,11 +1563,15 @@ impl LibraryUi {
             });
         }
         if let Some(p) = &self.scan_progress {
-            ui.label(text::scan_running(p.files_seen, p.hashed));
+            ui.label(text::scan_running(
+                lang::of(ui.ctx()),
+                p.files_seen,
+                p.hashed,
+            ));
         } else if self.scan.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(text::scan_running(0, 0));
+                ui.label(text::scan_running(lang::of(ui.ctx()), 0, 0));
             });
         }
         if let Some((msg, level)) = &self.status {
@@ -1580,7 +1614,9 @@ impl LibraryUi {
                         cores_ui::release(m);
                     }
                     let msg = done.error.unwrap_or_default();
-                    self.open_dialog(Dialog::Message(text::launch_failed(&request.title, &msg)));
+                    self.open_dialog(Dialog::Message(
+                        text::launch_failed(&request.title, &msg).into(),
+                    ));
                 }
             }
         }
@@ -1735,7 +1771,10 @@ impl LibraryUi {
                 Dialog::Reinstall { core, .. } => {
                     (text::LAUNCH_FAILED_TITLE, text::tampered(core.as_str()))
                 }
-                Dialog::Message(m) => (text::LAUNCH_FAILED_TITLE, m.clone()),
+                Dialog::Message(m) => (
+                    text::LAUNCH_FAILED_TITLE,
+                    m.shown(lang::of(ui.ctx())).to_owned(),
+                ),
                 Dialog::Notice(m) => (text::CD32X_TITLE, m.clone()),
                 Dialog::FreeBios { .. }
                 | Dialog::Firmware3 { .. }

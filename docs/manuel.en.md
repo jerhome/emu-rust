@@ -1,0 +1,467 @@
+# emu-rust manual
+
+emu-rust is a retro game player. It organizes your games into a library, downloads what is free and launches each game
+with the right "core" (the program that imitates the console). This manual describes everyday use.
+
+<!-- section: getting-started -->
+## 1. Getting started
+
+<!-- section: launch -->
+### Launch the application
+
+Open emu-rust: the library appears. At first, it is empty.
+
+<!-- section: rom-folder -->
+### The ROM folder
+
+1. Copy your games into the `roms/` folder, one subfolder per system (for example `roms/snes/`).
+2. You can also add another folder: **Settings**, then **ROM folders**, then **Add**.
+3. Click **Scan**. The games appear.
+
+<!-- section: organize-roms -->
+### Organize ROMs
+
+If your games are all mixed together in `roms/`, emu-rust can organize them for you, one subfolder per system.
+
+- **Settings**, ROM folders section: **Create the system folders** creates the empty subfolders (nothing is moved);
+  **Organize ROMs…** analyzes the `roms/` folder of emu-rust (not the folders you added).
+- **Preview**: nothing has been moved yet. The games that are sure are checked; the suggestions are not, and their
+  reason is shown. Uncheck what you want to keep in place, then click **Organize**. The files are moved, never renamed,
+  overwritten or deleted; favorites, saves, history and covers follow the games.
+- **`.7z` archives**: they are moved as they are, like `.zip` files, without being decompressed. An encrypted or
+  unreadable archive stays in place ("unknown system").
+- **CD in a `.zip` or a `.7z`**: it is organized like the other games. It is "sure" when its first track is recognized
+  by the identification database (DAT) and no other file contradicts it, or when the exact name of the archive and one
+  of its tracks point to the same game. If only the exact name is recognized, it is "suggested, unchecked". Otherwise,
+  you choose ("several systems possible").
+- **Mega Drive `.bin` cartridge in a `.7z`** (the Mega Drive is the Genesis in North America), missing from the
+  identification database: "several systems possible", you choose. The same one in a `.zip` is "sure", because
+  organizing can read its header there.
+- **Choice of system**: when an extension is used by several systems (`.bin`, `.iso`…), choose the system on the line of
+  the game, or for the whole extension at once. **Other system…** corrects a game that was recognized wrongly. A BIOS
+  found in `roms/` is reported: use **Import this BIOS…** rather than organizing.
+- **Undo**: **Undo the last organizing…** puts the games back in their original place, after confirmation. An undo is
+  never stopped halfway.
+- **Recovery**: if the computer shuts down while organizing, emu-rust finishes the job at the next start, thanks to the
+  organizing journal (`rangement/` folder of the data). Problems are written to the **Log**.
+- **Advice**: make a copy of your `roms/` folder before organizing for the first time, and close any other emu-rust
+  window. Organizing is refused during a scan, a download or a game, or while a game is being extracted from its
+  archive.
+
+<!-- section: cores -->
+### Cores
+
+Each system needs a core. Open the **Cores** screen: it offers to install the recommended cores. If a core is missing
+when you launch a game, the application offers to install it.
+
+On the **Cores** screen:
+
+- the search field finds a core by its name **or by the system** it runs (type "3DO" or "PlayStation");
+- **Core used by system** lists all the systems; those with only one core show it without a choice;
+- under an installed core, **Can be improved by an original file** lists the optional files (for example `gba_bios.bin`,
+  or the MT-32 ROMs for PC DOS): missing, present and verified, unexpected md5, or impossible to verify; the **Import**
+  button puts yours in place;
+- **PlayStation BIOS**: an imported BIOS is recognized by its checksum, with its region. If the cores look for it under
+  another name (for example `scph5501.bin` for a US SCPH-7001 BIOS), the import makes a copy under that name and the
+  screen says so ("copy of SCPH-7001"). A BIOS from another region is reported.
+
+<!-- section: custom-systems -->
+### Custom systems
+
+Libretro offers cores for many machines that emu-rust has not tested. You can add them yourself; nothing is guaranteed
+for them.
+
+- **Add**: on the **Cores** screen, after **Check for updates**, click **Add a custom system…**. The list shows the
+  emulators that are not experimental (**Show all** adds the game engines and the experimental cores) and can be
+  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), discs only (planned for 8.4),
+  arcade (planned for 8.5). A machine that emu-rust already supports is not offered.
+- **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
+  downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, full keyboard planned for 8.6, no
+  save states). A core that emu-rust has not examined first asks for your acceptance, only once per core: it may contain
+  original system files whose status has not been checked. Personal use only.
+- **Next**, emu-rust installs the core, reads its settings in a separate process (a core that crashes does not take the
+  application down with it), creates the `roms/<identifier>/` folder, scans and tells you where to put your games.
+- **First launch of each game**: a "custom system" warning; **Try, then launch** makes a trial run of a few seconds in a
+  separate process, on a copy of the game. A game that is made of several files, is in an archive or is larger than
+  256 MiB is not tried: only the warning appears, at each launch. **Works for me** removes the warning and the trial run
+  for this system and this core (not the acceptance of the core). The "untested" label stays.
+- **Settings > Custom systems**: name, extensions, cores (the order matters), ScreenScraper and IGDB numbers, system
+  files to stop reporting, **Recalculate from the core** (reads the extensions of the core again),
+  **Find the identification database** (three requests at most, by the libretro name of the machine; without a libretro
+  name, no database or cover is searched for) and **Delete**.
+- **Delete** removes the definition (never erased: `systems/.retired/` folder); the files, the saves and the
+  `roms/<identifier>/` folder are not touched, and the games stay in the library, hidden. **Removed systems**:
+  **Restore** brings them back; **Forget its games** removes them from the library for good (never the files). A system
+  removed by a switch to an official system is listed as "replaced by…" without a **Restore** button (only undoing the
+  switch brings it back), but **Forget its games** is offered there. If the identifier of the system is the one of an
+  official system, the removal counts as a conflict: the games that belong only to the definition stay hidden until
+  **Forget its games** or **Restore**, and **Forget its games** then forgets only those games (the ones the active
+  system does not recognize): the games of the official system are never touched. Deleting and forgetting is refused as
+  long as one of these games remains in `roms/<identifier>/`: move them. An archive that cannot be read counts as a
+  game.
+- **Switch to an official system**: when a version of emu-rust officially supports a system that you had added, a banner
+  at the bottom of the library (and a **Switch…** button in Settings) offers the switch. It is never automatic. The
+  preview says what changes before anything is done. Three cases: **same folder** (no file moved, permanent),
+  **another folder** (the games are organized into the folder of the official system; can be undone with
+  **Undo the switch…** as long as you do not organize anything else) and **uncertain**
+  (an official system has the same folder name: "is it the same machine?"; without a positive answer, nothing
+  changes). Your keys (if those of the official system are different,
+  you choose which ones to keep) and the core you were using (it stays the first choice) are carried over. The games
+  that the official system does not recognize are kept, hidden, until **Forget its games**. If the window is closed or
+  the power goes out along the way, the switch is finished at the next start, without a question; if it cannot be
+  finished, the banner says why (for example: **Remove this system and finish the switch**).
+- **Button names**: the core of a custom system sometimes announces the names of its buttons ("Fire", "Jump"); the key
+  bindings screen shows them next to A, B, X, Y once the core has been tried or played once.
+- **Systems with errors**: an unreadable definition is listed with the reason, and its games stay intact. Beyond 256
+  definitions, the next ones are ignored: a single line says so, and the list is collapsed.
+- **Limit**: a core that asks for hardware rendering is refused ("planned for 9.0"), even if it was only an option for
+  that core and the game failed to load for another reason.
+
+<!-- section: downloads -->
+### What the application downloads, and what you provide
+
+The application downloads only:
+
+- the **cores** (from the official libretro site);
+- the **free BIOS files** (for example EmuTOS for the Atari ST);
+- the **covers** and the information about the games (if you turn them on);
+- the free SoundFont for PC DOS, **only if you ask for it**.
+
+It **never** downloads a commercial game or BIOS. The games and the original BIOS files (PlayStation, Mega CD, known as
+Sega CD in North America, Amiga Kickstart, 3DO...) are up to you: get them yourself. The application recognizes a file
+by its checksum and puts it in the right place with the **Import** button.
+
+<!-- section: library -->
+## 2. The library
+
+- **Scan**: the **Scan** button goes through your folders. You can also scan each time the application opens
+  (**Settings**). Games are recognized by their content, not only by their name.
+- **Covers**: they are turned off at first. Turn them on in **Settings**, under **Covers**. To try again for the ones
+  that are missing: **Search again for missing covers**.
+- **Search**: type `/` (or Ctrl+F), then the name of the game.
+- **Favorites**: select a game and press `F` (or click the star). The **Favorites** tab groups them together. The
+  **Recently played** tab keeps the last games launched.
+- **Unread files**: after a scan, **Show unread files** gives the reason for each file that the scan could not read or
+  in which it did not recognize any game. The **Log** lists them all.
+- **Games on several floppy disks**: a game on several floppy disks (`.m3u` file) appears only once. Floppy disks
+  numbered by their last digit (`MANIACD0.D64`, `MANIACD1.D64`) are also grouped together. You change disks during the
+  game (see below).
+- **Right-click on a cover**: a single menu, **Reset cover** (`R` key) and, for a Mega CD game,
+  **This game is a CD 32X** or **This is not a CD 32X** (`X` key).
+- **Navigation**: arrow keys to choose, Enter to play, Tab to reach the top bar, Esc to clear the search.
+
+<!-- section: archived-cd -->
+### CD in an archive
+
+A Mega CD, PlayStation or 3DO CD can stay in its `.zip` or `.7z`. The archive contains **a single CD**: a `.cue` file
+and its tracks, or a single `.iso`, `.chd` or, for the PlayStation only, `.pbp` file. On first launch, emu-rust asks to
+**extract** it into its cache and shows the space needed; this can take a long time. After that, the CD is reused
+without a question. Your archive is never modified. The saves and the states bear the name of the archive.
+
+- **Where to put the archive**: in `roms/megacd/`, `roms/psx/` or `roms/3do/`. Anywhere else, a CD missing from the
+  identification database stays in the unclassified files.
+- **Changing discs**: it is not possible during the game. For a game on several CDs, decompress them, or convert each
+  one to `.chd`.
+- **Space**: 2 GiB at most per CD, for the archive as well as for the extracted content. A CD larger than the cache is
+  refused: increase the cache (see "Extraction cache"). **Settings**, **Delete extracted CDs** frees the space, after
+  confirmation; they will be extracted again when needed, and your saves are kept.
+- Custom systems do not read CDs in an archive.
+- **On the command line** (`--core` and `--rom`), the CD is extracted without a question: the space needed, then the
+  progress, are displayed. Ctrl+C stops the extraction.
+
+<!-- section: 7z-archives -->
+### `.7z` archives
+
+A game can stay in its `.7z` archive, as in a `.zip`: cartridges, floppy disks, DOS games and custom systems. Your
+archive is never modified. For CDs, see "CD in an archive".
+
+- **Launch**: when emu-rust has to take the game out of the archive, a "Preparing the game…" window shows the progress.
+  **Cancel** (or Esc) stops everything. A cartridge is taken out at each launch, into a temporary folder.
+- **Floppy disks**: as with a `.zip`, what the game writes to them is kept. Your archive itself does not change.
+- **DOS games**: if the core does not read `.7z` files, emu-rust converts the archive on first launch, then reuses that
+  copy. Your progress is stored separately.
+- **Unprotected copy** (rare): if emu-rust cannot protect the working copy, it asks **Play anyway** or **Cancel**. With
+  **Play anyway**, what the game writes to its floppy disks is lost when you quit, and there are no save states during
+  the game: none can be saved or loaded. Floppy disks already saved are kept, but this game does not use them.
+- **Same game as a `.zip`, then as a `.7z`**: these are two different files. With the same core, the `.7z` launched
+  after the `.zip` stores its saves under "Game (2)" and starts from scratch. Those of the `.zip` stay intact.
+
+Limits:
+
+- An encrypted archive (with a password) is refused.
+- The zstd, lz4 and brotli compressions, offered by some programs, are not read. Create the archive again with the usual
+  7-Zip compression (LZMA2).
+- `.rar` files and archives in several parts (`.7z.001`, `.7z.002`…) are not read. An archive inside another archive is
+  not opened.
+- Also refused: a `.7z` file larger than 1 GiB (2 GiB for a CD), an archive with more than 4,096 files, a file list that
+  takes more than 10 seconds to read, and an archive that needs more than 256 MiB of memory.
+- A converted DOS game takes up the space of the decompressed game.
+- If a DOS core does not read `.7z` files, it does not accept any in an `.m3u`, or added from the **Disks** menu.
+- **Going back to version 8.0**: do not go back to it with the same library. Its scan does not see `.7z` files and
+  removes their games from the list (favorites, history and covers lost). The saves and the per-game settings stay on
+  the disk.
+
+<!-- section: sega-cd-32x -->
+### Sega CD 32X games
+
+A few Mega CD games also need the 32X (for example the 32X version of Night Trap). They run only with the **picodrive**
+core: the application never launches them with genesis_plus_gx, and offers to install picodrive if it is missing. Such a
+game has the **32X** badge. It is recognized by its disc or by its name ("(Sega CD 32X)", "(Mega CD 32X)",
+"(CD 32X)"…). Otherwise, mark it yourself: select it, then right-click **This game is a CD 32X**, or press the `X` key.
+The mark is kept in `config.toml` (`[library] cd32x`); the saves made with the other core are not carried over. The same
+key removes the mark.
+
+<!-- section: original-files -->
+### Original files of the selected game
+
+When the core that will launch the selected game requires a file that you must provide (BIOS, Kickstart, MT-32 ROM…), or
+works better with it, a banner appears at the bottom of the library. For each file, it says whether it is **missing**,
+present with an **unexpected md5** (another version) or **not verified**, and what it brings. The **Import…** button
+opens the import; an unknown file can be imported anyway, as "not verified".
+
+<!-- section: footer-log -->
+### Footer and log
+
+At the bottom of each screen (library, Settings, Cores, Help, setup wizard, and the in-game menu): the version of
+emu-rust, then the **Log** button. The button shows the number of unread errors and warnings. The **Log** lists the
+technical messages of the application and the cores, with a filter (**Errors**, **Warnings**, **All**), **Copy the log**
+and **Open the log folder**. PgUp / PgDn scroll, Esc goes back to the previous screen. The log is also written to
+`logs/emu-rust.log` (in the data folder); the file of the previous session is kept as `emu-rust.log.1`.
+
+<!-- section: in-game -->
+## 3. In game
+
+<!-- section: menu -->
+### The menu
+
+Press **Esc**: the menu opens and the game stops. There you can resume the game, save, load, change disks, set up the
+controller or quit.
+
+At the bottom of the menu, **Recent messages** repeats the messages shown during the game (with the time); **Copy**
+copies them all. The **Log** button in the footer opens the log without leaving the game; Esc goes back to the menu.
+
+<!-- section: host-key -->
+### The host key ("computer" systems)
+
+On computers (Atari ST, Amiga, PC DOS, Amstrad CPC, Commodore 64), the keyboard belongs to the game. A shortcut
+therefore uses a separate key, the **host key**: **Right Ctrl** by default.
+
+- Host key alone: opens the menu.
+- Host key + a letter: a shortcut (see the table in section 4).
+
+If your keyboard has no Right Ctrl, another key can be chosen in the configuration. On a Mac, the right ⌘ key is
+possible.
+
+<!-- section: saves -->
+### Saves
+
+There are two kinds of saves.
+
+- **Save state**: a complete snapshot of the game at a given moment. There are several slots. **F2** saves, **F4**
+  loads, **F6** / **F7** change the slot. Caution: for games on floppy disks, the state does not contain the floppy
+  disks.
+- **State refused (Amiga, Atari ST, Commodore 64 and DOS floppy disks)**: a state remembers the working copy it was made
+  with. It is refused after **Reset disks…**, after the saves folder has been moved, or if that folder is opened through
+  another path (a link, for example).
+- **State from before version 8.1 (Amiga, Atari ST)**: emu-rust asks for confirmation before loading it, because the
+  game could write to other floppy disks, even those of another game. The suggested answer is **No**.
+- **In-game save**: the one made by the game itself (cartridge with a battery, memory card, save file). It is made
+  through the menus of the game and is kept automatically.
+
+<!-- section: change-disk -->
+### Change floppy disks
+
+For a game on several floppy disks: **Disks** menu, or host key + **D** (next disk). Your original games are never
+modified: the game writes to a working copy.
+
+<!-- section: keyboard -->
+## 4. Keyboard
+
+Default shortcuts in game (without the host key):
+
+| Key | Action |
+|---|---|
+| Esc | Menu |
+| P | Pause |
+| F5 | Reset the game |
+| F2 / F4 | Save / load the state |
+| F6 / F7 | Previous / next slot |
+| Space (held) | Fast-forward |
+| F11 | Full screen |
+| F3 | Show the statistics |
+
+On a laptop where the F keys need the Fn key, use **Ctrl + letter**: S saves, L loads, `,` and `.` change the slot, R
+resets, F full screen, I statistics.
+
+On computers, with the host key held:
+
+| Host key + | Action |
+|---|---|
+| S / L | Save / load the state |
+| `,` / `.` | Previous / next slot |
+| R | Reset |
+| P | Pause |
+| Space (held) | Fast-forward |
+| F / I | Full screen / statistics |
+| K | On-screen virtual keyboard |
+| M | Capture or release the mouse |
+| J | Switch between keyboard and joystick |
+| D | Next disk |
+
+The mouse is captured at the first click in the window; the host key releases it.
+
+For consoles, the keyboard imitates the controller. By default: arrow keys (or WASD) for the D-pad, Enter for Start,
+Right Shift for Select. To change the keys, open the menu, then the key bindings.
+
+<!-- section: controllers -->
+## 5. Controllers
+
+<!-- section: dualshock-4 -->
+### DualShock 4 (PlayStation 4 controller)
+
+Connect it by USB or Bluetooth, before or during use. A notification shows the player it is assigned to. The first one
+connected is player 1. The keyboard can still be used at the same time.
+
+The **PS** button (or **Share** if your system keeps PS for itself) is the hotkey. Hold it, then:
+
+| PS + | Action |
+|---|---|
+| Options | Menu |
+| Share | Pause |
+| R1 / L1 | Save / load the state |
+| Right / Left | Next / previous slot |
+| R2 (held) | Fast-forward |
+| Triangle | Full screen |
+| Square | Reset |
+| Cross | Statistics |
+
+A short press on PS does nothing: no menu by accident.
+
+<!-- section: unknown-controller -->
+### Controller not recognized (since version 7.2)
+
+Cheap USB controllers (SNES style) are sometimes not recognized, or have misplaced buttons. You can teach them to the
+application once; it remembers them for that model.
+
+1. Connect the controller. If it is unknown, a notification says: "Controller not recognized".
+2. Open **Settings**, then **Controllers**. For each controller, the list says: recognized, learned or not recognized.
+3. Click **Set up** (also possible for a recognized controller whose buttons are wrong).
+4. Choose the shape of your controller: SNES, NES, Mega Drive 3 buttons or 6 buttons.
+5. Follow the prompts, one button at a time ("Press: A"). Start with the D-pad.
+   **Skip** skips a button, **Back** goes back, **Cancel** (or Esc) gives up.
+   A button that is already used is refused with a message.
+6. At the end, click **Save**.
+
+The learned controller is matched by itself each time it is connected. **Forget** erases what was learned. While it is
+being learned, the controller does not control the menus: use the mouse or the keyboard.
+
+On a learned controller, **Select** is the hotkey (like PS on the DualShock): Select + Start opens the menu, Select + R1
+saves the state, Select + L1 loads it. Pressed **alone**, Select is still sent to the game (many games need it); during
+a combination, the game may see it for a fraction of a second before the second button is pressed.
+
+<!-- section: settings -->
+## 6. Settings
+
+Open **Settings** from the library. It contains:
+
+- **ROM folders** and the scan when the application opens; **Create the system folders** and **Organize ROMs…** (see
+  "Organize ROMs");
+- **Identification databases** (DAT): they help recognize and name the games; update button;
+- **Covers**: turning them on, and trying again for missing covers;
+- **Archives**: the size of the extraction cache (see "Extraction cache") and **Delete extracted CDs**;
+- **DOS games**: **Clear DOS cache** deletes the copies of games in folders and of games taken from a `.7z`, made again
+  when needed (those of a game in progress in another window are kept). Your saves are not touched;
+- **Credentials** for the optional cover services (passwords are never displayed);
+- **Controllers**: list and learning (since 7.2);
+- **Show the terminal** (after restart): on Windows, the black window is hidden by default; check the box to see it
+  (emu-rust then restarts with `emu-rust-cli.exe`, located next to it). On a Mac, the application opens again in the
+  Terminal. Mostly useful for troubleshooting;
+- **Langue / Language**: French or English. The interface changes right away and the choice is kept. You can also choose
+  it in the setup wizard, or with the **FR / EN** button of the footer, even in game (in the menu). The **Log** is always
+  in English;
+- **Custom systems**: edit, delete and restore the systems you added (see "Custom systems");
+- **Open the log**: the **Log** page (see "Footer and log").
+
+On Windows, the command-line options (`--help`, `--install-core`…) go through `emu-rust-cli.exe`: `emu-rust.exe` has no
+console.
+
+Do not forget **Save** after a change.
+
+<!-- section: extraction-cache -->
+### Extraction cache
+
+This is the maximum space for the copies of floppy disks (including those from a `.zip`), the DOS games taken from a
+`.7z` and the extracted CDs. It is 2 GB by default (2000 MB in Settings), and 1 GB at minimum; the **-** and **+**
+buttons change it.
+
+Before taking a new game out of a `.7z`, emu-rust makes room if needed, by deleting the least recently used copies among
+those it can make again identically: floppy disks taken from a `.7z` and never modified, converted DOS games (your DOS
+progress is not touched) and extracted CDs.
+
+The following are never deleted:
+
+- floppy disks the game has written to, or to which you have added one from the menu;
+- the copy of a floppy disk game that has a save state;
+- the copy of a game in progress;
+- the copies of floppy disks taken from a `.zip` and the copies made by a previous version;
+- a CD whose folder you have modified by adding a file to it.
+
+An extracted CD can be deleted even if it has a save state: it comes back to the same place. If the copies that are kept
+already take up too much space, the old CDs are deleted anyway, the new one is extracted and emu-rust warns you that the
+cache exceeds its limit.
+
+The limit can therefore be exceeded: these copies count toward the space used. If deleting the rest is not enough,
+nothing is deleted (except the old CDs), the game launches anyway and the **Log** advises you to increase the cache. The
+only exceptions: a DOS game or a CD larger than the whole cache is refused; in that case, increase the cache.
+
+<!-- section: troubleshooting -->
+## 7. Troubleshooting
+
+**Copy an error message.**
+Error messages can be selected with the mouse, and they come with a **Copy** button. Include the text, or the whole
+**Log** (**Copy the log**), when you report a problem.
+
+**A yellow banner mentions a BIOS or an original file.**
+This core works better with (or requires) a file that you must provide. Click **Import**, choose your file: it is
+recognized and put in place. If the banner says that the file is optional, the game launches anyway. The application
+never downloads these files.
+
+**"Missing BIOS" at launch.**
+The system requires a BIOS (for example the Mega CD). Import yours from the **Cores** screen, then launch the game
+again.
+
+**A game does not launch: "Missing core".**
+Click **Install**, or open the **Cores** screen.
+
+**No sound.**
+Check the system volume and the selected audio output. The sound is muted while paused and during fast-forward. With
+noVNC (browser), there is no sound. If the problem remains, look at the **Log**.
+
+**A `.7z` game does not appear.**
+Run a scan, then **Show unread files**: the reason is given there. See also the limits in "`.7z` archives".
+
+**"CDs cannot be read from an archive".**
+This system does not read archived CDs (see "CD in an archive"). Decompress the archive, or convert the CD to `.chd`.
+
+**A save state is refused.**
+The floppy disks have been reset or the saves folder has changed since then (see "Saves"). Continue from the save made
+by the game itself.
+
+**A cover is missing.**
+Turn on covers in **Settings**, then run **Search again for missing covers**. Offline, only the cache is used.
+
+**The game is slow on a modest Mac.**
+
+- Keep the default settings: they are light.
+- For the Amiga, prefer the lighter core (puae2021) on the **Cores** screen.
+- For the Commodore 64, keep the default core (the other one is about five times slower).
+- For the PlayStation, keep the default core (fast).
+- Close other applications, and avoid long fast-forwards.
+- F3 shows the statistics, to see whether the picture keeps up.
+
+**The host key does not respond (Mac).**
+Some small keyboards have no Right Ctrl: choose another host key in the configuration.
+
+**A setting is not saved.**
+If the configuration file is invalid, the application says so: the settings apply to this session only. Correct or
+delete `config.toml` in the data folder.

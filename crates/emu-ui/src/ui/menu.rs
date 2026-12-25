@@ -2,10 +2,12 @@
 
 use egui::{Button, Context, RichText};
 
+use super::footer::{self, FooterAction};
 use super::{OsdLevel, Overlay, UiAction, UiData, nav, screen_window, stepper, text};
 use crate::Screen;
 use crate::computer::eightbit::TapeAction;
 use crate::hotkeys::step_slot;
+use crate::lang;
 
 const ROW_HEIGHT: f32 = 28.0;
 
@@ -15,6 +17,7 @@ pub(super) fn show(
     data: &UiData<'_>,
     actions: &mut Vec<UiAction>,
 ) {
+    let l = lang::of(ctx);
     let title = format!("{} — {}", text::MENU_TITLE, data.game);
     screen_window(ctx, &title, |ui, _| {
         let w = ui.available_width();
@@ -28,7 +31,7 @@ pub(super) fn show(
             ui.label(RichText::new(text::STATE_CONFIRM_TITLE).strong());
             ui.colored_label(crate::theme::WARN, text::state_confirm(&confirm));
             // The safe answer comes first and has the focus.
-            if button(ui, text::NO, true, &mut overlay.focus_first) {
+            if button(ui, text::NO.get(l), true, &mut overlay.focus_first) {
                 overlay.confirm_load = None;
                 if confirm.from_menu {
                     overlay.focus_first = true;
@@ -40,14 +43,14 @@ pub(super) fn show(
                 overlay.confirm_load = None;
                 actions.push(UiAction::ConfirmLoadState(confirm.slot));
             }
-            ui.label(RichText::new(text::NAV_HINT).small().weak());
+            ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
             return;
         }
 
         if overlay.confirm_dos_reset {
             ui.label(RichText::new(text::DOS_RESET_TITLE).strong());
             ui.colored_label(crate::theme::WARN, text::DOS_RESET_CONFIRM);
-            if button(ui, text::NO, true, &mut overlay.focus_first) {
+            if button(ui, text::NO.get(l), true, &mut overlay.focus_first) {
                 overlay.confirm_dos_reset = false;
                 overlay.focus_first = true;
             }
@@ -55,7 +58,7 @@ pub(super) fn show(
                 overlay.confirm_dos_reset = false;
                 actions.push(UiAction::ResetDisks);
             }
-            ui.label(RichText::new(text::NAV_HINT).small().weak());
+            ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
             return;
         }
 
@@ -167,11 +170,13 @@ pub(super) fn show(
         if button(ui, quit, true, &mut false) {
             actions.push(UiAction::Quit);
         }
-        ui.label(RichText::new(text::NAV_HINT).small().weak());
+        ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
         recent_messages(ui, &overlay.osd);
         ui.separator();
-        if super::footer::contents(ui) {
-            actions.push(UiAction::Open(Screen::Journal));
+        match footer::contents(ui) {
+            Some(FooterAction::OpenLog) => actions.push(UiAction::Open(Screen::Journal)),
+            Some(FooterAction::SetLanguage(lang)) => actions.push(UiAction::SetLanguage(lang)),
+            None => {}
         }
     });
 }

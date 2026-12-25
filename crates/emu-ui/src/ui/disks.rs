@@ -5,6 +5,8 @@
 use egui::{Button, Color32, Context, RichText, ScrollArea, Ui};
 use emu_runtime::OrphanKind;
 
+use crate::lang;
+
 use super::{CleanDialog, DisksView, Overlay, UiAction, UiData, nav, screen_window, text};
 
 const WARN: Color32 = crate::theme::WARN;
@@ -17,6 +19,7 @@ pub(super) fn show(
     data: &UiData<'_>,
     actions: &mut Vec<UiAction>,
 ) {
+    let l = lang::of(ctx);
     let disc = data.disks.is_some_and(|d| d.disc);
     screen_window(ctx, text::disks_title(disc), |ui, max_height| {
         let w = ui.available_width();
@@ -27,14 +30,14 @@ pub(super) fn show(
         };
         let Some(disks) = data.disks else {
             ui.label(text::DISKS_UNAVAILABLE);
-            if row(ui, text::BACK.to_owned(), &mut overlay.focus_first) {
+            if row(ui, text::BACK.get(l).to_owned(), &mut overlay.focus_first) {
                 actions.push(UiAction::Back);
             }
             return;
         };
         if overlay.confirm_reset {
             ui.colored_label(WARN, text::DISKS_RESET_CONFIRM);
-            if row(ui, text::NO.to_owned(), &mut overlay.focus_first) {
+            if row(ui, text::NO.get(l).to_owned(), &mut overlay.focus_first) {
                 overlay.confirm_reset = false;
             }
             if row(ui, text::DISKS_RESET_YES.to_owned(), &mut false) {
@@ -139,7 +142,7 @@ pub(super) fn show(
         }
         let clean = disks.orphans.is_some() && row(ui, text::DISKS_CLEAN.to_owned(), &mut false);
         let reset = disks.can_reset && row(ui, text::DISKS_RESET.to_owned(), &mut false);
-        if row(ui, text::BACK.to_owned(), &mut overlay.focus_first) {
+        if row(ui, text::BACK.get(l).to_owned(), &mut overlay.focus_first) {
             actions.push(UiAction::Back);
         }
         if reset {
@@ -183,13 +186,14 @@ fn forget_dialog(
         overlay.focus_first = true;
         return;
     };
+    let l = lang::of(ui.ctx());
     ui.label(RichText::new(text::forget_title(&disk.name)).strong());
     if overlay.disk_delete_confirm {
         ui.colored_label(
             WARN,
             text::forget_delete_confirm(&disk.name, disk.size, disk.modified),
         );
-        if button_row(ui, w, text::NO, true, &mut overlay.focus_first) {
+        if button_row(ui, w, text::NO.get(l), true, &mut overlay.focus_first) {
             overlay.disk_delete_confirm = false;
             overlay.focus_first = true;
         }
@@ -236,6 +240,7 @@ fn clean_dialog(
     clean
         .selected
         .retain(|name| orphans.iter().any(|o| &o.name == name));
+    let l = lang::of(ui.ctx());
     ui.label(RichText::new(text::DISKS_CLEAN_TITLE).strong());
     ui.label(text::DISKS_CLEAN_INTRO);
     if clean.confirm {
@@ -245,7 +250,7 @@ fn clean_dialog(
             .map(|o| o.size)
             .sum();
         ui.colored_label(WARN, text::clean_confirm(clean.selected.len(), bytes));
-        if button_row(ui, w, text::NO, true, focus_first) {
+        if button_row(ui, w, text::NO.get(l), true, focus_first) {
             clean.confirm = false;
             *focus_first = true;
         }
@@ -297,7 +302,7 @@ fn clean_dialog(
         count > 0,
         &mut false,
     );
-    let back = button_row(ui, w, text::BACK, true, focus_first);
+    let back = button_row(ui, w, text::BACK.get(l), true, focus_first);
     if delete {
         // Set after the rows of this pass: the confirmation's safe answer gets the focus next pass.
         clean.confirm = true;

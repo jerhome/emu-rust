@@ -804,7 +804,8 @@ impl LibraryUi {
                 self.request_catalog_publication(then);
             }
             Err(e) => {
-                let shown = self.for_user(&text::edit_validation(&e.to_string()));
+                let error = self.for_user(&text::edit_validation(&e.to_string()).into());
+                let shown = error.shown(self.config.language()).to_owned();
                 if let Some(edit) = &mut self.custom_systems.edit {
                     edit.error = Some(shown);
                 }
@@ -961,7 +962,8 @@ impl LibraryUi {
                 } else {
                     message
                 };
-                let shown = self.for_user(&shown);
+                let shown = self.for_user(&shown.into());
+                let shown = shown.shown(self.config.language()).to_owned();
                 if let Some(edit) = &mut self.custom_systems.edit {
                     edit.error = Some(shown);
                 }

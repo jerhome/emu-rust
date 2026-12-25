@@ -510,7 +510,7 @@ impl TidyUi {
                     } else {
                         exec::RunKind::Tidy
                     });
-                    out.messages.push(text::RUN_INTERRUPTED.to_owned());
+                    out.messages.push(text::RUN_INTERRUPTED.into());
                     out
                 });
                 self.stage = Stage::Report(Box::new(outcome));

@@ -10,6 +10,7 @@ use emu_library::systems;
 
 use super::{Level, LibraryUi, Page, text, weak};
 use crate::config_library::{IgdbConfig, MIN_ARCHIVE_CACHE_MB, ScreenScraperConfig};
+use crate::lang;
 
 const KNOWN_SOURCES: [&str; 3] = ["libretro", "screenscraper", "igdb"];
 
@@ -96,11 +97,11 @@ pub(super) fn secret_label(s: &Secret) -> &'static str {
 
 /// Manual anchors targeted by the « ? » buttons (checked against the manual by a test).
 pub(super) mod help_anchor {
-    pub const ROMS: &str = "le-dossier-des-roms";
-    pub const SETTINGS: &str = "reglages";
-    pub const IN_GAME: &str = "en-jeu";
-    pub const PADS: &str = "manettes";
-    pub const CUSTOM: &str = "systemes-non-testes";
+    pub const ROMS: &str = "rom-folder";
+    pub const SETTINGS: &str = "settings";
+    pub const IN_GAME: &str = "in-game";
+    pub const PADS: &str = "controllers";
+    pub const CUSTOM: &str = "custom-systems";
     #[cfg(test)]
     pub const ALL: [&str; 5] = [ROMS, SETTINGS, IN_GAME, PADS, CUSTOM];
 }
@@ -113,7 +114,7 @@ impl LibraryUi {
             ui.label(RichText::new(title).strong());
             help = ui
                 .add(Button::new(RichText::new(text::HELP_MARK).small()).small())
-                .on_hover_text(text::HELP_HINT)
+                .on_hover_text(text::HELP_HINT.get(lang::of(ui.ctx())))
                 .clicked();
         });
         if help {
@@ -228,7 +229,7 @@ impl LibraryUi {
                 ui.heading(text::SETTINGS_TITLE);
             });
             if self.config.is_locked() {
-                ui.colored_label(super::WARNING, text::LOCKED);
+                ui.colored_label(super::WARNING, text::LOCKED.get(lang::of(ui.ctx())));
             }
             ui.separator();
             ScrollArea::vertical()
@@ -527,14 +528,21 @@ impl LibraryUi {
 
     /// Computers (design v5.0 §4): initial input mode of a game without a remembered one, automatic fast loading.
     fn app_section(&mut self, ui: &mut Ui) {
-        self.section_title(ui, text::APP_TITLE, help_anchor::SETTINGS);
+        let l = lang::of(ui.ctx());
+        self.section_title(ui, text::APP_TITLE.get(l), help_anchor::SETTINGS);
+        if let Some(lang) = crate::ui::language::picker(ui, l) {
+            self.set_language(lang, ui.ctx());
+        }
         if ui
-            .checkbox(&mut self.config.app.show_terminal, text::SHOW_TERMINAL)
+            .checkbox(
+                &mut self.config.app.show_terminal,
+                text::SHOW_TERMINAL.get(l),
+            )
             .changed()
         {
             self.settings.dirty = true;
         }
-        if ui.button(super::wizard::RELAUNCH).clicked() {
+        if ui.button(super::wizard::RELAUNCH.get(l)).clicked() {
             self.open_wizard();
         }
     }
@@ -727,10 +735,9 @@ mod help_tests {
     #[test]
     fn help_anchors_exist_in_the_manual() {
         for a in help_anchor::ALL {
-            assert!(
-                crate::help::manual().find(a).is_some(),
-                "ancre absente : {a}"
-            );
+            for l in crate::lang::Lang::ALL {
+                assert!(crate::help::manual(l).find(a).is_some(), "{l:?}: {a}");
+            }
         }
     }
 }

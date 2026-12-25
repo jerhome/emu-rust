@@ -23,6 +23,7 @@ use crate::content::{
 };
 use crate::game_identity::{ResolvedGame, resolve_game_with};
 use crate::game_options::{GameOptions, LoadedGameOptions};
+use crate::lang::Message;
 use crate::ui::text;
 use crate::{Config, DataDirs, GameContent, LaunchOptions, UiError};
 
@@ -69,7 +70,7 @@ pub(crate) struct ResolvedLaunch {
     pub resolution_failed: bool,
     pub working_copy: bool,
     pub launch_kind: M3uLaunch,
-    pub launch_warning: Option<String>,
+    pub launch_warning: Option<Message>,
     pub save_scope: SaveScope,
 }
 
@@ -134,7 +135,7 @@ pub(crate) fn resolve_launch(input: &ContentInput<'_>) -> Result<ResolvedLaunch,
         resolution_failed,
         working_copy,
         launch_kind,
-        launch_warning,
+        launch_warning: launch_warning.map(Message::from),
         save_scope,
     })
 }

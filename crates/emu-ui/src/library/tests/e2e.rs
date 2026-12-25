@@ -84,7 +84,14 @@ impl Bench {
 
     /// The command line: prepared, then loaded.
     fn play(&self, file: &Path) -> App {
-        let options = options(&self.dirs, &self.core, file);
+        self.play_with(file, Config::default())
+    }
+
+    fn play_with(&self, file: &Path, config: Config) -> App {
+        let options = LaunchOptions {
+            config,
+            ..options(&self.dirs, &self.core, file)
+        };
         let prepared = match prepare_game(&options, &mut |_, _| {}).unwrap() {
             GamePreparation::Ready(game) => Some(*game),
             GamePreparation::NotNeeded => None,
@@ -257,15 +264,16 @@ fn a_reset_waits_for_the_other_window_and_says_so() {
         };
         // This session plays the role of another window.
         let why = reset
-            .reset_and_report("Game", str::to_owned)
+            .reset_and_report("Game", Message::clone)
             .expect("refused");
+        let why = why.shown(Lang::Fr);
         assert!(why.contains("utilisées par une autre fenêtre"), "{why}");
         let folder = bench.saves().join("Game.disks");
         assert!(folder.is_dir() && save.is_file(), "nothing deleted");
         assert!(!marker.exists());
         // The order of the menu: the game is closed, then reset.
         drop(app);
-        assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
+        assert_eq!(reset.reset_and_report("Game", Message::clone), None);
         assert!(!folder.exists() && !save.exists());
     }
 }
@@ -593,6 +601,7 @@ fn a_dos_archive_too_large_for_the_cache_is_explained() {
         let Some(Dialog::Message(message)) = &h.ui.dialog else {
             panic!("a message expected");
         };
+        let message = message.shown(Lang::Fr);
         assert!(message.contains("« Keen » : Keen.7z : "), "{message}");
         assert!(
             message.contains("augmentez le cache dans les Réglages"),
@@ -617,7 +626,7 @@ fn a_dos_list_of_7z_is_refused_from_every_side() {
         let mut h = dos_library(&bench, Preparer::default());
         launch_dos(&mut h, &bench, &list);
         assert!(
-            matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m.contains(why)),
+            matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m.shown(Lang::Fr).contains(why)),
             "refused before anything"
         );
         assert_eq!(left(&copies(&bench.dirs)), Vec::<String>::new());
@@ -679,7 +688,7 @@ fn added_disks_of(bench: &Bench, content: GameContent, extra: &str, offered: boo
     assert!(!app.messages().iter().any(|m| m == why));
     drop(app);
 
-    assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
+    assert_eq!(reset.reset_and_report("Game", Message::clone), None);
     assert!(!folder.exists());
 }
 
@@ -728,6 +737,7 @@ fn a_replaced_archive_says_to_rename_it() {
         let Some(Dialog::Message(message)) = &h.ui.dialog else {
             panic!("a message expected");
         };
+        let message = message.shown(Lang::Fr);
         assert!(message.contains(advice), "{message}");
 
         // No floppy was ever taken out of it: nothing to rename.
@@ -760,6 +770,7 @@ fn an_archive_changed_during_the_conversion_is_said_in_the_library() {
         let Some(Dialog::Message(message)) = &h.ui.dialog else {
             panic!("a message expected");
         };
+        let message = message.shown(Lang::Fr);
         assert!(
             message.contains(
                 "« Keen » : Ke en.7z : archive modifiée pendant la conversion : réessayez"
@@ -818,6 +829,7 @@ fn a_dos_archive_that_cannot_be_converted_is_explained_in_the_library() {
             let Some(Dialog::Message(message)) = &h.ui.dialog else {
                 panic!("a message expected");
             };
+            let message = message.shown(Lang::Fr);
             assert!(
                 message.contains(&format!("« Keen » : {expected}")),
                 "{message}"
@@ -912,7 +924,7 @@ fn a_state_of_before_starting_over_is_refused_without_a_question() {
             core_files: None,
         };
         drop(app);
-        assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
+        assert_eq!(reset.reset_and_report("Game", Message::clone), None);
         let mut app = bench.play(&file);
         for from_menu in [true, false] {
             let before = app.messages().len();
@@ -972,5 +984,34 @@ fn a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad() {
             assert_eq!(last.contains(&expected), loaded, "{what}: {last:?}");
             assert_eq!(last.len(), usize::from(loaded), "{what}: {last:?}");
         }
+    }
+}
+
+/// The choice made in the menu: saved at once, given back to the library; a locked file is not touched.
+#[test]
+fn the_language_chosen_in_game_is_saved_and_given_back() {
+    if in_child(
+        "the_language_chosen_in_game_is_saved_and_given_back",
+        "st|m3u",
+    ) {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let game = bench.disks("st");
+        let file = &bench.dirs.config_file;
+        let mut app = bench.play(&game);
+        app.set_language(Lang::En);
+        assert_eq!(app.messages()[0], "Configuration saved.");
+        assert_eq!(Config::load_or_default(file).language(), Lang::En);
+        assert_eq!(app.detach().config.language(), Lang::En);
+        drop(app);
+
+        std::fs::write(file, "[ui").unwrap();
+        let mut app = bench.play_with(&game, Config::load_or_default(file));
+        app.set_language(Lang::En);
+        assert_eq!(
+            app.messages()[0],
+            crate::ui::text::CONFIG_LOCKED.get(Lang::En)
+        );
+        assert_eq!(app.detach().config.language(), Lang::En);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "[ui");
     }
 }

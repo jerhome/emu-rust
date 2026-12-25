@@ -20,6 +20,7 @@ use emu_runtime::{
     CollectSink, Emulator, EmulatorOptions, InputBackend, JoypadButton, NullInput, RetroKey,
     ScriptedInput, reset_core_game_files,
 };
+use emu_ui::lang::{Lang, Message};
 use emu_ui::{Config, DataDirs, GameContent, content_spec, prepare_launch_firmware, resolve_game};
 use std::sync::atomic::AtomicBool;
 
@@ -119,7 +120,7 @@ struct Launch {
     emu: Emulator,
     dirs: DataDirs,
     /// Output of `prepare_launch_firmware`.
-    notice: Option<String>,
+    notice: Option<Message>,
     computed: Vec<(String, String)>,
     options_path: PathBuf,
 }
@@ -353,6 +354,7 @@ fn aros_boots_a_disk_and_warns_once_on_both_cores() {
             );
             if launch_no == 0 {
                 let notice = l.notice.clone().expect("warning on the first launch");
+                let notice = notice.shown(Lang::Fr);
                 assert!(notice.contains("kick34005.A500"), "{notice}");
                 let saved = fs::read_to_string(&l.options_path).unwrap();
                 assert!(saved.contains("aros_acknowledged = true"), "{saved}");

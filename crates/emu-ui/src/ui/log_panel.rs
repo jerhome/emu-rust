@@ -6,6 +6,7 @@ use std::sync::mpsc::Receiver;
 use egui::{Key, RichText, ScrollArea, Ui};
 
 use super::text;
+use crate::lang;
 use crate::log::{LogBuffer, LogLevel, LogOrigin, LogRecord, MAX_LOG_RECORDS, format_time};
 use crate::platform::{FolderOutcome, spawn_open_folder};
 
@@ -111,7 +112,7 @@ impl LogPanel {
             ui.heading(text::LOG_TITLE);
         }
         ui.horizontal_wrapped(|ui| {
-            let back = ui.button(text::BACK);
+            let back = ui.button(text::BACK.get(lang::of(ui.ctx())));
             if std::mem::take(&mut self.focus_first) {
                 back.request_focus();
             }
@@ -218,6 +219,7 @@ fn row(r: &LogRecord) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang;
 
     #[test]
     fn filters_admit_the_expected_levels() {
@@ -255,11 +257,20 @@ mod tests {
 
     #[test]
     fn button_label_counts_unread_messages() {
-        assert_eq!(text::log_button_label(0, 0), "Journal");
-        assert_eq!(text::log_button_label(1, 0), "Journal (1 erreur)");
+        let label =
+            |errors, warnings| Lang::ALL.map(|l| text::log_button_label(l, errors, warnings));
+        assert_eq!(label(0, 0), ["Journal", "Log"]);
+        assert_eq!(label(1, 0), ["Journal (1 erreur)", "Log (1 error)"]);
         assert_eq!(
-            text::log_button_label(2, 3),
-            "Journal (2 erreurs, 3 avertissements)"
+            label(0, 2),
+            ["Journal (2 avertissements)", "Log (2 warnings)"]
+        );
+        assert_eq!(
+            label(2, 3),
+            [
+                "Journal (2 erreurs, 3 avertissements)",
+                "Log (2 errors, 3 warnings)"
+            ]
         );
     }
 

@@ -4,6 +4,8 @@ use std::path::Path;
 
 use emu_library::ScanReport;
 
+use crate::lang::{Lang, Tr, tr};
+
 /// Untrusted text (game titles and names from DAT files, `.info` contents): bounded, no control characters.
 fn clean(s: &str) -> String {
     crate::ui::text::sanitize_core_text(s)
@@ -134,9 +136,11 @@ pub const FIRMWARE_NOTE: &str =
 pub const SETTINGS_TITLE: &str = "Réglages de la bibliothèque";
 pub const BACK: &str = "Retour";
 pub const SAVE: &str = "Enregistrer";
-pub const SAVED: &str = "Réglages enregistrés.";
-pub const LOCKED: &str = "config.toml est invalide : les réglages valent pour cette session mais ne sont \
-                          pas enregistrés.";
+pub const SAVED: Tr = Tr::new("Réglages enregistrés.", "Settings saved.");
+pub const LOCKED: Tr = Tr::new(
+    "config.toml est invalide : les réglages valent pour cette session mais ne sont pas enregistrés.",
+    "config.toml is invalid: settings apply to this session but are not saved.",
+);
 pub const ROOTS: &str = "Dossiers de ROMs";
 pub const ROOT_FIXED: &str = "(toujours scanné)";
 pub const ROOT_ADD: &str = "Ajouter";
@@ -186,8 +190,12 @@ pub fn source_name(kind: &str) -> &str {
     }
 }
 
-pub fn scan_running(files: u64, hashed: u64) -> String {
-    format!("Scan en cours : {files} fichiers vus, {hashed} analysés…")
+pub fn scan_running(l: Lang, files: u64, hashed: u64) -> String {
+    tr!(
+        l,
+        "Scan en cours : {files} fichiers vus, {hashed} analysés…",
+        "Scanning: {files} files seen, {hashed} analyzed…"
+    )
 }
 
 pub fn scan_done(r: &ScanReport) -> String {
@@ -324,8 +332,12 @@ pub fn root_duplicate(path: &str) -> String {
     format!("{path} est déjà dans la liste.")
 }
 
-pub fn save_failed(e: &str) -> String {
-    format!("Réglages non enregistrés : {e}")
+pub fn save_failed(l: Lang, e: &str) -> String {
+    tr!(
+        l,
+        "Réglages non enregistrés : {e}",
+        "Settings not saved: {e}"
+    )
 }
 
 pub fn empty_hint(roms: &Path) -> String {
@@ -936,7 +948,10 @@ pub fn dos_default_program(program: &str) -> String {
 
 pub fn dos_cache_button(size: Option<u64>) -> String {
     match size {
-        Some(s) => format!("Vider le cache DOS ({})", crate::ui::text::format_size(s)),
+        Some(s) => format!(
+            "Vider le cache DOS ({})",
+            crate::ui::text::format_size(Lang::Fr, s)
+        ),
         None => "Vider le cache DOS (calcul…)".to_owned(),
     }
 }
@@ -954,12 +969,18 @@ pub fn dos_cache_failed(e: &str) -> String {
     format!("Cache DOS non vidé : {e}")
 }
 
-pub const APP_TITLE: &str = "Application";
-pub const SHOW_TERMINAL: &str = "Afficher le terminal (après redémarrage)";
+pub const APP_TITLE: Tr = Tr::same("Application");
+pub const SHOW_TERMINAL: Tr = Tr::new(
+    "Afficher le terminal (après redémarrage)",
+    "Show the terminal (after restart)",
+);
 pub const JOURNAL_LINK: &str = "Ouvrir le journal";
 
 pub const HELP_MARK: &str = "?";
-pub const HELP_HINT: &str = "Ouvrir l'aide de cette section";
+pub const HELP_HINT: Tr = Tr::new(
+    "Ouvrir l'aide de cette section",
+    "Open the help for this section",
+);
 
 // ---- Sega CD 32X manual mark (ADR 0024 §2, §4, design v7.5 §3) ----------------------------------------------------
 

@@ -191,7 +191,7 @@ impl Host {
                     app.warn(w.clone());
                 }
                 if let Some(notice) = self.open_pad_if_needed() {
-                    app.warn(notice.to_owned());
+                    app.warn(notice);
                 }
                 app.set_gamepad(self.gamepad.take());
                 app.attach(event_loop, window, self.egui.take());
@@ -206,8 +206,8 @@ impl Host {
                 } else {
                     text::launch_failed(&request.title, &why)
                 };
-                let msg = self.library.for_user(&msg);
-                tracing::warn!("{msg}");
+                let msg = self.library.for_user(&msg.into());
+                tracing::warn!("{}", msg.log());
                 self.library.game_over(None, Some(msg));
                 self.request_redraw();
             }
@@ -238,7 +238,7 @@ impl Host {
         }
         let mut redraw = false;
         if let Some(notice) = self.open_pad_if_needed() {
-            self.library.set_status(notice.to_owned(), Level::Warn);
+            self.library.set_status(notice, Level::Warn);
             redraw = true;
         }
         let settings_changed = self.library.take_pad_settings_changed();
@@ -316,7 +316,7 @@ impl Host {
         }
         let error = back
             .error
-            .map(|e| crate::ui::text::launch_error(&e))
+            .map(|e| crate::ui::text::launch_error(&e).into())
             .or(reset_failed)
             .map(|m| self.library.for_user(&m));
         self.library.game_over(Some(back.config), error);

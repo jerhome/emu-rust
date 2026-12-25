@@ -210,7 +210,7 @@ impl Rig {
 
     fn message(&self) -> Option<&str> {
         match &self.h.ui.dialog {
-            Some(Dialog::Message(m)) => Some(m),
+            Some(Dialog::Message(m)) => Some(m.shown(Lang::Fr)),
             _ => None,
         }
     }
@@ -368,7 +368,10 @@ fn a_refused_archive_is_explained_without_a_path() {
     assert!(!message.contains(&temp), "{message}");
     assert!(!r.core_in_use(), "core released");
     let shown = r.drawn();
-    assert!(shown.contains(crate::ui::text::COPY), "{shown}");
+    assert!(
+        shown.contains(crate::ui::text::COPY.get(Lang::Fr)),
+        "{shown}"
+    );
 
     // « OK », then another launch works.
     r.h.key(Key::Escape);

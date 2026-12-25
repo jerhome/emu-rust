@@ -501,7 +501,7 @@ impl Config {
 
     /// Language of the interface: the only source, for the screens as for what is made between two frames.
     pub fn language(&self) -> Lang {
-        self.ui.language.unwrap_or(Lang::Fr)
+        self.ui.language.unwrap_or_default()
     }
 
     pub fn is_locked(&self) -> bool {

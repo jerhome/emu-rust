@@ -112,11 +112,13 @@ fn steps_go_forward_and_back() {
 #[test]
 fn help_anchors_exist_in_the_manual() {
     for step in Step::ALL {
-        assert!(
-            crate::help::manual().find(step.help_anchor()).is_some(),
-            "{step:?}: {}",
-            step.help_anchor()
-        );
+        for l in Lang::ALL {
+            let anchor = step.help_anchor();
+            assert!(
+                crate::help::manual(l).find(anchor).is_some(),
+                "{step:?} {l:?}: {anchor}"
+            );
+        }
     }
 }
 

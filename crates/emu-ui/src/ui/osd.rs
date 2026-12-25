@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use egui::{Align2, Color32, Context, Frame, Id, Order, RichText};
 
 use super::{StatsView, text};
+use crate::lang::{Lang, Message};
 
 const MAX_ITEMS: usize = 5;
 /// Messages kept for the in-game menu (« Derniers messages »).
@@ -46,29 +47,37 @@ impl HistoryEntry {
 
 #[derive(Debug, Default)]
 pub struct Osd {
+    /// Of the messages to come: those already pushed are not translated again.
+    lang: Lang,
     items: VecDeque<Item>,
     /// Oldest first, bounded by `MAX_HISTORY`.
     history: VecDeque<HistoryEntry>,
 }
 
 impl Osd {
+    pub fn set_language(&mut self, lang: Lang) {
+        self.lang = lang;
+    }
+
     /// Adds a message shown for `duration` (clamped to 1–10 s); the oldest is dropped beyond 5.
     pub fn push(
         &mut self,
-        text: impl Into<String>,
+        message: impl Into<Message>,
         level: OsdLevel,
         duration: Duration,
         now: Instant,
     ) {
         let duration = duration.clamp(MIN_DURATION, MAX_DURATION);
-        let text = text::sanitize_core_text(&text.into());
+        let message: Message = message.into();
+        let message = message.map(text::sanitize_core_text);
         // Warnings and errors reach the Journal here, once: their callers do not log them again. Infos are
         // routine and logged by their callers when useful.
         match level {
-            OsdLevel::Warn => tracing::warn!(target: "emu_ui::osd", "{text}"),
-            OsdLevel::Error => tracing::error!(target: "emu_ui::osd", "{text}"),
+            OsdLevel::Warn => tracing::warn!(target: "emu_ui::osd", "{}", message.log()),
+            OsdLevel::Error => tracing::error!(target: "emu_ui::osd", "{}", message.log()),
             OsdLevel::Info => {}
         }
+        let text = message.shown(self.lang).to_owned();
         self.record(
             &text,
             level,
@@ -105,11 +114,11 @@ impl Osd {
         crate::copyable::joined(self.history().map(HistoryEntry::line))
     }
 
-    pub fn info(&mut self, text: impl Into<String>, now: Instant) {
+    pub fn info(&mut self, text: impl Into<Message>, now: Instant) {
         self.push(text, OsdLevel::Info, DEFAULT_DURATION, now);
     }
 
-    pub fn error(&mut self, text: impl Into<String>, now: Instant) {
+    pub fn error(&mut self, text: impl Into<Message>, now: Instant) {
         self.push(text, OsdLevel::Error, DEFAULT_DURATION * 2, now);
     }
 

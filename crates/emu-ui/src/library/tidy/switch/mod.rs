@@ -406,7 +406,8 @@ pub(crate) fn run_direct(
         direction: SwitchDirection::Forward,
     };
     if let Err(reason) = settle_on_disk(dirs, &pending) {
-        out.messages.push(text::switch_settings_failed(&reason));
+        out.messages
+            .push(text::switch_settings_failed(&reason).into());
         return out;
     }
     if rows_move
@@ -416,7 +417,7 @@ pub(crate) fn run_direct(
             emu_library::ReassignScope::AcceptedBy(official),
         )
     {
-        out.messages.push(exec::error_text(&e));
+        out.messages.push(exec::error_text(&e).into());
         return out;
     }
     let unix = u64::try_from(crate::library::now_unix()).unwrap_or(0);
@@ -433,7 +434,7 @@ pub(crate) fn run_direct(
                 .unwrap_or_default();
             out.switched = Some(pending);
         }
-        Err(e) => out.messages.push(exec::error_text(&e)),
+        Err(e) => out.messages.push(exec::error_text(&e).into()),
     }
     out.last = LastTidy::from_result(emu_library::last_tidy(options));
     out

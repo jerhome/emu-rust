@@ -27,6 +27,7 @@ use crate::GameContent;
 use crate::archived_disc::{DiscFailure, FoundDisc, ProbedDisc};
 use crate::content::{has_7z_ext, has_zip_ext, playlist_lists_7z};
 use crate::cores_ui;
+use crate::lang::Message;
 use crate::launch_prepare::{
     ContentInput, Plan, PrepareInput, PreparedGame, ResolvedLaunch, core_extensions,
     may_need_preparation, needs_plan, plan, prepare_options, throttled,
@@ -307,7 +308,7 @@ impl LibraryUi {
                 Ok(None) => return Some(request),
                 Err(e) => {
                     let why = crate::ui::text::launch_error(&e);
-                    let message = self.for_user(&text::launch_failed(&request.title, &why));
+                    let message = self.for_user(&text::launch_failed(&request.title, &why).into());
                     self.abort_preparation(message);
                     return None;
                 }
@@ -318,8 +319,8 @@ impl LibraryUi {
 
     /// The archive may be the next one to move (ADR 0027 « Rangement »).
     fn refuse_during_tidy(&mut self, title: &str) {
-        let message = self.for_user(&text::game_failed(title, text::PREPARE_DURING_TIDY));
-        tracing::info!("{message}");
+        let message = self.for_user(&text::game_failed(title, text::PREPARE_DURING_TIDY).into());
+        tracing::info!("{}", message.log());
         self.cores.set_in_use(None);
         self.abort_launch(message);
     }
@@ -717,7 +718,7 @@ impl LibraryUi {
                 self.start_stage(Stage::AskingDisc { args, offer }, ctx);
             }
             Some(Err(failure)) => self.disc_failed(&args.title, &failure),
-            None => self.fail_preparation(&args.title, text::PREPARE_STOPPED),
+            None => self.fail_preparation(&args.title, &text::PREPARE_STOPPED.into()),
         }
     }
 
@@ -742,7 +743,7 @@ impl LibraryUi {
             Some(Ok(_)) if task.is_cancelled() => self.end_cancelled_with(text::DISC_CANCELLED),
             Some(Ok(made)) => self.launch_disc(*args, made),
             Some(Err(failure)) => self.disc_failed(&args.title, &failure),
-            None => self.fail_preparation(&args.title, text::PREPARE_STOPPED),
+            None => self.fail_preparation(&args.title, &text::PREPARE_STOPPED.into()),
         }
     }
 
@@ -771,8 +772,8 @@ impl LibraryUi {
             Some(Err(e)) => e.to_string(),
             Some(Ok(false)) | None => text::CD32X_FILE_CHANGED.to_owned(),
         };
-        let message = self.for_user(&text::cd32x_not_stored(&args.title, &why));
-        tracing::warn!("{message}");
+        let message = self.for_user(&text::cd32x_not_stored(&args.title, &why).into());
+        tracing::warn!("{}", message.log());
     }
 
     /// `total`: what the cache holds, not what it has too much.
@@ -783,7 +784,7 @@ impl LibraryUi {
     fn disc_failed(&mut self, title: &str, failure: &DiscFailure) {
         match failure {
             DiscFailure::Cancelled => self.end_cancelled_with(text::DISC_CANCELLED),
-            DiscFailure::Refused(why) => self.fail_preparation(title, why),
+            DiscFailure::Refused(why) => self.fail_preparation(title, &why.as_str().into()),
         }
     }
 
@@ -848,19 +849,19 @@ impl LibraryUi {
                     &input.spec,
                     &e,
                 );
-                self.fail_preparation(&request.title, &why);
+                self.fail_preparation(&request.title, &why.into());
             }
-            None => self.fail_preparation(&request.title, text::PREPARE_STOPPED),
+            None => self.fail_preparation(&request.title, &text::PREPARE_STOPPED.into()),
         }
     }
 
-    fn fail_preparation(&mut self, title: &str, why: &str) {
-        let message = self.for_user(&text::game_failed(title, why));
-        tracing::error!("lancement impossible : {message}");
+    fn fail_preparation(&mut self, title: &str, why: &Message) {
+        let message = self.for_user(&Message::new(|l| text::game_failed(title, why.shown(l))));
+        tracing::error!("lancement impossible : {}", message.log());
         self.abort_preparation(message);
     }
 
-    fn abort_preparation(&mut self, message: String) {
+    fn abort_preparation(&mut self, message: Message) {
         self.cores.set_in_use(None);
         self.abort_launch(message);
         // After a game that was to start again.
@@ -880,7 +881,7 @@ impl LibraryUi {
         self.cores.set_in_use(None);
         tracing::info!("préparation du jeu annulée");
         self.reload_games();
-        self.set_status(status.to_owned(), Level::Info);
+        self.set_status(status, Level::Info);
         self.focus = Some(Focus::Grid);
     }
 

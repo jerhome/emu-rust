@@ -184,6 +184,43 @@ fn osd_history_is_bounded_recent_first_and_copyable() {
 }
 
 #[test]
+fn a_message_is_shown_in_the_language_of_the_player_and_logged_in_english() {
+    use crate::log::{LogBuffer, capture_layer};
+    use tracing_subscriber::layer::SubscriberExt as _;
+    let now = Instant::now();
+    let failure = Message::new(|l| {
+        crate::lang::tr!(
+            l,
+            "Disquette « {d} » illisible",
+            "Cannot read \"{d}\"",
+            d = "osd-lang"
+        )
+    });
+    let mut osd = Osd::default();
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(capture_layer()), || {
+        osd.error(failure.clone(), now);
+        osd.set_language(Lang::En);
+        osd.info(failure, now);
+    });
+    let texts: Vec<_> = osd.history().map(|e| e.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Cannot read \"osd-lang\"",
+            "Disquette « osd-lang » illisible"
+        ],
+        "what was said stays as it was"
+    );
+    let logged: Vec<_> = LogBuffer::global()
+        .snapshot(0)
+        .into_iter()
+        .filter(|l| l.message.contains("osd-lang"))
+        .map(|l| l.message)
+        .collect();
+    assert_eq!(logged, ["Cannot read \"osd-lang\""]);
+}
+
+#[test]
 fn journal_is_a_sub_screen_of_the_menu() {
     let mut o = Overlay::default();
     o.open(Screen::Journal);
@@ -286,7 +323,9 @@ impl Fixture {
         let data = self.data(slot);
         let mut actions = Vec::new();
         self.ctx
-            .run_pass(raw, |ctx| actions = show(ctx, overlay, &data))
+            .run_pass(raw, |ctx| {
+                actions = crate::app::game_frame(ctx, overlay, &data, None);
+            })
             .drop_without_applying_deltas();
         actions
     }
@@ -303,7 +342,7 @@ impl Fixture {
                 ..RawInput::default()
             };
             let mut out = self.ctx.run_pass(raw, |ctx| {
-                show(ctx, overlay, &data);
+                crate::app::game_frame(ctx, overlay, &data, None);
             });
             out.textures_delta.clear();
             texts.clear();
@@ -391,6 +430,34 @@ fn opened(screen: Screen, f: &Fixture) -> Overlay {
     f.pass(&mut o, 0, &[]);
     f.pass(&mut o, 0, &[]);
     o
+}
+
+/// The footer of the menu, reached with the directions of a pad.
+#[test]
+fn the_menu_offers_the_other_language() {
+    let mut f = Fixture::new();
+    for (lang, title) in [(Lang::Fr, "Journal"), (Lang::En, "Log")] {
+        f.config.ui.language = Some(lang);
+        let mut o = opened(Screen::Menu, &f);
+        let mut reached = false;
+        for key in [Key::ArrowDown, Key::ArrowLeft].iter().cycle().take(80) {
+            let painted = f.painted(&mut o);
+            assert!(painted.iter().any(|p| p.text.starts_with(title)));
+            let place = painted.iter().find(|p| p.text == "FR / EN").unwrap().pos;
+            let focused = f.ctx.memory(|m| m.focused());
+            let focused = focused.and_then(|id| f.ctx.read_response(id));
+            reached = focused.is_some_and(|r| r.rect.expand(1.0).contains(place));
+            if reached {
+                break;
+            }
+            f.keys(&mut o, 0, &[*key]);
+        }
+        assert!(reached, "{lang:?}");
+        assert_eq!(
+            f.keys(&mut o, 0, &[Key::Enter]),
+            vec![UiAction::SetLanguage(lang.other())]
+        );
+    }
 }
 
 #[test]

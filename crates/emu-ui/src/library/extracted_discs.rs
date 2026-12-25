@@ -72,9 +72,9 @@ impl LibraryUi {
                 }
                 Some((Err(e), left)) => {
                     state.usage = Some(left);
-                    let message = self.for_user(&text::discs_clear_failed(&e));
-                    tracing::warn!("{message}");
-                    message
+                    let message = self.for_user(&text::discs_clear_failed(&e).into());
+                    tracing::warn!("{}", message.log());
+                    message.shown(self.config.language()).to_owned()
                 }
                 None => {
                     state.stale = true;

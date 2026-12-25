@@ -10,6 +10,7 @@ use emu_library::{Catalog, KeysChoice, Library, SwitchChoices, SwitchMove, TidyO
 use super::*;
 use crate::config::DataDirs;
 use crate::keyboard::KeyMap;
+use crate::lang::Lang;
 use crate::library::tidy::exec::{Job, RunKind, SwitchRun, run_job};
 
 fn snes_database() -> String {
@@ -346,7 +347,8 @@ fn a_taken_place_blocks_the_end_and_removing_the_system_lets_it_finish() {
     let out = run(&d.dirs, Job::Recovery);
     assert!(out.switched.is_none());
     assert_eq!(out.messages.len(), 1, "{:?}", out.messages);
-    assert!(out.messages[0].contains("retentée"), "{}", out.messages[0]);
+    let message = out.messages[0].shown(Lang::Fr);
+    assert!(message.contains("retentée"), "{message}");
     assert!(out.last.info.as_ref().is_some_and(|i| i.end_due));
     assert!(
         d.dirs.custom_systems.join("mysnes.toml").is_file(),

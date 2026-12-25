@@ -10,9 +10,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::{Config, DataDirs};
 
 /// Language of the interface. Not the one of the system, which the emulated machines follow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
+    #[default]
     Fr,
     En,
 }
@@ -28,6 +29,21 @@ impl Lang {
         }
     }
 
+    /// On the footer button, where the name does not fit.
+    pub(crate) const fn short_name(self) -> &'static str {
+        match self {
+            Self::Fr => "FR",
+            Self::En => "EN",
+        }
+    }
+
+    pub(crate) const fn other(self) -> Self {
+        match self {
+            Self::Fr => Self::En,
+            Self::En => Self::Fr,
+        }
+    }
+
     /// Value of `[ui] language`.
     pub fn from_code(code: &str) -> Option<Self> {
         match code {
@@ -40,8 +56,11 @@ impl Lang {
     /// Language of a new installation: French for a French system (`fr`, `fr-CA`, `fr_FR.UTF-8`) or an unknown one
     /// (`None`, empty, `C`, `POSIX`, `und`), English for any other.
     pub fn of_system(locale: Option<&str>) -> Self {
-        let _ = locale;
-        todo!("8.2, step 2")
+        let tag = locale.unwrap_or_default().trim().to_ascii_lowercase();
+        match tag.split(['-', '_', '.', '@']).next().unwrap_or_default() {
+            "" | "c" | "posix" | "und" | "fr" => Self::Fr,
+            _ => Self::En,
+        }
     }
 
     /// The version of a label of the data files to show.
@@ -93,7 +112,6 @@ impl Tr {
 
 /// `tr!(lang, "français {x}", "English {x}")`: a `String`, with the rules of `format!`. Arguments after the two texts
 /// are shared by both; one that a version does not use does not compile.
-#[allow(unused_macros)] // First text with parameters: step 2. Remove this line then.
 macro_rules! tr {
     ($lang:expr, $fr:literal, $en:literal $(, $($arg:tt)*)?) => {
         match $lang {
@@ -102,7 +120,6 @@ macro_rules! tr {
         }
     };
 }
-#[allow(unused_imports)] // Same.
 pub(crate) use tr;
 
 /// A message made where the language is not known, or that also goes to the Journal: the screen gets
@@ -189,7 +206,7 @@ pub fn set(ctx: &egui::Context, lang: Lang) {
 /// Language of the frame being drawn, for the functions that have a `Ui` or a `Context`. French when [`set`] was never
 /// called on this context.
 pub fn of(ctx: &egui::Context) -> Lang {
-    ctx.data(|d| d.get_temp(context_id())).unwrap_or(Lang::Fr)
+    ctx.data(|d| d.get_temp(context_id())).unwrap_or_default()
 }
 
 /// Language of the system (`fr-FR`), `None` when unknown. Called by `emu-app` only: everything else receives it.
@@ -201,8 +218,20 @@ pub fn system_locale() -> Option<String> {
 /// unreadable, or `dirs.library_db` is there; a doubt counts as there), else [`Lang::of_system`]. Writes nothing.
 /// To be called after the last reading of the configuration and before anything creates one of these two files.
 pub fn settle_language(dirs: &DataDirs, config: &mut Config, system_locale: Option<&str>) {
-    let _ = (dirs, config, system_locale);
-    todo!("8.2, step 2")
+    if config.ui.language.is_none() {
+        config.ui.language = Some(if already_installed(dirs) {
+            Lang::Fr
+        } else {
+            Lang::of_system(system_locale)
+        });
+    }
+}
+
+/// `config.toml` or `library.sqlite` is there; a doubt (unreadable folder…) counts as there.
+pub(crate) fn already_installed(dirs: &DataDirs) -> bool {
+    [&dirs.config_file, &dirs.library_db].iter().any(|path| {
+        !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    })
 }
 
 #[cfg(test)]
@@ -256,6 +285,75 @@ mod tests {
         assert_eq!(m.log(), "State 1 saved. Cause: x");
         assert_eq!(m.shown(Lang::En), m.log());
         assert_eq!(Message::from(BACK).shown(Lang::Fr), "Retour");
+    }
+
+    /// Contract §4, without a file.
+    #[test]
+    fn a_new_installation_follows_the_system() {
+        for (locale, expected) in [
+            (Some("fr"), Lang::Fr),
+            (Some("fr-FR"), Lang::Fr),
+            (Some("fr-CA"), Lang::Fr),
+            (Some("fr_FR.UTF-8"), Lang::Fr),
+            (Some("FR_be@euro"), Lang::Fr),
+            (None, Lang::Fr),
+            (Some(""), Lang::Fr),
+            (Some("C"), Lang::Fr),
+            (Some("C.UTF-8"), Lang::Fr),
+            (Some("POSIX"), Lang::Fr),
+            (Some("und"), Lang::Fr),
+            (Some("en-US"), Lang::En),
+            (Some("en_GB.UTF-8"), Lang::En),
+            (Some("de-DE"), Lang::En),
+            (Some("ja"), Lang::En),
+            // Frisian and Filipino start like French.
+            (Some("fy-NL"), Lang::En),
+            (Some("fro"), Lang::En),
+        ] {
+            assert_eq!(Lang::of_system(locale), expected, "{locale:?}");
+            let tmp = tempfile::tempdir().unwrap();
+            let dirs = DataDirs::under(tmp.path());
+            let mut config = Config::default();
+            settle_language(&dirs, &mut config, locale);
+            assert_eq!(config.ui.language, Some(expected), "{locale:?}");
+            assert!(!dirs.config_file.exists(), "nothing is written");
+        }
+    }
+
+    #[test]
+    fn an_existing_installation_stays_in_french() {
+        let settled = |create: &dyn Fn(&DataDirs)| {
+            let tmp = tempfile::tempdir().unwrap();
+            let dirs = DataDirs::under(tmp.path());
+            create(&dirs);
+            let mut config = Config::load_or_default(&dirs.config_file);
+            settle_language(&dirs, &mut config, Some("en-US"));
+            config.ui.language
+        };
+        let file = |path: &std::path::Path, content: &str| std::fs::write(path, content).unwrap();
+        assert_eq!(settled(&|_| {}), Some(Lang::En));
+        let of_81 = "[ui]\nwizard_done = true\n";
+        assert_eq!(settled(&|d| file(&d.config_file, of_81)), Some(Lang::Fr));
+        assert_eq!(
+            settled(&|d| file(&d.config_file, "= broken")),
+            Some(Lang::Fr)
+        );
+        assert_eq!(settled(&|d| file(&d.library_db, "")), Some(Lang::Fr));
+        // Something else under this name: not a new installation either.
+        assert_eq!(
+            settled(&|d| std::fs::create_dir(&d.config_file).unwrap()),
+            Some(Lang::Fr)
+        );
+    }
+
+    #[test]
+    fn a_known_language_is_not_settled_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::under(tmp.path());
+        std::fs::write(&dirs.config_file, "[ui]\nlanguage = \"en\"\n").unwrap();
+        let mut config = Config::load(&dirs.config_file).unwrap();
+        settle_language(&dirs, &mut config, Some("fr-FR"));
+        assert_eq!(config.ui.language, Some(Lang::En));
     }
 
     #[test]

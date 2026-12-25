@@ -5,6 +5,7 @@ use egui::{Button, Context, RichText};
 
 use super::{Overlay, UiAction, UiData, nav, screen_window, stepper, text};
 use crate::computer::input::KeyboardMode;
+use crate::lang;
 
 const ROW_HEIGHT: f32 = 26.0;
 
@@ -56,7 +57,8 @@ pub(super) fn show(
         if resp.clicked() {
             actions.push(UiAction::ToggleVirtualKeyboard);
         }
-        let resp = ui.add(Button::new(text::BACK).min_size([w, ROW_HEIGHT].into()));
+        let resp =
+            ui.add(Button::new(text::BACK.get(lang::of(ctx))).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut false);
         if resp.clicked() {
             actions.push(UiAction::Back);

@@ -1,0 +1,189 @@
+//! The language of the interface: chosen in the wizard, in the settings and with the footer, kept, said when it cannot
+//! be. Driven with the keys a pad also sends, but for Tab.
+
+use super::*;
+use crate::gamepad::NavKey;
+use crate::library::host::egui_key;
+use crate::ui::language::LABEL;
+
+const FOOTER: &str = "FR / EN";
+
+/// A data root whose first start was in `lang`.
+fn player(lang: Lang) -> Harness {
+    let tmp = tempfile::tempdir().unwrap();
+    let system = match lang {
+        Lang::Fr => "fr-FR",
+        Lang::En => "en-US",
+    };
+    let ui = started(tmp.path(), system, false);
+    let ctx = egui::Context::default();
+    crate::ui::apply_style(&ctx);
+    let mut h = Harness { _tmp: tmp, ctx, ui };
+    h.texts(Vec::new());
+    h
+}
+
+impl Harness {
+    fn use_button(&mut self, label: &str) {
+        self.focus(label, &[Key::Tab]);
+        self.activate();
+    }
+
+    fn activate(&mut self) {
+        let key = egui_key(NavKey::Activate);
+        for pressed in [true, false] {
+            self.texts(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+
+    /// Next start, on a system in the other language.
+    fn restarted(self) -> (tempfile::TempDir, LibraryUi) {
+        let system = match self.ui.config.language() {
+            Lang::Fr => "en-US",
+            Lang::En => "fr-FR",
+        };
+        drop(self.ui);
+        let ui = started(self._tmp.path(), system, false);
+        (self._tmp, ui)
+    }
+}
+
+#[track_caller]
+fn shows(h: &mut Harness, here: &str, gone: &str) {
+    let texts = h.read();
+    assert!(texts.contains(here), "{here}\n{texts}");
+    assert!(!texts.contains(gone), "{gone}\n{texts}");
+}
+
+#[test]
+fn every_step_of_the_wizard_offers_both_languages() {
+    let mut h = player(Lang::En);
+    h.ui.open_wizard();
+    while let Some(step) = h.ui.wizard_step() {
+        let texts = h.read();
+        for text in [LABEL.get(Lang::En), "Français", "English"] {
+            assert!(texts.contains(text), "{step:?}: {text}\n{texts}");
+        }
+        h.ui.wizard_nav(crate::library::wizard::WizardNav::Forward);
+    }
+}
+
+#[test]
+fn the_language_chosen_in_the_wizard_is_used_at_once_and_kept() {
+    let mut h = player(Lang::Fr);
+    h.ui.open_wizard();
+    shows(&mut h, "Bienvenue dans emu-rust", "Welcome to emu-rust");
+    h.use_button("English");
+    shows(&mut h, "Welcome to emu-rust", "Bienvenue");
+    assert!(h.ui.wizard_step().is_some(), "still at the same step");
+    let (_tmp, ui) = h.restarted();
+    assert_eq!(ui.config.language(), Lang::En);
+}
+
+#[test]
+fn the_language_is_chosen_in_the_wizard_with_a_pad() {
+    let mut h = player(Lang::En);
+    h.ui.open_wizard();
+    h.focus("Français", &[NavKey::Up, NavKey::Left].map(egui_key));
+    h.activate();
+    shows(&mut h, "Bienvenue dans emu-rust", "Welcome to emu-rust");
+}
+
+#[test]
+fn the_language_chosen_in_the_settings_is_used_at_once_and_kept() {
+    let mut h = player(Lang::Fr);
+    h.ui.set_page(Page::Settings);
+    shows(
+        &mut h,
+        "Afficher le terminal (après redémarrage)",
+        "Show the terminal",
+    );
+    h.use_button("English");
+    shows(
+        &mut h,
+        "Show the terminal (after restart)",
+        "Afficher le terminal",
+    );
+    let (_tmp, ui) = h.restarted();
+    assert_eq!(ui.config.language(), Lang::En);
+}
+
+#[test]
+fn the_footer_switches_to_the_other_language_and_back() {
+    let mut h = player(Lang::Fr);
+    h.ui.open_help(Some(crate::help::KEYBOARD));
+    shows(&mut h, "Sommaire", "Contents");
+    h.use_button(FOOTER);
+    shows(&mut h, "Contents", "Sommaire");
+    let section = &crate::help::manual(Lang::En).sections[h.ui.help.section];
+    assert_eq!(section.anchor, crate::help::KEYBOARD, "same place");
+    h.use_button(FOOTER);
+    shows(&mut h, "Sommaire", "Contents");
+    h.ui.set_page(Page::Home);
+    h.use_button(FOOTER);
+    assert_eq!(h.ui.status.as_ref().unwrap().0, "Settings saved.");
+    let (_tmp, ui) = h.restarted();
+    assert_eq!(ui.config.language(), Lang::En);
+}
+
+#[test]
+fn a_locked_configuration_changes_language_for_this_session_and_says_so() {
+    const BROKEN: &str = "[ui\nlanguage = ";
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("config.toml"), BROKEN).unwrap();
+    let ui = started(tmp.path(), "en-US", false);
+    assert!(ui.config.is_locked());
+    let ctx = egui::Context::default();
+    crate::ui::apply_style(&ctx);
+    let mut h = Harness { _tmp: tmp, ctx, ui };
+    h.ui.set_page(Page::Settings);
+    shows(&mut h, "Afficher le terminal", "Show the terminal");
+    h.use_button("English");
+    shows(&mut h, "Show the terminal", "Afficher le terminal");
+    let (message, level) = h.ui.status.as_ref().unwrap();
+    assert_eq!(message, text::LOCKED.get(Lang::En));
+    assert!(matches!(level, Level::Warn));
+    let file = h.ui.dirs.config_file.clone();
+    assert_eq!(std::fs::read_to_string(file).unwrap(), BROKEN);
+}
+
+/// The configuration a game gives back brings the language chosen in its menu.
+#[test]
+fn the_language_chosen_in_game_is_the_one_of_the_library() {
+    let mut h = player(Lang::Fr);
+    shows(&mut h, "\nAide\n", "\nHelp\n");
+    let mut config = h.ui.config.clone();
+    config.ui.language = Some(Lang::En);
+    h.ui.game_over(Some(config), None);
+    shows(&mut h, "\nHelp\n", "\nAide\n");
+}
+
+/// The language is never a global of the process.
+#[test]
+fn two_languages_are_drawn_side_by_side() {
+    let expected = |lang| match lang {
+        Lang::Fr => ("Bienvenue dans emu-rust", "Welcome to emu-rust"),
+        Lang::En => ("Welcome to emu-rust", "Bienvenue"),
+    };
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|threads| {
+        for lang in Lang::ALL {
+            let start = &start;
+            threads.spawn(move || {
+                let mut h = player(lang);
+                h.ui.open_wizard();
+                let (here, gone) = expected(lang);
+                start.wait();
+                for _ in 0..20 {
+                    shows(&mut h, here, gone);
+                }
+            });
+        }
+    });
+}

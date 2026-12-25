@@ -315,7 +315,7 @@ impl Rig {
 
     fn message(&self) -> &str {
         match &self.h.ui.dialog {
-            Some(Dialog::Message(m)) => m,
+            Some(Dialog::Message(m)) => m.shown(Lang::Fr),
             _ => panic!("a message expected\n{}", self.drawn),
         }
     }
@@ -847,7 +847,7 @@ fn a_game_started_again_asks_only_when_its_cd_is_gone() {
 }
 
 /// What the Journal gets on this thread.
-fn journal_of(work: impl FnOnce()) -> Vec<crate::log::LogRecord> {
+pub(super) fn journal_of(work: impl FnOnce()) -> Vec<crate::log::LogRecord> {
     use crate::log::{LogBuffer, capture_layer};
     use tracing_subscriber::layer::SubscriberExt as _;
     let before = LogBuffer::global().snapshot(0).last().map_or(0, |l| l.seq);
@@ -1035,7 +1035,7 @@ fn going_over_the_limit_is_said_before_and_after() {
     r.play_until_asked();
     assert!(!r.drawn.contains("limite"), "{}", r.drawn);
     let kept = r.accept();
-    assert_eq!(kept.warnings, Vec::<String>::new());
+    assert_eq!(kept.warnings, Vec::new());
 
     // 2.5 MB in all, 1.1 MB too many.
     limit.store(1_400_000, Ordering::SeqCst);
@@ -1054,16 +1054,17 @@ fn going_over_the_limit_is_said_before_and_after() {
     let [warning] = next.warnings.as_slice() else {
         panic!("shown in the window of the game: {:?}", next.warnings);
     };
+    let warning = warning.shown(Lang::Fr);
     assert!(
         warning.starts_with("Le cache dépasse sa limite de 2000 Mo (3 Mo en tout)"),
         "{warning}"
     );
-    assert!(journal.iter().any(|l| l.message.contains(&**warning)));
+    assert!(journal.iter().any(|l| l.message.contains(warning)));
     assert_eq!(r.extracted().len(), 2);
 
     // Said once: the CD is there now.
     drop(next);
-    assert_eq!(r.replay().warnings, Vec::<String>::new());
+    assert_eq!(r.replay().warnings, Vec::new());
 }
 
 /// The CD of `name`, extracted; the launch holds its lock.

@@ -358,7 +358,7 @@ impl LibraryUi {
         key.core_sha256 = sha;
         match tried {
             Tried::NotTried(why) => {
-                request.warnings.push(text::custom_not_tried(why));
+                request.warnings.push(text::custom_not_tried(why).into());
                 self.clear_and_launch(request);
             }
             Tried::Verdict(DryRunVerdict::Passed(report)) => {
@@ -390,7 +390,8 @@ impl LibraryUi {
                 self.open_dialog(dialog);
             }
             Tried::Verdict(DryRunVerdict::LoadFailed(message)) => {
-                let reason = text::custom_failed_load(&self.for_user(&message));
+                let message = self.for_user(&message.into());
+                let reason = text::custom_failed_load(message.shown(self.config.language()));
                 let dialog = failed(request, reason);
                 self.open_dialog(dialog);
             }
@@ -407,7 +408,7 @@ impl LibraryUi {
                 tracing::warn!("essai à blanc sans résultat : {other:?}");
                 request
                     .warnings
-                    .push(text::custom_not_tried(text::NOT_TRIED_FAILED));
+                    .push(text::custom_not_tried(text::NOT_TRIED_FAILED).into());
                 self.clear_and_launch(request);
             }
         }
@@ -525,7 +526,7 @@ impl LibraryUi {
                 Ok(key) => self.start_try(request, key, ctx),
                 Err(why) => {
                     let mut request = request;
-                    request.warnings.push(text::custom_not_tried(why));
+                    request.warnings.push(text::custom_not_tried(why).into());
                     self.clear_and_launch(request);
                 }
             },

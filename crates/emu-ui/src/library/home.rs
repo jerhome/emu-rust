@@ -2,6 +2,7 @@
 //! The grid is one focusable widget: arrows / Page / Home / End move the selection, Enter plays, F toggles the
 //! favorite. Tab leaves it for the bar; `/` or Ctrl+F jumps to the search field, Échap clears the search.
 
+use crate::lang;
 use crate::theme;
 use egui::{
     Align2, Color32, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, Rect, RichText,
@@ -110,7 +111,10 @@ impl LibraryUi {
                 if ui.button(text::CORES).clicked() {
                     self.set_page(Page::Cores);
                 }
-                if ui.button(crate::help::text::BUTTON).clicked() {
+                if ui
+                    .button(crate::help::text::BUTTON.get(lang::of(ui.ctx())))
+                    .clicked()
+                {
                     self.open_help(None);
                 }
                 if ui.button(text::SETTINGS).clicked() {
@@ -340,7 +344,10 @@ impl LibraryUi {
                     .color(theme::TEXT),
             );
             if scanning && no_games {
-                ui.label(RichText::new(text::scan_running(0, 0)).color(theme::TEXT_WEAK));
+                ui.label(
+                    RichText::new(text::scan_running(lang::of(ui.ctx()), 0, 0))
+                        .color(theme::TEXT_WEAK),
+                );
             } else {
                 ui.label(RichText::new(hint).color(theme::TEXT_WEAK));
                 if no_games {

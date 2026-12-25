@@ -60,8 +60,11 @@ impl CaptureApp {
         };
         let cores = &mut self.cores;
         let mut back = false;
+        let lang = self.options.config.language();
         let delay = egui.run_ui(window.window(), |ui| {
-            // Footer on every screen outside the game, captures included (ADR 0023 §1); no Journal page here.
+            crate::lang::set(ui.ctx(), lang);
+            // Footer on every screen outside the game, captures included (ADR 0023 §1); no Journal page here,
+            // and nothing to save the language with.
             crate::ui::footer::panel(ui);
             egui::CentralPanel::default().show(ui, |ui| {
                 back = cores.show(ui) == Some(CoresEvent::Back);
