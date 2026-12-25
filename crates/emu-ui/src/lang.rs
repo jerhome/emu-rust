@@ -139,6 +139,23 @@ impl Message {
         }
     }
 
+    /// The same text in both languages, on purpose: a file name, a cause, what a core says.
+    pub fn same(text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self {
+            fr: text.clone(),
+            en: text,
+        }
+    }
+
+    /// `None` when `text` has nothing to say.
+    pub(crate) fn try_new(text: impl Fn(Lang) -> Option<String>) -> Option<Self> {
+        Some(Self {
+            fr: text(Lang::Fr)?,
+            en: text(Lang::En)?,
+        })
+    }
+
     pub fn shown(&self, lang: Lang) -> &str {
         match lang {
             Lang::Fr => &self.fr,
@@ -163,24 +180,6 @@ impl Message {
 impl From<Tr> for Message {
     fn from(text: Tr) -> Self {
         Self::new(|l| text.get(l).to_owned())
-    }
-}
-
-/// Bridge for the texts that are not converted yet: the same French in both versions. Deleted in step 4, with the next
-/// one: what still uses them then does not compile.
-impl From<String> for Message {
-    fn from(text: String) -> Self {
-        Self {
-            fr: text.clone(),
-            en: text,
-        }
-    }
-}
-
-/// Bridge, see above.
-impl From<&str> for Message {
-    fn from(text: &str) -> Self {
-        Self::from(text.to_owned())
     }
 }
 

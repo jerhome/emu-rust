@@ -179,8 +179,7 @@ pub(super) fn uncertain_delete_check(
 
 /// The cause of a failure, in English whatever the language.
 fn untranslated(cause: &dyn std::fmt::Display) -> Message {
-    let cause = cause.to_string();
-    Message::new(|_| cause.clone())
+    Message::same(cause.to_string())
 }
 
 /// Edited text fields to a definition draft: the name normalized, extensions lower case without dots, numbers

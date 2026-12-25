@@ -9,6 +9,7 @@ use emu_runtime::{SnapshotLimits, core_id_from_path, snapshot_folder};
 
 use crate::computer::dos::{self, DosPlan};
 use crate::lang::Message;
+use crate::ui::text::{HiddenFolders, display_message};
 use crate::{Config, DataDirs, GameContent};
 
 /// Content of `--rom <path>` for the core at `core`: a folder game (`JEU/` or `JEU/START.EXE`) for a core that
@@ -113,7 +114,11 @@ pub fn invalidate_core_caches(system_dir: &Path) {
                 );
             }
         }
-        Err(e) => tracing::warn!("caches of the system folder not deleted: {e}"),
+        Err(e) => {
+            let hidden = HiddenFolders::new(system_dir, &[]);
+            let why = display_message(&e.to_string(), &hidden);
+            tracing::warn!("caches of the system folder not deleted: {why}");
+        }
     }
 }
 

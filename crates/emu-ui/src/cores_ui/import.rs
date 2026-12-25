@@ -77,7 +77,7 @@ fn home_dir() -> Option<PathBuf> {
 }
 
 impl ImportUi {
-    pub(crate) fn new(system_dir: PathBuf, manager: Option<Arc<CoreManager>>) -> Self {
+    pub(crate) fn new(system_dir: PathBuf, manager: Option<Arc<CoreManager>>, lang: Lang) -> Self {
         let start_dir = home_dir().unwrap_or_else(|| system_dir.clone());
         Self {
             system_dir,
@@ -88,7 +88,7 @@ impl ImportUi {
             focus: false,
             installed: false,
             backend: None,
-            lang: Lang::default(),
+            lang,
         }
     }
 
@@ -576,7 +576,7 @@ mod tests {
         std::fs::write(pick.join("my-kick.rom"), b"not a known kickstart").unwrap();
         let system = dir.path().join("system");
         let ctx = egui::Context::default();
-        let mut ui = ImportUi::new(system.clone(), None).with_builtin_browser(pick);
+        let mut ui = ImportUi::new(system.clone(), None, Lang::Fr).with_builtin_browser(pick);
         ui.start(Some("kick34005.A500".into()));
         assert!(matches!(ui.state, State::Browser(_)));
         // The folder is listed on a worker thread: wait for the list, then let the first entry take the focus.
@@ -632,7 +632,7 @@ mod tests {
     fn escape_in_the_browser_cancels() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
-        let mut ui = ImportUi::new(dir.path().join("system"), None)
+        let mut ui = ImportUi::new(dir.path().join("system"), None, Lang::Fr)
             .with_builtin_browser(dir.path().to_owned());
         ui.start(None);
         frame(&ctx, &mut ui, Vec::new());

@@ -538,7 +538,7 @@ pub fn error(e: &CoreError) -> Message {
 
 /// A cause from another crate: the same English in both languages.
 pub fn cause(e: &dyn std::fmt::Display) -> Message {
-    Message::new(|_| e.to_string())
+    Message::same(e.to_string())
 }
 
 /// `[cores.preferred]` of `config.toml`: a line that has no effect.

@@ -39,7 +39,7 @@ use self::rows::{Checks, CoreRow, CoreState, RowFilter, Scope, recommended_missi
 use crate::Config;
 use crate::config::DataDirs;
 use crate::config_library::CoresConfig;
-use crate::lang::{self, Message, Tr};
+use crate::lang::{self, Lang, Message, Tr};
 use crate::ui::text::sanitize_core_text;
 
 /// Core zips are large: the default 60 s of cover downloads is too short.
@@ -224,6 +224,7 @@ impl CoresUi {
             init_error,
             dirs.system.clone(),
             preferences(&config.cores),
+            config.language(),
         );
         let bios = open_free_bios_manager(dirs)
             .inspect_err(|e| tracing::warn!("{}", e.log()))
@@ -240,6 +241,7 @@ impl CoresUi {
         init_error: Option<Message>,
         system_dir: std::path::PathBuf,
         prefs: CorePreferences,
+        lang: Lang,
     ) -> Self {
         let system_dir_for_import = system_dir.clone();
         let manager_for_import = manager.clone();
@@ -271,7 +273,7 @@ impl CoresUi {
             focus_first: true,
             focus_confirm: false,
             bios: BiosUi::new(None, None),
-            import: ImportUi::new(system_dir_for_import, manager_for_import),
+            import: ImportUi::new(system_dir_for_import, manager_for_import, lang),
             add: add::AddUi::default(),
         }
     }

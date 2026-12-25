@@ -869,6 +869,63 @@ fn a_state_error_shows_no_folder() {
     }
 }
 
+/// The saves cannot be written: the journal names the file, never its folder.
+#[test]
+fn a_failed_write_of_the_sram_logs_no_folder() {
+    if in_child("a_failed_write_of_the_sram_logs_no_folder", "st|m3u") {
+        use crate::log::{LogBuffer, capture_layer};
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        // The mock writes its SRAM while Start is held.
+        let mut start = emu_runtime::ScriptedInput::new().press(
+            0,
+            emu_runtime::JoypadButton::Start,
+            0..u64::MAX,
+        );
+        app.emulator()
+            .run_frame(&mut start, &mut emu_runtime::NullSink)
+            .unwrap();
+        let sram = app.emulator().sram_path();
+        std::fs::create_dir_all(&sram).unwrap();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(capture_layer()),
+            || app.flush_sram(),
+        );
+        let lines = LogBuffer::global().snapshot(0);
+        let said: Vec<_> = lines.into_iter().map(|l| l.message).collect();
+        let name = sram.file_name().unwrap().to_string_lossy();
+        let failed = |m: &String| m.contains("cannot write the SRAM") && m.contains(&*name);
+        assert!(said.iter().any(failed), "{said:?}");
+        let root = bench.root.to_string_lossy();
+        assert!(!said.iter().any(|m| m.contains(&*root)), "{said:?}");
+    }
+}
+
+/// What was said of the CD of a command line, then the advice about the cache: one message each.
+#[test]
+fn the_notices_of_a_cd_are_said_in_the_game_and_the_cache_once() {
+    if in_child(
+        "the_notices_of_a_cd_are_said_in_the_game_and_the_cache_once",
+        "st|m3u",
+    ) {
+        use crate::launch_prepare::DiscNotice;
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        let before = app.messages().len();
+        let full = DiscNotice::OverLimit { bytes: 1_000_000 };
+        app.say_disc_notices(&[full, DiscNotice::Cd32xOtherCore]);
+        assert!(app.cache_advice_given);
+        app.advise_cache();
+        let said = app.messages();
+        let shown = |n: DiscNotice| n.message().shown(Lang::Fr).to_owned();
+        assert_eq!(
+            said[..said.len() - before],
+            [shown(DiscNotice::Cd32xOtherCore), shown(full)]
+        );
+    }
+}
+
 /// Changes the header of the state of slot 0; its file.
 fn edit_state(emu: &Emulator, edit: impl FnOnce(&mut emu_runtime::StateHeader)) -> PathBuf {
     let path = emu.state_path(0).unwrap();

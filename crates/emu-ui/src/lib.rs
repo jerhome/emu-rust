@@ -362,27 +362,29 @@ pub fn run_library(options: LibraryOptions) -> Result<(), UiError> {
 
 /// Opens the window and runs the emulator until the window is closed, the quit shortcut is pressed, the core
 /// requests shutdown, or `exit_after_frames` is reached. Must be called on the main thread.
-pub fn run(options: LaunchOptions) -> Result<(), UiError> {
-    app::run(options, None)
+/// `notices`: what [`prepare_archived_disc`] had to say, shown at the start of the game.
+pub fn run(options: LaunchOptions, notices: &[DiscNotice]) -> Result<(), UiError> {
+    app::run(options, None, notices)
 }
 
 /// [`run`] with the game made ready by [`prepare_game`] from the same `options`.
-pub fn run_prepared(options: LaunchOptions, prepared: PreparedGame) -> Result<(), UiError> {
-    app::run(options, Some(prepared))
+pub fn run_prepared(
+    options: LaunchOptions,
+    prepared: PreparedGame,
+    notices: &[DiscNotice],
+) -> Result<(), UiError> {
+    app::run(options, Some(prepared), notices)
 }
 
-/// `message` without the data, ROM, temporary and content folders, for what the command line shows.
+/// `message` without the data, ROM, temporary, core and content folders, for what the command line shows.
 pub fn user_message(
     dirs: &DataDirs,
     config: &config::Config,
+    core: Option<&std::path::Path>,
     content: &GameContent,
     message: &lang::Message,
 ) -> lang::Message {
-    let files = match content {
-        GameContent::Files(files) => files.as_slice(),
-        _ => &[],
-    };
-    let hidden = ui::text::HiddenFolders::for_files(dirs, config, files);
+    let hidden = ui::text::HiddenFolders::of_game(dirs, config, core, content);
     message.map(|m| ui::text::display_message(m, &hidden))
 }
 

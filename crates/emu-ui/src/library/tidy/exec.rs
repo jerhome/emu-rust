@@ -107,10 +107,7 @@ pub(crate) fn error_text(e: &LibraryError) -> Message {
         LibraryError::TidyRootMismatch { journal } => {
             Message::new(|l| text::other_root(l, journal))
         }
-        e => {
-            let cause = crate::ui::text::sanitize_core_text(&e.to_string());
-            Message::new(|_| cause.clone())
-        }
+        e => Message::same(crate::ui::text::sanitize_core_text(&e.to_string())),
     }
 }
 
@@ -1741,7 +1738,7 @@ mod tests {
         let mut out = Outcome::new(RunKind::Tidy);
         out.root = Some(PathBuf::from("/d/roms"));
         out.saves = Some(PathBuf::from("/d/saves"));
-        out.messages.push("note".into());
+        out.messages.push(Message::same("note"));
         out.skipped
             .push((PathBuf::from("/d/saves/a/.reg"), "illisible".into()));
         let t = report_text(Lang::Fr, &out);

@@ -1540,10 +1540,7 @@ impl LibraryUi {
         }
         match db.set_favorite(id, favorite) {
             Ok(()) => self.reload_games(),
-            Err(e) => {
-                let e = e.to_string();
-                self.set_status(Message::new(|_| e.clone()), Level::Error);
-            }
+            Err(e) => self.set_status(Message::same(e.to_string()), Level::Error),
         }
     }
 
@@ -1710,7 +1707,7 @@ impl LibraryUi {
                     if let Some(m) = self.cores.manager() {
                         cores_ui::release(m);
                     }
-                    let msg = done.error.unwrap_or_else(|| "".into());
+                    let msg = done.error.unwrap_or_else(|| Message::same(""));
                     self.open_dialog(Dialog::Message(Message::new(|l| {
                         text::launch_failed(l, &request.title, msg.shown(l))
                     })));

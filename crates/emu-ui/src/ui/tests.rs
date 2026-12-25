@@ -171,7 +171,7 @@ fn osd_history_is_bounded_recent_first_and_copyable() {
     let now = Instant::now();
     let mut osd = Osd::default();
     for i in 0..12 {
-        osd.info(format!("msg {i}"), now);
+        osd.info(Message::same(format!("msg {i}")), now);
     }
     let texts: Vec<_> = osd.history().map(|e| e.text.clone()).collect();
     assert_eq!(texts.len(), 10);
@@ -238,7 +238,7 @@ fn osd_expiry_and_cap() {
     let mut osd = Osd::default();
     for i in 0..8 {
         osd.push(
-            format!("m{i}"),
+            Message::same(format!("m{i}")),
             OsdLevel::Info,
             Duration::from_millis(1),
             now,
@@ -551,7 +551,7 @@ fn featured_options_come_first_under_their_title() {
     ];
     let cats = vec![cat("performance"), cat("audio")];
     let featured = Featured {
-        title: "Réglages DOS".into(),
+        title: Message::same("Réglages DOS"),
         keys: vec![
             "dosbox_pure_midi".into(),
             "dosbox_pure_cycles".into(),

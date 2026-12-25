@@ -399,7 +399,7 @@ impl LibraryUi {
                 self.open_dialog(dialog);
             }
             Tried::Verdict(DryRunVerdict::LoadFailed(message)) => {
-                let message = self.for_user(&message.into());
+                let message = self.for_user(&Message::same(message));
                 let reason = Message::new(|l| text::custom_failed_load(l, message.shown(l)));
                 let dialog = failed(request, reason);
                 self.open_dialog(dialog);

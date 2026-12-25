@@ -50,7 +50,10 @@ pub(crate) fn resolve_game_with(
     let (identity, resolution_failed) = match resolve_game_identity(&request) {
         Ok(identity) => (identity, false),
         Err(e) => {
-            tracing::warn!("identity of the game not resolved ({e}): 2.0 name used");
+            tracing::warn!(
+                "identity of the game not resolved ({}): 2.0 name used",
+                crate::ui::text::runtime_detail(&e)
+            );
             (request.fallback_identity(), true)
         }
     };

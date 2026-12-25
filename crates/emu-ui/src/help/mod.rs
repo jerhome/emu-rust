@@ -127,7 +127,7 @@ impl HelpState {
     /// Jumps to the section named by `anchor` (unknown or `None`: first section).
     pub(crate) fn open(&mut self, anchor: Option<&str>) {
         self.section = anchor
-            .and_then(|a| manual(Lang::default()).find(a))
+            .and_then(|a| Lang::ALL.iter().find_map(|l| manual(*l).find(a)))
             .unwrap_or(0);
         self.scroll = 0.0;
     }

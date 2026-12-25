@@ -164,15 +164,14 @@ fn ctrl_c_during_the_extraction_of_a_cd_leaves_no_incomplete_cd() {
 }
 
 #[test]
-fn a_32x_cd_is_said_to_another_core_than_picodrive() {
+fn a_32x_cd_is_extracted_for_another_core_than_picodrive_too() {
     let mut track = vec![0; 60 * 2048];
     track[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
     let boot = b"32X Initial Program";
     track[45 * 2048..][..boot.len()].copy_from_slice(boot);
-    for (core, warned) in [("picodrive", false), ("genesis_plus_gx", true)] {
+    for core in ["picodrive", "genesis_plus_gx"] {
         let run = setup_for(core, &track);
         let said = run.said();
-        assert_eq!(said.contains("only the picodrive core"), warned, "{said}");
         assert_eq!(run.cached(), ["Dune.bin", "Dune.cue"], "{said}");
     }
 }

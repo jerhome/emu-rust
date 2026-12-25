@@ -394,18 +394,44 @@ impl HiddenFolders {
     }
 
     pub(crate) fn of(dirs: &crate::DataDirs, config: &crate::config::Config) -> Self {
-        Self::new(&dirs.root, &config.library.roots)
+        Self::for_files(dirs, config, &[])
     }
 
-    /// [`Self::of`], plus the folders of files named on the command line.
+    /// [`Self::of`], plus the folders of files named on the command line (games, core).
     pub(crate) fn for_files(
         dirs: &crate::DataDirs,
         config: &crate::config::Config,
-        files: &[std::path::PathBuf],
+        files: &[&std::path::Path],
     ) -> Self {
         let mut roots = config.library.roots.clone();
+        // Outside the data folder with `--system-dir` and `--save-dir`.
+        roots.extend([dirs.system.clone(), dirs.saves.clone()]);
         roots.extend(files.iter().filter_map(|f| f.parent()).map(Into::into));
         Self::new(&dirs.root, &roots)
+    }
+
+    /// The folders of a launch: its core and its games too.
+    pub(crate) fn of_launch(options: &crate::LaunchOptions) -> Self {
+        Self::of_game(
+            &options.dirs,
+            &options.config,
+            Some(&options.core),
+            &options.content,
+        )
+    }
+
+    pub(crate) fn of_game(
+        dirs: &crate::DataDirs,
+        config: &crate::config::Config,
+        core: Option<&std::path::Path>,
+        content: &crate::GameContent,
+    ) -> Self {
+        let games = match content {
+            crate::GameContent::Files(files) => files.as_slice(),
+            _ => &[],
+        };
+        let files: Vec<_> = games.iter().map(|f| f.as_path()).chain(core).collect();
+        Self::for_files(dirs, config, &files)
     }
 
     fn with_temp(
@@ -1246,10 +1272,7 @@ fn about_file(l: Lang, name: &str, why: &str) -> String {
 
 /// The errors about a file taken out of an archive; `None` for the others.
 pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message> {
-    extraction_reason(Lang::default(), e)?;
-    Some(Message::new(|l| {
-        extraction_reason(l, e).unwrap_or_default()
-    }))
+    Message::try_new(|l| extraction_reason(l, e))
 }
 
 fn extraction_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Option<String> {
@@ -1308,17 +1331,73 @@ fn extraction_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Option<String> {
     })
 }
 
+/// Why the CD of an archive cannot be used, and what to do about it.
+pub(crate) fn disc_refusal(refusal: emu_library::ArchivedDiscRefusal) -> Message {
+    use emu_library::ArchivedDiscRefusal as R;
+    match refusal {
+        R::SeveralDiscs => Tr::new(
+            "Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD.",
+            "Several CDs in the archive: extract it, or convert each CD to CHD.",
+        ),
+        R::TrackWithoutCue => Tr::new(
+            "Piste de CD sans fichier .cue dans l'archive : ajoutez le .cue, ou décompressez-la.",
+            "CD track without a .cue file in the archive: add the .cue, or extract the archive.",
+        ),
+        R::NoTrack => Tr::new(
+            "Fichier .cue sans piste lisible dans l'archive (pistes .ecm, par exemple) : remettez les pistes en \
+             .bin, ou convertissez le CD en CHD.",
+            ".cue file without a readable track in the archive (.ecm tracks, for instance): convert the tracks back \
+             to .bin, or convert the CD to CHD.",
+        ),
+        R::SameName => Tr::new(
+            "Deux fichiers du CD auraient le même nom une fois extraits : décompressez l'archive et renommez-les.",
+            "Two files of the CD would have the same name once extracted: extract the archive and rename them.",
+        ),
+        R::TooLarge => Tr::new(
+            "CD trop gros : 2 Gio au plus une fois extrait.",
+            "CD too large: 2 GiB at most once extracted.",
+        ),
+        other => return Message::same(other.message()),
+    }
+    .into()
+}
+
 /// Why a game could not be extracted, without the folder of the file.
 pub(crate) fn preparation_error(e: &emu_runtime::RuntimeError) -> Message {
     runtime_reason(e)
 }
 
+/// An error of the runtime for the Journal: one line, in English, where files are named without their folder.
+pub(crate) fn runtime_detail(e: &emu_runtime::RuntimeError) -> String {
+    use emu_runtime::{LibretroError as L, RuntimeError as E};
+    let mut text = e.to_string();
+    if let E::Io { path, .. }
+    | E::Archive { path, .. }
+    | E::NoContentInArchive(path)
+    | E::ContentTooLarge { path, .. }
+    | E::DiskFull { path }
+    | E::RemovalRefused { path, .. }
+    | E::UnrepresentableName(path)
+    | E::Libretro(
+        L::Load { path, .. }
+        | L::Io { path, .. }
+        | L::LoadGameFailed { path, .. }
+        | L::CoreCopy { path, .. },
+    ) = e
+        && let Some(name) = path.file_name()
+    {
+        // The cause may say the path again (loader of the system).
+        text = text.replace(&path.display().to_string(), &name.to_string_lossy());
+    }
+    sanitize_core_line(&text)
+}
+
 /// A runtime error, without any folder. The detail of the runtime, in English, goes to the Journal.
 pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> Message {
-    if known_reason(Lang::default(), e).is_err() {
-        tracing::warn!("detail: {}", sanitize_core_line(&e.to_string()));
-    }
-    Message::new(|l| known_reason(l, e).unwrap_or_else(|vague| vague))
+    Message::try_new(|l| known_reason(l, e).ok()).unwrap_or_else(|| {
+        tracing::warn!("detail: {}", runtime_detail(e));
+        Message::new(|l| known_reason(l, e).unwrap_or_else(|vague| vague))
+    })
 }
 
 /// `Err`: the shown text leaves out the detail, for the Journal only.
@@ -1484,7 +1563,7 @@ pub fn launch_error(e: &crate::UiError) -> Message {
         U::Runtime(E::Libretro(L::CoreCopy { path, source })) => {
             Message::new(|l| core_copy_failed(l, path, source))
         }
-        other => Message::new(|_| other.to_string()),
+        other => Message::same(other.to_string()),
     }
 }
 
@@ -1547,7 +1626,10 @@ pub fn identity_notice(notice: &emu_runtime::IdentityNotice, base: &str, core_id
     };
     let base = sanitize_core_text(base);
     // An empty `first`: the game that keeps the bare name is not known (registry entry without path).
-    let first = (!first.as_os_str().is_empty()).then(|| short_path(first));
+    let first = (!first.as_os_str().is_empty()).then(|| {
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+        short_path(first, home.as_deref().map(std::path::Path::new))
+    });
     Message::new(|l| {
         let mut msg = match &first {
             Some(_) => tr!(
@@ -1584,10 +1666,12 @@ pub fn identity_notice(notice: &emu_runtime::IdentityNotice, base: &str, core_id
     })
 }
 
-/// The last folder and the file name: enough to tell two files of the same name apart, without the full path.
-fn short_path(path: &std::path::Path) -> String {
+/// The last folder and the file name: enough to tell two files of the same name apart, without the full path. The
+/// personal folder is not named: it is the name of the user.
+fn short_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
     let part = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
-    let parts = [path.parent().and_then(part), part(path)];
+    let folder = path.parent().filter(|p| Some(*p) != home);
+    let parts = [folder.and_then(part), part(path)];
     let parts: Vec<_> = parts.into_iter().flatten().collect();
     sanitize_core_text(&parts.join("/"))
 }
@@ -2186,6 +2270,44 @@ mod tests {
                 .starts_with("Changement de disquette impossible : ")
         );
         assert!(shown.log().starts_with("Cannot change the disk: "));
+    }
+
+    #[test]
+    fn the_personal_folder_is_not_named() {
+        let home = std::path::Path::new("/home/someone");
+        let short = |path: &str| short_path(std::path::Path::new(path), Some(home));
+        assert_eq!(short("/home/someone/Game.st"), "Game.st");
+        assert_eq!(short("/home/someone/st/Game.st"), "st/Game.st");
+        assert_eq!(short("/games/Game.st"), "games/Game.st");
+    }
+
+    #[test]
+    fn the_detail_of_a_runtime_error_names_no_folder() {
+        use emu_runtime::{LibretroError as L, RuntimeError as E};
+        let path = || std::path::PathBuf::from("/private/saves/Game.srm");
+        let io = |text: &str| std::io::Error::other(text.to_owned());
+        for e in [
+            E::Io {
+                path: path(),
+                source: io("no space"),
+            },
+            E::Archive {
+                path: path(),
+                message: "bad".into(),
+            },
+            E::RemovalRefused {
+                path: path(),
+                reason: "in use".into(),
+            },
+            E::Libretro(L::Load {
+                path: path(),
+                source: Box::new(io("/private/saves/Game.srm: not a library")),
+            }),
+        ] {
+            let said = runtime_detail(&e);
+            assert!(said.contains("Game.srm"), "{said}");
+            assert!(!said.contains("private"), "{said}");
+        }
     }
 
     #[test]
