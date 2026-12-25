@@ -923,3 +923,26 @@ fn frozen_rows_never_ask_for_covers() {
     assert_eq!(wanted.iter().map(|g| g.0).collect::<Vec<_>>(), [mine]);
     assert!(!wanted.iter().any(|g| g.0 == frozen));
 }
+
+/// Design v8.1 §9.3.1: the CD of a custom system is not read in an archive, and says so as before.
+#[test]
+fn a_cd_in_an_archive_of_a_custom_system_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cat = five_customs(&tmp.path().join("systems"));
+    let root = tmp.path().join("roms");
+    let cue = b"FILE \"a.bin\" BINARY\n".to_vec();
+    zip_of(
+        &root.join("dmoone").join("cd.zip"),
+        &[("a.cue", cue), ("a.bin", blob(1))],
+    );
+    let mut lib = Library::open_in_memory().unwrap();
+    let report = scan_in(&mut lib, cat, &root);
+    assert!(lib.games().unwrap().is_empty(), "{report:?}");
+    assert_eq!(report.errors.len(), 1, "{report:?}");
+    assert!(
+        report.errors[0]
+            .1
+            .starts_with("Les CD ne se lisent pas dans une archive"),
+        "{report:?}"
+    );
+}

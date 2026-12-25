@@ -1499,7 +1499,6 @@ impl Library {
         Ok(())
     }
 
-    /// Unknown id: no-op.
     /// Stores that the extracted CD is a 32X one (design v8.1 §9.3.2). `false`, nothing written: unknown id, or a
     /// file that no longer has the size and date of its row.
     pub fn set_needs_32x(&mut self, id: GameId) -> Result<bool, LibraryError> {
@@ -1526,6 +1525,7 @@ impl Library {
         Ok(written == 1)
     }
 
+    /// Unknown id: no-op.
     pub fn set_favorite(&mut self, id: GameId, favorite: bool) -> Result<(), LibraryError> {
         self.conn
             .execute(

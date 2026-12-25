@@ -15,7 +15,7 @@ use crate::archive::{
     ArchiveReader, CancelRead, Fault, Format, Listed, MAX_ARCHIVE_FILE_BYTES,
     MAX_DISC_ARCHIVE_BYTES, format_of, is_archive_ext, open_regular,
 };
-use crate::archived_disc::{ArchivedDisc, archived_disc, main_track};
+use crate::archived_disc::{ArchivedDisc, ArchivedDiscRefusal, archived_disc, main_track};
 use crate::catalog::{Catalog, catalog};
 use crate::db::{
     DiscIndex, Identified, NameIndex, RedumpSet, SEGA_32X, dat_match, db_error, extension_of,
@@ -314,6 +314,11 @@ pub(crate) enum Failure {
     Unclassified,
     /// Archive with images of two computers: ignored and counted, not an error.
     MixedArchive,
+    /// The CD of an archive that cannot be taken.
+    ArchivedDisc(ArchivedDiscRefusal),
+    /// A CD in an archive whose console neither its folder nor the DATs give: unclassified for the scan, left to
+    /// the content rules of the tidy.
+    UnknownDisc,
     /// French message reported in `ScanReport::errors`.
     Message(String),
 }
@@ -1056,7 +1061,8 @@ pub(crate) const SEGA_TRACK_ALONE: &str = "piste de CD sans fichier .cue : ignor
 /// `Name (Track 02).bin` without its `.cue`: not a game by itself.
 pub(crate) const AUDIO_TRACK_ALONE: &str = "piste audio d'un disque : ignorée";
 
-pub(crate) const ZIPPED_DISC: &str =
+/// CD of a custom system, never read in an archive (design v8.1 §9.3.1).
+const ZIPPED_DISC: &str =
     "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.";
 
 fn analyze_archive(
@@ -1078,19 +1084,9 @@ fn analyze_archive(
         Format::Zip => MAX_ARCHIVE_SIZE,
         Format::SevenZ => MAX_ARCHIVE_FILE_BYTES,
     };
-    // Where the scan takes a CD: under `megacd/` (other systems and places, and the tidy: still refused).
-    let cd_folder = matches!(decode, Decode::Gated(_))
-        && matches!(
-            attribute_in(cat, "cue", &found.folders),
-            Attribution::Folder(s) if s.id == CD_32X_SYSTEM
-        );
     // Past the usual bound, only an archive of a CD is taken.
     let oversized = found.file_size > usual_max;
-    let max_file = if cd_folder {
-        usual_max.max(MAX_DISC_ARCHIVE_BYTES)
-    } else {
-        usual_max
-    };
+    let max_file = usual_max.max(MAX_DISC_ARCHIVE_BYTES);
     let mut archive = ArchiveReader::open_bounded(&found.path, format, max_file, max_file, cancel)
         .map_err(|fault| {
             if oversized {
@@ -1164,18 +1160,14 @@ fn analyze_archive(
         }
     }
     let dos = folder_dos.or_else(|| (dosz || saw_program).then(|| dos_system(cat)).flatten());
-    let console_cd = (cd_folder && dos.is_none())
+    // The CDs of the custom systems are not read in archives (design v8.1 §9.3.1).
+    let custom = cat.customs().any(|s| found.folders.contains(&s.id));
+    let console_cd = (dos.is_none() && !custom)
         .then(|| {
             let entries: Vec<_> = archive.entries.iter().map(|e| e.info.clone()).collect();
             archived_disc(&entries)
         })
-        .flatten()
-        // A lone `.iso`, `.chd` or `.pbp` is not taken yet.
-        .filter(|cd| {
-            cd.as_ref().map_or(true, |d| {
-                lower_ext(Path::new(&d.main.entry)).is_some_and(|e| e == "cue")
-            })
-        });
+        .flatten();
     if oversized && console_cd.is_none() {
         return Err(Fault::FileTooLarge.into());
     }
@@ -1211,7 +1203,7 @@ fn analyze_archive(
         return Err(Failure::MixedArchive);
     }
     if let Some(cd) = console_cd {
-        let disc = cd.map_err(|refusal| refusal.message().to_owned())?;
+        let disc = cd.map_err(Failure::ArchivedDisc)?;
         let needed = |name: &str| {
             std::iter::once(&disc.main)
                 .chain(&disc.tracks)
@@ -1225,14 +1217,24 @@ fn analyze_archive(
         if let Some(fault) = locked {
             return Err(fault.into());
         }
-        let Some(system) = cat.system(CD_32X_SYSTEM) else {
-            return Err(ZIPPED_DISC.to_owned().into());
+        let Some((system, pinned)) = archived_disc_system(cat, found, &disc, discs) else {
+            return Err(Failure::UnknownDisc);
         };
-        return Ok(archived_disc_analysis(found, system, disc, discs));
+        return Ok(archived_disc_analysis(found, system, pinned, disc, discs));
     }
-    if saw_disc || matches!(decode, Decode::Never(is_disc) if is_disc(&archive.entries)) {
-        return Err(ZIPPED_DISC.to_owned().into());
+    // What is left with a disc image is the CD of a custom system (the tidy still says where it could go).
+    if saw_disc {
+        return Err(match decode {
+            Decode::Never(_) => Failure::UnknownDisc,
+            Decode::Gated(_) => ZIPPED_DISC.to_owned().into(),
+        });
     }
+    // Tracks a Redump DAT lists, without their `.cue`.
+    if !custom && bare_tracks_listed(cat, &useful, &archive.entries, discs) {
+        return Err(Failure::ArchivedDisc(ArchivedDiscRefusal::TrackWithoutCue));
+    }
+    // The tidy: several `.bin` that may be the tracks of a CD.
+    let maybe_disc = matches!(decode, Decode::Never(is_disc) if is_disc(&archive.entries));
     let mut zip_disks = false;
     if let Some(order) = zip_disk_order(cat, &useful) {
         // The first disk in disk order is the entry (identified and hashed), not the first in the archive.
@@ -1305,9 +1307,8 @@ fn analyze_archive(
         })?;
         match kind {
             // Same rule as a track outside an archive (2.1): never a Mega Drive ROM.
-            Some(BinKind::SegaCdTrack) => return Err(SEGA_TRACK_ALONE.to_owned().into()),
-            Some(BinKind::PsxTrack | BinKind::OperaTrack) => {
-                return Err(ZIPPED_DISC.to_owned().into());
+            Some(BinKind::SegaCdTrack | BinKind::PsxTrack | BinKind::OperaTrack) => {
+                return Err(Failure::ArchivedDisc(ArchivedDiscRefusal::TrackWithoutCue));
             }
             Some(BinKind::Sega32x) => {
                 if let Some(r) = rule_32x(cat, found) {
@@ -1318,6 +1319,9 @@ fn analyze_archive(
         }
         bare_bin = is_bin && !sega_header && kind != Some(BinKind::Sega32x);
         hashes = read.or(hashes);
+    }
+    if maybe_disc {
+        return Err(Failure::UnknownDisc);
     }
     Ok(Analysis {
         entry: Some(name),
@@ -1332,11 +1336,61 @@ fn analyze_archive(
     })
 }
 
+/// Console of the CD of an archive and whether its folder chose it (design v8.1 §9.3.2): the folder, else the one
+/// disc system whose Redump DAT lists the CRC32 and size of the main track. A name is not enough.
+fn archived_disc_system(
+    cat: &'static Catalog,
+    found: &Found,
+    disc: &ArchivedDisc,
+    discs: &DiscIndex,
+) -> Option<(&'static SystemInfo, bool)> {
+    let ext = lower_ext(Path::new(&disc.main.entry))?;
+    if let Attribution::Folder(s) = attribute_in(cat, &ext, &found.folders)
+        && s.disc
+    {
+        return Some((s, true));
+    }
+    let mut listed = cat.systems().iter().filter(|s| {
+        s.disc
+            && !s.is_custom()
+            && s.extensions.contains(&ext)
+            && main_track(disc, discs.get(&s.id)).1.is_some()
+    });
+    match (listed.next(), listed.next()) {
+        (Some(s), None) => Some((s, false)),
+        _ => None,
+    }
+}
+
+/// Whether the game files of an archive are `.bin` only, one of them in the Redump DAT of a console.
+fn bare_tracks_listed(
+    cat: &'static Catalog,
+    useful: &[(usize, String, u64, String)],
+    entries: &[Listed],
+    discs: &DiscIndex,
+) -> bool {
+    useful.iter().all(|(_, _, _, ext)| ext == "bin")
+        && useful.iter().any(|&(index, _, size, _)| {
+            let crc = entries.get(index).and_then(|e| e.info.crc32);
+            crc.is_some_and(|crc| {
+                cat.systems()
+                    .iter()
+                    .filter(|s| s.disc && !s.is_custom())
+                    .any(|s| {
+                        discs
+                            .get(&s.id)
+                            .is_some_and(|set| set.by_crc(size, crc).is_some())
+                    })
+            })
+        })
+}
+
 /// Row of the CD held by an archive (design v8.1 §9.3.2): identified from its main track as the header of the
 /// archive describes it, nothing decoded. The 32X mark comes from names only.
 fn archived_disc_analysis(
     found: &Found,
     system: &'static SystemInfo,
+    pinned: bool,
     disc: ArchivedDisc,
     discs: &DiscIndex,
 ) -> Analysis {
@@ -1365,7 +1419,7 @@ fn archived_disc_analysis(
         hashes,
         rule: Rule::Disc {
             system,
-            pinned: true,
+            pinned,
             matched,
         },
         stem,
@@ -2914,7 +2968,7 @@ fn run_scan(
                     cancelled = true;
                     break;
                 }
-                Err(Failure::Unclassified) => {
+                Err(Failure::Unclassified | Failure::UnknownDisc) => {
                     unclassified.push((index, f.path.clone()));
                     seen.remove(&f.key);
                 }
@@ -2926,6 +2980,11 @@ fn run_scan(
                     report.ignored_empty += 1;
                     // Not seen: a row stored by an earlier scan is removed.
                     seen.remove(&f.key);
+                }
+                Err(Failure::ArchivedDisc(refusal)) => {
+                    report
+                        .errors
+                        .push((f.path.clone(), refusal.message().to_owned()));
                 }
                 Err(Failure::Message(message)) => {
                     tracing::debug!("cannot scan {}: {message}", f.path.display());
@@ -3514,7 +3573,7 @@ mod tests {
         }
 
         #[test]
-        fn zipped_discs_are_refused() {
+        fn zipped_discs_of_an_unknown_console_are_not_listed() {
             let tmp = tempfile::tempdir().unwrap();
             let root = tmp.path().join("roms");
             // The `.bin` comes first: the refusal must not depend on entry order.
@@ -3535,12 +3594,12 @@ mod tests {
             );
             let mut lib = Library::open_in_memory().unwrap();
             let (report, _) = scan(&mut lib, &root);
-            for zip in ["Disc.zip", "Iso.zip"] {
-                assert!(
-                    has_error(&report, zip, "Les CD ne se lisent pas dans une archive"),
-                    "{report:?}"
-                );
-            }
+            // No folder and no DAT: the console is not known (design v8.1 §9.3.2).
+            assert_eq!(
+                (report.unclassified, report.errors.len()),
+                (2, 0),
+                "{report:?}"
+            );
             assert_eq!(
                 names(&lib.games().unwrap()),
                 [("megadrive".to_owned(), "Cart.zip".to_owned())]
@@ -4059,7 +4118,7 @@ mod tests {
         }
 
         #[test]
-        fn zipped_playstation_discs_are_refused() {
+        fn zipped_playstation_discs_without_folder_nor_dat_are_not_listed() {
             let tmp = tempfile::tempdir().unwrap();
             let roms = tmp.path().join("roms");
             let track = psx_track();
@@ -4071,12 +4130,11 @@ mod tests {
             let mut lib = Library::open_in_memory().unwrap();
             let (report, _) = scan(&mut lib, &roms);
             assert!(lib.games().unwrap().is_empty());
-            for zip in ["Ps.zip", "Eboot.zip"] {
-                assert!(
-                    has_error(&report, zip, "dans une archive"),
-                    "{zip}: {report:?}"
-                );
-            }
+            assert!(
+                has_error(&report, "Ps.zip", "sans fichier .cue"),
+                "{report:?}"
+            );
+            assert_eq!(report.unclassified, 1, "{report:?}");
         }
 
         #[test]

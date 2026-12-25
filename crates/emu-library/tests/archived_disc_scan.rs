@@ -14,8 +14,8 @@ use common::{Base, noise, set_mtime, write, zip_bytes};
 use emu_library::archive::{ArchiveEntryInfo, EntryAccess, MAX_ARCHIVE_FILE_BYTES};
 use emu_library::{
     ArchivedDisc, ArchivedDiscRefusal, Dat, DatEntry, DiscRegion, GameId, Identification,
-    LibraryError, MAX_DISC_ARCHIVE_BYTES, MAX_DISC_BYTES, archived_disc, read_archived_disc,
-    rewrite_cue,
+    LibraryError, MAX_DISC_ARCHIVE_BYTES, MAX_DISC_BYTES, TidyOptions, TidyPlan, TidyStatus,
+    archived_disc, read_archived_disc, rewrite_cue,
 };
 use sevenz::Method;
 
@@ -560,4 +560,337 @@ fn the_32x_mark_is_stored_for_an_unchanged_file_only() {
     file.set_modified(original).unwrap();
     assert!(fx.lib.set_needs_32x(id).unwrap());
     assert!(fx.game("Game.7z").needs_32x);
+}
+
+// ---- lot 4a: every console, anywhere, and the same answer from the scan and the tidy ----
+
+const SEGA_TRACK: &[u8] = b"SEGADISCSYSTEM  ";
+
+fn put(fx: &Base, format: Format, rel: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let path = fx.roms.join(format!("{rel}.{}", format.ext()));
+    write(&path, &format.pack(files));
+    path
+}
+
+fn error_of<'a>(report: &'a emu_library::ScanReport, stem: &str) -> Option<&'a str> {
+    report
+        .errors
+        .iter()
+        .find(|(p, _)| p.file_stem().unwrap() == stem)
+        .map(|(_, m)| m.as_str())
+}
+
+fn unfiled(report: &emu_library::ScanReport, stem: &str) -> bool {
+    report
+        .unclassified_paths
+        .iter()
+        .any(|p| p.file_stem().unwrap() == stem)
+}
+
+fn tidy_plan(fx: &Base) -> TidyPlan {
+    let options = TidyOptions::new(&fx.roms, &fx.dir.path().join("rangement")).unwrap();
+    fx.lib
+        .plan_tidy(&options, &AtomicBool::new(false), &mut |_| {})
+        .unwrap()
+}
+
+/// Path under `roms/` without extension, content of the archive, expected entry.
+type Filed<'a> = (&'a str, &'a [(&'a str, &'a [u8])], &'a str);
+
+/// A CD in its system folder, whatever it is made of.
+#[test]
+fn a_cd_in_the_folder_of_its_console_is_listed() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let data = noise(4704, 1);
+        let cue: [(&str, &[u8]); 2] = [("x.cue", CUE), ("x.bin", &data)];
+        let cases: [Filed<'_>; 8] = [
+            ("psx/sheet", &cue, "x.cue"),
+            ("3do/opera", &cue, "x.cue"),
+            ("psx/image", &[("d/a.iso", &data)], "d/a.iso"),
+            ("3do/image", &[("a.iso", &data)], "a.iso"),
+            ("megacd/image", &[("a.iso", &data)], "a.iso"),
+            ("psx/compressed", &[("a.chd", &data)], "a.chd"),
+            ("megacd/compressed", &[("a.chd", &data)], "a.chd"),
+            (
+                "psx/eboot",
+                &[("a.pbp", &data), ("readme.txt", b"hi")],
+                "a.pbp",
+            ),
+        ];
+        for (rel, files, _) in cases {
+            put(&fx, format, rel, files);
+        }
+        let report = fx.scan();
+        assert!(report.errors.is_empty(), "{format:?}: {report:?}");
+        assert_eq!((report.added, report.unclassified), (8, 0), "{report:?}");
+        let games = fx.lib.games().unwrap();
+        for (rel, _, main) in cases {
+            let (system, stem) = rel.split_once('/').unwrap();
+            let path = fx
+                .roms
+                .join(system)
+                .join(format!("{stem}.{}", format.ext()));
+            let g = games.iter().find(|g| g.path == path).unwrap();
+            assert_eq!(g.system, system, "{rel}");
+            assert_eq!(g.entry.as_deref(), Some(main), "{rel}");
+            assert_eq!(
+                (g.size, g.crc32),
+                (4704, Some(crc32fast::hash(&data))),
+                "{rel}"
+            );
+        }
+        assert_eq!(fx.scan().unchanged, 8, "{format:?}");
+    }
+}
+
+/// Outside its folder, the CRC32 and size of the first track decide; a name is not enough.
+#[test]
+fn outside_its_folder_the_first_track_names_the_console() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (psx, tdo, audio) = (noise(4704, 1), noise(7056, 2), noise(2352, 3));
+        fx.lib
+            .import_dat("psx", &redump("Foo (Europe)", &psx), None)
+            .unwrap();
+        fx.lib
+            .import_dat("3do", &redump("Bar (USA)", &tdo), None)
+            .unwrap();
+        put(&fx, format, "a", &disc_files(&psx, &audio));
+        put(&fx, format, "megadrive/b", &[("b.iso", &tdo)]);
+        put(&fx, format, "Bar (USA)", &[("b.chd", &audio)]);
+        put(&fx, format, "unknown", &[("x.cue", CUE), ("x.bin", &audio)]);
+        put(&fx, format, "eboot", &[("a.pbp", &audio)]);
+        // Two consoles claim its two tracks.
+        put(
+            &fx,
+            format,
+            "both",
+            &[("x.cue", CUE), ("1.bin", &psx), ("2.bin", &tdo)],
+        );
+        let report = fx.scan();
+        assert!(report.errors.is_empty(), "{format:?}: {report:?}");
+        let a = fx.game(&format!("a.{}", format.ext()));
+        assert_eq!(
+            (a.system.as_str(), a.title.as_str()),
+            ("psx", "Foo (Europe)")
+        );
+        assert_eq!(a.identification, Identification::Crc32Size);
+        let b = fx.game(&format!("b.{}", format.ext()));
+        assert_eq!((b.system.as_str(), b.title.as_str()), ("3do", "Bar (USA)"));
+        assert_eq!(fx.lib.games().unwrap().len(), 2);
+        for stem in ["Bar (USA)", "unknown", "eboot", "both"] {
+            assert!(unfiled(&report, stem), "{stem}: {report:?}");
+        }
+        assert_eq!(report.unclassified, 4);
+        assert_eq!(fx.scan().unchanged, 2, "{format:?}");
+    }
+}
+
+#[test]
+fn tracks_without_a_cue_are_refused() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let (data, audio) = (noise(4704, 1), noise(2352, 2));
+        let mut sega = SEGA_TRACK.to_vec();
+        sega.resize(4704, 0);
+        fx.lib
+            .import_dat("psx", &redump("Foo (Europe)", &data), None)
+            .unwrap();
+        put(
+            &fx,
+            format,
+            "listed",
+            &[("t (Track 1).bin", &data), ("t (Track 2).bin", &audio)],
+        );
+        put(&fx, format, "psx/inside", &[("a.bin", &data)]);
+        put(&fx, format, "header", &[("a.bin", &sega)]);
+        let report = fx.scan();
+        assert!(fx.lib.games().unwrap().is_empty(), "{format:?}: {report:?}");
+        for stem in ["listed", "inside", "header"] {
+            assert_eq!(
+                error_of(&report, stem),
+                Some(ArchivedDiscRefusal::TrackWithoutCue.message()),
+                "{format:?} {stem}: {report:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn several_cds_are_refused_wherever_the_archive_is() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let data = noise(4704, 1);
+        for rel in ["two", "psx/two", "3do/two"] {
+            put(&fx, format, rel, &[("a.iso", &data), ("b.iso", &data)]);
+        }
+        let report = fx.scan();
+        assert!(fx.lib.games().unwrap().is_empty(), "{format:?}");
+        assert_eq!(report.errors.len(), 3, "{report:?}");
+        for (_, message) in &report.errors {
+            assert_eq!(message, ArchivedDiscRefusal::SeveralDiscs.message());
+        }
+    }
+}
+
+/// What the tidy must say of the archive the scan gave that answer for.
+#[derive(Debug, Clone, Copy)]
+enum Answer {
+    Game(&'static str),
+    Refused(ArchivedDiscRefusal),
+    Unfiled,
+}
+
+/// Where the archive goes, what it holds and the answer expected.
+type Case<'a> = (&'a str, Vec<(&'a str, &'a [u8])>, Answer);
+
+#[test]
+fn the_scan_and_the_tidy_give_the_same_answer() {
+    use Answer::{Game, Refused, Unfiled};
+    use ArchivedDiscRefusal::{SameName, SeveralDiscs, TrackWithoutCue};
+    let (mega, psx, tdo) = (noise(4704, 1), noise(7056, 2), noise(9408, 3));
+    let other = noise(2352, 4);
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "mega",
+            vec![("x.cue", CUE), ("x.bin", &mega)],
+            Game("megacd"),
+        ),
+        ("psx", disc_files(&psx, &other).to_vec(), Game("psx")),
+        ("opera", vec![("x.iso", &tdo)], Game("3do")),
+        (
+            "psx/filed",
+            vec![("x.cue", CUE), ("x.bin", &other)],
+            Game("psx"),
+        ),
+        ("3do/filed", vec![("x.chd", &other)], Game("3do")),
+        ("megacd/filed", vec![("x.iso", &other)], Game("megacd")),
+        // Its folder wins over the DAT of another console.
+        (
+            "3do/elsewhere",
+            vec![("x.cue", CUE), ("x.bin", &psx)],
+            Game("3do"),
+        ),
+        ("unknown", vec![("x.cue", CUE), ("x.bin", &other)], Unfiled),
+        ("Foo (Europe)", vec![("x.chd", &other)], Unfiled),
+        (
+            "cues",
+            vec![
+                ("a.cue", CUE),
+                ("a.bin", &psx),
+                ("b.cue", CUE),
+                ("b.bin", &tdo),
+            ],
+            Refused(SeveralDiscs),
+        ),
+        (
+            "cue and chd",
+            vec![("a.cue", CUE), ("a.bin", &psx), ("a.chd", &other)],
+            Refused(SeveralDiscs),
+        ),
+        (
+            "psx/images",
+            vec![("a.iso", &psx), ("b.iso", &tdo)],
+            Refused(SeveralDiscs),
+        ),
+        (
+            "names",
+            vec![("a.cue", CUE), ("x/t.bin", &psx), ("y/T.bin", &tdo)],
+            Refused(SameName),
+        ),
+        (
+            "bare",
+            vec![("a (Track 1).bin", &psx)],
+            Refused(TrackWithoutCue),
+        ),
+        (
+            "bare two",
+            vec![("a.bin", &mega), ("b.bin", &other)],
+            Refused(TrackWithoutCue),
+        ),
+    ];
+    for format in BOTH {
+        for (rel, files, answer) in &cases {
+            let mut fx = Base::in_memory();
+            for (system, data) in [("megacd", &mega), ("psx", &psx), ("3do", &tdo)] {
+                fx.lib
+                    .import_dat(system, &redump("Foo (Europe)", data), None)
+                    .unwrap();
+            }
+            let path = put(&fx, format, rel, files);
+            let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            let what = format!("{format:?} {rel}");
+
+            let plan = tidy_plan(&fx);
+            let report = fx.scan();
+            let games = fx.lib.games().unwrap();
+            let unit = plan.units.first();
+            // Already under the folder of its console: nothing to tidy.
+            let filed = ["psx/", "3do/", "megacd/"]
+                .iter()
+                .any(|f| rel.starts_with(f));
+            if filed {
+                assert!(plan.units.is_empty(), "{what}: {:?}", plan.units);
+            }
+            match answer {
+                Game(system) => {
+                    assert_eq!(games.len(), 1, "{what}: {report:?}");
+                    assert_eq!(games[0].system, *system, "{what}");
+                    if !filed {
+                        let unit = unit.unwrap_or_else(|| panic!("{what}: no unit"));
+                        assert!(
+                            matches!(unit.status, TidyStatus::Sure(_)),
+                            "{what}: {unit:?}"
+                        );
+                        assert_eq!(unit.system.as_deref(), Some(*system), "{what}");
+                    }
+                }
+                Refused(refusal) => {
+                    assert!(games.is_empty(), "{what}");
+                    assert_eq!(error_of(&report, &stem), Some(refusal.message()), "{what}");
+                    if !filed {
+                        let unit = unit.unwrap_or_else(|| panic!("{what}: no unit"));
+                        assert_eq!(unit.status, TidyStatus::Unknown, "{what}: {unit:?}");
+                        assert!(unit.moves.is_empty(), "{what}");
+                    }
+                }
+                Unfiled => {
+                    assert!(games.is_empty(), "{what}: {games:?}");
+                    assert!(unfiled(&report, &stem), "{what}: {report:?}");
+                    let unit = unit.unwrap_or_else(|| panic!("{what}: no unit"));
+                    assert!(
+                        !matches!(unit.status, TidyStatus::Sure(_)),
+                        "{what}: {unit:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Between 1 and 2 GiB, the tidy reads the archive of a CD as the scan does.
+#[test]
+fn the_tidy_sees_a_large_cd_archive_as_the_scan_does() {
+    let mut fx = Base::in_memory();
+    let (data, audio) = (noise(4704, 1), noise(2352, 2));
+    fx.lib
+        .import_dat("psx", &redump("Foo (Europe)", &data), None)
+        .unwrap();
+    // Trailing bytes are harmless in a .7z; the file stays sparse.
+    let path = put(&fx, Format::SevenZ, "big", &disc_files(&data, &audio));
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_len(MAX_ARCHIVE_FILE_BYTES + 1).unwrap();
+    drop(file);
+    let plan = tidy_plan(&fx);
+    let report = fx.scan();
+    assert_eq!(fx.game("big.7z").system, "psx", "{report:?}");
+    assert_eq!(plan.units.len(), 1);
+    assert_eq!(
+        plan.units[0].system.as_deref(),
+        Some("psx"),
+        "{:?}",
+        plan.units
+    );
+    assert!(matches!(plan.units[0].status, TidyStatus::Sure(_)));
 }
