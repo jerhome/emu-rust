@@ -730,10 +730,10 @@ impl<'a> Work<'a> {
             let fixed = fix(&text, &tracks).map_err(|reason| self.bad_sheet(reason))?;
             let cited: BTreeSet<usize> = fixed.cited.into_iter().collect();
             if cited.is_empty() || cited.last() >= Some(&tracks.len()) {
-                return Err(self.bad_sheet("the .cue file cites no track"));
+                return Err(self.bad_sheet("the .cue file references no track"));
             }
             if cited.len() > MAX_TRACKS {
-                return Err(self.bad_sheet("the .cue file cites more than 99 tracks"));
+                return Err(self.bad_sheet("the .cue file references more than 99 tracks"));
             }
             create_new(&dir.join(&plan.files[0].name))
                 .and_then(|mut out| {
@@ -748,7 +748,7 @@ impl<'a> Work<'a> {
                     fs::remove_file(dir.join(name)).map_err(|e| error(write_error(e)))?;
                     crash::step();
                     written[k + 1] = None;
-                    tracing::info!("not cited by the .cue, left out of the CD: {name}");
+                    tracing::info!("not referenced by the .cue, left out of the CD: {name}");
                 }
             }
         }

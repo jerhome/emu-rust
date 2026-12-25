@@ -178,7 +178,7 @@ pub struct Emulator {
     pub(crate) state_root: PathBuf,
     pub(crate) cache_root: PathBuf,
     pub(crate) archive_cache_bytes: u64,
-    cache_over_limit: Option<u64>,
+    pub(crate) cache_over_limit: Option<u64>,
     /// SRAM as last restored or written; `flush_sram` writes only when the core's copy differs.
     sram_snapshot: Vec<u8>,
     /// Holds the file extracted from an archive. Never read: its drop removes the folder. Declared after `core`, so
@@ -701,7 +701,9 @@ impl Emulator {
     }
 
     /// Same as [`PreparedLaunch::over_limit`], for the copies the load made itself: after [`Self::load_prepared`],
-    /// `None` for those of the preparation, whose caller already knows.
+    /// `None` for those of the preparation, whose caller already knows. A disk added from the menu
+    /// ([`crate::Disks::add`]) that does not fit either sets it too: it is the last overflow of the session, which an
+    /// addition that fits, or that needs no room, leaves as it was.
     pub fn cache_over_limit(&self) -> Option<u64> {
         self.cache_over_limit
     }

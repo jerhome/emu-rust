@@ -1007,6 +1007,31 @@ fn a_load_that_made_the_copies_itself_says_when_they_exceed_the_cache() {
     assert_eq!(emu.cache_over_limit(), None);
 }
 
+#[test]
+fn a_disk_added_from_the_menu_says_when_it_exceeds_the_cache() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let held = one_disk(&bench, "Held", 1);
+    let archived = |name: &str, fill: u8| {
+        let disk = format!("{name}.st");
+        let bytes = sevenz::write(Method::Lzma2, true, &[(&disk, &[fill; DISK])], &[]);
+        bench.put(&format!("{name}.7z"), &bytes)
+    };
+    let mut emu = load_within(&bench, &core, &held, u64::MAX);
+    emu.disks().unwrap().add(&archived("Fits", 2)).unwrap();
+    assert_eq!(emu.cache_over_limit(), None);
+    drop(emu);
+    let mut emu = load_within(&bench, &core, &held, 1);
+    assert_eq!(emu.cache_over_limit(), None);
+    emu.disks().unwrap().add(&archived("Over", 3)).unwrap();
+    let over = emu.cache_over_limit();
+    assert!(over.is_some_and(|total| total >= DISK as u64), "{over:?}");
+    // Nothing to make room for: the last overflow is still the one of the session.
+    let plain = bench.put("Plain.st", &[4; DISK]);
+    emu.disks().unwrap().add(&plain).unwrap();
+    assert_eq!(emu.cache_over_limit(), over);
+}
+
 /// Playing without writing on the disks leaves them as they were: only the state says that the game needs them.
 #[test]
 fn a_state_keeps_the_disks_it_was_made_with() {
