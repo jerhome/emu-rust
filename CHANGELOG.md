@@ -5,8 +5,8 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage :
 ## [8.1.1] - Non publié
 
 CD de console archivés (#22). Guide d'essai : `docs/guide-essai-8.1.1.md`. La base de la bibliothèque reste au schéma v8
-(aucune migration) ; un scan fait ensuite par une 8.1.0 ou plus ancienne retire les CD archivés de la bibliothèque, sans
-toucher aux fichiers ni aux sauvegardes.
+(aucune migration) ; un scan fait ensuite par une 8.1.0 ou plus ancienne retire les CD archivés de la bibliothèque, avec
+leurs favoris, leur historique de jeu et leurs jaquettes, sans toucher aux fichiers ni aux sauvegardes.
 
 ### Ajouté
 
