@@ -18,7 +18,10 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Étape 3, à faire** : textes communs, puis ui 1 (`../emu-rust-wt82`) et ui 2 (`../emu-rust-wt82b`) en parallèle, puis ui 3.
   Points à reprendre : contrat, §9.
 - **Étape 5** : script de captures prêt sur OVH, `~/captures-8.2/` (jamais lancé), avec la liste des écrans non couverts.
-- **8.3 (#24)** : spec prête, code sur le PC après la fusion de la 8.2 dans `main`.
+- **Limites connues de l'étape 2** : à la manette, la grille de la bibliothèque ne laisse pas atteindre les Réglages ni le
+  pied de page (repris par la 8.3) ; l'assistant et le menu en jeu, si. Une capture `--dump-window` sur un dossier de données
+  neuf crée la base : l'installation passe ensuite pour existante, donc en français.
+- **8.3 (#24)** : jaquettes commencées sur le PC le 2026-12-25, écrans à attendre ; spec prête, code sur le PC après la fusion de la 8.2 dans `main`.
 - README (feuille de route) mis à jour aussi sur `main` (`0acd956`), même contenu.
 
 ## État au 2026-12-25 — v8.1.1 publiée, essai réel fait
