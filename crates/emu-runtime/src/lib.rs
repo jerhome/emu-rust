@@ -70,6 +70,7 @@ pub use crate::frame::{FrameRgba, convert_frame};
 pub use crate::gl::{GlWindow, Scaling};
 pub use crate::identity::{GameIdentity, IdentityNotice, IdentityRequest, SaveScope};
 pub use crate::identity::{RelocateReport, relocate_identities};
+pub use crate::identity::{SaveNamePreview, preview_save_name};
 pub use crate::identity::{identity_request_for, resolve_game_identity};
 pub use crate::input::{
     AnalogStick, InputBackend, InputFrame, KeyboardState, MAX_PORTS, MouseButton, MouseState,

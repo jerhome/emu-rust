@@ -3,7 +3,7 @@
 //! verified) and benefit come from `emu_assets::cores::firmware_advice` (`cores.toml`, md5 of `firmware.toml`) or, for a custom system,
 //! `firmware_advice_from_info` (the `.info` of the core, minus the files the user ignored).
 //! Advice only: nothing is downloaded (ADR 0005), the button opens the existing BIOS import. Computed once per
-//! selected game (a directory read), never per frame. The only notice of the library: nothing is announced « once
+//! selected game, never per frame. The only notice of the library: nothing is announced « once
 //! per core and file ».
 
 use emu_assets::cores::{
@@ -11,14 +11,13 @@ use emu_assets::cores::{
     FirmwareVariant, firmware_advice, firmware_advice_from_info,
 };
 use emu_library::{Game, SystemKind};
-use emu_runtime::identity_request_for;
+use emu_runtime::{SaveNamePreview, identity_request_for, preview_save_name};
 
 use std::collections::BTreeMap;
 
 use super::{LibraryUi, cd32x, grid, text};
-use crate::content::{content_spec, game_key};
-use crate::game_identity::resolve_game;
-use crate::game_options::{GameOptions, game_options_dir, game_options_path};
+use crate::content::content_spec;
+use crate::game_options::{GameOptions, game_options_path};
 use crate::{GameContent, cores_ui};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,30 +86,35 @@ impl LibraryUi {
         self.advice = None;
     }
 
-    /// Options of the game under `core`, as the launch reads them, without writing anything for a game never
-    /// played: resolving an identity registers it, which looking at a game must not do. A played game is already
-    /// registered (its file may bear a homonym's name, or the one it had before being renamed).
+    /// Options of the game under `core`, under the name a launch would give it. Nothing is written: looking at a
+    /// game must not register it in the registry of a core.
     fn banner_game_options(
         &self,
-        game: &Game,
         prefs: &CorePreferences,
         core: &CoreId,
         content: &GameContent,
     ) -> BTreeMap<String, String> {
-        let dir = game_options_dir(&self.dirs.game_options, core.as_str());
-        if !dir.is_dir() {
-            return BTreeMap::new();
-        }
         let spec = content_spec(core.as_str(), content, prefs);
-        let path = if game.play_count > 0 {
-            resolve_game(core.as_str(), spec, &self.dirs).options_path
-        } else {
-            let saves = self.dirs.saves.join(core.as_str());
-            let states = self.dirs.states.join(core.as_str());
-            let identity = identity_request_for(&spec, &saves, &states).fallback_identity();
-            game_options_path(&self.dirs.game_options, core.as_str(), game_key(&identity))
+        let saves = self.dirs.saves.join(core.as_str());
+        let states = self.dirs.states.join(core.as_str());
+        let path = |name: &str| game_options_path(&self.dirs.game_options, core.as_str(), name);
+        let file = match preview_save_name(&identity_request_for(&spec, &saves, &states)) {
+            SaveNamePreview::Name(name) => Some(path(&name)),
+            SaveNamePreview::Homonym {
+                save_name,
+                inherits_from,
+            } => {
+                let own = path(&save_name);
+                if own.exists() {
+                    Some(own)
+                } else {
+                    inherits_from.map(|name| path(&name))
+                }
+            }
+            SaveNamePreview::Undecided { likely } => likely.map(|name| path(&name)),
         };
-        GameOptions::load(&path).options.core_options
+        file.map(|f| GameOptions::load(&f).options.core_options)
+            .unwrap_or_default()
     }
 
     fn compute_banner(&self, game: &Game) -> Option<Banner> {
@@ -149,16 +153,12 @@ impl LibraryUi {
             // Variant and inputs of the launch: the same first file and core options.
             let content =
                 crate::computer::dos::game_content(game, system.kind == SystemKind::Computer, None);
-            let global = self
-                .config
-                .core_options
-                .get(core.as_str())
-                .cloned()
-                .unwrap_or_default();
-            // Only a model table (Amiga) depends on the game's options; reading them may resolve its identity.
-            let kind = prefs.required_firmware(&core, &database).map(|r| r.variant);
+            let global = self.global_core_options(&core);
+            // Only a model table (Amiga) depends on the game's options.
+            let table = prefs.required_firmware(&core, &database);
+            let kind = table.map(|r| r.variant);
             let options = if kind == Some(FirmwareVariant::Model) {
-                self.banner_game_options(game, &prefs, &core, &content)
+                self.banner_game_options(&prefs, &core, &content)
             } else {
                 BTreeMap::new()
             };
@@ -166,15 +166,22 @@ impl LibraryUi {
             let first_file = content
                 .first()
                 .filter(|_| !(kind == Some(FirmwareVariant::Region) && game.is_dir));
-            let (_, variant) = crate::launch_firmware::table_variant(
+            let mut variant = crate::launch_firmware::table_variant(
                 &prefs,
                 &core,
-                &database,
+                kind,
                 first_file,
                 game.region,
                 &global,
                 &options,
             );
+            // A model without a Kickstart of its own (CD32): the launch takes the default of the table, whereas
+            // an unknown region leaves every file of its table acceptable.
+            if let Some(req) = table.filter(|r| r.variant == FirmwareVariant::Model)
+                && !variant.as_ref().is_some_and(|v| req.files.contains_key(v))
+            {
+                variant = Some(req.default.clone());
+            }
             firmware_advice(
                 &prefs,
                 &core,

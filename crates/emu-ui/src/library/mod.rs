@@ -23,6 +23,7 @@ pub(crate) mod tidy;
 mod wizard;
 mod worker;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -545,6 +546,8 @@ impl LibraryUi {
             Ok(games) => self.games = games,
             Err(e) => self.set_status(text::db_error(&e.to_string()), Level::Error),
         }
+        // A game keeps its id when its file is renamed: its name tags may have changed.
+        self.forget_firmware_banner();
         self.refilter(keep);
     }
 
@@ -1017,6 +1020,15 @@ impl LibraryUi {
         }
     }
 
+    /// Core options of the global settings for `core`.
+    fn global_core_options(&self, core: &CoreId) -> BTreeMap<String, String> {
+        self.config
+            .core_options
+            .get(core.as_str())
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The single 3.0 check of `core` for this launch (design v3.0 §3.5.5, v6.0 §2.2), gated as in 2.1 (unknown
     /// region + another BIOS present ⇒ launch). `None`: the core has neither a table nor a built-in ROM.
     fn firmware_decision(
@@ -1032,12 +1044,7 @@ impl LibraryUi {
             .unwrap_or_else(|| crate::content::content_spec(core.as_str(), &args.content, prefs));
         let resolved = crate::game_identity::resolve_game(core.as_str(), spec, &self.dirs);
         let loaded = crate::game_options::GameOptions::load(&resolved.options_path);
-        let global = self
-            .config
-            .core_options
-            .get(core.as_str())
-            .cloned()
-            .unwrap_or_default();
+        let global = self.global_core_options(core);
         let database = emu_library::system(&args.system_id).map(|s| s.core_key());
         let lf = check_launch_firmware(
             &self.dirs.system,

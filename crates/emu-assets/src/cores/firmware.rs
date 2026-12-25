@@ -503,7 +503,7 @@ const FALLBACK_BENEFIT: &str = "BIOS d'origine : meilleure compatibilité que le
 pub enum AdviceNeed {
     /// File of a `required_firmware` table without `fallback`: the game does not run without it.
     Required,
-    /// A file that makes the core better (`firmware_enhancements`: fallback tables, `optional_firmware`).
+    /// A file that makes the core better (`required_firmware` table with a `fallback`, `optional_firmware`).
     Improves,
 }
 

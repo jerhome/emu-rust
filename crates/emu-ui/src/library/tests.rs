@@ -2388,14 +2388,11 @@ fn amiga_banner_and_launch_agree_on_the_model_of_the_options() {
     assert_eq!(asked(&mut h), one("kick40068.A4000"));
     assert_eq!(launch_wants(&mut h).as_deref(), Some("kick40068.A4000"));
 
-    // The game's own options win, for a game never launched and for one already played.
-    for played in [0, 1] {
-        let mut h = amiga_harness("Game.adf", &[]);
-        h.ui.games[0].play_count = played;
-        write_model_option(&h.ui.dirs, "Game", "A600");
-        assert_eq!(asked(&mut h), one("kick40063.A600"), "played {played}");
-        assert_eq!(launch_wants(&mut h).as_deref(), Some("kick40063.A600"));
-    }
+    // The game's own options win.
+    let mut h = amiga_harness("Game.adf", &[]);
+    write_model_option(&h.ui.dirs, "Game", "A600");
+    assert_eq!(asked(&mut h), one("kick40063.A600"));
+    assert_eq!(launch_wants(&mut h).as_deref(), Some("kick40063.A600"));
 }
 
 #[test]
@@ -2413,7 +2410,6 @@ fn amiga_banner_reads_the_options_of_a_homonym_under_its_own_name() {
     }
     write_model_option(&h.ui.dirs, "Game", "A600");
     write_model_option(&h.ui.dirs, "Game (2)", "A4030");
-    h.ui.games[0].play_count = 1;
     assert_eq!(asked(&mut h), one("kick40068.A4000"));
 }
 
@@ -2466,13 +2462,12 @@ fn amiga_banner_goes_away_after_the_import() {
     assert_eq!(asked(&mut h), None);
 }
 
-/// One PlayStation game already played, selected, its core having per-game options; no BIOS.
+/// One PlayStation game, selected, its core having per-game options; no BIOS.
 fn psx_harness(path: &str, is_dir: bool) -> Harness {
     let mut h = harness(false);
     let mut psx = game(1, "psx", "unused", None);
     psx.path = h._tmp.path().join(path);
     psx.title = "Game".into();
-    psx.play_count = 1;
     psx.is_dir = is_dir;
     if is_dir {
         std::fs::create_dir_all(&psx.path).unwrap();
@@ -2498,4 +2493,103 @@ fn region_banner_never_touches_the_identity_registry() {
 fn region_banner_takes_no_region_from_a_folder_name() {
     let mut h = psx_harness("Game (Japan)", true);
     assert_eq!(asked(&mut h).map(|(_, files)| files), Some(3));
+}
+
+/// Every file under `saves/`, `states/` and `game-options/`, with its content.
+fn tree(dirs: &DataDirs) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                out.push((path.clone(), Vec::new()));
+                walk(&path, out);
+            } else {
+                out.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for dir in [&dirs.saves, &dirs.states, &dirs.game_options] {
+        walk(dir, &mut out);
+    }
+    out.sort();
+    out
+}
+
+/// Registers another `Game.adf`, then gives it the `A600` model in its options.
+fn register_another_game_of_the_same_name(h: &Harness) {
+    let other = h._tmp.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let other = other.join("Game.adf");
+    std::fs::write(&other, vec![1u8; 2048]).unwrap();
+    let prefs = cores_ui::preferences(&h.ui.config.cores);
+    let spec = crate::content::content_spec("puae", &GameContent::Files(vec![other]), &prefs);
+    crate::game_identity::resolve_game("puae", spec, &h.ui.dirs);
+    write_model_option(&h.ui.dirs, "Game", "A600");
+}
+
+#[test]
+fn amiga_banner_of_a_game_played_with_another_core_writes_nothing() {
+    let mut h = amiga_harness("Game.adf", &[]);
+    h.ui.games[0].play_count = 3;
+    write_model_option(&h.ui.dirs, "Another game", "A600");
+    let before = tree(&h.ui.dirs);
+    assert_eq!(asked(&mut h), one("kick34005.A500"));
+    assert_eq!(tree(&h.ui.dirs), before);
+}
+
+#[test]
+fn amiga_banner_of_a_new_homonym_ignores_the_options_of_the_other_game() {
+    let mut h = amiga_harness("Game.adf", &[]);
+    register_another_game_of_the_same_name(&h);
+    assert_eq!(asked(&mut h), one("kick34005.A500"));
+    assert_eq!(launch_wants(&mut h).as_deref(), Some("kick34005.A500"));
+}
+
+/// Files of the bare name older than the registry were shared: the launch copies their options to the homonym.
+#[test]
+fn amiga_banner_of_a_new_homonym_reads_the_options_it_will_inherit() {
+    let mut h = amiga_harness("Game.adf", &[]);
+    let saves = h.ui.dirs.saves.join("puae");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("Game.srm"), b"sram").unwrap();
+    register_another_game_of_the_same_name(&h);
+    assert_eq!(asked(&mut h), one("kick40063.A600"));
+    assert_eq!(launch_wants(&mut h).as_deref(), Some("kick40063.A600"));
+}
+
+/// `CD32` is no model of the Kickstart table: the launch takes the default of the table.
+#[test]
+fn amiga_banner_of_a_model_without_kickstart_asks_the_default_one() {
+    let mut h = amiga_harness("Game (CD32).adf", &[]);
+    assert_eq!(asked(&mut h), one("kick34005.A500"));
+    assert_eq!(launch_wants(&mut h).as_deref(), Some("kick34005.A500"));
+}
+
+#[test]
+fn amiga_banner_is_computed_again_after_a_scan() {
+    let mut h = harness(false);
+    h.ui.known_firmware = KnownFirmware::default();
+    let root = h._tmp.path().join("amiga");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("Game.adf"), vec![7u8; 1024]).unwrap();
+    let options = ScanOptions {
+        roots: vec![root.clone()],
+        ..ScanOptions::default()
+    };
+    let scan = |h: &mut Harness| {
+        let db = h.ui.db.as_mut().unwrap();
+        db.scan(&options, &AtomicBool::new(false), &mut |_| {})
+            .unwrap();
+        h.ui.reload_games();
+    };
+    scan(&mut h);
+    let amiga = h.ui.games.iter().find(|g| g.system == "amiga").unwrap().id;
+    h.ui.refilter(Some(amiga));
+    assert_eq!(asked(&mut h), one("kick34005.A500"));
+
+    std::fs::rename(root.join("Game.adf"), root.join("Game (AGA).adf")).unwrap();
+    scan(&mut h);
+    assert_eq!(h.ui.selected_game().unwrap().id, amiga, "same game");
+    assert_eq!(asked(&mut h), one("kick40068.A1200"));
 }

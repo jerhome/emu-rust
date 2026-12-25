@@ -11,13 +11,19 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Pas essayé à la main** : écriture sur une disquette puis relance, sauvegarde dans un jeu DOS, annulation du
   rangement, Windows.
 - **8.1.1** (branche `wip-8.1.1`, worktree `../emu-rust-wt811`) : #20 trié le 2026-12-25, séparé puis fermé.
-  - **#21** : bandeau des BIOS qui demande tous les Kickstart, pas seulement celui du jeu.
+  - **#21 fait** (2026-12-25 14:58) : le bandeau ne demande que le fichier du modèle ou de la région du jeu. Relu
+    (`code-review`, puis `reviewer` opus), `check.sh` vert sur OVH ; bandeau pas revu à l'écran. Nouveau dans
+    `emu-runtime` : `preview_save_name`, le nom de sauvegarde d'un jeu sans rien écrire. Limites notées :
+    - disquette inscrite puis supprimée, autre disquette de même taille jamais lancée : le bandeau peut ignorer les
+      options du jeu, ou lire celles de son homonyme (le lancement reste juste) ;
+    - quelques accès disque sur le fil de l'interface à chaque sélection d'un jeu Amiga (partage réseau lent) ;
+    - `docs/design/v7.5-finition-pc.md` §8 décrit encore l'ancienne règle du bandeau.
   - **#22** : CD archivés, spec et ticket unique (8 étapes à cocher en commentaire). Décisions : ADR 0027, « 8.1.1 »,
     et grill 8.1, tour 3.
 - « FILE NOT FOUND » sur Maniac Mansion C64 : mauvaise face insérée, pas un défaut (utilisateur, 2026-12-25).
 - Maniac Mansion Amiga ne démarre pas sur le Mac, en `.7z` comme décompressé : pas un défaut du `.7z`.
 - **v8.1.0 publiée** le 2026-12-25 (tag sur 88d1234, posé par l'utilisateur), CI verte ; #19 et #14 fermés.
-- **Suite** : finir le #21, puis `/clear` et `/mattpocock-skills:implement #22`. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
+- **Suite** : `/clear` et `/mattpocock-skills:implement #22`. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 
