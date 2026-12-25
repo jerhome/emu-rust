@@ -44,5 +44,8 @@ Une ligne du Journal est la même dans la page Journal, le fichier `logs/emu-rus
 - L'interface française perd des explications qu'elle donne aujourd'hui en français (archive protégée par un mot de
   passe, raisons du rapport de rangement) : elles passent en anglais. Une cause peut être traduite plus tard, une par
   une.
+- **Exception, 2026-12-26** : quand `emu-ui` écrit lui-même la phrase (type d'erreur reconnu), surtout avec un conseil
+  (cache trop petit, disque plein, CD en archive refusé), elle a ses deux versions, comme tout texte de l'interface. Seul le
+  texte libre venu d'une autre crate, du système ou d'un core reste en anglais.
 - Un conseil qui demande une action de l'utilisateur ne peut plus être donné seulement au Journal : `emu-ui` l'affiche
   aussi à l'écran, traduit.

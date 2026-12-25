@@ -151,10 +151,11 @@ pub const NOTHING_TO_DO: Tr = Tr::new(
 );
 
 pub fn summary(l: Lang, units: usize, files: usize, bytes: u64, dirs: usize) -> String {
+    let [game, file, folder] = [units, files, dirs].map(|n| plural(l, n as u64));
     tr!(
         l,
         "Cochés : {units} jeu(x), {files} fichier(s), {} · {dirs} dossier(s) de destination",
-        "Checked: {units} game(s), {files} file(s), {} · {dirs} destination folder(s)",
+        "Checked: {units} game{game}, {files} file{file}, {} · {dirs} destination folder{folder}",
         crate::ui::text::format_size(l, bytes)
     )
 }
@@ -387,10 +388,11 @@ pub fn bulk_line(l: Lang, extension: &str, n: usize) -> String {
 }
 
 pub fn bulk_done(l: Lang, n: u32, extension: &str, system: &str) -> String {
+    let s = plural(l, n.into());
     tr!(
         l,
         "{n} fichier(s) .{} rangé(s) vers {}",
-        "{n} .{} file(s) assigned to {}",
+        "{n} .{} file{s} assigned to {}",
         clean(extension),
         system_name(system)
     )
@@ -573,12 +575,13 @@ pub const UNDO_CONFIRM_YES: Tr =
 pub const UNDO_CONFIRM_NO: Tr = Tr::new("Non, garder le rangement", "No, keep it");
 
 pub fn undo_confirm(l: Lang, moved: u64, unix: i64) -> String {
+    let s = plural(l, moved);
     tr!(
         l,
         "Annuler le rangement du {} ({moved} fichier(s) déplacé(s)) ? Les jeux reviennent à leur place \
          d'origine. Une seule annulation est possible, et elle ne peut pas être arrêtée en cours de \
          route.",
-        "Undo the reorganization of {} ({moved} file(s) moved)? The games go back to their original place. \
+        "Undo the reorganization of {} ({moved} file{s} moved)? The games go back to their original place. \
          Only one undo is possible, and it cannot be stopped along the way.",
         local_date(l, unix)
     )
@@ -590,11 +593,12 @@ pub const STOP_RUN: Tr = Tr::new(
 );
 
 pub fn last_tidy(l: Lang, moved: u64, unix: i64) -> String {
+    let s = plural(l, moved);
     let date = local_date(l, unix);
     tr!(
         l,
         "Dernier rangement : {date}, {moved} fichier(s) déplacé(s).",
-        "Last reorganization: {date}, {moved} file(s) moved."
+        "Last reorganization: {date}, {moved} file{s} moved."
     )
 }
 
@@ -613,17 +617,18 @@ fn local_date(l: Lang, unix: i64) -> String {
 }
 
 pub fn running(l: Lang, kind_undo: bool, done: u64, total: u64) -> String {
+    let s = plural(l, total);
     if kind_undo {
         tr!(
             l,
             "Annulation du rangement… {done} / {total} jeu(x)",
-            "Undoing the reorganization… {done} / {total} game(s)"
+            "Undoing the reorganization… {done} / {total} game{s}"
         )
     } else {
         tr!(
             l,
             "Rangement… {done} / {total} jeu(x)",
-            "Organizing… {done} / {total} game(s)"
+            "Organizing… {done} / {total} game{s}"
         )
     }
 }
@@ -850,26 +855,33 @@ pub const SWITCH_UNDOABLE: Tr = Tr::new(
 );
 
 pub fn switch_units(l: Lang, units: usize, files: usize) -> String {
+    let [game, file] = [units, files].map(|n| plural(l, n as u64));
     tr!(
         l,
         "{units} jeu(x) à déplacer ({files} fichier(s)).",
-        "{units} game(s) to move ({files} file(s))."
+        "{units} game{game} to move ({files} file{file})."
     )
 }
 
 pub fn switch_frozen(l: Lang, n: usize, official: &str) -> String {
+    let s = plural(l, n as u64);
     tr!(
         l,
         "{n} jeu(x) que {official} ne reconnaît pas : gardés, masqués, jusqu'à « Oublier ses jeux » (Réglages).",
-        "{n} game(s) that {official} does not recognize: kept, hidden, until \"Forget its games\" (Settings)."
+        "{n} game{s} that {official} does not recognize: kept, hidden, until \"Forget its games\" (Settings)."
     )
 }
 
 pub fn switch_ignored(l: Lang, n: usize, custom_id: &str, official: &str) -> String {
+    let (s, stay, them) = if n == 1 {
+        ("", "stays", "it")
+    } else {
+        ("s", "stay", "them")
+    };
     tr!(
         l,
         "{n} fichier(s) restent dans roms/{custom_id}/ : {official} ne les reconnaît pas.",
-        "{n} file(s) stay in roms/{custom_id}/: {official} does not recognize them."
+        "{n} file{s} {stay} in roms/{custom_id}/: {official} does not recognize {them}."
     )
 }
 
@@ -890,10 +902,15 @@ pub fn switch_undone(l: Lang, custom: &str) -> String {
 }
 
 pub fn switch_incomplete(l: Lang, n: usize, custom_id: &str) -> String {
+    let (s, are, them) = if n == 1 {
+        ("", "is", "it")
+    } else {
+        ("s", "are", "them")
+    };
     tr!(
         l,
         "Bascule incomplète : {n} jeu(x) restent dans roms/{custom_id}/ ; résolvez-les puis relancez la bascule.",
-        "Switch incomplete: {n} game(s) are still in roms/{custom_id}/; sort them out, then start the switch again."
+        "Switch incomplete: {n} game{s} {are} still in roms/{custom_id}/; sort {them} out, then start the switch again."
     )
 }
 
@@ -997,12 +1014,13 @@ pub fn switch_undo_recreated(l: Lang, id: &str) -> String {
 }
 
 pub fn switch_undo_confirm(l: Lang, moved: u64, unix: i64) -> String {
+    let s = plural(l, moved);
     tr!(
         l,
         "Annuler la bascule du {} ({moved} fichier(s) déplacé(s)) ? Les jeux reviennent à leur place \
          d'origine et le système personnalisé est restauré. Une seule annulation est possible, et elle \
          ne peut pas être arrêtée en cours de route.",
-        "Undo the switch of {} ({moved} file(s) moved)? The games go back to their original place and \
+        "Undo the switch of {} ({moved} file{s} moved)? The games go back to their original place and \
          the custom system is restored. Only one undo is possible, and it cannot be stopped along the \
          way.",
         local_date(l, unix)

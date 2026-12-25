@@ -1842,6 +1842,17 @@ mod tests {
         assert!(time.len() == 5 && time.contains(':'), "24 hours: {en}");
         assert!(t.contains("4 fichier(s)"));
         assert_eq!(text::apply(Lang::Fr, 3), "Ranger 3 jeu(x)");
+        let checked = |n| text::summary(Lang::En, n, n, 12, n);
+        assert_eq!(
+            [checked(1), checked(2)],
+            [
+                "Checked: 1 game, 1 file, 12 bytes · 1 destination folder",
+                "Checked: 2 games, 2 files, 12 bytes · 2 destination folders"
+            ]
+        );
+        let left = |n| text::switch_incomplete(Lang::En, n, "x");
+        assert!(left(1).contains("1 game is still") && left(1).contains("sort it out"));
+        assert!(left(2).contains("2 games are still") && left(2).contains("sort them out"));
         assert_eq!(text::CLOSE_WITHOUT_TIDY.get(Lang::Fr), "Fermer sans ranger");
         assert!(text::UNDO.get(Lang::Fr).ends_with('…'));
     }

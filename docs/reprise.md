@@ -4,27 +4,25 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-25 22:41 (Mac) — 8.2 (#23) en cours sur `wip-8.2`
+## État au 2026-12-26 — 8.2.0 (#23), interface en français et en anglais
 
-- **Étape 1 (contrat) faite** : `docs/design/v8.2-langue.md` (forme des textes, règle du premier lancement, vocabulaire,
-  découpage des lots), ADR 0028 complétée. Code : `emu-ui/src/lang.rs`, `emu-assets/src/localized.rs`, libellés des BIOS
-  déjà en deux versions. fmt et clippy verts ; tests d'emu-assets, emu-ui et emu-app verts (pas ceux d'emu-runtime :
-  deux signatures seulement).
-- **Étape 2 faite** : langue réglée au premier lancement, choix dans l'assistant, les Réglages et le pied de page (menu en
-  jeu compris), `Message` à deux textes, aide et manuel anglais, test `no_french_left` (`#[ignore]` jusqu'à l'étape 4).
-  fmt, clippy, clippy-win et tests des modules touchés verts ; relecture en cours.
-- **Étape 3, faits et relus** : emu-runtime, emu-library et emu-assets en anglais, documents (`README.en.md`,
-  `packaging/README.txt`, échange 8.5 / 8.6). Des tests d'emu-ui et d'emu-app citent encore les anciennes causes.
-- **Étape 3, à faire** : textes communs, puis ui 1 (`../emu-rust-wt82`) et ui 2 (`../emu-rust-wt82b`) en parallèle, puis ui 3.
-  Points à reprendre : contrat, §9.
-- **Étape 5** : script de captures prêt sur OVH, `~/captures-8.2/` (jamais lancé), avec la liste des écrans non couverts.
-- **Limites connues de l'étape 2** : à la manette, la grille de la bibliothèque ne laisse pas atteindre les Réglages ni le
+- **Les cinq étapes du #23 sont faites** sur `wip-8.2` : contrat (`docs/design/v8.2-langue.md`, ADR 0028), choix de la langue,
+  conversion de tous les écrans, fermeture (plus de texte provisoire, `no_french_left` actif), relecture de tout l'anglais par un
+  agent qui n'a pas traduit, 52 captures (26 écrans, deux langues). Pas d'essai réel avant la publication : l'utilisateur
+  essaiera la 8.2 et la 8.3 ensemble, correctifs ensuite en 8.3.1.
+- **Règle à retenir** : tout nouveau texte a ses deux versions ; Journal, terminal et causes venues d'ailleurs en anglais.
+- **Pas vus en capture** : étapes 2 à 4 de l'assistant, bas des Réglages, fenêtres de BIOS et de confirmation.
+- **À décider par l'utilisateur** : lien de `README.md` vers `README.en.md`, et sa version stable et son état de la 8.2 (il a demandé de ne
+  plus toucher à ce fichier).
+- **Limites connues** : à la manette, la grille de la bibliothèque ne laisse pas atteindre les Réglages ni le
   pied de page (repris par la 8.3) ; l'assistant et le menu en jeu, si. Une capture `--dump-window` sur un dossier de données
   neuf crée la base : l'installation passe ensuite pour existante, donc en français.
 - **Défaut ancien, non corrigé** : page Ranger, Journal, F1, puis « Journal » : Échap tourne entre l'Aide et le Journal
   (`library/mod.rs`, `journal_back` et `help_back`).
+- **Défauts d'affichage anciens, vus sur les captures, non corrigés** : « Game Boy Advance » coupé en « Game Boy … » dans la colonne
+  des systèmes ; Journal en français avec « PgUp / PgDn » ; boutons mal centrés dans la bibliothèque vide ; barre de titre trop
+  courte dans les options du core ; « manuel » affiché deux fois dans Cores.
 - **8.3 (#24)** : jaquettes commencées sur le PC le 2026-12-25, écrans à attendre ; spec prête, code sur le PC après la fusion de la 8.2 dans `main`.
-- README (feuille de route) mis à jour aussi sur `main` (`0acd956`), même contenu.
 
 ## État au 2026-12-25 — v8.1.1 publiée, essai réel fait
 

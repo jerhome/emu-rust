@@ -790,7 +790,7 @@ pub fn add_row_line(l: Lang, license: Option<&str>) -> String {
         Some(license) => tr!(
             l,
             "licence {}",
-            "license {}",
+            "license: {}",
             crate::ui::text::sanitize_core_line(license)
         ),
         None => String::new(),

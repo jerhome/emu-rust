@@ -778,7 +778,7 @@ impl LibraryUi {
                         Level::Error,
                     ),
                     None => self.set_status(
-                        Message::new(|l| text::dat_failed(l, "task interrupted")),
+                        Message::new(|l| text::dat_failed(l, text::TASK_INTERRUPTED.get(l))),
                         Level::Error,
                     ),
                 }
@@ -821,7 +821,7 @@ impl LibraryUi {
                         self.set_status(Message::new(|l| text::dat_failed(l, &e)), Level::Error)
                     }
                     None => self.set_status(
-                        Message::new(|l| text::dat_failed(l, "task interrupted")),
+                        Message::new(|l| text::dat_failed(l, text::TASK_INTERRUPTED.get(l))),
                         Level::Error,
                     ),
                 }

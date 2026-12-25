@@ -604,9 +604,9 @@ pub fn dos_snapshot_failed(e: &emu_runtime::RuntimeError) -> Message {
 
 pub const VKBD_CLOSE: Tr = Tr::new("Fermer", "Close");
 pub const VKBD_HINT: Tr = Tr::new(
-    "Flèches / Tab : choisir · Entrée : taper · Échap : fermer · Shift, Control, \
-                             Alternate restent enfoncées jusqu'à la touche suivante",
-    "Arrow keys / Tab: choose · Enter: type · Esc: close · Shift, Control, Alternate stay down until the next key",
+    "Flèches / Tab : choisir · Entrée : taper · Échap : fermer · Ctrl et les autres touches de \
+     combinaison restent enfoncées jusqu'à la touche suivante",
+    "Arrow keys / Tab: choose · Enter: type · Esc: close · Ctrl and the other modifier keys stay down until the next key",
 );
 pub const VKBD: Tr = Tr::new("Clavier virtuel", "Virtual keyboard");
 pub const DISKS: Tr = Tr::new("Disquettes…", "Disks…");
