@@ -216,7 +216,7 @@ fn an_empty_file_or_a_cut_header_means_nothing_moved() {
 fn error_messages_never_quote_the_content() {
     let t = format!("{}B secret-name\n", header(&abs_root()).unwrap());
     let message = parse(t.as_bytes()).unwrap_err();
-    assert_eq!(message, "ligne 3 invalide");
+    assert_eq!(message, "invalid line 3");
 }
 
 /// FV0 2 and design §3.4.1 « Refus du journal entier », cases of every rule.

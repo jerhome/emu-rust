@@ -380,7 +380,7 @@ fn import_with_table(
         || after.modified().ok() != before.modified().ok()
     {
         return Err(source_err(src)(io::Error::other(
-            "fichier source modifié pendant la copie",
+            "source file modified during the copy",
         )));
     }
     // Hash recomputed on the copy itself: what is recorded is what is installed.
@@ -391,7 +391,7 @@ fn import_with_table(
             .map_err(io_err(&target))?;
         let md5: [u8; 16] = hasher.finalize().into();
         if read != copied || md5 != <[u8; 16]>::from(streamed.finalize()) {
-            return Err(io_err(&target)(io::Error::other("copie altérée")));
+            return Err(io_err(&target)(io::Error::other("damaged copy")));
         }
         md5
     };
@@ -405,7 +405,7 @@ fn import_with_table(
     let mut noclobber = true;
     let replaces_free = match target_state(system_dir, name, &md5)? {
         TargetState::Same => {
-            tracing::info!("BIOS déjà installé : {name}");
+            tracing::info!("BIOS already installed: {name}");
             // The user's own copy of an alias we made: it is a real file now (kept if the source goes away).
             let promoted = ImportedEntry {
                 source: source_name(src),
@@ -422,7 +422,7 @@ fn import_with_table(
                     *e = promoted;
                 }
             }) {
-                tracing::warn!("manifeste des BIOS non mis à jour : {e}");
+                tracing::warn!("BIOS manifest not updated: {e}");
             }
             let (aliases, alias_warnings) =
                 install_region_alias(system_dir, src, name, &target, &md5, ps1);
@@ -466,14 +466,10 @@ fn import_with_table(
     })?;
     crate::http::sync_dir(&parent);
     tracing::info!(
-        "BIOS importé : {name} ({})",
-        if verified {
-            "vérifié"
-        } else {
-            "non vérifié"
-        }
+        "BIOS imported: {name} ({})",
+        if verified { "verified" } else { "not verified" }
     );
-    tracing::debug!("source de l'import : {}", src.display());
+    tracing::debug!("import source: {}", src.display());
 
     let entry = ImportedEntry {
         source: source_name(src),
@@ -490,7 +486,7 @@ fn import_with_table(
         }
         m.imported.insert(name.to_owned(), entry);
     }) {
-        tracing::warn!("manifeste des BIOS non mis à jour : {e}");
+        tracing::warn!("BIOS manifest not updated: {e}");
     }
     let (aliases, alias_warnings) = install_region_alias(system_dir, src, name, &target, &md5, ps1);
     Ok(ImportOutcome {
@@ -531,14 +527,14 @@ fn install_region_alias(
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Ok(_) => {
-            tracing::info!("alias {canonical} non créé : le nom est déjà pris");
+            tracing::info!("alias {canonical} not created: the name is already taken");
             return (Vec::new(), Vec::new());
         }
         Err(e) => {
-            tracing::warn!("alias {canonical} non créé : {e}");
+            tracing::warn!("alias {canonical} not created: {e}");
             return (
                 Vec::new(),
-                vec![format!("alias {canonical} non créé : {e}")],
+                vec![format!("alias {canonical} not created: {e}")],
             );
         }
     }
@@ -560,21 +556,21 @@ fn install_region_alias(
             temp.as_file_mut().write_all(&buf[..n])?;
         }
         if <[u8; 16]>::from(hasher.finalize()) != *md5 {
-            return Err(io::Error::other("copie altérée"));
+            return Err(io::Error::other("damaged copy"));
         }
         temp.as_file().sync_all()?;
         temp.persist_noclobber(&target).map_err(|e| e.error)?;
         Ok(())
     })();
     if let Err(e) = made {
-        tracing::warn!("alias {canonical} non créé : {e}");
+        tracing::warn!("alias {canonical} not created: {e}");
         return (
             Vec::new(),
-            vec![format!("alias {canonical} non créé : {e}")],
+            vec![format!("alias {canonical} not created: {e}")],
         );
     }
     crate::http::sync_dir(system_dir);
-    tracing::info!("BIOS PlayStation : copie sous {canonical} (alias de {name})");
+    tracing::info!("PlayStation BIOS: copied as {canonical} (alias of {name})");
     let entry = ImportedEntry {
         source: source_name(src),
         md5: hex(md5),
@@ -587,8 +583,8 @@ fn install_region_alias(
         m.imported.insert(canonical.to_owned(), entry);
     }) {
         // Without its record the copy reads as a user file: kept, never replaced silently (the safe side).
-        tracing::warn!("manifeste des BIOS non mis à jour : {e}");
-        warnings.push(format!("alias {canonical} non enregistré : {e}"));
+        tracing::warn!("BIOS manifest not updated: {e}");
+        warnings.push(format!("alias {canonical} not recorded: {e}"));
     }
     (
         vec![FirmwareAlias {
@@ -721,7 +717,7 @@ fn open_source(src: &Path) -> Result<(File, fs::Metadata), BiosError> {
     if !meta.is_file() {
         return Err(source_err(src)(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "pas un fichier",
+            "not a file",
         )));
     }
     if meta.len() > MAX_FIRMWARE_BYTES {

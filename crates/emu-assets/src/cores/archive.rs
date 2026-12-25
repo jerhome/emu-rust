@@ -38,18 +38,18 @@ impl ExtractLimits {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ArchiveError {
-    #[error("archive invalide : {0}")]
+    #[error("invalid archive: {0}")]
     Invalid(String),
-    #[error("archive : trop d'entrées ({0})")]
+    #[error("archive: too many entries ({0})")]
     TooManyEntries(u64),
-    #[error("archive : `{0}` absent")]
+    #[error("archive: `{0}` missing")]
     MissingEntry(String),
-    #[error("archive : `{0}` présent plusieurs fois")]
+    #[error("archive: `{0}` present more than once")]
     DuplicateEntry(String),
-    #[error("archive : `{name}` dépasse la limite ({limit} octets)")]
+    #[error("archive: `{name}` exceeds the limit ({limit} bytes)")]
     TooLarge { name: String, limit: u64 },
     /// CRC of the zip entry itself (the `.index-extended` CRC is checked by the manager).
-    #[error("archive : `{name}` corrompu : {message}")]
+    #[error("archive: `{name}` corrupt: {message}")]
     Corrupt { name: String, message: String },
 }
 
@@ -81,7 +81,7 @@ pub fn extract_core(
         return Err(if name_present {
             ArchiveError::DuplicateEntry(expected.to_owned())
         } else {
-            ArchiveError::Invalid("noms d'entrée en double".into())
+            ArchiveError::Invalid("duplicate entry names".into())
         });
     }
     let Some((index, declared)) = found else {
@@ -109,7 +109,7 @@ pub fn read_info_bundle(
 fn info_entries(zip: &[u8], limits: ExtractLimits) -> Result<Vec<(String, String)>, ArchiveError> {
     let mut archive = open(zip, limits)?;
     if archive.has_duplicate_names() {
-        tracing::warn!("info.zip : noms d'entrée en double, dernière occurrence gardée");
+        tracing::warn!("info.zip: duplicate entry names, last occurrence kept");
     }
     let mut wanted = Vec::new();
     for index in 0..archive.len() {
@@ -128,7 +128,7 @@ fn info_entries(zip: &[u8], limits: ExtractLimits) -> Result<Vec<(String, String
     for (index, id, declared) in wanted {
         let name = format!("{id}_libretro.info");
         if declared > limits.max_entry_size {
-            tracing::warn!("info.zip : `{name}` ignoré (trop volumineux)");
+            tracing::warn!("info.zip: `{name}` ignored (too large)");
             continue;
         }
         // The total is enforced on bytes actually read: an entry may not consume more than what is left.
@@ -144,7 +144,7 @@ fn info_entries(zip: &[u8], limits: ExtractLimits) -> Result<Vec<(String, String
                     limit: limits.max_total_size,
                 });
             }
-            Err(e) => tracing::warn!("info.zip : `{name}` ignoré : {e}"),
+            Err(e) => tracing::warn!("info.zip: `{name}` ignored: {e}"),
         }
     }
     Ok(out)
@@ -221,7 +221,7 @@ fn read_entry(
     }
     if read != declared {
         return Err(corrupt(format!(
-            "taille lue {read} différente de la taille annoncée {declared}"
+            "size read {read} differs from the declared size {declared}"
         )));
     }
     Ok(data)

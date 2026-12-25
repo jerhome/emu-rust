@@ -102,7 +102,7 @@ pub struct ScanReport {
     pub unclassified_paths: Vec<PathBuf>,
     /// Roots that did not exist: their games are kept (unmounted drive), not removed.
     pub missing_roots: Vec<PathBuf>,
-    /// Unreadable files and archives (path + French message), the scan goes on.
+    /// Unreadable files and archives (path + English message), the scan goes on.
     pub errors: Vec<(PathBuf, String)>,
     /// Executables directly in a `folder_games` root (`roms/dos/`): not games (design v4.0 §3.4).
     pub ignored_loose_executables: u64,
@@ -321,7 +321,7 @@ pub(crate) enum Failure {
     /// A CD in an archive whose console neither its folder nor the DATs give: unclassified for the scan, left to
     /// the content rules of the tidy.
     UnknownDisc,
-    /// French message reported in `ScanReport::errors`.
+    /// English message reported in `ScanReport::errors`.
     Message(String),
 }
 
@@ -449,7 +449,7 @@ impl Walk<'_> {
             tracing::debug!("non UTF-8 path ignored: {}", dir.display());
             self.report
                 .errors
-                .push((dir.to_path_buf(), "chemin non UTF-8 ignoré".to_owned()));
+                .push((dir.to_path_buf(), "non UTF-8 path ignored".to_owned()));
             return;
         };
         // The folder has no size of its own: the sum of the files of its root and the newest mtime stand for it,
@@ -579,7 +579,7 @@ impl Walk<'_> {
                     tracing::debug!("non UTF-8 path ignored: {}", path.display());
                     self.report
                         .errors
-                        .push((path, "chemin non UTF-8 ignoré".to_owned()));
+                        .push((path, "non UTF-8 path ignored".to_owned()));
                     continue;
                 };
                 if meta.len() == 0 {
@@ -618,7 +618,7 @@ impl Walk<'_> {
 fn hash_error_message(e: &LibraryError) -> String {
     match e {
         LibraryError::Io { source, .. } => source.to_string(),
-        LibraryError::TooLarge { .. } => "taille supérieure à la limite".to_owned(),
+        LibraryError::TooLarge { .. } => "size over the limit".to_owned(),
         other => other.to_string(),
     }
 }
@@ -634,9 +634,9 @@ fn read_m3u(path: &Path) -> Result<Vec<String>, String> {
         .read_to_end(&mut text)
         .map_err(|e| e.to_string())?;
     if text.len() as u64 > MAX_M3U_SIZE {
-        return Err("playlist .m3u trop grosse".to_owned());
+        return Err(".m3u playlist too large".to_owned());
     }
-    let text = String::from_utf8(text).map_err(|_| "playlist .m3u non UTF-8".to_owned())?;
+    let text = String::from_utf8(text).map_err(|_| ".m3u playlist is not UTF-8".to_owned())?;
     let dir = path.parent().unwrap_or(Path::new(""));
     let listed = parse_m3u(&text, dir)?;
     let images: Vec<String> = listed
@@ -646,7 +646,7 @@ fn read_m3u(path: &Path) -> Result<Vec<String>, String> {
         .filter_map(|p| p.to_str().map(str::to_owned))
         .collect();
     if images.is_empty() {
-        return Err("playlist .m3u sans image présente".to_owned());
+        return Err(".m3u playlist with no image present".to_owned());
     }
     Ok(images)
 }
@@ -1059,17 +1059,17 @@ fn dos_system(cat: &'static Catalog) -> Option<&'static SystemInfo> {
 }
 
 /// Sega CD track found without the `.cue` naming it (also reported this way inside an archive).
-pub(crate) const SEGA_TRACK_ALONE: &str = "piste de CD sans fichier .cue : ignorée";
+pub(crate) const SEGA_TRACK_ALONE: &str = "CD track without a .cue file: ignored";
 /// `Name (Track 02).bin` without its `.cue`: not a game by itself.
-pub(crate) const AUDIO_TRACK_ALONE: &str = "piste audio d'un disque : ignorée";
+pub(crate) const AUDIO_TRACK_ALONE: &str = "audio track of a disc: ignored";
 
 /// CD of a custom system, never read in an archive (design v8.1 §9.3.1).
 const ZIPPED_DISC: &str =
-    "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.";
+    "CDs cannot be read from an archive: extract it or convert the CD to CHD.";
 
 /// A CD archive past [`MAX_DISC_ARCHIVE_BYTES`].
 const CD_ARCHIVE_TOO_BIG: &str =
-    "archive trop grosse : 2 Gio au plus ; décompressez-la, ou convertissez le CD en CHD.";
+    "archive too large: 2 GiB at most; extract it, or convert the CD to CHD.";
 
 fn analyze_archive(
     cat: &'static Catalog,
@@ -1188,7 +1188,7 @@ fn analyze_archive(
             return Err(if saw_empty {
                 Failure::Empty
             } else {
-                "aucun jeu reconnu dans l'archive".to_owned().into()
+                "no game recognized in the archive".to_owned().into()
             });
         }
         return Ok(Analysis {
@@ -1254,11 +1254,11 @@ fn analyze_archive(
         return Err(if saw_empty {
             Failure::Empty
         } else {
-            "aucun jeu reconnu dans l'archive".to_owned().into()
+            "no game recognized in the archive".to_owned().into()
         });
     };
     let Some(ext) = lower_ext(Path::new(&name)) else {
-        return Err("extension inconnue".to_owned().into());
+        return Err("unknown extension".to_owned().into());
     };
     let mut rule = rule_of(attribute_in(cat, &ext, &found.folders))?;
     let is_bin = ext == "bin";
@@ -1623,7 +1623,7 @@ fn analyze_file(
         return analyze_dir(cat, found, max, cancel);
     }
     let Some(ext) = lower_ext(&found.path) else {
-        return Err("extension inconnue".to_owned().into());
+        return Err("unknown extension".to_owned().into());
     };
     if let Some(format) = format_of(&found.path) {
         return analyze_archive(cat, found, format, max, cancel, discs, decode);
@@ -1654,7 +1654,7 @@ fn analyze_file(
         {
             rule = r;
         } else if let Some(folder) = track_folder(&found.folders) {
-            return Err(format!("fichier .bin non reconnu sous {folder}/ : ignoré").into());
+            return Err(format!("unrecognized .bin file under {folder}/: ignored").into());
         } else if audio_track_name(&found.path) {
             return Err(AUDIO_TRACK_ALONE.to_owned().into());
         } else if found.file_size > MAX_CARTRIDGE_BIN && !probe.is_some_and(|p| p.sega_header) {
@@ -1734,7 +1734,7 @@ fn analyze_dir(
     cancel: &AtomicBool,
 ) -> Result<Analysis, Failure> {
     let Some(system) = folder_games_system(cat, &found.folders) else {
-        return Err("dossier hors d'un dossier de jeux".to_owned().into());
+        return Err("folder outside a game folder".to_owned().into());
     };
     let mut names: Vec<(std::ffi::OsString, PathBuf)> = fs::read_dir(&found.path)
         .map_err(|e| e.to_string())?
@@ -1981,7 +1981,7 @@ fn crc_file(path: &Path, size: u64, cancel: &AtomicBool) -> Result<u32, String> 
         total += n as u64;
     }
     if total != size {
-        return Err("fichier modifié pendant la lecture".to_owned());
+        return Err("file modified while it was being read".to_owned());
     }
     Ok(hasher.finalize())
 }
@@ -3218,7 +3218,7 @@ mod tests {
         // Without O_NONBLOCK this open would wait for a writer forever.
         assert_eq!(
             open_regular(&fifo).unwrap_err().to_string(),
-            "pas un fichier ordinaire"
+            "not a regular file"
         );
         let file = tmp.path().join("ok.gb");
         fs::write(&file, b"x").unwrap();
@@ -3478,11 +3478,7 @@ mod tests {
             let mut lib = Library::open_in_memory().unwrap();
             let (report, _) = scan(&mut lib, &root);
             assert!(
-                has_error(
-                    &report,
-                    "Lost Track 01.bin",
-                    "piste de CD sans fichier .cue"
-                ),
+                has_error(&report, "Lost Track 01.bin", "CD track without a .cue file"),
                 "{report:?}"
             );
             let games = lib.games().unwrap();
@@ -4149,7 +4145,7 @@ mod tests {
             );
             // Only the Mega Drive ROM is hashed.
             assert_eq!(progress.hashed, 1);
-            assert!(has_error(&report, "garbage.bin", "non reconnu sous psx/"));
+            assert!(has_error(&report, "garbage.bin", ".bin file under psx/"));
             let gta = game(&games, "GTA (Europe).bin");
             assert_eq!(gta.region, Some(DiscRegion::Europe));
             assert!(gta.crc32.is_none());
@@ -4176,7 +4172,7 @@ mod tests {
             let (report, _) = scan(&mut lib, &roms);
             assert!(lib.games().unwrap().is_empty());
             assert!(
-                has_error(&report, "Ps.zip", "sans fichier .cue"),
+                has_error(&report, "Ps.zip", "without a .cue file"),
                 "{report:?}"
             );
             assert_eq!(report.unclassified, 1, "{report:?}");

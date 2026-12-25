@@ -120,7 +120,7 @@ pub fn hash_reader(
             });
         }
         if end > len {
-            return Err(size_error("taille supérieure à celle annoncée"));
+            return Err(size_error("size larger than declared"));
         }
         let chunk = &buf[..n];
         if offset < 4 {
@@ -137,7 +137,7 @@ pub fn hash_reader(
         full.update(chunk);
     }
     if full.size != len {
-        return Err(size_error("taille inférieure à celle annoncée"));
+        return Err(size_error("size smaller than declared"));
     }
     let applies = match header {
         Some(HeaderRule::INes) => &magic == INES_MAGIC && full.size >= INES_HEADER,

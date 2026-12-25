@@ -926,7 +926,7 @@ fn read_playlist(path: &Path) -> Option<Result<Vec<PathBuf>, String>> {
     let dir = path.parent().unwrap_or(Path::new(""));
     Some(parse_m3u(&text, dir).map_err(|message| {
         message
-            .rsplit_once(" : ")
+            .split_once(": ")
             .map_or(message.clone(), |(_, entry)| entry.to_owned())
     }))
 }

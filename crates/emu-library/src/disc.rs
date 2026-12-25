@@ -115,7 +115,7 @@ fn open_regular(path: &Path) -> Result<File, LibraryError> {
     if !meta.is_file() {
         return Err(io_error(
             path,
-            io::Error::new(io::ErrorKind::InvalidInput, "pas un fichier ordinaire"),
+            io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"),
         ));
     }
     Ok(file)

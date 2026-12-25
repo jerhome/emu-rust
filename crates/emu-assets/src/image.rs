@@ -92,13 +92,13 @@ pub(crate) fn validate_cover(bytes: &[u8]) -> Result<ImageFormat, AssetError> {
 /// `max_side`: the downscale [`decode_cover`] applies afterwards, counted in the memory budget.
 fn decode_checked(bytes: &[u8], max_side: u32) -> Result<(ImageFormat, DynamicImage), AssetError> {
     if bytes.len() as u64 > MAX_COVER_BYTES {
-        return Err(invalid("fichier trop volumineux"));
+        return Err(invalid("file too large"));
     }
-    let format = sniff_format(bytes).ok_or_else(|| invalid("format non pris en charge"))?;
+    let format = sniff_format(bytes).ok_or_else(|| invalid("unsupported format"))?;
     // Third-party decoders on hostile input: a panic there must not take the worker thread down. Nothing shared
     // is touched inside, so unwind safety is not a concern.
     let decoded = catch_unwind(AssertUnwindSafe(|| decode(bytes, format, max_side)))
-        .map_err(|_| invalid("décodeur en échec"))??;
+        .map_err(|_| invalid("decoder failed"))??;
     Ok((format, decoded))
 }
 fn decode(bytes: &[u8], format: ImageFormat, max_side: u32) -> Result<DynamicImage, AssetError> {
@@ -155,7 +155,7 @@ fn jpeg_working_bytes(bytes: &[u8]) -> Result<u64, AssetError> {
         .map_err(|e| AssetError::InvalidImage(e.to_string()))?;
     let info = decoder
         .info()
-        .ok_or_else(|| invalid("en-tête JPEG illisible"))?;
+        .ok_or_else(|| invalid("unreadable JPEG header"))?;
     let (h_max, v_max) = match info.sample_ratio {
         SampleRatios::None => (1, 1),
         SampleRatios::H => (2, 1),
@@ -210,9 +210,7 @@ fn checked<D: ImageDecoder>(
     decoder.set_limits(limits).map_err(image_error)?;
     let (width, height) = decoder.dimensions();
     if width == 0 || height == 0 || width > MAX_COVER_SIDE || height > MAX_COVER_SIDE {
-        return Err(invalid(&format!(
-            "dimensions refusées ({width} × {height})"
-        )));
+        return Err(invalid(&format!("dimensions refused ({width} × {height})")));
     }
     // The output buffer is allocated by `from_decoder`, which does not enforce `max_alloc` for every codec.
     let output = decoder.total_bytes();
@@ -225,7 +223,7 @@ fn checked<D: ImageDecoder>(
         max_side,
     ));
     if peak > MAX_DECODE_ALLOC {
-        return Err(invalid("image trop grande en mémoire"));
+        return Err(invalid("image too large in memory"));
     }
     DynamicImage::from_decoder(decoder).map_err(image_error)
 }
@@ -233,7 +231,7 @@ fn checked<D: ImageDecoder>(
 /// The decoder's message only describes the data (never a path or a URL).
 fn image_error(error: image::ImageError) -> AssetError {
     match error {
-        image::ImageError::Limits(_) => invalid("limites dépassées"),
+        image::ImageError::Limits(_) => invalid("limits exceeded"),
         other => AssetError::InvalidImage(other.to_string()),
     }
 }

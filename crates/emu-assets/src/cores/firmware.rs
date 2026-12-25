@@ -99,7 +99,7 @@ impl KnownFirmware {
         match Self::parse(BUILTIN) {
             Ok(known) => known,
             Err(e) => {
-                tracing::error!("data/firmware.toml invalide : {e}");
+                tracing::error!("data/firmware.toml is invalid: {e}");
                 Self::default()
             }
         }
@@ -111,7 +111,7 @@ impl KnownFirmware {
         let mut sizes = BTreeMap::new();
         for (path, entry) in file.firmware {
             if !is_safe_relative_path(&path) {
-                return Err(format!("chemin refusé : {path}"));
+                return Err(format!("path refused: {path}"));
             }
             let (hashes, size) = match entry {
                 FirmwareEntry::List(hashes) => (hashes, None),
@@ -121,17 +121,17 @@ impl KnownFirmware {
                 },
             };
             if hashes.is_empty() && size.is_some() {
-                return Err(format!("taille sans md5 pour {path}"));
+                return Err(format!("size without md5 for {path}"));
             }
             if let Some(size) = size {
                 if size == 0 || size > MAX_FIRMWARE_SIZE {
-                    return Err(format!("taille invalide pour {path}"));
+                    return Err(format!("invalid size for {path}"));
                 }
                 sizes.insert(path.clone(), size);
             }
             let hashes = hashes
                 .iter()
-                .map(|h| parse_md5(h).ok_or_else(|| format!("md5 invalide pour {path}")))
+                .map(|h| parse_md5(h).ok_or_else(|| format!("invalid md5 for {path}")))
                 .collect::<Result<Vec<_>, _>>()?;
             by_path.insert(path, hashes);
         }
@@ -225,7 +225,7 @@ pub fn check_required(
 /// Label of a `CoreFallback` when the caller has none (a fallback without `builtin_firmware` is refused when
 /// `data/cores.toml` is parsed, so only hand-built tables get it).
 fn default_fallback_label() -> LocalizedText {
-    LocalizedText::new("ROM intégrée au core", "ROM built into the core")
+    LocalizedText::new("ROM built into the core", "ROM built into the core")
 }
 
 impl FirmwareCheck {
@@ -281,10 +281,10 @@ fn is_regular_file(path: &Path) -> bool {
 #[non_exhaustive]
 pub enum FirmwareError {
     /// `req.default` is not a key of `req.files` (hand-built table; the embedded one is checked by a test).
-    #[error("table de firmware invalide : variante par défaut inconnue ({0})")]
+    #[error("invalid firmware table: unknown default variant ({0})")]
     UnknownDefault(String),
     /// A file name of the table is not a safe relative path.
-    #[error("table de firmware invalide : chemin refusé ({0})")]
+    #[error("invalid firmware table: path refused ({0})")]
     UnsafePath(String),
 }
 
@@ -328,7 +328,7 @@ fn check_one_with(
 ) -> FirmwareState {
     // `FirmwareSpec` fields are public: re-checked here, not only at parse time.
     if !is_safe_relative_path(&spec.path) {
-        return FirmwareState::Unreadable("chemin refusé".into());
+        return FirmwareState::Unreadable("path refused".into());
     }
     let path = join_relative(system_dir, &spec.path);
     let meta = match std::fs::metadata(&path) {
@@ -337,10 +337,10 @@ fn check_one_with(
         Err(e) => return FirmwareState::Unreadable(e.to_string()),
     };
     if !meta.is_file() {
-        return FirmwareState::Unreadable("pas un fichier".into());
+        return FirmwareState::Unreadable("not a file".into());
     }
     if meta.len() > MAX_FIRMWARE_SIZE {
-        return FirmwareState::Unreadable("fichier trop volumineux".into());
+        return FirmwareState::Unreadable("file too large".into());
     }
     let md5 = match md5_file(&path) {
         Ok(md5) => md5,
@@ -380,7 +380,7 @@ fn md5_file(path: &Path) -> io::Result<[u8; 16]> {
     // The size may have grown since `metadata`: bounded read anyway.
     let copied = io::copy(&mut file.take(MAX_FIRMWARE_SIZE + 1), &mut hasher)?;
     if copied > MAX_FIRMWARE_SIZE {
-        return Err(io::Error::other("fichier trop volumineux"));
+        return Err(io::Error::other("file too large"));
     }
     Ok(hasher.finalize().into())
 }
@@ -504,7 +504,7 @@ fn file_state(
 
 fn fallback_benefit() -> LocalizedText {
     LocalizedText::new(
-        "BIOS d'origine : meilleure compatibilité que le remplaçant du core",
+        "Original BIOS: better compatibility than the core's replacement",
         "Original BIOS: better compatibility than the replacement of the core",
     )
 }
@@ -540,14 +540,14 @@ pub struct FirmwareAdvice {
 
 fn required_benefit() -> LocalizedText {
     LocalizedText::new(
-        "BIOS indispensable : sans lui, le jeu ne démarre pas",
+        "Required BIOS: the game does not start without it",
         "Required BIOS: the game does not start without it",
     )
 }
 
 fn optional_benefit() -> LocalizedText {
     LocalizedText::new(
-        "BIOS facultatif : améliore la compatibilité ou la fidélité du core",
+        "Optional BIOS: improves the compatibility or accuracy of the core",
         "Optional BIOS: improves the compatibility or accuracy of the core",
     )
 }

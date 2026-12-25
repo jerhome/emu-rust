@@ -723,7 +723,7 @@ fn soundfont_sized_file_declared_as_a_bios_is_refused_before_any_request() {
     assert!(matches!(err, BiosError::InvalidCatalogue(_)), "{err}");
     assert_eq!(
         manager.state(&as_bios),
-        FreeBiosState::Unreadable("catalogue invalide".into())
+        FreeBiosState::Unreadable("invalid catalog".into())
     );
     assert!(listing(&system).is_empty());
     server.verify();

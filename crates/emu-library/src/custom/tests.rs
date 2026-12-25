@@ -1462,5 +1462,5 @@ fn relative_to_keeps_a_path_under_the_root_and_hides_any_other() {
         path: root.parent().unwrap().join("elsewhere").join("c.toml"),
     }
     .relative_to(&root);
-    assert_eq!(outside.to_string(), "c.toml : fichier trop gros");
+    assert_eq!(outside.to_string(), "c.toml: file too large");
 }

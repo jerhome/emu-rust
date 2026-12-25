@@ -426,7 +426,7 @@ fn credentials_debug_says_only_set_or_not() {
     };
     let text = format!("{ss:?} {ss:#?}");
     assert!(!text.contains("xyz"), "{text}");
-    assert!(text.contains("non défini") && text.contains("défini"));
+    assert!(text.contains("not set") && text.contains("set"));
     let igdb = IgdbCredentials {
         client_id: "id-xyz".into(),
         client_secret: Secret::new("secret-xyz"),

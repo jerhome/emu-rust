@@ -213,7 +213,7 @@ fn a_cd_over_the_size_limit_once_extracted_is_refused() {
 }
 
 #[test]
-fn refusals_are_french_sentences_without_path() {
+fn refusals_are_english_sentences_without_path() {
     use ArchivedDiscRefusal::*;
     for r in [SeveralDiscs, TrackWithoutCue, SameName, TooLarge] {
         let message = r.message();
@@ -224,11 +224,11 @@ fn refusals_are_french_sentences_without_path() {
     }
     assert_eq!(
         SeveralDiscs.message(),
-        "Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD."
+        "Several CDs in the archive: extract it, or convert each CD to CHD."
     );
     assert_eq!(
         TooLarge.message(),
-        "CD trop gros : 2 Gio au plus une fois extrait."
+        "CD too large: 2 GiB at most once extracted."
     );
 }
 
@@ -322,7 +322,7 @@ fn an_unusable_cue_is_refused_without_any_path() {
     let absent = rewrite_cue(b"FILE \"C:\\games\\gone.bin\" BINARY\n", &files).unwrap_err();
     assert_eq!(
         absent,
-        "le fichier .cue cite « gone.bin », absent de l'archive"
+        "the .cue file references \"gone.bin\", missing from the archive"
     );
     assert!(rewrite_cue(b"FILE \"../..\" BINARY\n", &files).is_err());
     assert!(
@@ -436,7 +436,7 @@ fn two_possible_files_are_never_chosen_between() {
     let refused = rewrite_cue(&sheet("a\u{E9}.bin".as_bytes()), &files).unwrap_err();
     assert_eq!(
         refused,
-        "le fichier .cue cite « a\u{E9}.bin », absent de l'archive"
+        "the .cue file references \"a\u{E9}.bin\", missing from the archive"
     );
     // The exact name still wins.
     let files = pairs(&[("\u{E9}.bin", "1"), ("\u{E8}.bin", "2")]);
@@ -642,7 +642,7 @@ fn an_encrypted_track_refuses_the_cd() {
     let report = fx.scan();
     assert!(fx.lib.games().unwrap().is_empty());
     assert!(
-        report.errors[0].1.starts_with("archive chiffrée"),
+        report.errors[0].1.starts_with("encrypted archive"),
         "{report:?}"
     );
 }
@@ -664,7 +664,7 @@ fn a_cd_archive_may_exceed_the_bound_of_the_other_archives() {
     assert!(fx.find("cd.7z").is_some(), "{report:?}");
     assert!(fx.find("cart.7z").is_none());
     assert_eq!(report.errors.len(), 1);
-    assert_eq!(report.errors[0].1, "archive trop grosse");
+    assert_eq!(report.errors[0].1, "archive too large");
 }
 
 // ---- the 32X mark found once the CD is extracted ----
@@ -1426,9 +1426,9 @@ fn a_big_archive_that_cannot_be_read_says_why() {
         let report = fx.scan();
         assert_eq!(report.errors.len(), 1, "{name}: {report:?}");
         let error = &report.errors[0].1;
-        assert!(!error.contains("trop grosse"), "{name}: {error}");
+        assert!(!error.contains("too large"), "{name}: {error}");
         if name == "locked.7z" {
-            assert!(error.starts_with("archive chiffrée"), "{error}");
+            assert!(error.starts_with("encrypted archive"), "{error}");
         }
     }
 }
@@ -1485,12 +1485,10 @@ fn a_cd_archive_past_two_gib_says_what_to_do() {
     };
     assert_eq!(
         error("psx"),
-        Some(
-            "archive trop grosse : 2 Gio au plus ; décompressez-la, ou convertissez le CD en CHD."
-        ),
+        Some("archive too large: 2 GiB at most; extract it, or convert the CD to CHD."),
         "{report:?}"
     );
-    assert_eq!(error("snes"), Some("archive trop grosse"), "{report:?}");
+    assert_eq!(error("snes"), Some("archive too large"), "{report:?}");
 }
 
 #[test]
