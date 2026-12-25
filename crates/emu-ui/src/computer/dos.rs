@@ -19,6 +19,9 @@ use crate::ui::text;
 
 /// Option of dosbox_pure listing the MIDI devices found in `system/` (SoundFont, MT-32).
 pub(crate) const MIDI_OPTION: &str = "dosbox_pure_midi";
+/// Error of [`clear_cache`].
+pub(crate) const CACHE_LINK: &str =
+    "the from-7z folder of the cache is a link or a file: nothing was deleted in it";
 /// Free SoundFont of the catalogue (`free_bios.toml`), installed on request only.
 pub(crate) const SOUNDFONT_FILE: &str = "GeneralUser-GS.sf2";
 
@@ -75,7 +78,7 @@ pub(crate) fn spec_for_content(
     match content {
         GameContent::Folder { dir, start } => {
             if prefs.folder_policy(core).is_none() {
-                return Err(text::dos_folder_refused(core.as_str()).into());
+                return Err(text::dos_folder_refused(core.as_str()));
             }
             if let Some(start) = start
                 && !root_executables(dir)
@@ -168,7 +171,7 @@ pub(crate) fn cli_content(
                 start: None,
             })
         } else {
-            Err(text::dos_folder_refused(core.map_or("?", CoreId::as_str)).into())
+            Err(text::dos_folder_refused(core.map_or("?", CoreId::as_str)))
         });
     }
     if reads_folders && has_ext(path, &["exe", "com", "bat"]) {
@@ -300,7 +303,7 @@ pub(crate) fn clear_cache(dir: &Path) -> io::Result<u64> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
         Err(e) => return Err(e),
         Ok(m) if m.is_dir() => clear_zip_copies(dir)?.in_use,
-        Ok(_) => return Err(io::Error::other(text::DOS_CACHE_LINK)),
+        Ok(_) => return Err(io::Error::other(CACHE_LINK)),
     };
     // Only succeeds once empty.
     let _ = std::fs::remove_dir(dir);

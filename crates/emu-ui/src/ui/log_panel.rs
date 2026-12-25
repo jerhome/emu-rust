@@ -42,6 +42,7 @@ pub(crate) struct LogPanel {
     records: Vec<LogRecord>,
     last_seq: u64,
     folder: Option<Receiver<FolderOutcome>>,
+    /// Folder that could not be opened, shown as a text.
     folder_note: Option<String>,
     focus_first: bool,
     /// The host draws the title itself (in-game window): no heading inside.
@@ -76,7 +77,7 @@ impl LogPanel {
         match rx.try_recv() {
             Ok(FolderOutcome::Opened) => self.folder = None,
             Ok(FolderOutcome::ShowPath { path, .. }) => {
-                self.folder_note = Some(text::log_folder_path(&path.display().to_string()));
+                self.folder_note = Some(path.display().to_string());
                 self.folder = None;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -105,14 +106,15 @@ impl LogPanel {
     /// Draws the panel in `ui`; `Close` when « Retour » was used or Escape pressed.
     /// `escape`: the panel closes itself on Escape (the in-game overlay routes that key through `Overlay::back`).
     pub(crate) fn show(&mut self, ui: &mut Ui, escape: bool) -> Option<LogEvent> {
+        let l = lang::of(ui.ctx());
         self.refresh();
         self.poll_folder();
         let mut event = None;
         if !self.no_heading {
-            ui.heading(text::LOG_TITLE);
+            ui.heading(text::LOG_TITLE.get(l));
         }
         ui.horizontal_wrapped(|ui| {
-            let back = ui.button(text::BACK.get(lang::of(ui.ctx())));
+            let back = ui.button(text::BACK.get(l));
             if std::mem::take(&mut self.focus_first) {
                 back.request_focus();
             }
@@ -124,14 +126,17 @@ impl LogPanel {
                 (LogFilter::Warnings, text::LOG_FILTER_WARNINGS),
                 (LogFilter::All, text::LOG_FILTER_ALL),
             ] {
-                if ui.selectable_label(self.filter == filter, label).clicked() {
+                if ui
+                    .selectable_label(self.filter == filter, label.get(l))
+                    .clicked()
+                {
                     self.filter = filter;
                 }
             }
             let dir = LogBuffer::global().log_dir();
             let button = ui.add_enabled(
                 dir.is_some() && self.folder.is_none(),
-                egui::Button::new(text::LOG_OPEN_FOLDER),
+                egui::Button::new(text::LOG_OPEN_FOLDER.get(l)),
             );
             if button.clicked()
                 && let Some(dir) = dir
@@ -140,11 +145,11 @@ impl LogPanel {
             }
             let all = self.visible_text();
             if !all.is_empty() {
-                crate::copyable::copy_button_labelled(ui, text::LOG_COPY_ALL, &all);
+                crate::copyable::copy_button_labelled(ui, text::LOG_COPY_ALL.get(l), &all);
             }
         });
         if let Some(note) = &self.folder_note {
-            ui.label(RichText::new(note).small());
+            ui.label(RichText::new(text::log_folder_path(l, note)).small());
         }
         ui.separator();
         let (page_up, page_down, home, end) = ui.input(|i| {
@@ -179,10 +184,10 @@ impl LogPanel {
                     ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                 }
                 if !shown {
-                    ui.label(RichText::new(text::LOG_EMPTY).weak());
+                    ui.label(RichText::new(text::LOG_EMPTY.get(l)).weak());
                 }
             });
-        ui.label(RichText::new(text::LOG_HINT).small().weak());
+        ui.label(RichText::new(text::LOG_HINT.get(l)).small().weak());
         if escape && ui.input(|i| i.key_pressed(Key::Escape)) {
             event = Some(LogEvent::Close);
         }

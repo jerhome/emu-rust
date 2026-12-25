@@ -110,7 +110,10 @@ fn the_command_line_extracts_reports_and_explains() {
     assert!(matches!(done, GamePreparation::Ready(_)), "{done:?}");
     assert_eq!(steps, [(0, 10), (10, 10)]);
 
-    let error = run(|| Err(extraction(ArchiveError::Corrupt)), &mut steps).unwrap_err();
+    let error = run(|| Err(extraction(ArchiveError::Corrupt)), &mut steps)
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     names_the_file_and_the_cause(&error, dir.path(), "Zelda.7z", "damaged archive");
     let cancelled = run(|| Err(extraction(ArchiveError::Cancelled)), &mut steps).unwrap();
     assert!(matches!(cancelled, GamePreparation::Cancelled));
@@ -130,8 +133,10 @@ fn no_message_of_the_command_line_shows_the_folder_of_the_file() {
         let text = format!("cannot read {}", path.display());
         Err(extraction(ArchiveError::Io(std::io::Error::other(text))))
     });
-    let error =
-        prepare_with(&preparer, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    let error = prepare_with(&preparer, &options, &mut |_, _| {}, &AtomicBool::new(false))
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     assert!(error.contains("Zelda.7z"), "{error}");
     let folder = folder.display().to_string().replace('\\', "/");
     assert!(!error.contains(&folder), "{error}");
@@ -228,7 +233,10 @@ fn a_cartridge_is_really_extracted_and_a_damaged_one_explained() {
     let bytes = crate::sevenz::wrong_crc("Zelda.sfc", b"rom").build();
     std::fs::write(&damaged, bytes).unwrap();
     options.content = GameContent::Files(vec![damaged]);
-    let error = run(&options, &cancel).unwrap_err();
+    let error = run(&options, &cancel)
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     names_the_file_and_the_cause(&error, dir.path(), "Damaged.7z", "damaged archive");
     assert!(steps > 0, "progress reported");
 }
@@ -303,7 +311,9 @@ fn the_command_line_refuses_an_unprotected_copy_and_points_to_the_library() {
             &mut |_, _| {},
             &AtomicBool::new(false),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
         assert_eq!(
             error,
             format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED.get(Lang::Fr))
@@ -328,7 +338,7 @@ fn recording() -> (Preparer, Arc<Mutex<Vec<ContentSpec>>>) {
     (preparer, seen)
 }
 
-fn prepared_spec(options: &LaunchOptions) -> Result<Option<ContentSpec>, String> {
+fn prepared_spec(options: &LaunchOptions) -> Result<Option<ContentSpec>, Message> {
     let (preparer, seen) = recording();
     prepare_with(&preparer, options, &mut |_, _| {}, &AtomicBool::new(false))?;
     let spec = seen.lock().unwrap().pop();
@@ -408,7 +418,10 @@ fn a_dos_playlist_of_7z_is_refused_unless_the_core_reads_them() {
         );
     }
     write_info(&options, "dosbox_pure", "zip|m3u|bat");
-    let error = prepared_spec(&options).unwrap_err();
+    let error = prepared_spec(&options)
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     assert!(
         error.contains(text::DOS_7Z_IN_LIST.get(Lang::Fr)),
         "{error}"
@@ -438,8 +451,10 @@ fn the_command_line_explains_a_cache_too_small() {
             (real.run)(input, progress, cancel)
         }),
     };
-    let error =
-        prepare_with(&small, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    let error = prepare_with(&small, &options, &mut |_, _| {}, &AtomicBool::new(false))
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     assert!(error.starts_with("Keen.7z : "), "{error}");
     assert!(error.contains("augmentez le cache"), "{error}");
 }
@@ -486,8 +501,10 @@ fn the_command_line_says_a_read_that_failed_for_now() {
             })
         }),
     };
-    let error =
-        prepare_with(&failing, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    let error = prepare_with(&failing, &options, &mut |_, _| {}, &AtomicBool::new(false))
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     assert!(
         error.starts_with("Keen.7z : lecture ou écriture impossible"),
         "{error}"
@@ -500,12 +517,15 @@ fn an_error_of_a_direct_launch_shows_no_folder() {
     let dir = TestDir::new();
     let file = dir.path().join("roms-elsewhere").join("Game.st");
     let options = options(&dir, "hatari", file.clone());
-    let message = format!(
-        "cannot read {} nor {}",
-        options.dirs.saves.join("a.srm").display(),
-        file.display()
-    );
+    let message = Message::new(|_| {
+        format!(
+            "cannot read {} nor {}",
+            options.dirs.saves.join("a.srm").display(),
+            file.display()
+        )
+    });
     let shown = crate::user_message(&options.dirs, &options.config, &options.content, &message);
+    let shown = shown.log();
     let folder = dir
         .path()
         .join("roms-elsewhere")
@@ -552,7 +572,7 @@ mod archived_disc {
     }
 
     struct Seen {
-        result: Result<DiscPreparation, String>,
+        result: Result<DiscPreparation, Message>,
         notices: Vec<DiscNotice>,
         steps: usize,
     }
@@ -670,7 +690,9 @@ mod archived_disc {
             let mut o = options(&dir, "genesis_plus_gx", file);
             let error = run(&DiscPreparer::default(), &mut o, false)
                 .result
-                .unwrap_err();
+                .unwrap_err()
+                .shown(Lang::Fr)
+                .to_owned();
             names_the_file_and_the_cause(
                 &error,
                 dir.path(),
@@ -684,7 +706,9 @@ mod archived_disc {
             let mut o = options(&dir, "genesis_plus_gx", file);
             let error = run(&DiscPreparer::default(), &mut o, false)
                 .result
-                .unwrap_err();
+                .unwrap_err()
+                .shown(Lang::Fr)
+                .to_owned();
             assert_eq!(
                 error.matches(&format!("Gone.{format}")).count(),
                 1,
@@ -718,8 +742,13 @@ mod archived_disc {
                 },
             ]
         );
-        assert!(seen.notices[0].message().contains("(2 Mo)"));
-        assert!(seen.notices[1].message().contains("2501 Mo"));
+        assert!(seen.notices[0].message().shown(Lang::Fr).contains("(2 Mo)"));
+        assert!(
+            seen.notices[1]
+                .message()
+                .shown(Lang::Fr)
+                .contains("2501 Mo")
+        );
     }
 
     /// The data track of a fake Mega CD disc; `region`: byte of its header.
@@ -818,7 +847,9 @@ mod archived_disc {
                 let mut o = options(&dir, "pcsx_rearmed", file.clone());
                 let error = run(&DiscPreparer::default(), &mut o, false)
                     .result
-                    .unwrap_err();
+                    .unwrap_err()
+                    .shown(Lang::Fr)
+                    .to_owned();
                 let why = crate::content::LaunchRefusal::ForeignDisc
                     .message()
                     .get(Lang::Fr);

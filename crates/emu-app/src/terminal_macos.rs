@@ -32,16 +32,16 @@ pub(crate) fn restart_in_terminal(show_terminal: bool) -> Result<bool, String> {
     if !wants_terminal_restart(show_terminal, std::io::stderr().is_terminal()) {
         return Ok(false);
     }
-    let exe = std::env::current_exe().map_err(|e| format!("exécutable introuvable : {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("executable not found: {e}"))?;
     let status = std::process::Command::new("/usr/bin/open")
         .args(["-a", "Terminal"])
         .arg(&exe)
         .status()
-        .map_err(|e| format!("Terminal non lancé : {e}"))?;
+        .map_err(|e| format!("Terminal not started: {e}"))?;
     if status.success() {
         Ok(true)
     } else {
-        Err(format!("Terminal non lancé ({status})"))
+        Err(format!("Terminal not started ({status})"))
     }
 }
 

@@ -84,7 +84,7 @@ fn open_folder_with(
         FolderPlan::TryOpen => match open(path) {
             Ok(()) => FolderOutcome::Opened,
             Err(e) => {
-                tracing::warn!("ouverture du dossier impossible : {e}");
+                tracing::warn!("cannot open the folder: {e}");
                 FolderOutcome::ShowPath {
                     path: path.to_owned(),
                     host_hint,

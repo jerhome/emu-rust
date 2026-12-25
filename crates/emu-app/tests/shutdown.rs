@@ -1,7 +1,7 @@
 // The mock core and the signals only exist on Unix.
 #![cfg(unix)]
 //! SIGTERM / SIGINT end a running game through the normal path (2.1, Mega CD `.brm`): the process exits with
-//! success, logs « jeu fermé, sauvegardes écrites », and the SRAM changed by the game is on disk.
+//! success, logs « game closed, saves written », and the SRAM changed by the game is on disk.
 
 #[path = "../../../tests/support/mock_core.rs"]
 mod mock_core;
@@ -159,7 +159,7 @@ fn run_and_signal(name: &str, sig: &str) {
     let (ok, log) = wait_exit(child, Duration::from_secs(20));
     assert!(ok, "emu-rust failed after SIG{sig}:\n{log}");
     assert!(
-        log.contains("jeu fermé, sauvegardes écrites"),
+        log.contains("game closed, saves written"),
         "no shutdown log:\n{log}"
     );
     let saves = srm_files(&data.join("saves"));

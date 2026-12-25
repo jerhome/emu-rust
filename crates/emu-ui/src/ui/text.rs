@@ -1,6 +1,6 @@
-//! Every user-facing string of the egui layer, in one place for a future translation.
+//! Every user-facing string of the egui layer, in French and in English.
 
-use emu_runtime::{AudioStatus, JoypadButton};
+use emu_runtime::{AudioStatus, DiskSlot, JoypadButton};
 
 use crate::game_identity::StateDoubts;
 use crate::keyboard::PadStyle;
@@ -9,18 +9,18 @@ use winit::keyboard::KeyCode;
 use crate::hotkeys::HotkeyAction;
 use crate::lang::{Lang, Message, Tr, plural, tr};
 
-pub const MENU_TITLE: &str = "Menu";
-pub const RESUME: &str = "Reprendre";
-pub const RESET: &str = "Réinitialiser";
-pub const SLOT: &str = "Emplacement";
-pub const SAVE_STATE: &str = "Sauvegarder l'état";
-pub const LOAD_STATE: &str = "Charger l'état";
-pub const SLOT_EMPTY: &str = "vide";
-pub const HELP: &str = "Aide";
+pub const MENU_TITLE: Tr = Tr::same("Menu");
+pub const RESUME: Tr = Tr::new("Reprendre", "Resume");
+pub const RESET: Tr = Tr::new("Réinitialiser", "Reset");
+pub const SLOT: Tr = Tr::new("Emplacement", "Slot");
+pub const SAVE_STATE: Tr = Tr::new("Sauvegarder l'état", "Save state");
+pub const LOAD_STATE: Tr = Tr::new("Charger l'état", "Load state");
+pub const SLOT_EMPTY: Tr = Tr::new("vide", "empty");
+pub const HELP: Tr = Tr::new("Aide", "Help");
 pub const KEYS: Tr = Tr::new("Configuration des touches", "Key bindings");
 pub const CORE_OPTIONS: Tr = Tr::new("Options du core", "Core options");
-pub const QUIT: &str = "Quitter";
-pub const BACK_TO_LIBRARY: &str = "Retour à la bibliothèque";
+pub const QUIT: Tr = Tr::new("Quitter", "Quit");
+pub const BACK_TO_LIBRARY: Tr = Tr::new("Retour à la bibliothèque", "Back to the library");
 pub const BACK: Tr = Tr::new("Retour", "Back");
 pub const NAV_HINT: Tr = Tr::new(
     "Flèches / Tab : naviguer · Entrée : valider · Échap : retour",
@@ -40,7 +40,7 @@ pub const KEYS_HINT: Tr = Tr::new(
     "Entrée sur un bouton puis appuyer sur la touche voulue.",
     "Press Enter on a button, then press the key you want.",
 );
-pub const KEYS_CLEARED: Tr = Tr::new("Liaison effacée.", "Key removed.");
+pub const KEYS_CLEARED: Tr = Tr::new("Liaison effacée.", "Key cleared.");
 pub const KEYS_CANCELLED: Tr = Tr::new("Réassignation annulée.", "Reassignment canceled.");
 pub const KEYS_RESTORED: Tr = Tr::new(
     "Disposition intégrée rétablie.",
@@ -56,7 +56,7 @@ pub const OPTIONS_DEFAULTS: Tr = Tr::new(
 );
 pub const OPTIONS_HINT: Tr = Tr::new(
     "Gauche / Droite ou Entrée : changer la valeur (appliquée tout de suite).",
-    "Left / Right or Enter: change the value (used at once).",
+    "Left / Right or Enter: change the value (applied right away).",
 );
 
 pub const CONFIG_LOCKED: Tr = Tr::new(
@@ -64,21 +64,30 @@ pub const CONFIG_LOCKED: Tr = Tr::new(
      n'est pas modifié).",
     "config.toml is invalid: changes apply to this session but will not be saved (the file is left as it is).",
 );
-pub const UNLOCK: &str = "Remplacer config.toml par les réglages actuels…";
-pub const UNLOCK_CONFIRM: &str = "Le fichier invalide sera écrasé. Confirmer ?";
-pub const UNLOCK_DONE: &str = "config.toml remplacé par les réglages actuels.";
+pub const UNLOCK: Tr = Tr::new(
+    "Remplacer config.toml par les réglages actuels…",
+    "Replace config.toml with the current settings…",
+);
+pub const UNLOCK_CONFIRM: Tr = Tr::new(
+    "Le fichier invalide sera écrasé. Confirmer ?",
+    "The invalid file will be overwritten. Confirm?",
+);
+pub const UNLOCK_DONE: Tr = Tr::new(
+    "config.toml remplacé par les réglages actuels.",
+    "config.toml replaced with the current settings.",
+);
 pub const YES: Tr = Tr::new("Oui, remplacer", "Yes, replace");
 pub const NO: Tr = Tr::new("Non", "No");
 pub const CONFIG_SAVED: Tr = Tr::new("Configuration enregistrée.", "Configuration saved.");
-pub const PAUSED: &str = "Pause";
-pub const RESUMED: &str = "Reprise";
-pub const FAST_FORWARD_ON: &str = "Avance rapide";
-pub const RESET_DONE: &str = "Jeu réinitialisé.";
+pub const PAUSED: Tr = Tr::new("Pause", "Paused");
+pub const RESUMED: Tr = Tr::new("Reprise", "Resumed");
+pub const FAST_FORWARD_ON: Tr = Tr::new("Avance rapide", "Fast-forward");
+pub const RESET_DONE: Tr = Tr::new("Jeu réinitialisé.", "Game reset.");
 
-pub const STATS_TITLE: &str = "Statistiques (F3)";
+pub const STATS_TITLE: Tr = Tr::new("Statistiques (F3)", "Statistics (F3)");
 
-pub fn menu_hint(key: KeyCode) -> String {
-    format!("{} : menu", key_label(Lang::Fr, key))
+pub fn menu_hint(key: KeyCode) -> Message {
+    Message::new(|l| tr!(l, "{} : menu", "{}: menu", key_label(l, key)))
 }
 
 pub fn port_label(l: Lang, port: usize) -> String {
@@ -89,31 +98,46 @@ pub fn slot_value(slot: u8) -> String {
     slot.to_string()
 }
 
-pub fn slot_saved_at(date: &str) -> String {
-    format!("sauvegardé le {date} (UTC)")
+pub fn slot_saved_at(l: Lang, date: &str) -> String {
+    tr!(l, "sauvegardé le {date} (UTC)", "saved on {date} (UTC)")
 }
 
-pub fn state_saved(slot: u8) -> String {
-    format!("État {slot} sauvegardé.")
+pub fn state_saved(l: Lang, slot: u8) -> String {
+    tr!(l, "État {slot} sauvegardé.", "State {slot} saved.")
 }
 
 pub fn state_loaded(l: Lang, slot: u8) -> String {
     tr!(l, "État {slot} chargé.", "State {slot} loaded.")
 }
 
-pub fn state_save_failed(slot: u8, e: &dyn std::fmt::Display) -> String {
-    format!("Sauvegarde de l'état {slot} impossible : {e}")
+pub fn state_save_failed(slot: u8, e: &dyn std::fmt::Display) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Sauvegarde de l'état {slot} impossible : {e}",
+            "Cannot save state {slot}: {e}"
+        )
+    })
 }
 
-pub fn state_load_failed(slot: u8, e: &dyn std::fmt::Display) -> String {
-    format!("Chargement de l'état {slot} impossible : {e}")
+pub fn state_load_failed(slot: u8, e: &dyn std::fmt::Display) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Chargement de l'état {slot} impossible : {e}",
+            "Cannot load state {slot}: {e}"
+        )
+    })
 }
 
-pub fn slot_selected(slot: u8, info: Option<&str>) -> String {
-    match info {
-        Some(date) => format!("Emplacement {slot} ({})", slot_saved_at(date)),
-        None => format!("Emplacement {slot} ({SLOT_EMPTY})"),
-    }
+pub fn slot_selected(slot: u8, info: Option<&str>) -> Message {
+    Message::new(|l| {
+        let info = info.map_or_else(
+            || SLOT_EMPTY.get(l).to_owned(),
+            |date| slot_saved_at(l, date),
+        );
+        format!("{} {slot} ({info})", SLOT.get(l))
+    })
 }
 
 pub fn config_save_failed(l: Lang, e: &dyn std::fmt::Display) -> String {
@@ -187,33 +211,46 @@ pub const KEYS_REFUSED_MODIFIER: Tr = Tr::new(
     "Ctrl, Alt and left/right Shift/Super are reserved for shortcuts: choose another key.",
 );
 
-pub fn stats_audio_status(status: AudioStatus, recoveries: u64) -> String {
+pub fn stats_audio_status(l: Lang, status: AudioStatus, recoveries: u64) -> String {
     let label = match status {
-        AudioStatus::Playing => "Lecture",
-        AudioStatus::Recovering => "Reprise en cours",
-        AudioStatus::Disabled => "Désactivé",
-        _ => "Inconnu",
+        AudioStatus::Playing => Tr::new("Lecture", "Playing"),
+        AudioStatus::Recovering => Tr::new("Reprise en cours", "Recovering"),
+        AudioStatus::Disabled => Tr::new("Désactivé", "Off"),
+        _ => Tr::new("Inconnu", "Unknown"),
     };
-    format!("Sortie audio : {label} · reprises : {recoveries}")
+    tr!(
+        l,
+        "Sortie audio : {} · reprises : {recoveries}",
+        "Audio output: {} · recoveries: {recoveries}",
+        label.get(l)
+    )
 }
 
-pub fn stats_fps(fps: f64) -> String {
-    format!("Images/s : {fps:.1}")
+pub fn stats_fps(l: Lang, fps: f64) -> String {
+    tr!(l, "Images/s : {fps:.1}", "Frames/s: {fps:.1}")
 }
 
-pub fn stats_audio(buffered_ms: Option<u128>, target_ms: Option<u128>) -> String {
+pub fn stats_audio(l: Lang, buffered_ms: Option<u128>, target_ms: Option<u128>) -> String {
     match (buffered_ms, target_ms) {
-        (Some(b), Some(t)) => format!("Audio en file : {b} ms (consigne {t} ms)"),
-        _ => "Audio : désactivé".to_owned(),
+        (Some(b), Some(t)) => tr!(
+            l,
+            "Audio en file : {b} ms (consigne {t} ms)",
+            "Queued audio: {b} ms (target {t} ms)"
+        ),
+        _ => tr!(l, "Audio : désactivé", "Audio: off"),
     }
 }
 
-pub fn stats_xruns(underruns: u64, dropped: u64) -> String {
-    format!("Xruns : {underruns} · échantillons jetés : {dropped}")
+pub fn stats_xruns(l: Lang, underruns: u64, dropped: u64) -> String {
+    tr!(
+        l,
+        "Xruns : {underruns} · échantillons jetés : {dropped}",
+        "Xruns: {underruns} · dropped samples: {dropped}"
+    )
 }
 
-pub fn stats_frame(frame: u64) -> String {
-    format!("Image n° {frame}")
+pub fn stats_frame(l: Lang, frame: u64) -> String {
+    tr!(l, "Image n° {frame}", "Frame {frame}")
 }
 
 pub fn hotkey_label(action: HotkeyAction) -> Tr {
@@ -454,16 +491,33 @@ fn cut_prefix(line: &str, root: &str, ignore_case: bool) -> String {
 
 // ---- PC-DOS (design v4.0) ---------------------------------------------------------------------------------
 
-pub const DOS_FIRST_LAUNCH: &str = "Menu DOS : Haut / Bas puis Entrée pour lancer un programme · Droite : le lancer automatiquement la prochaine fois";
-pub const DOS_CHANGE_PROGRAM: &str = "Changer de programme de démarrage";
-pub const DOS_CHANGE_PROGRAM_DONE: &str =
-    "Menu DOS : choisissez le programme (Droite : le lancer automatiquement la prochaine fois)";
-pub const DOS_RESET: &str = "Réinitialiser les modifications du jeu…";
-pub const DOS_RESET_TITLE: &str = "Réinitialiser les modifications du jeu";
-pub const DOS_RESET_CONFIRM: &str = "Les sauvegardes de ce jeu, ses réglages (SETUP), le programme de démarrage \
+pub const DOS_FIRST_LAUNCH: Tr = Tr::new(
+    "Menu DOS : Haut / Bas puis Entrée pour lancer un programme · Droite : le lancer automatiquement la prochaine fois",
+    "DOS menu: Up / Down then Enter to launch a program · Right: launch it automatically next time",
+);
+pub const DOS_CHANGE_PROGRAM: Tr = Tr::new(
+    "Changer de programme de démarrage",
+    "Change the startup program",
+);
+pub const DOS_CHANGE_PROGRAM_DONE: Tr = Tr::new(
+    "Menu DOS : choisissez le programme (Droite : le lancer automatiquement la prochaine fois)",
+    "DOS menu: choose the program (Right: launch it automatically next time)",
+);
+pub const DOS_RESET: Tr = Tr::new(
+    "Réinitialiser les modifications du jeu…",
+    "Reset the changes made to the game…",
+);
+pub const DOS_RESET_TITLE: Tr = Tr::new(
+    "Réinitialiser les modifications du jeu",
+    "Reset the changes made to the game",
+);
+pub const DOS_RESET_CONFIRM: Tr = Tr::new(
+    "Les sauvegardes de ce jeu, ses réglages (SETUP), le programme de démarrage \
                                      choisi et les correspondances de la manette seront effacés. Vos fichiers \
-                                     d'origine ne sont pas touchés. Le jeu redémarre.";
-pub const DOS_RESET_YES: &str = "Oui, tout réinitialiser";
+                                     d'origine ne sont pas touchés. Le jeu redémarre.",
+    "The saves of this game, its settings (SETUP), the chosen startup program and the controller mappings will be erased. Your original files are not touched. The game restarts.",
+);
+pub const DOS_RESET_YES: Tr = Tr::new("Oui, tout réinitialiser", "Yes, reset everything");
 pub const DOS_SOUNDFONT_HINT: Tr = Tr::new(
     "Musique MIDI : installez le SoundFont libre GeneralUser GS (32 Mo) depuis l'écran Cores de la bibliothèque, \
      ou importez des ROM MT-32, puis redémarrez le jeu.",
@@ -484,13 +538,19 @@ pub fn featured_title(l: Lang, system: &str) -> String {
     tr!(l, "Réglages {short}", "{short} settings")
 }
 
-pub const DOS_CONF_REFUSED: &str =
-    "Les fichiers .conf ne se lancent pas : choisissez le dossier ou l'archive du jeu.";
+pub const DOS_CONF_REFUSED: Tr = Tr::new(
+    "Les fichiers .conf ne se lancent pas : choisissez le dossier ou l'archive du jeu.",
+    ".conf files cannot be launched: choose the folder or the archive of the game.",
+);
 
-pub fn dos_folder_refused(core: &str) -> String {
-    format!(
-        "Le core {core} ne lance pas les dossiers de jeu : choisissez une archive ou une image."
-    )
+pub fn dos_folder_refused(core: &str) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Le core {core} ne lance pas les dossiers de jeu : choisissez une archive ou une image.",
+            "The {core} core does not launch game folders: choose an archive or an image."
+        )
+    })
 }
 
 pub fn dos_start_invalid(l: Lang, name: &str) -> String {
@@ -504,65 +564,103 @@ pub fn dos_start_invalid(l: Lang, name: &str) -> String {
 
 pub fn dos_snapshot_failed(e: &emu_runtime::RuntimeError) -> Message {
     use emu_runtime::RuntimeError as E;
-    Message::new(|l| match e {
-        E::SnapshotTooLarge { limit } => tr!(
-            l,
-            "Dossier de jeu trop gros pour être préparé (limite : {}).",
-            "The game folder is too big to be prepared (limit: {}).",
-            format_size(l, *limit)
-        ),
-        E::SnapshotCancelled => tr!(
-            l,
-            "Préparation du jeu annulée.",
-            "Game preparation canceled."
-        ),
-        E::UnrepresentableName(p) => tr!(
-            l,
-            "Nom de fichier impossible à préparer : {}",
-            "File name that cannot be prepared: {}",
-            sanitize_core_text(&p.display().to_string())
-        ),
-        E::InvalidStart(s) => dos_start_invalid(l, s),
-        other => tr!(
-            l,
-            "Préparation du jeu impossible : {other}",
-            "The game could not be prepared: {other}"
-        ),
-    })
+    match e {
+        E::SnapshotTooLarge { limit } => Message::new(|l| {
+            tr!(
+                l,
+                "Dossier de jeu trop gros pour être préparé (limite : {}).",
+                "The game folder is too big to be prepared (limit: {}).",
+                format_size(l, *limit)
+            )
+        }),
+        E::SnapshotCancelled => {
+            Tr::new("Préparation du jeu annulée.", "Game preparation canceled.").into()
+        }
+        E::UnrepresentableName(p) => Message::new(|l| {
+            tr!(
+                l,
+                "Nom de fichier impossible à préparer : {}",
+                "File name that cannot be prepared: {}",
+                shown_file_name(p)
+            )
+        }),
+        E::InvalidStart(s) => Message::new(|l| dos_start_invalid(l, s)),
+        // Never the raw text of the runtime: it may name a folder.
+        other => {
+            let why = runtime_reason(other);
+            Message::new(|l| {
+                tr!(
+                    l,
+                    "Préparation du jeu impossible : {}",
+                    "The game could not be prepared: {}",
+                    why.shown(l)
+                )
+            })
+        }
+    }
 }
 
 // ---- computer systems (ADR 0015) ---------------------------------------------------------------------------
 
-pub const VKBD_CLOSE: &str = "Fermer";
-pub const VKBD_HINT: &str = "Flèches / Tab : choisir · Entrée : taper · Échap : fermer · Shift, Control, \
-                             Alternate restent enfoncées jusqu'à la touche suivante";
-pub const VKBD: &str = "Clavier virtuel";
-pub const DISKS: &str = "Disquettes…";
-pub const DISKS_TITLE: &str = "Disquettes";
-pub const DISKS_NONE: &str = "Aucune disquette dans la liste.";
-pub const DISKS_EMPTY_DRIVE: &str = "Lecteur vide";
-pub const DISKS_CURRENT: &str = "dans le lecteur";
-pub const DISKS_EJECT: &str = "Éjecter";
-pub const DISKS_ADD: &str = "Ajouter une image du même dossier :";
-pub const DISKS_RESET: &str = "Réinitialiser les disquettes…";
-pub const DISKS_RESET_CONFIRM: &str = "Les copies de travail (avec la progression enregistrée sur les \
+pub const VKBD_CLOSE: Tr = Tr::new("Fermer", "Close");
+pub const VKBD_HINT: Tr = Tr::new(
+    "Flèches / Tab : choisir · Entrée : taper · Échap : fermer · Shift, Control, \
+                             Alternate restent enfoncées jusqu'à la touche suivante",
+    "Arrow keys / Tab: choose · Enter: type · Esc: close · Shift, Control, Alternate stay down until the next key",
+);
+pub const VKBD: Tr = Tr::new("Clavier virtuel", "Virtual keyboard");
+pub const DISKS: Tr = Tr::new("Disquettes…", "Disks…");
+pub const DISKS_TITLE: Tr = Tr::new("Disquettes", "Floppy disks");
+pub const DISKS_NONE: Tr = Tr::new(
+    "Aucune disquette dans la liste.",
+    "No floppy disk in the list.",
+);
+pub const DISKS_EMPTY_DRIVE: Tr = Tr::new("Lecteur vide", "Empty drive");
+pub const DISKS_CURRENT: Tr = Tr::new("dans le lecteur", "in the drive");
+pub const DISKS_EJECT: Tr = Tr::new("Éjecter", "Eject");
+pub const DISKS_ADD: Tr = Tr::new(
+    "Ajouter une image du même dossier :",
+    "Add an image from the same folder:",
+);
+pub const DISKS_RESET: Tr = Tr::new("Réinitialiser les disquettes…", "Reset disks…");
+pub const DISKS_RESET_CONFIRM: Tr = Tr::new(
+    "Les copies de travail (avec la progression enregistrée sur les \
                                        disquettes), disquettes ajoutées comprises, ainsi que les disquettes de \
                                        sauvegarde créées par le core, seront effacées et le jeu redémarré depuis \
                                        vos fichiers d'origine, qui ne sont jamais modifiés. Les sauvegardes d'état faites avant \
-                                       ne pourront plus être chargées. Confirmer ?";
-pub const DISKS_RESET_YES: &str = "Oui, réinitialiser";
-pub const DISKS_HINT: &str =
-    "Entrée sur une disquette : l'insérer. Raccourci : touche hôte + D (suivante).";
-pub const DISKS_UNAVAILABLE: &str = "Ce core ne permet pas de changer de disquette.";
-pub const COMPUTER: &str = "Clavier et souris…";
-pub const COMPUTER_TITLE: &str = "Clavier et souris";
-pub const KEYBOARD_MODE: &str = "Mode du clavier (ce jeu)";
-pub const MODE_KEYBOARD: &str = "Clavier (toutes les touches vers la machine)";
-pub const MODE_JOYSTICK: &str = "Joystick (ZQSD / flèches, J, K)";
-pub const AUTO_CAPTURE: &str = "Capturer la souris au clic (ce jeu)";
-pub const ON: &str = "oui";
-pub const OFF: &str = "non";
-pub const SENSITIVITY: &str = "Sensibilité de la souris (tous les jeux)";
+                                       ne pourront plus être chargées. Confirmer ?",
+    "The working copies (with the progress saved on the disks), added disks included, and the save disks created by the core will be erased, and the game will restart from your original files, which are never modified. The states saved before this can no longer be loaded. Confirm?",
+);
+pub const DISKS_RESET_YES: Tr = Tr::new("Oui, réinitialiser", "Yes, reset");
+pub const DISKS_HINT: Tr = Tr::new(
+    "Entrée sur une disquette : l'insérer. Raccourci : touche hôte + D (suivante).",
+    "Enter on a disk: insert it. Shortcut: host key + D (next one).",
+);
+pub const DISKS_UNAVAILABLE: Tr = Tr::new(
+    "Ce core ne permet pas de changer de disquette.",
+    "This core cannot change disks.",
+);
+pub const COMPUTER: Tr = Tr::new("Clavier et souris…", "Keyboard and mouse…");
+pub const COMPUTER_TITLE: Tr = Tr::new("Clavier et souris", "Keyboard and mouse");
+pub const KEYBOARD_MODE: Tr = Tr::new("Mode du clavier (ce jeu)", "Keyboard mode (this game)");
+pub const MODE_KEYBOARD: Tr = Tr::new(
+    "Clavier (toutes les touches vers la machine)",
+    "Keyboard (every key goes to the machine)",
+);
+pub const MODE_JOYSTICK: Tr = Tr::new(
+    "Joystick (ZQSD / flèches, J, K)",
+    "Joystick (WASD / arrow keys, J, K)",
+);
+pub const AUTO_CAPTURE: Tr = Tr::new(
+    "Capturer la souris au clic (ce jeu)",
+    "Capture the mouse on click (this game)",
+);
+pub const ON: Tr = Tr::new("oui", "yes");
+pub const OFF: Tr = Tr::new("non", "no");
+pub const SENSITIVITY: Tr = Tr::new(
+    "Sensibilité de la souris (tous les jeux)",
+    "Mouse sensitivity (all games)",
+);
 pub const OPTIONS_SCOPE: Tr = Tr::new("Portée des changements", "Changes apply to");
 pub const SCOPE_GAME: Tr = Tr::new("ce jeu", "this game");
 pub const SCOPE_ALL: Tr = Tr::new("tous les jeux", "all games");
@@ -571,67 +669,90 @@ pub const RESTART_GAME: Tr = Tr::new(
     "Redémarrer le jeu (options « Requires restarting »)",
     "Restart the game (\"Requires restarting\" options)",
 );
-pub const MODE_SWITCHED_KEYBOARD: &str = "Mode clavier : toutes les touches vont à la machine.";
-pub const MODE_SWITCHED_JOYSTICK: &str =
-    "Mode joystick : ZQSD / flèches et J, K pilotent le joystick.";
-pub const MOUSE_RELEASED: &str = "Souris libérée.";
+pub const MODE_SWITCHED_KEYBOARD: Tr = Tr::new(
+    "Mode clavier : toutes les touches vont à la machine.",
+    "Keyboard mode: every key goes to the machine.",
+);
+pub const MODE_SWITCHED_JOYSTICK: Tr = Tr::new(
+    "Mode joystick : ZQSD / flèches et J, K pilotent le joystick.",
+    "Joystick mode: WASD / arrow keys and J, K control the joystick.",
+);
+pub const MOUSE_RELEASED: Tr = Tr::new("Souris libérée.", "Mouse released.");
 
 // ---- 8-bit computers (CPC, C64; design v5.0 §2.3-§2.5, §4) -------------------------------------------------------
 
-pub const TAPE: &str = "Cassette :";
-pub const TAPE_PLAY: &str = "Lecture";
-pub const TAPE_STOP: &str = "Arrêt";
-pub const TAPE_REWIND: &str = "Rembobiner";
-pub const TAPE_PLAYING: &str = "Cassette : lecture";
-pub const TAPE_STOPPED: &str = "Cassette : arrêt";
-pub const TAPE_REWOUND: &str = "Cassette : rembobinage";
-pub const FAST_LOAD_ON: &str = "Chargement accéléré";
-pub const FAST_LOAD_OFF: &str = "Chargement terminé : vitesse normale";
-pub const FAST_FORWARD_INHIBITED: &str =
-    "Avance rapide indisponible pendant le chargement accéléré.";
+pub const TAPE: Tr = Tr::new("Cassette :", "Tape:");
+pub const TAPE_PLAY: Tr = Tr::new("Lecture", "Play");
+pub const TAPE_STOP: Tr = Tr::new("Arrêt", "Stop");
+pub const TAPE_REWIND: Tr = Tr::new("Rembobiner", "Rewind");
+pub const TAPE_PLAYING: Tr = Tr::new("Cassette : lecture", "Tape: playing");
+pub const TAPE_STOPPED: Tr = Tr::new("Cassette : arrêt", "Tape: stopped");
+pub const TAPE_REWOUND: Tr = Tr::new("Cassette : rembobinage", "Tape: rewinding");
+pub const FAST_LOAD_ON: Tr = Tr::new("Chargement accéléré", "Fast loading");
+pub const FAST_LOAD_OFF: Tr = Tr::new(
+    "Chargement terminé : vitesse normale",
+    "Loading finished: normal speed",
+);
+pub const FAST_FORWARD_INHIBITED: Tr = Tr::new(
+    "Avance rapide indisponible pendant le chargement accéléré.",
+    "Fast-forward is not available during fast loading.",
+);
 
-pub fn joyport_row(port: u8, forced: bool) -> String {
+pub fn joyport_row(l: Lang, port: u8, forced: bool) -> String {
     if forced {
-        format!("Port joystick : {port} (fixé par le nom du fichier)")
+        tr!(
+            l,
+            "Port joystick : {port} (fixé par le nom du fichier)",
+            "Joystick port: {port} (set by the file name)"
+        )
     } else {
-        format!("Port joystick : {port}")
+        tr!(l, "Port joystick : {port}", "Joystick port: {port}")
     }
 }
 
-pub fn joyport_switched(port: &str) -> String {
-    format!("Joystick sur le port {port}")
+pub fn joyport_switched(port: &str) -> Message {
+    Message::new(|l| tr!(l, "Joystick sur le port {port}", "Joystick on port {port}"))
 }
 
 /// Menu row of the pad mode (design v7.0 §2.4).
-pub fn pad_mode_row(dualshock: bool) -> String {
-    format!("Manette : {}", pad_mode_name(dualshock))
+pub fn pad_mode_row(l: Lang, dualshock: bool) -> String {
+    let mode = if dualshock {
+        Tr::new("DualShock (analogique)", "DualShock (analog)")
+    } else {
+        Tr::new("Numérique", "Digital")
+    };
+    tr!(l, "Manette : {}", "Controller: {}", mode.get(l))
 }
 
-fn pad_mode_name(dualshock: bool) -> &'static str {
+pub fn pad_mode_switched(dualshock: bool) -> Tr {
     if dualshock {
-        "DualShock (analogique)"
+        Tr::new(
+            "Manette DualShock : sticks analogiques (retenu pour ce jeu)",
+            "DualShock controller: analog sticks (remembered for this game)",
+        )
     } else {
-        "Numérique"
+        Tr::new(
+            "Manette numérique : le stick gauche fait la croix (retenu pour ce jeu)",
+            "Digital controller: the left stick acts as the D-pad (remembered for this game)",
+        )
     }
 }
 
-pub fn pad_mode_switched(dualshock: bool) -> String {
-    format!(
-        "Manette {} (retenu pour ce jeu)",
-        if dualshock {
-            "DualShock : sticks analogiques"
-        } else {
-            "numérique : le stick gauche fait la croix"
-        }
-    )
-}
-
-pub const PAD_MODE_REFUSED: &str =
-    "Le core refuse la manette DualShock : manette numérique conservée.";
+pub const PAD_MODE_REFUSED: Tr = Tr::new(
+    "Le core refuse la manette DualShock : manette numérique conservée.",
+    "The core refuses the DualShock controller: digital controller kept.",
+);
 
 /// The memory card of this game was copied from another core of the same family (design v7.0 §2.3).
-pub fn memory_card_adopted(source: &str) -> String {
-    format!("Carte mémoire reprise de {}", sanitize_core_text(source))
+pub fn memory_card_adopted(source: &str) -> Message {
+    let source = sanitize_core_text(source);
+    Message::new(|l| {
+        tr!(
+            l,
+            "Carte mémoire reprise de {source}",
+            "Memory card taken from {source}"
+        )
+    })
 }
 
 pub const LAUNCH_COMMAND: Tr = Tr::new("Commande de démarrage…", "Startup command…");
@@ -661,138 +782,220 @@ pub fn launch_row(label: &str, current: Option<&str>) -> String {
     }
 }
 
-pub fn launch_ignored(error: &str) -> String {
-    format!("Commande de démarrage de ce jeu ignorée : {error}")
+pub fn launch_ignored(error: &Message) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Commande de démarrage de ce jeu ignorée : {}",
+            "Startup command of this game ignored: {}",
+            error.shown(l)
+        )
+    })
 }
 
 /// OSD of a launch in joystick mode (design v5.0 §4): how to type on the machine's keyboard.
-pub fn joystick_launch_hint(host: KeyCode) -> String {
-    format!(
-        "Joystick : ZQSD + J / K · {} + J : clavier",
-        key_label(Lang::Fr, host)
-    )
+pub fn joystick_launch_hint(host: KeyCode) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Joystick : ZQSD + J / K · {} + J : clavier",
+            "Joystick: WASD + J / K · {} + J: keyboard",
+            key_label(l, host)
+        )
+    })
 }
-pub const MOUSE_FALLBACK: &str =
-    "Souris sans capture (mode de repli) : gardez le pointeur sur l'image.";
-pub const STATES_DISKS_WARNING: &str = "Attention : l'état sauvegardé ne contient pas les disquettes ; \
-                                        recharger un état après des écritures disque peut être incohérent.";
+pub const MOUSE_FALLBACK: Tr = Tr::new(
+    "Souris sans capture (mode de repli) : gardez le pointeur sur l'image.",
+    "Mouse not captured (fallback mode): keep the pointer over the picture.",
+);
+pub const STATES_DISKS_WARNING: Tr = Tr::new(
+    "Attention : l'état sauvegardé ne contient pas les disquettes ; \
+                                        recharger un état après des écritures disque peut être incohérent.",
+    "Warning: a saved state does not contain the disks; loading a state after the game wrote to a disk may leave them inconsistent.",
+);
 pub const NO_DISK_CONTROL: Tr = Tr::new(
     "Ce core ne permet pas de changer de disquette.",
     "This core cannot change disks.",
 );
-pub const GAME_OPTIONS_LOCKED: &str =
-    "Options du jeu invalides : fichier conservé, changements non enregistrés.";
+pub const GAME_OPTIONS_LOCKED: Tr = Tr::new(
+    "Options du jeu invalides : fichier conservé, changements non enregistrés.",
+    "Invalid game options: the file is kept, changes are not saved.",
+);
 
-pub const GAMEPAD_UNAVAILABLE: &str = "Manettes indisponibles sur ce système : clavier seul.";
-pub const GAMEPAD_PAUSED: &str = "Manette déconnectée : jeu en pause.";
+pub const GAMEPAD_UNAVAILABLE: Tr = Tr::new(
+    "Manettes indisponibles sur ce système : clavier seul.",
+    "Controllers are not available on this system: keyboard only.",
+);
+pub const GAMEPAD_PAUSED: Tr = Tr::new(
+    "Manette déconnectée : jeu en pause.",
+    "Controller disconnected: game paused.",
+);
 
-pub fn gamepad_unrecognized(name: &str) -> String {
-    format!(
-        "Manette non reconnue : {}. À configurer après la partie : Réglages > Manette > Configurer.",
-        sanitize_core_text(name)
-    )
+pub fn gamepad_unrecognized(name: &str) -> Message {
+    let name = sanitize_core_text(name);
+    Message::new(|l| {
+        tr!(
+            l,
+            "Manette non reconnue : {name}. À configurer après la partie : Réglages > Manette > Configurer.",
+            "Controller not recognized: {name}. Set it up after the game: Settings > Controller > Set up."
+        )
+    })
 }
 
 /// `port` is 0-based.
-pub fn gamepad_connected(name: &str, port: usize) -> String {
-    format!(
-        "Manette connectée : {} (joueur {})",
-        sanitize_core_text(name),
-        port + 1
+pub fn gamepad_connected(name: &str, port: usize) -> Message {
+    let (name, player) = (sanitize_core_text(name), port + 1);
+    Message::new(|l| {
+        tr!(
+            l,
+            "Manette connectée : {name} (joueur {player})",
+            "Controller connected: {name} (player {player})"
+        )
+    })
+}
+
+pub fn gamepad_disconnected(port: usize) -> Message {
+    let player = port + 1;
+    Message::new(|l| {
+        tr!(
+            l,
+            "Manette déconnectée (joueur {player})",
+            "Controller disconnected (player {player})"
+        )
+    })
+}
+
+pub fn vkbd_title(l: Lang, machine: &str) -> String {
+    tr!(l, "Clavier {machine}", "{machine} keyboard")
+}
+
+pub fn host_hint(l: Lang, host: KeyCode) -> String {
+    let h = key_label(l, host);
+    tr!(
+        l,
+        "{h} : menu · {h} + J : clavier / joystick · {h} + K : clavier virtuel · {h} + M : souris",
+        "{h}: menu · {h} + J: keyboard / joystick · {h} + K: virtual keyboard · {h} + M: mouse"
     )
 }
 
-pub fn gamepad_disconnected(port: usize) -> String {
-    format!("Manette déconnectée (joueur {})", port + 1)
-}
-
-pub fn vkbd_title(machine: &str) -> String {
-    format!("Clavier {machine}")
-}
-
-pub fn host_hint(host: KeyCode) -> String {
-    let h = key_label(Lang::Fr, host);
-    format!(
-        "{h} : menu · {h} + J : clavier / joystick · {h} + K : clavier virtuel · {h} + M : souris"
-    )
-}
-
-pub fn mouse_captured(host: KeyCode) -> String {
-    format!(
-        "Souris capturée — {} pour libérer",
-        key_label(Lang::Fr, host)
-    )
+pub fn mouse_captured(host: KeyCode) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Souris capturée — {} pour libérer",
+            "Mouse captured — {} to release it",
+            key_label(l, host)
+        )
+    })
 }
 
 /// Disk menu entry: « CD… » for a system of CDs (design v6.0 §3.5).
-pub fn disks_menu(disc: bool) -> &'static str {
+pub fn disks_menu(disc: bool) -> Tr {
     if disc { CDS } else { DISKS }
 }
 
-pub fn disks_title(disc: bool) -> &'static str {
+pub fn disks_title(disc: bool) -> Tr {
     if disc { CDS_TITLE } else { DISKS_TITLE }
 }
 
-pub fn disks_none(disc: bool) -> &'static str {
+pub fn disks_none(disc: bool) -> Tr {
     if disc { CDS_NONE } else { DISKS_NONE }
 }
 
-pub fn disks_hint(disc: bool) -> &'static str {
+pub fn disks_hint(disc: bool) -> Tr {
     if disc { CDS_HINT } else { DISKS_HINT }
 }
 
-pub const CDS: &str = "CD…";
-pub const CDS_TITLE: &str = "CD";
-pub const CDS_NONE: &str = "Aucun CD dans la liste.";
-pub const CDS_HINT: &str = "Entrée sur un CD : l'insérer (« Éjecter » d'abord si le jeu demande d'ouvrir le \
-                            lecteur).";
+pub const CDS: Tr = Tr::new("CD…", "CDs…");
+pub const CDS_TITLE: Tr = Tr::new("CD", "CDs");
+pub const CDS_NONE: Tr = Tr::new("Aucun CD dans la liste.", "No CD in the list.");
+pub const CDS_HINT: Tr = Tr::new(
+    "Entrée sur un CD : l'insérer (« Éjecter » d'abord si le jeu demande d'ouvrir le \
+                            lecteur).",
+    "Enter on a CD: insert it (\"Eject\" first if the game asks to open the drive).",
+);
 
-/// [`disk_inserted`], « CD 2/3 : … » for a system of CDs.
-pub fn media_inserted(disc: bool, index: u32, total: usize, label: &str) -> String {
+/// « Disquette 2/3 : … », « CD 2/3 : … » for a system of CDs.
+pub fn media_inserted(l: Lang, disc: bool, slot: &DiskSlot, total: usize) -> String {
+    let (n, label) = (slot.index + 1, slot_label(l, slot));
     if disc {
-        format!("CD {}/{total} : {}", index + 1, sanitize_core_text(label))
+        tr!(l, "CD {n}/{total} : {label}", "CD {n}/{total}: {label}")
     } else {
-        disk_inserted(index, total, label)
+        tr!(
+            l,
+            "Disquette {n}/{total} : {label}",
+            "Disk {n}/{total}: {label}"
+        )
     }
 }
 
-pub fn disk_inserted(index: u32, total: usize, label: &str) -> String {
-    format!(
-        "Disquette {}/{total} : {}",
-        index + 1,
-        sanitize_core_text(label)
-    )
+/// Name of a disk of the list. One without a file nor a name of its own is only a number, `Disk 2` for the runtime.
+pub fn slot_label(l: Lang, slot: &DiskSlot) -> String {
+    let n = slot.index + 1;
+    if slot.path.is_none() && slot.label == format!("Disk {n}") {
+        return tr!(l, "Disque {n}", "Disk {n}");
+    }
+    sanitize_core_text(&slot.label)
 }
 
-pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice) -> String {
+pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice) -> Message {
     match n {
-        emu_runtime::WorkDirNotice::SourceChanged { previous } => format!(
-            "Image source modifiée : nouvelles copies de travail ; l'ancienne progression reste dans {}",
-            previous.display()
-        ),
-        emu_runtime::WorkDirNotice::SameName => {
-            "Autre jeu du même nom : copies de travail séparées".to_owned()
-        }
+        emu_runtime::WorkDirNotice::SourceChanged { previous } => Message::new(|l| {
+            tr!(
+                l,
+                "Image source modifiée : nouvelles copies de travail ; l'ancienne progression reste dans {}",
+                "The source image changed: new working copies; the earlier progress stays in {}",
+                shown_file_name(previous)
+            )
+        }),
+        emu_runtime::WorkDirNotice::SameName => Tr::new(
+            "Autre jeu du même nom : copies de travail séparées",
+            "Another game has the same name: separate working copies",
+        )
+        .into(),
     }
 }
 
 // ---- built-in file browser (file_picker.rs) ----------------------------------------------------------------
 
-pub const BROWSER_UP: &str = "Dossier parent";
-pub const BROWSER_GO: &str = "Aller";
-pub const BROWSER_CANCEL: &str = "Annuler";
-pub const BROWSER_EMPTY: &str = "Dossier vide.";
-pub const BROWSER_LOADING: &str = "Chargement…";
-pub const BROWSER_ONLY_HIDDEN: &str = "Aucun fichier visible (fichiers cachés masqués).";
-pub const BROWSER_LIST_FAILED: &str = "Lecture du dossier interrompue.";
+pub const BROWSER_UP: Tr = Tr::new("Dossier parent", "Parent folder");
+pub const BROWSER_GO: Tr = Tr::new("Aller", "Go");
+pub const BROWSER_CANCEL: Tr = Tr::new("Annuler", "Cancel");
+pub const BROWSER_EMPTY: Tr = Tr::new("Dossier vide.", "Empty folder.");
+pub const BROWSER_LOADING: Tr = Tr::new("Chargement…", "Loading…");
+pub const BROWSER_ONLY_HIDDEN: Tr = Tr::new(
+    "Aucun fichier visible (fichiers cachés masqués).",
+    "No visible file (hidden files are not shown).",
+);
+pub const BROWSER_LIST_FAILED: Tr = Tr::new(
+    "Lecture du dossier interrompue.",
+    "Reading the folder was interrupted.",
+);
 
-pub fn browser_truncated(max: usize) -> String {
-    format!("{max} premiers éléments affichés")
+pub fn browser_truncated(l: Lang, max: usize) -> String {
+    tr!(
+        l,
+        "{max} premiers éléments affichés",
+        "Only the first {max} items are shown"
+    )
 }
-pub const BROWSER_PATH_HINT: &str = "chemin d'un dossier ou d'un fichier";
+pub const BROWSER_PATH_HINT: Tr = Tr::new(
+    "chemin d'un dossier ou d'un fichier",
+    "path of a folder or a file",
+);
 
-pub fn browser_filter(extensions: &[String]) -> String {
-    format!("Fichiers affichés : .{}", extensions.join(", ."))
+/// The path is the one the player typed.
+pub fn browser_not_found(typed: &str) -> Message {
+    Message::new(|l| tr!(l, "introuvable : {typed}", "not found: {typed}"))
+}
+
+pub fn browser_filter(l: Lang, extensions: &[String]) -> String {
+    tr!(
+        l,
+        "Fichiers affichés : .{}",
+        "Files shown: .{}",
+        extensions.join(", .")
+    )
 }
 
 /// OSD shown when a game starts after the pre-launch firmware check (CLI launch, or library launch after its
@@ -913,16 +1116,21 @@ pub fn core_copy_failed(l: Lang, path: &std::path::Path, e: &dyn std::fmt::Displ
         "Ce core ne peut pas être rechargé dans cette session (copie de {} impossible : {e}). Quittez puis \
          relancez emu-rust.",
         "This core cannot be loaded again in this session ({} could not be copied: {e}). Quit and restart emu-rust.",
-        path.display()
+        shown_file_name(path)
     )
 }
 
 /// « Réinitialiser les disquettes » refused or failed; said by the library, where the game is not started again.
-pub fn reset_failed(title: &str, why: &str) -> String {
-    format!(
-        "La réinitialisation de « {} » a échoué : {why}",
-        sanitize_core_line(title)
-    )
+pub fn reset_failed(title: &str, why: &Message) -> Message {
+    let title = sanitize_core_line(title);
+    Message::new(|l| {
+        tr!(
+            l,
+            "La réinitialisation de « {title} » a échoué : {}",
+            "The reset of \"{title}\" failed: {}",
+            why.shown(l)
+        )
+    })
 }
 
 /// A working copy that cannot be locked, on the command line: the confirmation only exists in the library.
@@ -934,30 +1142,59 @@ pub const LAUNCH_UNPROTECTED: Tr = Tr::new(
 );
 
 /// The reset stopped after the floppies.
-pub fn reset_partly_failed(title: &str, why: &str) -> String {
-    format!(
-        "Les disquettes de « {} » ont bien été réinitialisées, mais pas la sauvegarde du core : {why}",
-        sanitize_core_line(title)
-    )
+pub fn reset_partly_failed(title: &str, why: &Message) -> Message {
+    let title = sanitize_core_line(title);
+    Message::new(|l| {
+        tr!(
+            l,
+            "Les disquettes de « {title} » ont bien été réinitialisées, mais pas la sauvegarde du core : {}",
+            "The disks of \"{title}\" were reset, but not the save made by the core: {}",
+            why.shown(l)
+        )
+    })
 }
 
 /// The command line extracts a CD without asking (design v8.1 §9.3.7).
-pub fn disc_extracting(bytes: u64) -> String {
-    format!(
-        "Extraction du CD dans le cache ({} Mo). La première fois peut être longue.",
-        bytes.div_ceil(1_000_000)
-    )
+pub fn disc_extracting(bytes: u64) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Extraction du CD dans le cache ({}). La première fois peut être longue.",
+            "Extracting the CD to the cache ({}). The first time may take a while.",
+            in_mb(l, bytes)
+        )
+    })
 }
 
-pub fn disc_over_limit(bytes: u64) -> String {
-    format!(
-        "Le cache dépassera sa limite : il occupera {} Mo, les autres copies sont à garder.",
-        bytes.div_ceil(1_000_000)
-    )
+pub fn disc_over_limit(bytes: u64) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Le cache dépassera sa limite : il occupera {}, les autres copies sont à garder.",
+            "The cache will go over its limit: it will take {}, the other copies must be kept.",
+            in_mb(l, bytes)
+        )
+    })
 }
 
-pub const DISC_32X_OTHER_CORE: &str = "Ce CD demande la 32X, que seul le core picodrive gère : il est lancé avec le \
-                                       core demandé.";
+/// The copies to keep take more than `[library] archive_cache_mb`: `total` and `limit` in bytes.
+pub fn copies_over_limit(total: u64, limit: u64) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Les copies à garder dépassent la place prévue ({} sur {}) : augmentez le cache dans les Réglages.",
+            "The copies to keep take more than the planned space ({} of {}): increase the cache in Settings.",
+            in_mb(l, total),
+            in_mb(l, limit)
+        )
+    })
+}
+
+pub const DISC_32X_OTHER_CORE: Tr = Tr::new(
+    "Ce CD demande la 32X, que seul le core picodrive gère : il est lancé avec le \
+                                       core demandé.",
+    "This CD needs the 32X, which only the picodrive core handles: it is launched with the core you asked for.",
+);
 
 /// After the reason of an archive that could not be opened, when floppies were taken out of it before.
 pub const REPLACED_ARCHIVE: Tr = Tr::new(
@@ -984,14 +1221,12 @@ pub const ADDED_DISKS_NOT_RESTORED: Tr = Tr::new(
 pub const DOS_7Z_IN_LIST: Tr = Tr::new(
     "ce jeu DOS cite une archive .7z dans une liste de disques, ce que son core ne sait \
      pas lire : lancez l'archive seule, ou décompressez-la.",
-    "this DOS game lists a .7z archive among its disks, which its core cannot read: launch the archive on its own, or unpack it.",
+    "this DOS game lists a .7z archive among its disks, which its core cannot read: launch the archive on its own, or extract it.",
 );
 pub const DOS_7Z_ADDED: Tr = Tr::new(
     "Ce core DOS ne lit pas les .7z : décompressez l'archive avant de l'ajouter.",
-    "This DOS core cannot read .7z files: unpack the archive before adding it.",
+    "This DOS core cannot read .7z files: extract the archive before adding it.",
 );
-pub const DOS_CACHE_LINK: &str =
-    "le dossier from-7z du cache est un lien ou un fichier : rien n'y a été supprimé";
 
 /// « Jeu.7z : why », for a refusal of the command line (no title there).
 pub(crate) fn archive_refused(files: &[std::path::PathBuf], why: &Message) -> Message {
@@ -1011,7 +1246,7 @@ fn about_file(l: Lang, name: &str, why: &str) -> String {
 
 /// The errors about a file taken out of an archive; `None` for the others.
 pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message> {
-    extraction_reason(Lang::Fr, e)?;
+    extraction_reason(Lang::default(), e)?;
     Some(Message::new(|l| {
         extraction_reason(l, e).unwrap_or_default()
     }))
@@ -1041,7 +1276,7 @@ fn extraction_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Option<String> {
             l,
             "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
              Réglages.",
-            "{}: once unpacked, this game takes {}, more than the cache ({}): make the cache bigger in the Settings.",
+            "{}: once extracted, this game takes {}, more than the cache ({}): increase the cache in Settings.",
             sanitize_core_line(archive),
             in_mb(l, *needed),
             in_mb(l, *limit)
@@ -1078,9 +1313,9 @@ pub(crate) fn preparation_error(e: &emu_runtime::RuntimeError) -> Message {
     runtime_reason(e)
 }
 
-/// A runtime error in French, without any folder. The detail of the runtime, in English, goes to the Journal.
+/// A runtime error, without any folder. The detail of the runtime, in English, goes to the Journal.
 pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> Message {
-    if known_reason(Lang::En, e).is_err() {
+    if known_reason(Lang::default(), e).is_err() {
         tracing::warn!("detail: {}", sanitize_core_line(&e.to_string()));
     }
     Message::new(|l| known_reason(l, e).unwrap_or_else(|vague| vague))
@@ -1089,23 +1324,18 @@ pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> Message {
 /// `Err`: the shown text leaves out the detail, for the Journal only.
 fn known_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Result<String, String> {
     use emu_runtime::{LibretroError as L, RuntimeError as E};
-    let name = |path: &std::path::Path| {
-        path.file_name()
-            .map(|n| sanitize_core_line(&n.to_string_lossy()))
-            .unwrap_or_default()
-    };
     if let Some(shown) = extraction_reason(l, e) {
         return Ok(shown);
     }
     Ok(match e {
         E::Io { path, source } | E::Libretro(L::Io { path, source }) => {
-            about_file(l, &name(path), &source.to_string())
+            about_file(l, &shown_file_name(path), &source.to_string())
         }
         E::DiskFull { path } => tr!(
             l,
             "disque plein pendant l'écriture de {} : libérez de la place puis relancez.",
             "the disk is full, {} could not be written: free some space and try again.",
-            name(path)
+            shown_file_name(path)
         ),
         E::DiskInserted => DISKS_INSERTED_REFUSED.get(l).to_owned(),
         E::DiskListFull { .. } => DISKS_LIST_FULL.get(l).to_owned(),
@@ -1122,19 +1352,19 @@ fn known_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Result<String, String
             l,
             "nom de fichier impossible à préparer : {}",
             "file name that cannot be prepared: {}",
-            name(path)
+            shown_file_name(path)
         ),
         E::NoContentInArchive(path) => tr!(
             l,
             "{} : aucun fichier de l'archive n'est accepté par le core.",
             "{}: the core accepts no file of the archive.",
-            name(path)
+            shown_file_name(path)
         ),
         E::ContentTooLarge { path, size } => tr!(
             l,
             "{} : trop gros ({}).",
             "{}: too big ({}).",
-            name(path),
+            shown_file_name(path),
             format_size(l, *size)
         ),
         E::Archive { path, .. } => {
@@ -1142,7 +1372,7 @@ fn known_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Result<String, String
                 l,
                 "{} : archive illisible.",
                 "{}: unreadable archive.",
-                name(path)
+                shown_file_name(path)
             ));
         }
         E::RemovalRefused { path, .. } => {
@@ -1150,7 +1380,7 @@ fn known_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Result<String, String
                 l,
                 "suppression de {} refusée : rien n'a été supprimé.",
                 "{} may not be deleted: nothing was deleted.",
-                name(path)
+                shown_file_name(path)
             ));
         }
         E::InvalidMediaSet(_) => {
@@ -1164,7 +1394,7 @@ fn known_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Result<String, String
             return Err(tr!(
                 l,
                 "commande de lancement non valide.",
-                "invalid start command."
+                "invalid startup command."
             ));
         }
         E::Libretro(_) => {
@@ -1247,125 +1477,192 @@ pub fn launch_error(e: &crate::UiError) -> Message {
                 l,
                 "Disque plein : la copie de travail ({}) n'a pas pu être écrite. Libérez de la place puis relancez.",
                 "The disk is full: the working copy ({}) could not be written. Free some space and try again.",
-                path.display()
+                shown_file_name(path)
             )
         }),
         U::Runtime(E::DiskListFull { .. }) => DISKS_LIST_FULL.into(),
         U::Runtime(E::Libretro(L::CoreCopy { path, source })) => {
             Message::new(|l| core_copy_failed(l, path, source))
         }
-        other => other.to_string().into(),
+        other => Message::new(|_| other.to_string()),
     }
 }
 
-pub fn disk_failed(e: &dyn std::fmt::Display) -> String {
-    format!("Changement de disquette impossible : {e}")
+pub fn disk_failed(e: &Message) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Changement de disquette impossible : {}",
+            "Cannot change the disk: {}",
+            e.shown(l)
+        )
+    })
 }
 
-pub fn disk_added(label: &str) -> String {
-    format!("Disquette ajoutée : {}", sanitize_core_text(label))
+pub fn disk_added(label: &str) -> Message {
+    let label = sanitize_core_text(label);
+    Message::new(|l| tr!(l, "Disquette ajoutée : {label}", "Disk added: {label}"))
 }
 
-pub fn game_options_failed(e: &dyn std::fmt::Display) -> String {
-    format!("Options du jeu non enregistrées : {e}")
+pub fn game_options_failed(e: &dyn std::fmt::Display) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Options du jeu non enregistrées : {e}",
+            "Game options not saved: {e}"
+        )
+    })
 }
 
 pub fn sensitivity_value(v: f32) -> String {
     format!("{v:.1}")
 }
 
-pub fn host_key_line(host: KeyCode) -> String {
-    format!(
+pub fn host_key_line(l: Lang, host: KeyCode) -> String {
+    tr!(
+        l,
         "Touche hôte : {} ([hotkeys] host_key dans config.toml ; Cmd droit = SuperRight)",
-        key_label(Lang::Fr, host)
+        "Host key: {} ([hotkeys] host_key in config.toml; right Cmd = SuperRight)",
+        key_label(l, host)
     )
 }
 
 // ---- game identity, added disks (2.1, design v2.1-identite-disques) ---------------------------------------------
 
-pub const IDENTITY_FALLBACK: &str = "Registre des jeux inutilisable : sauvegardes nommées comme en 2.0 pour cette \
-                                     session (le registre n'est pas modifié).";
+pub const IDENTITY_FALLBACK: Tr = Tr::new(
+    "Registre des jeux inutilisable : sauvegardes nommées comme en 2.0 pour cette \
+                                     session (le registre n'est pas modifié).",
+    "The game registry cannot be used: saves are named as in 2.0 for this session (the registry is not modified).",
+);
 
 /// Banner of the launch that separated a homonym, or found the registry unusable.
-pub fn identity_notice(notice: &emu_runtime::IdentityNotice, base: &str, core_id: &str) -> String {
-    match notice {
-        emu_runtime::IdentityNotice::Homonym {
-            first,
-            sram_copied,
-            legacy_states,
-        } => {
-            let base = sanitize_core_text(base);
-            // An empty `first`: the game that keeps the bare name is not known (registry entry without path).
-            let first = (!first.as_os_str().is_empty())
-                .then(|| sanitize_core_text(&first.display().to_string()));
-            let mut msg = match &first {
-                Some(_) => format!(
-                    "Deux jeux portent le même nom « {base} » : leurs sauvegardes sont maintenant séparées."
-                ),
-                None => format!(
-                    "Un autre jeu porte déjà le nom « {base} » : les sauvegardes de celui-ci sont séparées \
-                     (nom « {base} » suivi d'un numéro)."
-                ),
-            };
-            if *sram_copied {
-                msg.push_str(" La sauvegarde du jeu a été copiée pour celui-ci.");
-            }
-            if *legacy_states {
-                let owner = first.map_or_else(|| "l'autre jeu".to_owned(), |first| first.clone());
-                msg.push_str(&format!(
-                    " Les états antérieurs ne sont pas copiés : ils restent attachés à {owner} \
-                     (states/{core_id}/{base}.state*)."
-                ));
-            }
-            msg
+pub fn identity_notice(notice: &emu_runtime::IdentityNotice, base: &str, core_id: &str) -> Message {
+    let emu_runtime::IdentityNotice::Homonym {
+        first,
+        sram_copied,
+        legacy_states,
+    } = notice
+    else {
+        return IDENTITY_FALLBACK.into();
+    };
+    let base = sanitize_core_text(base);
+    // An empty `first`: the game that keeps the bare name is not known (registry entry without path).
+    let first = (!first.as_os_str().is_empty()).then(|| short_path(first));
+    Message::new(|l| {
+        let mut msg = match &first {
+            Some(_) => tr!(
+                l,
+                "Deux jeux portent le même nom « {base} » : leurs sauvegardes sont maintenant séparées.",
+                "Two games have the same name \"{base}\": their saves are now separate."
+            ),
+            None => tr!(
+                l,
+                "Un autre jeu porte déjà le nom « {base} » : les sauvegardes de celui-ci sont séparées (nom \
+                 « {base} » suivi d'un numéro).",
+                "Another game already has the name \"{base}\": the saves of this one are separate (name \"{base}\" \
+                 followed by a number)."
+            ),
+        };
+        if *sram_copied {
+            msg.push_str(&tr!(
+                l,
+                " La sauvegarde du jeu a été copiée pour celui-ci.",
+                " The save of the game was copied for this one."
+            ));
         }
-        emu_runtime::IdentityNotice::RegistryUnusable => IDENTITY_FALLBACK.to_owned(),
-    }
+        if *legacy_states {
+            let other = Tr::new("l'autre jeu", "the other game");
+            let owner = first.as_deref().unwrap_or(other.get(l));
+            msg.push_str(&tr!(
+                l,
+                " Les états antérieurs ne sont pas copiés : ils restent attachés à {owner} \
+                 (states/{core_id}/{base}.state*).",
+                " Earlier states are not copied: they stay with {owner} (states/{core_id}/{base}.state*)."
+            ));
+        }
+        msg
+    })
 }
 
-pub fn options_inherited(base: &str) -> String {
-    format!(
-        "Options du jeu reprises de « {} » (même nom).",
-        sanitize_core_text(base)
-    )
+/// The last folder and the file name: enough to tell two files of the same name apart, without the full path.
+fn short_path(path: &std::path::Path) -> String {
+    let part = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let parts = [path.parent().and_then(part), part(path)];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    sanitize_core_text(&parts.join("/"))
 }
 
-pub const STATE_CONFIRM_TITLE: &str = "Charger cet état ?";
-pub const STATE_OTHER_CONTENT_DISKS: &str = "Cet état peut venir d'un autre fichier du même nom : le charger peut \
-                                             modifier les disquettes de ce jeu.";
-pub const STATE_OTHER_CONTENT: &str = "Cet état peut venir d'un autre fichier du même nom.";
-pub const STATE_LOAD_YES: &str = "Oui, charger";
+pub fn options_inherited(base: &str) -> Message {
+    let base = sanitize_core_text(base);
+    Message::new(|l| {
+        tr!(
+            l,
+            "Options du jeu reprises de « {base} » (même nom).",
+            "Game options taken from \"{base}\" (same name)."
+        )
+    })
+}
+
+pub const STATE_CONFIRM_TITLE: Tr = Tr::new("Charger cet état ?", "Load this state?");
+pub const STATE_OTHER_CONTENT_DISKS: Tr = Tr::new(
+    "Cet état peut venir d'un autre fichier du même nom : le charger peut \
+                                             modifier les disquettes de ce jeu.",
+    "This state may come from another file with the same name: loading it may modify the disks of this game.",
+);
+pub const STATE_OTHER_CONTENT: Tr = Tr::new(
+    "Cet état peut venir d'un autre fichier du même nom.",
+    "This state may come from another file with the same name.",
+);
+pub const STATE_LOAD_YES: Tr = Tr::new("Oui, charger", "Yes, load");
 /// Made before 8.1 by a core that writes to the paths kept in the state (ADR 0027).
-pub const STATE_OTHER_DISKS: &str = "Cet état a été fait avant la version 8.1 : le charger peut faire écrire le jeu \
-                                     sur d'autres disquettes que celles de la partie, même celles d'un autre jeu.";
+pub const STATE_OTHER_DISKS: Tr = Tr::new(
+    "Cet état a été fait avant la version 8.1 : le charger peut faire écrire le jeu \
+                                     sur d'autres disquettes que celles de la partie, même celles d'un autre jeu.",
+    "This state was made before version 8.1: loading it may make the game write to other disks than the ones in use, even those of another game.",
+);
 
-fn state_doubts(doubts: StateDoubts, has_disks: bool) -> String {
+fn state_doubts(l: Lang, doubts: StateDoubts, has_disks: bool) -> String {
     let content = doubts.other_content.then_some(if has_disks {
         STATE_OTHER_CONTENT_DISKS
     } else {
         STATE_OTHER_CONTENT
     });
     let disks = doubts.other_disks.then_some(STATE_OTHER_DISKS);
-    let said: Vec<&str> = content.into_iter().chain(disks).collect();
+    let said: Vec<&str> = content.into_iter().chain(disks).map(|t| t.get(l)).collect();
     said.join(" ")
 }
 
-pub fn state_confirm(confirm: &super::ConfirmLoad) -> String {
-    let why = state_doubts(confirm.doubts, confirm.has_disks);
-    format!("État {} : {why}", confirm.slot)
+pub fn state_confirm(l: Lang, confirm: &super::ConfirmLoad) -> String {
+    let why = state_doubts(l, confirm.doubts, confirm.has_disks);
+    tr!(l, "État {} : {why}", "State {}: {why}", confirm.slot)
 }
 
 /// No menu to ask in: the state is not loaded.
-pub fn state_unconfirmed(doubts: StateDoubts) -> String {
-    let why = state_doubts(doubts, false);
-    format!("{why} Chargement annulé (menu indisponible pour confirmer).")
+pub fn state_unconfirmed(doubts: StateDoubts) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "{} Chargement annulé (menu indisponible pour confirmer).",
+            "{} Loading canceled (no menu to confirm it).",
+            state_doubts(l, doubts, false)
+        )
+    })
 }
 
-pub const DISKS_ADDED: &str = "Disquettes ajoutées (Entrée : retirer…) :";
-pub const DISKS_FORGET: &str = "Retirer de la liste (la copie est gardée)";
-pub const DISKS_FORGET_DELETE: &str = "Retirer et supprimer la copie…";
-pub const DISKS_FORGET_DELETE_YES: &str = "Oui, supprimer la copie";
-pub const CANCEL: &str = "Annuler";
+pub const DISKS_ADDED: Tr = Tr::new(
+    "Disquettes ajoutées (Entrée : retirer…) :",
+    "Added disks (Enter: remove…):",
+);
+pub const DISKS_FORGET: Tr = Tr::new(
+    "Retirer de la liste (la copie est gardée)",
+    "Remove from the list (the copy is kept)",
+);
+pub const DISKS_FORGET_DELETE: Tr = Tr::new(
+    "Retirer et supprimer la copie…",
+    "Remove and delete the copy…",
+);
+pub const DISKS_FORGET_DELETE_YES: Tr = Tr::new("Oui, supprimer la copie", "Yes, delete the copy");
+pub const CANCEL: Tr = Tr::new("Annuler", "Cancel");
 pub const DISKS_INSERTED_REFUSED: Tr = Tr::new(
     "Cette disquette est dans le lecteur : éjectez-la d'abord pour la retirer.",
     "This disk is in the drive: eject it before removing it.",
@@ -1374,15 +1671,18 @@ pub const DISKS_LIST_FULL: Tr = Tr::new(
     "Liste pleine : retirez d'abord une disquette ajoutée.",
     "The list is full: remove an added disk first.",
 );
-pub const DISKS_CLEAN: &str = "Nettoyer les copies…";
-pub const DISKS_CLEAN_TITLE: &str = "Copies non utilisées";
-pub const DISKS_CLEAN_INTRO: &str = "Fichiers du dossier des copies que rien n'utilise (anciennes versions, \
+pub const DISKS_CLEAN: Tr = Tr::new("Nettoyer les copies…", "Clean up the copies…");
+pub const DISKS_CLEAN_TITLE: Tr = Tr::new("Copies non utilisées", "Unused copies");
+pub const DISKS_CLEAN_INTRO: Tr = Tr::new(
+    "Fichiers du dossier des copies que rien n'utilise (anciennes versions, \
                                      disquettes oubliées). Une copie peut contenir une disquette de \
-                                     sauvegarde : rien n'est supprimé sans votre choix.";
-pub const DISKS_CLEAN_NONE: &str = "Aucune copie inutilisée.";
-pub const DISKS_ADOPT: &str = "Reprendre";
-pub const DISKS_CLEAN_YES: &str = "Oui, supprimer";
-pub const STALE_PLAYLIST: &str = "ancienne liste .m3u";
+                                     sauvegarde : rien n'est supprimé sans votre choix.",
+    "Files in the folder of the copies that nothing uses (old versions, forgotten disks). A copy may contain a save disk: nothing is deleted unless you choose it.",
+);
+pub const DISKS_CLEAN_NONE: Tr = Tr::new("Aucune copie inutilisée.", "No unused copy.");
+pub const DISKS_ADOPT: Tr = Tr::new("Reprendre", "Take back");
+pub const DISKS_CLEAN_YES: Tr = Tr::new("Oui, supprimer", "Yes, delete");
+pub const STALE_PLAYLIST: Tr = Tr::new("ancienne liste .m3u", "old .m3u list");
 
 /// Millions of bytes, rounded up: the unit of the setting `[library] archive_cache_mb`.
 fn in_mb(l: Lang, bytes: u64) -> String {
@@ -1405,141 +1705,202 @@ pub fn format_size(l: Lang, bytes: u64) -> String {
     }
 }
 
-fn format_time(t: Option<std::time::SystemTime>) -> String {
+fn format_time(l: Lang, t: Option<std::time::SystemTime>) -> String {
     t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or_else(
-            || "date inconnue".to_owned(),
+            || Tr::new("date inconnue", "unknown date").get(l).to_owned(),
             |d| format!("{} UTC", format_unix_utc(d.as_secs())),
         )
 }
 
 /// Row of an added disk: name, size, and whether its source file is gone (the progress is in the copy).
-pub fn added_disk_label(name: &str, size: u64, source_missing: bool, inserted: bool) -> String {
-    let mut label = format!(
-        "{} — {}",
-        sanitize_core_text(name),
-        format_size(Lang::Fr, size)
-    );
+pub fn added_disk_label(
+    l: Lang,
+    name: &str,
+    size: u64,
+    source_missing: bool,
+    inserted: bool,
+) -> String {
+    let mut label = format!("{} — {}", sanitize_core_text(name), format_size(l, size));
     if source_missing {
-        label.push_str(" — fichier d'origine absent");
+        label.push_str(&tr!(
+            l,
+            " — fichier d'origine absent",
+            " — original file missing"
+        ));
     }
     if inserted {
-        label.push_str(&format!(" ({DISKS_CURRENT})"));
+        label.push_str(&format!(" ({})", DISKS_CURRENT.get(l)));
     }
     label
 }
 
-pub fn forget_title(name: &str) -> String {
-    format!("Disquette ajoutée : {}", sanitize_core_text(name))
+pub fn forget_title(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "Disquette ajoutée : {}",
+        "Added disk: {}",
+        sanitize_core_text(name)
+    )
 }
 
 pub fn forget_delete_confirm(
+    l: Lang,
     name: &str,
     size: u64,
     modified: Option<std::time::SystemTime>,
 ) -> String {
-    format!(
+    tr!(
+        l,
         "Supprimer définitivement la copie {} ({}, modifiée le {}) ? La progression enregistrée sur cette \
          disquette sera perdue ; votre fichier d'origine n'est pas touché.",
+        "Permanently delete the copy {} ({}, modified on {})? The progress saved on this disk will be lost; your \
+         original file is not touched.",
         sanitize_core_text(name),
-        format_size(Lang::Fr, size),
-        format_time(modified)
+        format_size(l, size),
+        format_time(l, modified)
     )
 }
 
-pub fn disk_forgotten(name: &str) -> String {
-    format!(
-        "Disquette retirée de la liste : {}",
-        sanitize_core_text(name)
-    )
+pub fn disk_forgotten(name: &str) -> Message {
+    let name = sanitize_core_text(name);
+    Message::new(|l| {
+        tr!(
+            l,
+            "Disquette retirée de la liste : {name}",
+            "Disk removed from the list: {name}"
+        )
+    })
 }
 
-pub fn disk_copy_deleted(name: &str) -> String {
-    format!(
-        "Disquette retirée, copie supprimée : {}",
-        sanitize_core_text(name)
-    )
+pub fn disk_copy_deleted(name: &str) -> Message {
+    let name = sanitize_core_text(name);
+    Message::new(|l| {
+        tr!(
+            l,
+            "Disquette retirée, copie supprimée : {name}",
+            "Disk removed, copy deleted: {name}"
+        )
+    })
 }
 
-pub fn disk_adopted(name: &str) -> String {
-    format!("Copie reprise dans la liste : {}", sanitize_core_text(name))
+pub fn disk_adopted(name: &str) -> Message {
+    let name = sanitize_core_text(name);
+    Message::new(|l| {
+        tr!(
+            l,
+            "Copie reprise dans la liste : {name}",
+            "Copy put back in the list: {name}"
+        )
+    })
 }
 
 pub fn orphan_label(
+    l: Lang,
     name: &str,
     stale_playlist: bool,
     size: u64,
     modified: Option<std::time::SystemTime>,
 ) -> String {
     let kind = if stale_playlist {
-        format!(" ({STALE_PLAYLIST})")
+        format!(" ({})", STALE_PLAYLIST.get(l))
     } else {
         String::new()
     };
     format!(
         "{}{kind} — {} — {}",
         sanitize_core_text(name),
-        format_size(Lang::Fr, size),
-        format_time(modified)
+        format_size(l, size),
+        format_time(l, modified)
     )
 }
 
-pub fn clean_delete_button(count: usize) -> String {
-    format!("Supprimer la sélection ({count})…")
+pub fn clean_delete_button(l: Lang, count: usize) -> String {
+    tr!(
+        l,
+        "Supprimer la sélection ({count})…",
+        "Delete the selection ({count})…"
+    )
 }
 
-pub fn clean_confirm(count: usize, bytes: u64) -> String {
-    format!(
+pub fn clean_confirm(l: Lang, count: usize, bytes: u64) -> String {
+    tr!(
+        l,
         "Supprimer définitivement {count} fichier(s) ({}) ? Une copie peut contenir une disquette de sauvegarde.",
-        format_size(Lang::Fr, bytes)
+        "Permanently delete {count} file(s) ({})? A copy may contain a save disk.",
+        format_size(l, bytes)
     )
 }
 
-pub fn copies_removed(count: usize, bytes: u64) -> String {
-    format!(
-        "{count} fichier(s) supprimé(s) ({} libérés).",
-        format_size(Lang::Fr, bytes)
-    )
+pub fn copies_removed(count: usize, bytes: u64) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "{count} fichier(s) supprimé(s) ({} libérés).",
+            "{count} file(s) deleted ({} freed).",
+            format_size(l, bytes)
+        )
+    })
 }
 
-pub fn clean_failed(e: &dyn std::fmt::Display) -> String {
-    format!("Nettoyage impossible : {e}")
+pub fn clean_failed(e: &Message) -> Message {
+    Message::new(|l| {
+        tr!(
+            l,
+            "Nettoyage impossible : {}",
+            "Cannot clean up: {}",
+            e.shown(l)
+        )
+    })
 }
 
 /// Disk operation error, with the actions the player can take for the known cases.
-pub fn disk_error(e: &emu_runtime::RuntimeError) -> String {
+pub fn disk_error(e: &emu_runtime::RuntimeError) -> Message {
     use emu_runtime::RuntimeError as E;
     match e {
-        E::DiskInserted => DISKS_INSERTED_REFUSED.get(Lang::Fr).to_owned(),
-        E::DiskListFull { .. } => DISKS_LIST_FULL.get(Lang::Fr).to_owned(),
-        E::DiskFull { path } => format!(
-            "Disque plein : {} n'a pas pu être écrit (copie partielle supprimée).",
-            path.file_name()
-                .map(|n| sanitize_core_line(&n.to_string_lossy()))
-                .unwrap_or_default()
-        ),
-        other => disk_failed(&runtime_reason(other).shown(Lang::Fr)),
+        E::DiskInserted => DISKS_INSERTED_REFUSED.into(),
+        E::DiskListFull { .. } => DISKS_LIST_FULL.into(),
+        E::DiskFull { path } => Message::new(|l| {
+            tr!(
+                l,
+                "Disque plein : {} n'a pas pu être écrit (copie partielle supprimée).",
+                "The disk is full: {} could not be written (partial copy deleted).",
+                shown_file_name(path)
+            )
+        }),
+        other => disk_failed(&runtime_reason(other)),
     }
+}
+
+/// The file name alone: a message never shows a full path.
+pub(crate) fn shown_file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| sanitize_core_line(&n.to_string_lossy()))
+        .unwrap_or_default()
 }
 
 // ---- Footer, « Journal » and copyable messages (ADR 0023 §1, §3) ----------------------------------------------
 
 pub const LOG_BUTTON: Tr = Tr::new("Journal", "Log");
-pub const LOG_TITLE: &str = "Journal";
-pub const LOG_FILTER_ERRORS: &str = "Erreurs";
-pub const LOG_FILTER_WARNINGS: &str = "Avertissements";
-pub const LOG_FILTER_ALL: &str = "Tout";
-pub const LOG_OPEN_FOLDER: &str = "Ouvrir le dossier des journaux";
-pub const LOG_EMPTY: &str = "Aucun message pour ce filtre.";
-pub const LOG_FILE_IN_USE: &str =
-    "fichier journal utilisé par une autre instance : cette session n'est pas enregistrée";
-pub const LOG_HINT: &str = "PgUp / PgDn : défiler · Échap : retour";
-pub const RECENT_MESSAGES: &str = "Derniers messages";
+pub const LOG_TITLE: Tr = Tr::new("Journal", "Log");
+pub const LOG_FILTER_ERRORS: Tr = Tr::new("Erreurs", "Errors");
+pub const LOG_FILTER_WARNINGS: Tr = Tr::new("Avertissements", "Warnings");
+pub const LOG_FILTER_ALL: Tr = Tr::new("Tout", "All");
+pub const LOG_OPEN_FOLDER: Tr = Tr::new("Ouvrir le dossier des journaux", "Open the log folder");
+pub const LOG_EMPTY: Tr = Tr::new(
+    "Aucun message pour ce filtre.",
+    "No message for this filter.",
+);
+pub const LOG_HINT: Tr = Tr::new(
+    "PgUp / PgDn : défiler · Échap : retour",
+    "PgUp / PgDn: scroll · Esc: back",
+);
+pub const RECENT_MESSAGES: Tr = Tr::new("Derniers messages", "Recent messages");
 pub const COPY: Tr = Tr::new("Copier", "Copy");
 /// « Ranger les ROMs… » report: the whole report as plain text.
 pub const COPY_REPORT: Tr = Tr::new("Copier le rapport", "Copy the report");
 pub const COPIED: Tr = Tr::new("Copié", "Copied");
-pub const LOG_COPY_ALL: &str = "Copier le journal";
+pub const LOG_COPY_ALL: Tr = Tr::new("Copier le journal", "Copy the log");
 
 /// Footer line: `emu-rust <version> — dev by claude@jerhome`.
 pub fn footer_credit(version: &str, credit: &str) -> String {
@@ -1566,8 +1927,8 @@ pub(crate) fn log_button_label(l: Lang, errors: u32, warnings: u32) -> String {
 }
 
 /// Where the log folder is when it cannot be opened (container, no file manager).
-pub fn log_folder_path(path: &str) -> String {
-    format!("Dossier des journaux : {path}")
+pub fn log_folder_path(l: Lang, path: &str) -> String {
+    tr!(l, "Dossier des journaux : {path}", "Log folder: {path}")
 }
 
 #[cfg(test)]
@@ -1699,6 +2060,7 @@ mod tests {
             ),
             ("bios_import.rs", include_str!("../bios_import.rs")),
             ("ps1_bios.rs", include_str!("../ps1_bios.rs")),
+            ("native_text.rs", include_str!("../native_text.rs")),
             ("docs/manuel.md", include_str!("../../../../docs/manuel.md")),
             (
                 "docs/manuel.en.md",
@@ -1755,18 +2117,75 @@ mod tests {
         assert_eq!(sizes(1_474_560), ["1,4 Mo", "1.4 MB"]);
     }
 
+    /// The number alone is translated: a file or a core that says « Disk 2 » keeps its name.
+    #[test]
+    fn a_disk_without_a_name_is_numbered_in_the_language() {
+        let slot = |label: &str, path: Option<&str>| DiskSlot {
+            index: 1,
+            label: label.into(),
+            path: path.map(Into::into),
+        };
+        let shown = |slot: &DiskSlot| Lang::ALL.map(|l| slot_label(l, slot));
+        assert_eq!(shown(&slot("Disk 2", None)), ["Disque 2", "Disk 2"]);
+        assert_eq!(shown(&slot("Disk 2", Some("/x/Disk 2.st"))), ["Disk 2"; 2]);
+        assert_eq!(shown(&slot("Data", None)), ["Data"; 2]);
+        assert_eq!(
+            Lang::ALL.map(|l| media_inserted(l, false, &slot("Disk 2", None), 3)),
+            ["Disquette 2/3 : Disque 2", "Disk 2/3: Disk 2"]
+        );
+    }
+
+    #[test]
+    fn kept_working_copies_are_named_without_their_folder() {
+        let notice = work_dir_notice(&emu_runtime::WorkDirNotice::SourceChanged {
+            previous: std::path::PathBuf::from("/data/saves/hatari/Game.disks"),
+        });
+        for shown in Lang::ALL.map(|l| notice.shown(l)) {
+            assert!(shown.ends_with(" Game.disks"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_launch_error_names_the_file_without_its_folder() {
+        use emu_runtime::{LibretroError as L, RuntimeError as E};
+        let path = || std::path::PathBuf::from("/data/saves/hatari/Game.st");
+        let source = || std::io::Error::other("no space");
+        for e in [
+            E::DiskFull { path: path() },
+            E::Libretro(L::CoreCopy {
+                path: path(),
+                source: source(),
+            }),
+        ] {
+            let error = launch_error(&crate::UiError::Runtime(e));
+            for shown in Lang::ALL.map(|l| error.shown(l)) {
+                assert!(
+                    shown.contains("(Game.st)") || shown.contains("Game.st "),
+                    "{shown}"
+                );
+                assert!(!shown.contains("/data"), "{shown}");
+            }
+        }
+    }
+
     #[test]
     fn disk_errors_tell_what_to_do() {
         let full = emu_runtime::RuntimeError::DiskListFull {
             max: emu_runtime::MAX_MEDIA_IMAGES,
         };
-        assert_eq!(disk_error(&full), DISKS_LIST_FULL.get(Lang::Fr));
+        assert_eq!(disk_error(&full), DISKS_LIST_FULL.into());
         assert_eq!(
             disk_error(&emu_runtime::RuntimeError::DiskInserted),
-            DISKS_INSERTED_REFUSED.get(Lang::Fr)
+            DISKS_INSERTED_REFUSED.into()
         );
         let other = emu_runtime::RuntimeError::InvalidMediaSet("other".into());
-        assert!(disk_error(&other).starts_with("Changement de disquette impossible"));
+        let shown = disk_error(&other);
+        assert!(
+            shown
+                .shown(Lang::Fr)
+                .starts_with("Changement de disquette impossible : ")
+        );
+        assert!(shown.log().starts_with("Cannot change the disk: "));
     }
 
     #[test]
@@ -1777,27 +2196,35 @@ mod tests {
             sram_copied: true,
             legacy_states: true,
         };
-        let msg = identity_notice(&homonym, "Game", "hatari");
+        let shown = |notice| {
+            let message = identity_notice(notice, "Game", "hatari");
+            message.shown(Lang::Fr).to_owned()
+        };
+        let msg = shown(&homonym);
         assert!(
             msg.contains("Deux jeux portent le même nom « Game »"),
             "{msg}"
         );
         assert!(msg.contains("copiée"), "{msg}");
-        assert!(msg.contains("ne sont pas copiés") && msg.contains("/jeux/a/Game.st"));
+        assert!(
+            msg.contains("ne sont pas copiés")
+                && msg.contains(" a/Game.st ")
+                && !msg.contains("/jeux")
+        );
         assert!(msg.contains("states/hatari/Game.state*"), "{msg}");
         let plain = IdentityNotice::Homonym {
             first: "/x".into(),
             sram_copied: false,
             legacy_states: false,
         };
-        let msg = identity_notice(&plain, "Game", "hatari");
+        let msg = shown(&plain);
         assert!(!msg.contains("copiée") && !msg.contains("états"), "{msg}");
         let unknown = IdentityNotice::Homonym {
             first: std::path::PathBuf::new(),
             sram_copied: false,
             legacy_states: true,
         };
-        let msg = identity_notice(&unknown, "Game", "hatari");
+        let msg = shown(&unknown);
         assert!(
             msg.starts_with("Un autre jeu porte déjà le nom « Game »"),
             "{msg}"
@@ -1808,7 +2235,7 @@ mod tests {
         );
         assert_eq!(
             identity_notice(&IdentityNotice::RegistryUnusable, "G", "c"),
-            IDENTITY_FALLBACK
+            IDENTITY_FALLBACK.into()
         );
     }
 
@@ -1902,9 +2329,10 @@ mod tests {
             let english = e.to_string();
             for shown in [
                 disk_error(&e),
-                preparation_error(&e).shown(Lang::Fr).to_owned(),
-                clean_failed(&runtime_reason(&e).shown(Lang::Fr)),
+                preparation_error(&e),
+                clean_failed(&runtime_reason(&e)),
             ] {
+                let shown = shown.shown(Lang::Fr);
                 assert!(!shown.contains(&english), "{shown}");
                 let detail = ["not a ", "line break", "invalid ", "shader"];
                 assert!(!detail.iter().any(|d| shown.contains(d)), "{shown}");
@@ -1960,10 +2388,11 @@ mod tests {
         let kick = kick.shown(Lang::Fr);
         assert!(kick.starts_with("kick34005.A500 absent : AROS"));
         assert!(
-            pad_mode_row(true).contains("DualShock") && pad_mode_row(false).contains("Numérique")
+            pad_mode_row(Lang::Fr, true).contains("DualShock")
+                && pad_mode_row(Lang::Fr, false).contains("Numérique")
         );
         assert_eq!(
-            memory_card_adopted("swanstation"),
+            memory_card_adopted("swanstation").shown(Lang::Fr),
             "Carte mémoire reprise de swanstation"
         );
     }

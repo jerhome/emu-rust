@@ -78,7 +78,7 @@ impl Run {
         let mut err = BufReader::new(child.stderr.take().unwrap());
         let mut seen = Vec::new();
         let mut byte = [0];
-        while !String::from_utf8_lossy(&seen).contains("Préparation du jeu : ") {
+        while !String::from_utf8_lossy(&seen).contains("Preparing the game: ") {
             if err.read(&mut byte).unwrap() == 0 {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -198,7 +198,7 @@ fn a_kill_during_the_extraction_is_not_reported_as_a_crash() {
         .output()
         .expect("emu-rust");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!err.contains("s'est arrêtée pendant"), "{err}");
+    assert!(!err.contains("session stopped during"), "{err}");
 }
 
 #[test]

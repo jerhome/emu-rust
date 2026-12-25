@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use egui::{Align2, Color32, Context, Frame, Id, Order, RichText};
 
 use super::{StatsView, text};
-use crate::lang::{Lang, Message};
+use crate::lang::{self, Lang, Message};
 
 const MAX_ITEMS: usize = 5;
 /// Messages kept for the in-game menu (« Derniers messages »).
@@ -180,19 +180,20 @@ pub(super) fn show(ctx: &Context, osd: &Osd, now: Instant, top: bool) {
 }
 
 pub(super) fn show_stats(ctx: &Context, s: &StatsView) {
+    let l = lang::of(ctx);
     egui::Area::new(Id::unique("stats"))
         .order(Order::Foreground)
         .anchor(Align2::RIGHT_TOP, [-10.0, 10.0])
         .interactable(false)
         .show(ctx, |ui| {
             panel().show(ui, |ui| {
-                ui.label(RichText::new(text::STATS_TITLE).strong());
+                ui.label(RichText::new(text::STATS_TITLE.get(l)).strong());
                 for line in [
-                    text::stats_fps(s.fps),
-                    text::stats_frame(s.frame),
-                    text::stats_audio(s.buffered_ms, s.target_ms),
-                    text::stats_xruns(s.underruns, s.dropped_samples),
-                    text::stats_audio_status(s.audio_status, s.recoveries),
+                    text::stats_fps(l, s.fps),
+                    text::stats_frame(l, s.frame),
+                    text::stats_audio(l, s.buffered_ms, s.target_ms),
+                    text::stats_xruns(l, s.underruns, s.dropped_samples),
+                    text::stats_audio_status(l, s.audio_status, s.recoveries),
                 ] {
                     ui.label(RichText::new(line).monospace().color(Color32::WHITE));
                 }

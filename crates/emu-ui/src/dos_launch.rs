@@ -74,7 +74,10 @@ pub fn clear_dos_cache(dirs: &DataDirs, config: &Config) -> Result<DosCacheClear
     let mut cleared = DosCacheCleared::default();
     for dir in dos::clearable_cache_dirs(&prefs, &dirs.cache_dir()) {
         let size = dos::cache_size(&dir);
-        cleared.in_use += dos::clear_cache(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+        cleared.in_use += dos::clear_cache(&dir).map_err(|e| {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            format!("cannot clear {name}: {e}")
+        })?;
         cleared.freed += size.saturating_sub(dos::cache_size(&dir));
     }
     Ok(cleared)
@@ -104,10 +107,13 @@ pub fn invalidate_core_caches(system_dir: &Path) {
     match emu_assets::bios::invalidate_system_caches(system_dir, &names) {
         Ok(removed) => {
             for p in removed {
-                tracing::info!("cache du core supprimé : {}", p.display());
+                tracing::info!(
+                    "cache of the core deleted: {}",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                );
             }
         }
-        Err(e) => tracing::warn!("caches du dossier système non supprimés : {e}"),
+        Err(e) => tracing::warn!("caches of the system folder not deleted: {e}"),
     }
 }
 
@@ -156,7 +162,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, core.join("from-7z")).unwrap();
         std::fs::write(core.join("Jeu.zip"), b"snapshot").unwrap();
         let error = dos::clear_cache(&core).unwrap_err();
-        assert_eq!(error.to_string(), crate::ui::text::DOS_CACHE_LINK);
+        assert_eq!(error.to_string(), dos::CACHE_LINK);
         assert!(target.join("Keen.zip").is_file());
         assert!(core.join("from-7z").symlink_metadata().is_ok());
         assert!(!core.join("Jeu.zip").exists());

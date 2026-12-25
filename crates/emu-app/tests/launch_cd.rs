@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use mock_core::Variant;
 
-const EXTRACTING: &str = "Extraction du CD dans le cache";
+const EXTRACTING: &str = "Extracting the CD to the cache";
 
 struct Run {
     data: PathBuf,
@@ -126,12 +126,12 @@ fn wait(mut child: Child) -> std::process::ExitStatus {
 fn a_cd_is_extracted_once_with_its_size_and_progress() {
     let run = setup(&[7; 4704]);
     let first = run.said();
-    assert!(first.contains(&format!("{EXTRACTING} (1 Mo)")), "{first}");
-    assert!(first.contains("Préparation du jeu : 100 %"), "{first}");
+    assert!(first.contains(&format!("{EXTRACTING} (1 MB)")), "{first}");
+    assert!(first.contains("Preparing the game: 100%"), "{first}");
     assert_eq!(run.cached(), ["Dune.bin", "Dune.cue"], "{first}");
     let second = run.said();
     assert!(!second.contains(EXTRACTING), "{second}");
-    assert!(!second.contains("Préparation du jeu"), "{second}");
+    assert!(!second.contains("Preparing the game"), "{second}");
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn ctrl_c_during_the_extraction_of_a_cd_leaves_no_incomplete_cd() {
     let mut err = child.stderr.take().unwrap();
     let mut seen = Vec::new();
     let mut byte = [0];
-    while !String::from_utf8_lossy(&seen).contains("Préparation du jeu : ") {
+    while !String::from_utf8_lossy(&seen).contains("Preparing the game: ") {
         if err.read(&mut byte).unwrap() == 0 {
             let _ = child.kill();
             let _ = child.wait();
@@ -172,7 +172,7 @@ fn a_32x_cd_is_said_to_another_core_than_picodrive() {
     for (core, warned) in [("picodrive", false), ("genesis_plus_gx", true)] {
         let run = setup_for(core, &track);
         let said = run.said();
-        assert_eq!(said.contains("seul le core picodrive"), warned, "{said}");
+        assert_eq!(said.contains("only the picodrive core"), warned, "{said}");
         assert_eq!(run.cached(), ["Dune.bin", "Dune.cue"], "{said}");
     }
 }
