@@ -4,6 +4,9 @@ use std::path::Path;
 
 use emu_library::{Game, SystemInfo};
 
+/// Mega CD + 32X disc: a name, the same in every language.
+pub(super) const BADGE_32X: &str = "32X";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Nav {
     Left,
@@ -77,7 +80,7 @@ pub(crate) fn system_counts(games: &[Game], catalog: &[SystemInfo]) -> Vec<(Stri
 pub(crate) fn badges(game: &Game, manual: &[String]) -> Vec<&'static str> {
     let mut out = Vec::new();
     if super::cd32x::effective_needs_32x(game, manual) {
-        out.push(super::text::BADGE_32X);
+        out.push(BADGE_32X);
     }
     out
 }

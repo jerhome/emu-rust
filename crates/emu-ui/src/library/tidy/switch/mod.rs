@@ -16,6 +16,7 @@ use super::exec::{self, LastTidy};
 use super::text;
 use crate::config::{Config, DataDirs};
 use crate::config_library::SwitchTarget;
+use crate::lang::Message;
 use crate::library::worker::{Notify, Task};
 
 /// Names listed in the preview at most (the rest is a count).
@@ -55,7 +56,7 @@ pub(crate) struct SwitchAnalysis {
     pub last: LastTidy,
 }
 
-pub(crate) type SwitchPlanTask = Task<ScanProgress, Result<SwitchAnalysis, String>>;
+pub(crate) type SwitchPlanTask = Task<ScanProgress, Result<SwitchAnalysis, Message>>;
 
 /// The preview being shown.
 pub(crate) struct SwitchPreview {
@@ -195,9 +196,9 @@ pub(crate) fn settle_config(
     config: &mut Config,
     dirs: &DataDirs,
     pending: &PendingSwitch,
-) -> Result<bool, String> {
+) -> Result<bool, Message> {
     let Some(official) = official_info(&pending.switch.official_id) else {
-        return Err(text::SWITCH_NO_OFFICIAL.to_owned());
+        return Err(text::SWITCH_NO_OFFICIAL.into());
     };
     let retired = (!pending.retired_name.is_empty()).then_some(pending.retired_name.as_str());
     let cores = definition_cores(&dirs.custom_systems, &pending.switch.custom_id, retired);
@@ -223,9 +224,9 @@ pub(crate) fn settle_config(
     Ok(*config != before)
 }
 
-/// [`settle_config`] on the settings file. `Err`: French reason (unreadable or unwritable file); the end of the
+/// [`settle_config`] on the settings file. `Err`: the reason (unreadable or unwritable file); the end of the
 /// switch waits for the next start.
-pub(crate) fn settle_on_disk(dirs: &DataDirs, pending: &PendingSwitch) -> Result<(), String> {
+pub(crate) fn settle_on_disk(dirs: &DataDirs, pending: &PendingSwitch) -> Result<(), Message> {
     let mut config = Config::load(&dirs.config_file).map_err(|e| config_reason(&e))?;
     if settle_config(&mut config, dirs, pending)? {
         config
@@ -236,13 +237,18 @@ pub(crate) fn settle_on_disk(dirs: &DataDirs, pending: &PendingSwitch) -> Result
 }
 
 /// Reason shown for a settings file that cannot be read or written: never the absolute path of `config.toml`.
-fn config_reason(e: &crate::config::ConfigError) -> String {
+fn config_reason(e: &crate::config::ConfigError) -> Message {
     use crate::config::ConfigError;
     match e {
-        ConfigError::Io { source, .. } => format!("fichier des réglages inaccessible : {source}"),
-        ConfigError::Locked { .. } => text::SWITCH_CONFIG_LOCKED.to_owned(),
-        ConfigError::TooLarge { .. } => text::SWITCH_CONFIG_TOO_LARGE.to_owned(),
-        other => other.to_string(),
+        ConfigError::Io { source, .. } => {
+            Message::new(|l| text::switch_config_unreadable(l, source))
+        }
+        ConfigError::Locked { .. } => text::SWITCH_CONFIG_LOCKED.into(),
+        ConfigError::TooLarge { .. } => text::SWITCH_CONFIG_TOO_LARGE.into(),
+        other => {
+            let e = other.to_string();
+            Message::new(|_| e.clone())
+        }
     }
 }
 
@@ -337,16 +343,16 @@ pub(crate) fn spawn_switch_plan(
     notify: Notify,
 ) -> SwitchPlanTask {
     Task::spawn_pinning_catalog("switch-plan", notify, move |cancel, progress| {
-        let failed = |e: &LibraryError| text::analysis_failed(&exec::error_text(e));
+        let failed = super::analysis_failed;
         let roms = dirs.root.join("roms");
         if !roms.is_dir() {
-            return Err(text::no_roms_folder(&roms));
+            return Err(Message::new(|l| text::no_roms_folder(l, &roms)));
         }
         let options = TidyOptions::new(&roms, &dirs.tidy_journals)
             .map_err(|e| failed(&e))?
             .with_systems_dir(&dirs.custom_systems);
         if open_switch(&options).map_err(|e| failed(&e))?.is_some() {
-            return Err(text::SWITCH_JOURNAL_OPEN.to_owned());
+            return Err(text::SWITCH_JOURNAL_OPEN.into());
         }
         let library = Library::open_existing(&dirs.library_db).map_err(|e| failed(&e))?;
         let custom_id = proposal.custom_id.clone();
@@ -361,7 +367,7 @@ pub(crate) fn spawn_switch_plan(
                 progress(p.clone());
             }) {
                 Ok(plan) => plan,
-                Err(LibraryError::Cancelled) => return Err(text::ANALYSIS_STOPPED.to_owned()),
+                Err(LibraryError::Cancelled) => return Err(text::ANALYSIS_STOPPED.into()),
                 Err(e) => return Err(failed(&e)),
             };
             let frozen = relative_names(&plan.switch_frozen, &[options.roms_root(), &roms]);
@@ -406,8 +412,9 @@ pub(crate) fn run_direct(
         direction: SwitchDirection::Forward,
     };
     if let Err(reason) = settle_on_disk(dirs, &pending) {
-        out.messages
-            .push(text::switch_settings_failed(&reason).into());
+        out.messages.push(Message::new(|l| {
+            text::switch_settings_failed(l, reason.shown(l))
+        }));
         return out;
     }
     if rows_move
@@ -417,7 +424,7 @@ pub(crate) fn run_direct(
             emu_library::ReassignScope::AcceptedBy(official),
         )
     {
-        out.messages.push(exec::error_text(&e).into());
+        out.messages.push(exec::error_text(&e));
         return out;
     }
     let unix = u64::try_from(crate::library::now_unix()).unwrap_or(0);
@@ -434,7 +441,7 @@ pub(crate) fn run_direct(
                 .unwrap_or_default();
             out.switched = Some(pending);
         }
-        Err(e) => out.messages.push(exec::error_text(&e).into()),
+        Err(e) => out.messages.push(exec::error_text(&e)),
     }
     out.last = LastTidy::from_result(emu_library::last_tidy(options));
     out

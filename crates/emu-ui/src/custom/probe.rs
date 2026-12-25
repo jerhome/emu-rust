@@ -33,7 +33,7 @@ pub(crate) fn probe_core(
 ) -> DryRunVerdict {
     let dir = match DryRunDir::create(cache) {
         Ok(dir) => dir,
-        Err(e) => return DryRunVerdict::SpawnFailed(format!("dossier d'essai : {e}")),
+        Err(e) => return DryRunVerdict::SpawnFailed(format!("dry run folder: {e}")),
     };
     let request = DryRunRequest {
         core: core.to_owned(),
@@ -47,6 +47,11 @@ pub(crate) fn probe_core(
     run_dry_run_until(command, &request, DRY_RUN_TIMEOUT, cancelled)
 }
 
+/// Words of the system or of the core: the same whatever the language.
+fn untranslated(why: &str) -> Message {
+    Message::new(|_| why.to_owned())
+}
+
 /// What a probe verdict gives: the report of a core that ran, or why it gives nothing.
 pub(crate) fn probe_outcome(
     verdict: DryRunVerdict,
@@ -54,15 +59,15 @@ pub(crate) fn probe_outcome(
     match verdict {
         DryRunVerdict::Passed(report) => Ok(report),
         DryRunVerdict::HardwareRender(_) => Err(ProbeFailure::HardwareRender),
-        DryRunVerdict::SpawnFailed(why) => Err(ProbeFailure::NotRun(why.into())),
+        DryRunVerdict::SpawnFailed(why) => Err(ProbeFailure::NotRun(untranslated(&why))),
         DryRunVerdict::Cancelled => Err(ProbeFailure::Cancelled),
-        DryRunVerdict::Crashed { code } => Err(ProbeFailure::Failed(
-            crate::library::text::custom_failed_crashed(code).into(),
-        )),
+        DryRunVerdict::Crashed { code } => Err(ProbeFailure::Failed(Message::new(|l| {
+            crate::library::text::custom_failed_crashed(l, code)
+        }))),
         DryRunVerdict::TimedOut => Err(ProbeFailure::Failed(
             crate::library::text::CUSTOM_FAILED_TIMEOUT.into(),
         )),
-        DryRunVerdict::LoadFailed(message) => Err(ProbeFailure::Failed(message.into())),
-        other => Err(ProbeFailure::NotRun(format!("{other:?}").into())),
+        DryRunVerdict::LoadFailed(message) => Err(ProbeFailure::Failed(untranslated(&message))),
+        other => Err(ProbeFailure::NotRun(untranslated(&format!("{other:?}")))),
     }
 }

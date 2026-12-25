@@ -20,7 +20,7 @@ use super::tidy::text as tidy_text;
 use super::worker::FoundDat;
 use super::{Dialog, Level, LibraryUi, notify, text, weak};
 use crate::cores_ui;
-use crate::lang::{self, Message};
+use crate::lang::{self, Message, Tr};
 
 /// Files of the games found under `roms/<id>/` that the refusal lists at most.
 const GAMES_LISTED: usize = 20;
@@ -29,7 +29,7 @@ const GAMES_LISTED: usize = 20;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct ProblemSummary {
     /// One line per refused definition (« fichier : raison »).
-    pub lines: Vec<String>,
+    pub lines: Vec<Message>,
     /// File names beyond the bound: one line in the page, the names in a folded list.
     pub too_many: Vec<String>,
 }
@@ -47,9 +47,9 @@ pub(super) fn summarize_problems(problems: &[DefinitionProblem]) -> ProblemSumma
         if matches!(problem.error, DefinitionError::TooManyDefinitions) {
             summary.too_many.push(name);
         } else {
-            summary
-                .lines
-                .push(text::definition_problem(&name, &problem.error.to_string()));
+            summary.lines.push(Message::new(|l| {
+                text::definition_problem(l, &name, &problem.error.to_string())
+            }));
         }
     }
     summary
@@ -140,11 +140,16 @@ pub(super) fn delete_kind(switches: &[SwitchProposal], id: &str) -> DeleteKind {
 pub(super) fn switch_refusal(
     open: Result<Option<SwitchMove>, LibraryError>,
     id: &str,
-) -> Option<String> {
+) -> Option<Message> {
     match open {
-        Ok(Some(switch)) if switch.custom_id == id => Some(text::custom_switch_open(id)),
+        Ok(Some(switch)) if switch.custom_id == id => {
+            Some(Message::new(|l| text::custom_switch_open(l, id)))
+        }
         Ok(_) => None,
-        Err(e) => Some(text::custom_switch_unreadable(&e.to_string())),
+        Err(e) => {
+            let e = e.to_string();
+            Some(Message::new(|l| text::custom_switch_unreadable(l, &e)))
+        }
     }
 }
 
@@ -156,8 +161,10 @@ pub(super) fn uncertain_delete_check(
     id: &str,
     limit: usize,
 ) -> Result<(), (Vec<String>, bool)> {
-    let found = custom_games_on_disk(roms_root, catalog, id, limit + 1)
-        .map_err(|e| (vec![e.to_string()], false))?;
+    let found = custom_games_on_disk(roms_root, catalog, id, limit + 1).map_err(|e| {
+        let e = super::tidy::text::relativize(&e.to_string(), roms_root);
+        (vec![e], false)
+    })?;
     if found.is_empty() {
         return Ok(());
     }
@@ -170,6 +177,12 @@ pub(super) fn uncertain_delete_check(
     Err((files, more))
 }
 
+/// The cause of a failure, in English whatever the language.
+fn untranslated(cause: &dyn std::fmt::Display) -> Message {
+    let cause = cause.to_string();
+    Message::new(|_| cause.clone())
+}
+
 /// Edited text fields to a definition draft: the name normalized, extensions lower case without dots, numbers
 /// empty or positive.
 pub(super) fn apply_edit(
@@ -178,15 +191,15 @@ pub(super) fn apply_edit(
     extensions: &str,
     screenscraper: &str,
     igdb: &str,
-) -> Result<CustomSystemDraft, String> {
-    let number = |raw: &str| -> Result<Option<u32>, String> {
+) -> Result<CustomSystemDraft, Tr> {
+    let number = |raw: &str| -> Result<Option<u32>, Tr> {
         let raw = raw.trim();
         if raw.is_empty() {
             return Ok(None);
         }
         raw.parse::<u32>()
             .map(Some)
-            .map_err(|_| text::EDIT_NUMBER_INVALID.to_owned())
+            .map_err(|_| text::EDIT_NUMBER_INVALID)
     };
     draft.screenscraper = number(screenscraper)?;
     draft.igdb = number(igdb)?;
@@ -200,7 +213,7 @@ pub(super) fn apply_edit(
     }
     draft.extensions = list;
     if draft.cores.is_empty() {
-        return Err(text::EDIT_NO_CORE.to_owned());
+        return Err(text::EDIT_NO_CORE);
     }
     Ok(draft)
 }
@@ -360,7 +373,10 @@ impl LibraryUi {
             Retirement::Removed,
             now_unix(),
         ) {
-            self.set_status(text::custom_write_failed(&e.to_string()), Level::Warn);
+            self.set_status(
+                Message::new(|l| text::custom_write_failed(l, &e.to_string())),
+                Level::Warn,
+            );
             return;
         }
         // Published whatever the end does: the definition is gone from the catalog even if the end fails or is refused.
@@ -440,7 +456,7 @@ impl LibraryUi {
             } => {
                 let roms = self.dirs.root.join("roms");
                 if let Err(e) = emu_library::create_system_folders(&roms) {
-                    tracing::warn!("dossiers des systèmes non créés : {e}");
+                    tracing::warn!("system folders not created: {e}");
                 }
                 self.start_scan(ctx);
                 self.open_dialog(Dialog::CustomSystems(Confirm::Added {
@@ -461,7 +477,7 @@ impl LibraryUi {
         found: Vec<FoundDat>,
     ) {
         if self.dat_work_pending() {
-            self.set_status(text::SEARCH_IMPORT_LATER.to_owned(), Level::Info);
+            self.set_status(text::SEARCH_IMPORT_LATER, Level::Info);
             return;
         }
         if self.capture || self.db.is_none() {
@@ -512,7 +528,7 @@ impl LibraryUi {
             }
         }
         if let Some(e) = failure {
-            self.set_status(text::add_failed(&e), Level::Warn);
+            self.set_status(Message::new(|l| text::add_failed(l, &e)), Level::Warn);
         }
         if !ids.is_empty() {
             let roms = self.dirs.root.join("roms");
@@ -551,7 +567,7 @@ impl LibraryUi {
             || self.dat.is_some()
             || self.dat_download.is_some();
         if busy {
-            self.set_status(text::CUSTOM_BUSY_TASK.to_owned(), Level::Warn);
+            self.set_status(text::CUSTOM_BUSY_TASK, Level::Warn);
         }
         busy
     }
@@ -579,11 +595,19 @@ impl LibraryUi {
 
     /// For the tests: the problem lines and the files grouped under the « N définitions ignorées » line.
     pub(super) fn problem_lines(&self) -> (Vec<String>, Vec<String>) {
+        let l = self.config.language();
         self.custom_systems
             .view
             .as_ref()
             .map_or_else(Default::default, |v| {
-                (v.summary.lines.clone(), v.summary.too_many.clone())
+                (
+                    v.summary
+                        .lines
+                        .iter()
+                        .map(|m| m.shown(l).to_owned())
+                        .collect(),
+                    v.summary.too_many.clone(),
+                )
             })
     }
 
@@ -629,10 +653,13 @@ impl LibraryUi {
             now_unix(),
         ) {
             Ok(_) => {
-                self.set_status(text::custom_deleted(name), Level::Info);
+                self.set_status(Message::new(|l| text::custom_deleted(l, name)), Level::Info);
                 self.request_catalog_publication(None);
             }
-            Err(e) => self.set_status(text::custom_write_failed(&e.to_string()), Level::Warn),
+            Err(e) => self.set_status(
+                Message::new(|l| text::custom_write_failed(l, &e.to_string())),
+                Level::Warn,
+            ),
         }
     }
 
@@ -658,11 +685,14 @@ impl LibraryUi {
         }
         let catalog = &view.load.catalog;
         let Some(db) = self.db.as_mut() else {
-            self.set_status(text::CUSTOM_NO_LIBRARY.to_owned(), Level::Warn);
+            self.set_status(text::CUSTOM_NO_LIBRARY, Level::Warn);
             return;
         };
         if let Err(e) = db.forget_system(id, ForgetDats::Keep, ForgetScope::ClaimedBy(catalog)) {
-            self.set_status(text::custom_write_failed(&e.to_string()), Level::Warn);
+            self.set_status(
+                Message::new(|l| text::custom_write_failed(l, &e.to_string())),
+                Level::Warn,
+            );
             return;
         }
         self.delete_custom(id, name);
@@ -688,10 +718,13 @@ impl LibraryUi {
             &view.load.catalog,
         ) {
             Ok(_) => {
-                self.set_status(text::custom_restored(id), Level::Info);
+                self.set_status(Message::new(|l| text::custom_restored(l, id)), Level::Info);
                 self.request_catalog_publication(None);
             }
-            Err(e) => self.set_status(text::custom_write_failed(&e.to_string()), Level::Warn),
+            Err(e) => self.set_status(
+                Message::new(|l| text::custom_write_failed(l, &e.to_string())),
+                Level::Warn,
+            ),
         }
     }
 
@@ -706,16 +739,19 @@ impl LibraryUi {
         let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
         let (dats, scope) = forget_plan(&catalog, id);
         let Some(db) = self.db.as_mut() else {
-            self.set_status(text::CUSTOM_NO_LIBRARY.to_owned(), Level::Warn);
+            self.set_status(text::CUSTOM_NO_LIBRARY, Level::Warn);
             return;
         };
         match db.forget_system(id, dats, scope) {
             Ok(()) => {
-                self.set_status(text::custom_forgotten(id), Level::Info);
+                self.set_status(Message::new(|l| text::custom_forgotten(l, id)), Level::Info);
                 self.reload_games();
                 self.refresh_custom_systems();
             }
-            Err(e) => self.set_status(text::custom_write_failed(&e.to_string()), Level::Warn),
+            Err(e) => self.set_status(
+                Message::new(|l| text::custom_write_failed(l, &e.to_string())),
+                Level::Warn,
+            ),
         }
     }
 
@@ -800,12 +836,16 @@ impl LibraryUi {
             .and_then(|()| write_custom(&self.dirs.custom_systems, &draft, &view.load.catalog));
         match written {
             Ok(_) => {
-                self.set_status(text::custom_saved(&draft.name), Level::Info);
+                self.set_status(
+                    Message::new(|l| text::custom_saved(l, &draft.name)),
+                    Level::Info,
+                );
                 self.custom_systems.edit = None;
                 self.request_catalog_publication(then);
             }
             Err(e) => {
-                let error = self.for_user(&text::edit_validation(&e.to_string()).into());
+                let error =
+                    self.for_user(&Message::new(|l| text::edit_validation(l, &e.to_string())));
                 if let Some(edit) = &mut self.custom_systems.edit {
                     edit.error = Some(error);
                 }
@@ -838,11 +878,9 @@ impl LibraryUi {
             "recalc",
             notify(ctx),
             move |_, cancel| {
-                let path = manager
-                    .verified_path(&core)
-                    .map_err(|e| Message::from(e.to_string()))?;
-                let command = crate::dry_run::DryRunCommand::current_exe()
-                    .map_err(|e| Message::from(e.to_string()))?;
+                let path = manager.verified_path(&core).map_err(|e| untranslated(&e))?;
+                let command =
+                    crate::dry_run::DryRunCommand::current_exe().map_err(|e| untranslated(&e))?;
                 let verdict =
                     crate::custom::probe_core(&command, &cache, &system_dir, &path, &|| {
                         cancel.is_cancelled()
@@ -856,7 +894,7 @@ impl LibraryUi {
                         crate::custom::ProbeFailure::NotRun(why)
                         | crate::custom::ProbeFailure::Failed(why),
                     ) => Err(why),
-                    Err(crate::custom::ProbeFailure::Cancelled) => Err("".into()),
+                    Err(crate::custom::ProbeFailure::Cancelled) => Err(untranslated(&"")),
                 }
             },
         )));
@@ -878,12 +916,12 @@ impl LibraryUi {
             "dat-search",
             notify(ctx),
             move |_, cancel| {
-                let client = emu_assets::http::HttpClient::new(http)
-                    .map_err(|e| Message::from(e.to_string()))?;
+                let client =
+                    emu_assets::http::HttpClient::new(http).map_err(|e| untranslated(&e))?;
                 super::worker::search_dats(&client, &base, &dest, &database, &|| {
                     cancel.is_cancelled()
                 })
-                .map_err(Message::from)
+                .map_err(|e| untranslated(&e))
             },
         )));
     }
@@ -907,8 +945,11 @@ impl LibraryUi {
                         JobEvent::Progress(_) => None,
                     })
                     .or_else(|| {
-                        job.is_finished()
-                            .then(|| Err(text::recalc_failed(text::TASK_INTERRUPTED).into()))
+                        job.is_finished().then(|| {
+                            Err(Message::new(|l| {
+                                text::recalc_failed(l, text::TASK_INTERRUPTED.get(l))
+                            }))
+                        })
                     }),
             ),
             EditJob::Search(job) => (
@@ -920,8 +961,11 @@ impl LibraryUi {
                         JobEvent::Progress(_) => None,
                     })
                     .or_else(|| {
-                        job.is_finished()
-                            .then(|| Err(text::search_failed(text::TASK_INTERRUPTED).into()))
+                        job.is_finished().then(|| {
+                            Err(Message::new(|l| {
+                                text::search_failed(l, text::TASK_INTERRUPTED.get(l))
+                            }))
+                        })
                     }),
             ),
         };
@@ -936,16 +980,19 @@ impl LibraryUi {
             Ok(Found::Extensions(list)) => {
                 edit.extensions = list.join(", ");
                 let name = edit.name.clone();
-                self.set_status(text::recalc_done(&name, &list), Level::Info);
+                self.set_status(
+                    Message::new(|l| text::recalc_done(l, &name, &list)),
+                    Level::Info,
+                );
             }
             Ok(Found::Sources(sources)) if sources.is_empty() => {
-                self.set_status(text::SEARCH_NOT_FOUND.to_owned(), Level::Info);
+                self.set_status(text::SEARCH_NOT_FOUND, Level::Info);
             }
             Ok(Found::Sources(sources)) => {
                 // The import needs the published definition listing the sources: the form is saved as it stands.
                 edit.draft.dats = sources.iter().map(|s| s.0).collect();
                 let ids: Vec<&str> = sources.iter().map(|s| s.0.id()).collect();
-                let message = text::search_found(&ids);
+                let message = Message::new(|l| text::search_found(l, &ids));
                 let id = edit.draft.id.clone();
                 let database = edit.draft.database.clone().unwrap_or_default();
                 self.save_edit(Some(AfterPublish::ImportDats {
@@ -962,7 +1009,7 @@ impl LibraryUi {
             Err(message) if message.log().is_empty() => {}
             Err(message) => {
                 let shown = if recalc {
-                    message.map(text::recalc_failed)
+                    Message::new(|l| text::recalc_failed(l, message.shown(l)))
                 } else {
                     message
                 };
@@ -977,10 +1024,11 @@ impl LibraryUi {
     // ---- the page --------------------------------------------------------------------------------------------
 
     pub(super) fn custom_systems_section(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        self.section_title(ui, text::CUSTOM_SYSTEMS_TITLE, help_anchor::CUSTOM);
-        weak(ui, text::CUSTOM_SYSTEMS_NOTE);
+        let l = lang::of(ctx);
+        self.section_title(ui, text::CUSTOM_SYSTEMS_TITLE.get(l), help_anchor::CUSTOM);
+        weak(ui, text::CUSTOM_SYSTEMS_NOTE.get(l));
         if self.publication_waits() {
-            weak(ui, text::CUSTOM_WAITING_PUBLICATION);
+            weak(ui, text::CUSTOM_WAITING_PUBLICATION.get(l));
         }
         let Some(view) = &self.custom_systems.view else {
             return;
@@ -1008,7 +1056,7 @@ impl LibraryUi {
             })
             .collect();
         if rows.is_empty() {
-            weak(ui, text::CUSTOM_SYSTEMS_NONE);
+            weak(ui, text::CUSTOM_SYSTEMS_NONE.get(l));
         }
         let switches: Vec<String> = view
             .load
@@ -1020,17 +1068,22 @@ impl LibraryUi {
         if let Some(due) = &end_due {
             ui.colored_label(
                 super::WARNING,
-                tidy_text::switch_end_banner(&due.switch.custom_id, due.block, &due.retired_name),
+                tidy_text::switch_end_banner(
+                    l,
+                    &due.switch.custom_id,
+                    due.block,
+                    &due.retired_name,
+                ),
             );
         }
         for (id, name, cores) in &rows {
             ui.horizontal_wrapped(|ui| {
-                ui.label(text::custom_system_line(name, id, cores));
+                ui.label(text::custom_system_line(l, name, id, cores));
                 if switches.contains(id)
                     && ui
                         .add_enabled(
                             !busy_edit && !self.capture,
-                            Button::new(tidy_text::SWITCH_SETTINGS_BUTTON),
+                            Button::new(tidy_text::SWITCH_SETTINGS_BUTTON.get(l)),
                         )
                         .clicked()
                 {
@@ -1040,19 +1093,28 @@ impl LibraryUi {
                     .as_ref()
                     .is_some_and(|d| d.switch.custom_id == *id && d.block == EndBlock::PlaceTaken)
                     && ui
-                        .add_enabled(!self.capture, Button::new(tidy_text::SWITCH_REMOVE_AND_END))
+                        .add_enabled(
+                            !self.capture,
+                            Button::new(tidy_text::SWITCH_REMOVE_AND_END.get(l)),
+                        )
                         .clicked()
                 {
                     action = Some(Action::RemoveAndEnd(id.clone()));
                 }
                 if ui
-                    .add_enabled(!busy_edit && !self.capture, Button::new(text::CUSTOM_EDIT))
+                    .add_enabled(
+                        !busy_edit && !self.capture,
+                        Button::new(text::CUSTOM_EDIT.get(l)),
+                    )
                     .clicked()
                 {
                     action = Some(Action::Edit(id.clone()));
                 }
                 if ui
-                    .add_enabled(!self.capture && !editing, Button::new(text::CUSTOM_DELETE))
+                    .add_enabled(
+                        !self.capture && !editing,
+                        Button::new(text::CUSTOM_DELETE.get(l)),
+                    )
                     .clicked()
                 {
                     action = Some(Action::Delete(id.clone()));
@@ -1060,20 +1122,21 @@ impl LibraryUi {
             });
         }
         if !view.summary.lines.is_empty() || !view.summary.too_many.is_empty() {
-            ui.label(RichText::new(text::CUSTOM_PROBLEMS_TITLE).strong());
+            ui.label(RichText::new(text::CUSTOM_PROBLEMS_TITLE.get(l)).strong());
             for line in &view.summary.lines {
-                crate::copyable::message(ui, super::WARNING, line);
+                crate::copyable::message(ui, super::WARNING, line.shown(l));
             }
             if !view.summary.too_many.is_empty() {
                 ui.colored_label(
                     super::WARNING,
                     text::too_many_definitions(
+                        l,
                         view.summary.too_many.len(),
                         emu_library::MAX_DEFINITION_FILES,
                     ),
                 );
-                weak(ui, text::TOO_MANY_HINT);
-                CollapsingHeader::new(text::TOO_MANY_LIST)
+                weak(ui, text::TOO_MANY_HINT.get(l));
+                CollapsingHeader::new(text::TOO_MANY_LIST.get(l))
                     .id_salt("custom-too-many")
                     .default_open(false)
                     .show(ui, |ui| {
@@ -1084,23 +1147,27 @@ impl LibraryUi {
             }
         }
         if !view.retired.is_empty() {
-            ui.label(RichText::new(text::CUSTOM_RETIRED_TITLE).strong());
+            ui.label(RichText::new(text::CUSTOM_RETIRED_TITLE.get(l)).strong());
             for row in &view.retired {
                 ui.horizontal_wrapped(|ui| {
                     let id = &row.retired.id;
                     match row.retired.why {
                         Retirement::Replaced => {
-                            ui.label(text::retired_replaced_line(id, row.replaced_by.as_deref()));
+                            ui.label(text::retired_replaced_line(
+                                l,
+                                id,
+                                row.replaced_by.as_deref(),
+                            ));
                         }
                         _ => {
-                            ui.label(text::retired_removed_line(id));
+                            ui.label(text::retired_removed_line(l, id));
                         }
                     }
                     if row.retired.why == Retirement::Removed
                         && ui
                             .add_enabled(
                                 row.can_restore && !self.capture,
-                                Button::new(text::CUSTOM_RESTORE),
+                                Button::new(text::CUSTOM_RESTORE.get(l)),
                             )
                             .clicked()
                     {
@@ -1108,18 +1175,18 @@ impl LibraryUi {
                     }
                     if row.can_forget
                         && ui
-                            .add_enabled(!self.capture, Button::new(text::CUSTOM_FORGET))
+                            .add_enabled(!self.capture, Button::new(text::CUSTOM_FORGET.get(l)))
                             .clicked()
                     {
                         action = Some(Action::Forget(id.clone()));
                     }
                     if row.retired.why == Retirement::Replaced {
-                        weak(ui, text::RETIRED_REPLACED_NOTE);
+                        weak(ui, text::RETIRED_REPLACED_NOTE.get(l));
                     }
                 });
             }
         }
-        if ui.button(text::CUSTOM_OPEN_FOLDER).clicked() {
+        if ui.button(text::CUSTOM_OPEN_FOLDER.get(l)).clicked() {
             action = Some(Action::OpenFolder);
         }
         self.edit_form(ui, ctx);
@@ -1147,6 +1214,7 @@ impl LibraryUi {
     }
 
     fn edit_form(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let l = lang::of(ctx);
         let Some(edit) = &mut self.custom_systems.edit else {
             return;
         };
@@ -1161,45 +1229,48 @@ impl LibraryUi {
         let escape = self.dialog.is_none() && ui.input(|i| i.key_pressed(Key::Escape));
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(text::EDIT_TITLE).strong());
+            ui.label(RichText::new(text::EDIT_TITLE.get(l)).strong());
             let focus = std::mem::take(&mut edit.focus);
             egui::Grid::new("custom-edit")
                 .num_columns(2)
                 .show(ui, |ui| {
-                    ui.label(text::EDIT_NAME);
+                    ui.label(text::EDIT_NAME.get(l));
                     let first = ui.add(TextEdit::singleline(&mut edit.name).desired_width(320.0));
                     if focus {
                         first.request_focus();
                     }
                     ui.end_row();
-                    ui.label(text::EDIT_EXTENSIONS);
+                    ui.label(text::EDIT_EXTENSIONS.get(l));
                     ui.add(TextEdit::singleline(&mut edit.extensions).desired_width(320.0));
                     ui.end_row();
-                    ui.label(text::EDIT_SCREENSCRAPER);
+                    ui.label(text::EDIT_SCREENSCRAPER.get(l));
                     ui.add(TextEdit::singleline(&mut edit.screenscraper).desired_width(120.0));
                     ui.end_row();
-                    ui.label(text::EDIT_IGDB);
+                    ui.label(text::EDIT_IGDB.get(l));
                     ui.add(TextEdit::singleline(&mut edit.igdb).desired_width(120.0));
                     ui.end_row();
                 });
-            ui.label(text::EDIT_CORES);
+            ui.label(text::EDIT_CORES.get(l));
             let count = edit.draft.cores.len();
             let mut swap = None;
             let mut remove = None;
             for (i, core) in edit.draft.cores.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(core).monospace());
-                    if ui.add_enabled(i > 0, Button::new(text::EDIT_UP)).clicked() {
+                    if ui
+                        .add_enabled(i > 0, Button::new(text::EDIT_UP.get(l)))
+                        .clicked()
+                    {
                         swap = Some((i - 1, i));
                     }
                     if ui
-                        .add_enabled(i + 1 < count, Button::new(text::EDIT_DOWN))
+                        .add_enabled(i + 1 < count, Button::new(text::EDIT_DOWN.get(l)))
                         .clicked()
                     {
                         swap = Some((i, i + 1));
                     }
                     if ui
-                        .add_enabled(count > 1, Button::new(text::EDIT_REMOVE_CORE))
+                        .add_enabled(count > 1, Button::new(text::EDIT_REMOVE_CORE.get(l)))
                         .clicked()
                     {
                         remove = Some(i);
@@ -1213,7 +1284,7 @@ impl LibraryUi {
                 edit.draft.cores.remove(i);
             }
             if !edit.firmware.is_empty() {
-                ui.label(text::EDIT_FIRMWARE);
+                ui.label(text::EDIT_FIRMWARE.get(l));
                 for file in &edit.firmware {
                     let mut ignored = edit.draft.ignored_firmware.contains(file);
                     if ui
@@ -1229,23 +1300,23 @@ impl LibraryUi {
                 }
             }
             if edit.draft.database.is_none() {
-                weak(ui, text::EDIT_NO_DATABASE);
+                weak(ui, text::EDIT_NO_DATABASE.get(l));
             }
             if let Some(error) = &edit.error {
-                crate::copyable::message(ui, super::ERROR, error.shown(lang::of(ui.ctx())));
+                crate::copyable::message(ui, super::ERROR, error.shown(l));
             }
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(!working, Button::new(text::EDIT_SAVE))
+                    .add_enabled(!working, Button::new(text::EDIT_SAVE.get(l)))
                     .clicked()
                 {
                     pick = Some(Pick::Save);
                 }
-                if ui.button(text::EDIT_CANCEL).clicked() {
+                if ui.button(text::EDIT_CANCEL.get(l)).clicked() {
                     pick = Some(Pick::Cancel);
                 }
                 if ui
-                    .add_enabled(!working, Button::new(text::EDIT_RECALC))
+                    .add_enabled(!working, Button::new(text::EDIT_RECALC.get(l)))
                     .clicked()
                 {
                     pick = Some(Pick::Recalc);
@@ -1253,7 +1324,7 @@ impl LibraryUi {
                 if ui
                     .add_enabled(
                         !working && edit.draft.database.is_some(),
-                        Button::new(text::EDIT_SEARCH_DAT),
+                        Button::new(text::EDIT_SEARCH_DAT.get(l)),
                     )
                     .clicked()
                 {
@@ -1262,8 +1333,8 @@ impl LibraryUi {
                 if working {
                     ui.spinner();
                     ui.label(match edit.job {
-                        Some(EditJob::Recalc(_)) => text::RECALC_RUNNING,
-                        _ => text::SEARCH_RUNNING,
+                        Some(EditJob::Recalc(_)) => text::RECALC_RUNNING.get(l),
+                        _ => text::SEARCH_RUNNING.get(l),
                     });
                 }
             });
@@ -1282,6 +1353,7 @@ impl LibraryUi {
 
     /// Dialogs of [`Confirm`]. The safe choice has the focus: « Annuler », « OK ».
     pub(super) fn custom_systems_dialog(&mut self, ctx: &egui::Context) {
+        let l = lang::of(ctx);
         let Some(Dialog::CustomSystems(confirm)) = &self.dialog else {
             return;
         };
@@ -1292,37 +1364,38 @@ impl LibraryUi {
             ui.set_max_width(560.0);
             let (title, body, yes, cancel_label, folder) = match confirm {
                 Confirm::Delete { name, .. } => (
-                    text::CONFIRM_DELETE_TITLE,
-                    text::confirm_delete_body(name),
-                    Some(text::CONFIRM_DELETE_YES),
-                    text::CONFIRM_CANCEL,
+                    text::CONFIRM_DELETE_TITLE.get(l),
+                    text::confirm_delete_body(l, name),
+                    Some(text::CONFIRM_DELETE_YES.get(l)),
+                    text::CONFIRM_CANCEL.get(l),
                     false,
                 ),
                 Confirm::DeleteUncertain { name, official, .. } => (
-                    text::CONFIRM_UNCERTAIN_TITLE,
-                    text::confirm_uncertain_body(name, official),
-                    Some(text::CONFIRM_UNCERTAIN_YES),
-                    text::CONFIRM_CANCEL,
+                    text::CONFIRM_UNCERTAIN_TITLE.get(l),
+                    text::confirm_uncertain_body(l, name, official),
+                    Some(text::CONFIRM_UNCERTAIN_YES.get(l)),
+                    text::CONFIRM_CANCEL.get(l),
                     false,
                 ),
                 Confirm::Blocked { id, files, more } => (
-                    text::UNCERTAIN_GAMES_TITLE,
-                    text::uncertain_games_body(id, files, *more),
+                    text::UNCERTAIN_GAMES_TITLE.get(l),
+                    text::uncertain_games_body(l, id, files, *more),
                     None,
-                    text::ADDED_OK,
+                    text::ADDED_OK.get(l),
                     true,
                 ),
                 Confirm::Forget { id } => (
-                    text::CONFIRM_FORGET_TITLE,
+                    text::CONFIRM_FORGET_TITLE.get(l),
                     text::confirm_forget_body(
+                        l,
                         id,
                         self.custom_systems
                             .view
                             .as_ref()
                             .is_some_and(|v| v.load.catalog.system(id).is_some()),
                     ),
-                    Some(text::CONFIRM_FORGET_YES),
-                    text::CONFIRM_CANCEL,
+                    Some(text::CONFIRM_FORGET_YES.get(l)),
+                    text::CONFIRM_CANCEL.get(l),
                     false,
                 ),
                 Confirm::Added {
@@ -1330,10 +1403,10 @@ impl LibraryUi {
                     ids,
                     existing,
                 } => (
-                    text::ADDED_TITLE,
-                    text::added_body(names, ids, existing),
+                    text::ADDED_TITLE.get(l),
+                    text::added_body(l, names, ids, existing),
                     None,
-                    text::ADDED_OK,
+                    text::ADDED_OK.get(l),
                     true,
                 ),
             };
@@ -1349,7 +1422,7 @@ impl LibraryUi {
                 if cancel.clicked() {
                     pick = Some(ConfirmPick::Cancel);
                 }
-                if folder && ui.button(text::OPEN_GAMES_FOLDER).clicked() {
+                if folder && ui.button(text::OPEN_GAMES_FOLDER.get(l)).clicked() {
                     pick = Some(ConfirmPick::Folder);
                 }
                 if let Some(label) = yes
@@ -1410,6 +1483,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::lang::Lang;
 
     fn problem(file: &str, error: DefinitionError) -> DefinitionProblem {
         DefinitionProblem {
@@ -1439,15 +1513,15 @@ mod tests {
         }
         let summary = summarize_problems(&problems);
         assert_eq!(summary.lines.len(), 1);
-        assert!(summary.lines[0].starts_with("broken.toml : "));
+        assert!(summary.lines[0].log().starts_with("broken.toml: "));
         assert_eq!(summary.too_many.len(), 44);
         assert_eq!(summary.too_many[0], "late00.toml");
         assert_eq!(
-            text::too_many_definitions(summary.too_many.len(), 256),
+            text::too_many_definitions(Lang::Fr, summary.too_many.len(), 256),
             "44 définitions ignorées au-delà de 256"
         );
         assert_eq!(
-            text::too_many_definitions(1, 256),
+            text::too_many_definitions(Lang::Fr, 1, 256),
             "1 définition ignorée au-delà de 256"
         );
     }
@@ -1518,12 +1592,12 @@ mod tests {
     fn the_notice_of_an_addition_names_the_folder_and_says_when_it_was_already_there() {
         let names = ["Acme".to_owned()];
         let ids = ["acme".to_owned()];
-        let fresh = text::added_body(&names, &ids, &[]);
+        let fresh = text::added_body(Lang::Fr, &names, &ids, &[]);
         assert!(
             fresh.contains("roms/acme/") && !fresh.contains("existait"),
             "{fresh}"
         );
-        let known = text::added_body(&names, &ids, &ids);
+        let known = text::added_body(Lang::Fr, &names, &ids, &ids);
         assert!(known.contains("existait déjà"), "{known}");
     }
 }

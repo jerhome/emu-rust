@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::gamepad::NavKey;
+use crate::library::demo::Demo;
 use crate::library::host::egui_key;
 use crate::library::tidy::{Stage, exec};
 use crate::library::worker::Task;
@@ -317,4 +318,143 @@ fn settings_not_saved_yet_are_before_a_run_that_reads_them_again() {
     h.ui.start_end_run(&ctx);
     until_report(&mut h);
     assert!(on_disk(&h).library.scan_on_start && h.ui.config.library.scan_on_start);
+}
+
+/// Makes `config.toml` impossible to read and to write: a folder takes its place. Gives where the file went.
+fn hide_config(h: &Harness) -> PathBuf {
+    let file = &h.ui.dirs.config_file;
+    let aside = file.with_extension("aside");
+    std::fs::rename(file, &aside).unwrap();
+    std::fs::create_dir(file).unwrap();
+    aside
+}
+
+fn give_config_back(h: &Harness, aside: &Path) {
+    let file = &h.ui.dirs.config_file;
+    std::fs::remove_dir(file).unwrap();
+    std::fs::rename(aside, file).unwrap();
+}
+
+#[test]
+fn a_configuration_not_read_again_after_a_switch_is_never_written_over() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Switch);
+    h.use_button(FOOTER);
+    finished(&h, &finish);
+    let aside = hide_config(&h);
+    until_report(&mut h);
+    // Read again before anything is written: still impossible, nothing is written and nothing is forgotten.
+    let switched = std::fs::read(&aside).unwrap();
+    h.ui.config.library.scan_on_start = true;
+    assert!(!h.ui.save_config());
+    assert!(matches!(h.ui.status, Some((_, Level::Warn))));
+    give_config_back(&h, &aside);
+    assert_eq!(
+        std::fs::read(&h.ui.dirs.config_file).unwrap(),
+        switched,
+        "the file is the switch's"
+    );
+    assert!(h.ui.save_config());
+    nothing_lost(&h);
+    assert!(on_disk(&h).library.scan_on_start, "changed while unread");
+}
+
+/// The end of an undo that failed is not a change of the settings, though the file may be written.
+#[test]
+fn a_language_chosen_during_an_undo_keeps_what_it_wrote() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Undo);
+    h.use_button(FOOTER);
+    finished(&h, &finish);
+    until_report(&mut h);
+    nothing_lost(&h);
+}
+
+#[test]
+fn a_run_does_not_start_when_the_settings_cannot_be_saved_before_it() {
+    let mut h = player(Lang::Fr);
+    h.ui.set_page(Page::Settings);
+    h.ui.settings.dirty = true;
+    hide_config(&h);
+    let ctx = h.ctx.clone();
+    h.ui.start_end_run(&ctx);
+    assert!(matches!(h.ui.tidy.stage, Stage::Idle), "not started");
+    assert!(h.ui.settings.dirty, "still to save");
+    assert!(matches!(h.ui.status, Some((_, Level::Warn))));
+}
+
+/// Shows the same screen in French, in English, then in French again: nothing of it is rebuilt in between.
+#[track_caller]
+fn in_both_languages(h: &mut Harness, texts: &[(&str, &str)]) {
+    for lang in [Lang::Fr, Lang::En, Lang::Fr] {
+        h.ui.config.ui.language = Some(lang);
+        for (fr, en) in texts {
+            match lang {
+                Lang::Fr => shows(h, fr, en),
+                Lang::En => shows(h, en, fr),
+            }
+        }
+    }
+}
+
+#[test]
+fn every_page_of_the_library_is_in_both_languages() {
+    let mut h = harness(true);
+    in_both_languages(
+        &mut h,
+        &[("Rechercher (/ ou Ctrl+F)", "Search (/ or Ctrl+F)")],
+    );
+    h.ui.set_page(Page::Tidy);
+    h.ui.tidy.stage = Stage::Failed(crate::library::tidy::text::ANALYSIS_STOPPED.into());
+    in_both_languages(
+        &mut h,
+        &[
+            ("Ranger les ROMs", "Organize ROMs"),
+            ("Analyse arrêtée.", "Analysis stopped."),
+        ],
+    );
+    h.ui.open_custom_demo(Demo::SwitchPreview);
+    in_both_languages(
+        &mut h,
+        &[(
+            "Basculer vers le système officiel",
+            "Switch to the official system",
+        )],
+    );
+    let mut h = harness(true);
+    h.ui.open_custom_demo(Demo::Settings);
+    in_both_languages(
+        &mut h,
+        &[
+            ("Systèmes en erreur", "Systems with errors"),
+            ("Systèmes retirés", "Removed systems"),
+        ],
+    );
+}
+
+#[test]
+fn an_open_banner_follows_the_language() {
+    let mut h = harness(true);
+    h.ui.open_custom_demo(Demo::Banner);
+    h.ui.db_banner = Some(text::SCAN_STOPPED.into());
+    in_both_languages(
+        &mut h,
+        &[
+            ("Scan arrêté.", "Scan stopped."),
+            ("officiellement.", "officially."),
+        ],
+    );
+}
+
+#[test]
+fn an_open_dialog_follows_the_language() {
+    let mut h = harness(true);
+    open_megacd_dialog(&mut h, "Dune (Japan).cue", Some(DiscRegion::Japan));
+    in_both_languages(
+        &mut h,
+        &[
+            ("BIOS manquant", "Missing BIOS"),
+            ("Sega CD, Japon", "Sega CD, Japan"),
+        ],
+    );
 }

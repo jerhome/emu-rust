@@ -10,7 +10,7 @@ use emu_library::{Game, GameId, Identification, Library, ScanOptions, systems};
 use super::grid::{Nav, columns_for, detect_dat_system, launch_extension, step, system_counts};
 use super::settings::{SecretField, secret_label, source_rows, sources_from_rows};
 use super::*;
-use crate::lang::Lang;
+use crate::lang::{Lang, Message};
 use emu_assets::Secret;
 
 fn repo_root() -> PathBuf {
@@ -652,14 +652,14 @@ fn covers_are_off_by_default_and_never_on_in_captures() {
 fn untrusted_titles_are_sanitized_in_messages() {
     let evil = format!("Jeu\u{1b}[2J\u{7}{}", "x".repeat(4000));
     for msg in [
-        text::game_failed(&evil, &evil),
-        text::install_question(&evil, &evil),
-        text::firmware_question(&evil, std::slice::from_ref(&evil)),
-        text::dat_imported(&evil, 1),
-        text::dat_unknown_system(&evil),
-        text::tampered(&evil),
+        text::game_failed(Lang::Fr, &evil, &evil),
+        text::install_question(Lang::Fr, &evil, &evil),
+        text::firmware_question(Lang::Fr, &evil, std::slice::from_ref(&evil)),
+        text::dat_imported(Lang::Fr, &evil, 1),
+        text::dat_unknown_system(Lang::Fr, &evil),
+        text::tampered(Lang::Fr, &evil),
         text::game_title(&evil),
-        text::dat_download_done(0, 0, &[(evil.clone(), evil.clone())], false),
+        text::dat_download_done(Lang::Fr, 0, 0, &[(evil.clone(), evil.clone())], false),
     ] {
         assert!(!msg.contains('\u{1b}') && !msg.contains('\u{7}'), "{msg}");
         assert!(msg.len() < 2 * 512 + 400, "{}", msg.len());
@@ -794,6 +794,7 @@ fn firmware_dialog(h: &Harness) -> (&FirmwareDecision, &FirmwareInfo, bool) {
 #[test]
 fn firmware_texts_name_the_file_the_region_and_the_system() {
     let title = text::firmware_missing_title(
+        Lang::Fr,
         "bios_CD_E.bin",
         Some("Mega CD / Sega CD"),
         Some("Europe"),
@@ -803,7 +804,8 @@ fn firmware_texts_name_the_file_the_region_and_the_system() {
         title,
         "BIOS manquant : bios_CD_E.bin (Mega CD / Sega CD, Europe)"
     );
-    let body = text::firmware_missing_body("Dune", Some("Europe"), "bios_CD_E.bin", &[], &[]);
+    let body =
+        text::firmware_missing_body(Lang::Fr, "Dune", Some("Europe"), "bios_CD_E.bin", &[], &[]);
     assert!(body.contains("« Dune » est un jeu Europe"), "{body}");
     assert!(body.contains("nom exact bios_CD_E.bin"), "{body}");
     assert!(
@@ -812,6 +814,7 @@ fn firmware_texts_name_the_file_the_region_and_the_system() {
     );
     assert!(!body.contains("présent"), "no other BIOS: {body}");
     let body = text::firmware_missing_body(
+        Lang::Fr,
         "Dune",
         Some("Europe"),
         "bios_CD_E.bin",
@@ -823,10 +826,22 @@ fn firmware_texts_name_the_file_the_region_and_the_system() {
         "{body}"
     );
     // Untrusted titles are cleaned; never an offer to download a BIOS.
-    let body = text::firmware_missing_body("A\u{1b}[2J", Some("USA"), "bios_CD_U.bin", &[], &[]);
+    let body = text::firmware_missing_body(
+        Lang::Fr,
+        "A\u{1b}[2J",
+        Some("USA"),
+        "bios_CD_U.bin",
+        &[],
+        &[],
+    );
     assert!(!body.contains('\u{1b}'));
-    assert!(!body.contains("Télécharg") && !text::FIRMWARE_NO_DOWNLOAD.contains("Télécharg"));
-    let plain = text::firmware_missing_body("X", None, "scph5501.bin", &[], &[]);
+    assert!(
+        !body.contains("Télécharg")
+            && !text::FIRMWARE_NO_DOWNLOAD
+                .get(Lang::Fr)
+                .contains("Télécharg")
+    );
+    let plain = text::firmware_missing_body(Lang::Fr, "X", None, "scph5501.bin", &[], &[]);
     assert!(
         plain.contains("a besoin du fichier scph5501.bin"),
         "{plain}"
@@ -846,7 +861,7 @@ fn firmware_info_gives_region_system_and_other_files() {
             wanted: "bios_CD_E.bin".into()
         }
     );
-    assert_eq!(info.region, Some("Europe"));
+    assert_eq!(info.region, Some(DiscRegion::Europe));
     assert_eq!(info.system.as_deref(), Some("Mega CD / Sega CD"));
     assert_eq!(info.others_present, vec!["bios_CD_U.bin".to_owned()]);
     assert!(info.alternatives.is_empty());
@@ -856,13 +871,23 @@ fn firmware_info_gives_region_system_and_other_files() {
     open_megacd_dialog(&mut h, "Dune.chd", None);
     let (_, info, _) = firmware_dialog(&h);
     assert_eq!(info.region, None);
-    let body = text::firmware_missing_body("X", None, "bios_CD_U.bin", &info.alternatives, &[]);
+    let alternatives: Vec<String> = (info.alternatives.iter())
+        .map(|(file, r)| text::file_with_region(file, r.map(|r| text::region_name(Lang::Fr, r))))
+        .collect();
+    let body =
+        text::firmware_missing_body(Lang::Fr, "X", None, "bios_CD_U.bin", &alternatives, &[]);
     assert!(
         body.contains("bios_CD_E.bin (Europe), bios_CD_U.bin (USA) ou bios_CD_J.bin (Japon)"),
         "{body}"
     );
     assert_eq!(
-        text::firmware_missing_title("bios_CD_U.bin", info.system.as_deref(), None, true),
+        text::firmware_missing_title(
+            Lang::Fr,
+            "bios_CD_U.bin",
+            info.system.as_deref(),
+            None,
+            true
+        ),
         "BIOS manquant (Mega CD / Sega CD)"
     );
 }
@@ -1309,7 +1334,7 @@ fn consoles_keep_the_info_check() {
 
 #[test]
 fn unclassified_files_are_listed_with_their_folders() {
-    let line = text::unclassified_line(Path::new("/jeux/Game.ipf"));
+    let line = text::unclassified_line(Lang::Fr, Path::new("/jeux/Game.ipf"));
     assert!(line.contains("roms/atarist/"), "{line}");
     assert!(line.contains("roms/amiga/"), "{line}");
     let mut h = harness(false);
@@ -1472,10 +1497,7 @@ fn dos_cache_size_and_clear() {
     h.ui.clear_dos_cache();
     assert!(!cache.exists());
     assert!(copies.join("dosbox_pure.so").is_file());
-    assert_eq!(
-        h.ui.dos_cache.message.as_deref(),
-        Some(text::DOS_CACHE_CLEARED)
-    );
+    assert_eq!(h.ui.dos_cache.message, Some(text::DOS_CACHE_CLEARED.into()));
 }
 
 /// « Lancer un autre programme… » (design v4.0 §2.2), keyboard only: P on a folder game, Enter on a program, then
@@ -1655,7 +1677,7 @@ impl CoverProvider for ResetSpy {
         None
     }
     fn visible(&mut self, _games: &[GameId]) {}
-    fn status(&self) -> Option<String> {
+    fn status(&self) -> Option<Message> {
         None
     }
     fn reset(&mut self, game: Option<GameId>) {
@@ -1757,11 +1779,11 @@ fn badge_32x_only_on_32x_discs() {
     // Manual mark (`[library] cd32x`): same badge.
     assert_eq!(
         grid::badges(&g, &["night trap.cue".to_owned()]),
-        vec![text::BADGE_32X]
+        vec![grid::BADGE_32X]
     );
     g.needs_32x = true;
-    assert_eq!(grid::badges(&g, &[]), vec![text::BADGE_32X]);
-    let q = text::install_question_32x("PicoDrive", "Night Trap");
+    assert_eq!(grid::badges(&g, &[]), vec![grid::BADGE_32X]);
+    let q = text::install_question_32x(Lang::Fr, "PicoDrive", "Night Trap");
     assert!(q.contains("32X") && q.contains("PicoDrive"));
 }
 
@@ -1815,7 +1837,7 @@ fn cd32x_key_marks_saves_and_unmarks() {
     let game = h.ui.selected_game().unwrap().clone();
     assert_eq!(
         grid::badges(&game, &h.ui.config.library.cd32x),
-        [text::BADGE_32X]
+        [grid::BADGE_32X]
     );
     h.key(Key::Escape);
     assert!(h.ui.dialog.is_none());
@@ -2019,7 +2041,7 @@ fn three_hundred_definitions_make_one_line_and_a_folded_list_of_forty_four_names
         summary
             .lines
             .iter()
-            .any(|l| l.starts_with("broken.toml : "))
+            .any(|l| l.log().starts_with("broken.toml: "))
     );
     assert!(
         summary.lines.len() <= 2,
@@ -2027,7 +2049,7 @@ fn three_hundred_definitions_make_one_line_and_a_folded_list_of_forty_four_names
         summary.lines
     );
     assert_eq!(
-        text::too_many_definitions(summary.too_many.len(), 256),
+        text::too_many_definitions(Lang::Fr, summary.too_many.len(), 256),
         "45 définitions ignorées au-delà de 256"
     );
     // The page draws without panicking, the list folded.
@@ -2138,6 +2160,7 @@ fn a_switch_journal_blocks_only_its_own_definition_and_unreadable_journals_block
     assert!(
         switch_refusal(open("mine"), "mine")
             .unwrap()
+            .shown(Lang::Fr)
             .contains("bascule")
     );
     assert!(switch_refusal(open("mine"), "other").is_none());
@@ -2146,6 +2169,7 @@ fn a_switch_journal_blocks_only_its_own_definition_and_unreadable_journals_block
     assert!(
         switch_refusal(failed, "mine")
             .unwrap()
+            .shown(Lang::Fr)
             .contains("pas pu être lu")
     );
     // No journal folder at all: nothing blocks.

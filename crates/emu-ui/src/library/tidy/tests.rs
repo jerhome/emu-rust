@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use emu_library::{Library, TidyOptions, TidyPlan, TidyStatus};
 
 use super::*;
+use crate::lang::Lang;
 
 fn write(path: &Path, data: &[u8]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -194,7 +195,7 @@ fn bulk_choice_by_extension_resolves_and_checks() {
         assert!(p.checked.contains(&u.id), "a user choice is checked");
     }
     assert!(bulk_choices(&p.plan).is_empty());
-    assert!(p.note.as_deref().unwrap().contains("PlayStation"));
+    assert!(p.note.as_ref().unwrap().log().contains("PlayStation"));
     let g = groups(&p.plan);
     assert!(
         g.iter()
@@ -316,10 +317,13 @@ fn stage_machine_poll_and_close() {
 #[test]
 fn a_name_of_the_dat_is_to_be_checked_only_when_it_is_a_suggestion() {
     use emu_library::TidyReason::{DatName, Header};
-    assert!(text::reason(DatName, false).contains("à vérifier"));
-    let sure = text::reason(DatName, true);
+    assert!(text::reason(Lang::Fr, DatName, false).contains("à vérifier"));
+    let sure = text::reason(Lang::Fr, DatName, true);
     assert!(sure.contains("nom exact") && !sure.contains("vérifier"));
-    assert_eq!(text::reason(Header, true), text::reason(Header, false));
+    assert_eq!(
+        text::reason(Lang::Fr, Header, true),
+        text::reason(Lang::Fr, Header, false)
+    );
 }
 
 #[test]
@@ -350,9 +354,9 @@ fn texts_explain_every_block_in_french() {
         FolderNamedLikeSystem { name: "gb".into() },
         ChangedSincePlan,
     ] {
-        assert!(!text::block(&b).is_empty());
+        assert!(!text::block(Lang::Fr, &b).is_empty());
     }
-    assert!(text::system_change("gb", "gbc").contains("sauvegardes"));
+    assert!(text::system_change(Lang::Fr, "gb", "gbc").contains("sauvegardes"));
     // Untrusted file names lose their control characters.
     assert!(!text::path(Path::new("a\u{1b}[31mb")).contains('\u{1b}'));
 }
@@ -423,7 +427,7 @@ fn a_cancelled_choice_does_nothing() {
 
 #[test]
 fn missing_roms_folder_is_explained_without_os_details() {
-    let t = text::no_roms_folder(std::path::Path::new("/data/roms"));
+    let t = text::no_roms_folder(Lang::Fr, std::path::Path::new("/data/roms"));
     assert!(t.starts_with("Aucun dossier de ROMs : /data/roms n'existe pas encore"));
     assert!(!t.contains("os error"));
 }
@@ -521,7 +525,7 @@ fn undo_needs_a_confirmation_and_an_idle_page() {
 
 #[test]
 fn the_folders_a_tidying_leaves_alone_are_named_in_the_preview_text() {
-    let line = text::reserved_folders(&["gone".to_owned(), "broken".to_owned()]);
+    let line = text::reserved_folders(Lang::Fr, &["gone".to_owned(), "broken".to_owned()]);
     assert!(
         line.contains("roms/gone/") && line.contains("roms/broken/"),
         "{line}"

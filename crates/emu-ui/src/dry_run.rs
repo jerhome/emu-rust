@@ -429,7 +429,7 @@ pub fn run_dry_run_until(
 ) -> DryRunVerdict {
     let text = match toml::to_string(&RequestFile::from_request(request)) {
         Ok(text) => text,
-        Err(e) => return DryRunVerdict::SpawnFailed(format!("requête non sérialisable : {e}")),
+        Err(e) => return DryRunVerdict::SpawnFailed(format!("request cannot be serialized: {e}")),
     };
     let dir = &request.scratch_dir;
     let request_file = dir.join(REQUEST_FILE);
@@ -441,7 +441,7 @@ pub fn run_dry_run_until(
         })
         .and_then(|()| write_atomic(&request_file, &text));
     if let Err(e) = prepared {
-        return DryRunVerdict::SpawnFailed(format!("{} : {e}", dir.display()));
+        return DryRunVerdict::SpawnFailed(format!("dry run folder: {e}"));
     }
 
     let mut child = match Command::new(&command.program)
@@ -503,7 +503,7 @@ fn verdict_of(report: DryRunReport) -> DryRunVerdict {
                 .hw_render
                 .unwrap_or_else(|| HwRenderRequest::new(HwContextKind::Unknown(0), 0, 0)),
         ),
-        _ => DryRunVerdict::LoadFailed("résultat inconnu".to_owned()),
+        _ => DryRunVerdict::LoadFailed("unknown result".to_owned()),
     }
 }
 
@@ -716,7 +716,7 @@ fn clean_stale_older_than(cache: &Path, min_age: Duration) {
                 .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(3600))),
         };
         if stale && let Err(e) = fs::remove_dir_all(&path) {
-            tracing::warn!("dossier d'essai {} non retiré : {e}", path.display());
+            tracing::warn!("stale dry run folder not removed: {e}");
         }
     }
 }

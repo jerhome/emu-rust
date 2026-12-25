@@ -13,7 +13,7 @@ pub enum Addability {
     HardwareRender,
     /// Disc machines only: greyed « prévu en 8.4 ».
     DiscOnly,
-    /// Arcade: greyed « prévu en 8.6 ».
+    /// Arcade: greyed « prévu en 8.5 ».
     Arcade,
     /// Not proposed (no usable extension, not an emulator…).
     NotProposed,
@@ -24,7 +24,7 @@ pub enum Addability {
 #[non_exhaustive]
 pub enum AddWarning {
     Experimental,
-    /// The core wants the keyboard (`needs_kbd_mouse_focus`): keyboard systems come in 8.5.
+    /// The core wants the keyboard (`needs_kbd_mouse_focus`): keyboard systems come in 8.6.
     KeyboardNeeded,
     /// `savestate = false` in the `.info`.
     NoSavestates,

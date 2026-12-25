@@ -18,6 +18,7 @@ use emu_library::{
 };
 
 use super::worker::{Notify, Task};
+use crate::lang::{Message, Tr};
 
 /// Single files at most this big are hashed against the known BIOS (PlayStation 512 KiB, 3DO 1 MiB).
 const BIOS_PROBE_MAX: u64 = 1024 * 1024;
@@ -43,7 +44,7 @@ pub(super) struct Analysis {
     pub last: exec::LastTidy,
 }
 
-pub(super) type PlanTask = Task<ScanProgress, Result<Analysis, String>>;
+pub(super) type PlanTask = Task<ScanProgress, Result<Analysis, Message>>;
 
 /// What may refuse to start the analysis, a run or an undo (ADR 0023 §4.5: no tidying during a scan, a download or a
 /// game; ADR 0027: nor while a game is taken out of its archive).
@@ -56,7 +57,7 @@ pub(super) struct Busy {
     pub extraction: bool,
 }
 
-pub(super) fn refusal(b: Busy) -> Option<&'static str> {
+pub(super) fn refusal(b: Busy) -> Option<Tr> {
     if b.no_db {
         Some(text::REFUSED_NO_DB)
     } else if b.extraction {
@@ -84,7 +85,7 @@ pub(super) enum RowKind {
     Choose,
     /// Ambiguous unit whose system was chosen: « résolu ».
     Resolved,
-    /// Blocked or unknown: stays in place, reason in French.
+    /// Blocked or unknown: stays in place, with the reason.
     Left,
 }
 
@@ -272,7 +273,7 @@ pub(super) struct Preview {
     /// Units whose « Autre système… » is open (known games).
     pub other_open: BTreeSet<u32>,
     /// Result of the last bulk choice.
-    pub note: Option<String>,
+    pub note: Option<Message>,
     /// Choice being applied in a worker, and the ones made meanwhile (applied in order, none is lost).
     pub choosing: Option<(Choice, ChoiceTask)>,
     pub queued: std::collections::VecDeque<Choice>,
@@ -325,7 +326,7 @@ impl Preview {
 
     /// Drains the choice worker: `Some(Err(message))` for a refused or interrupted choice, `Some(Ok)` when the
     /// plan changed. The next queued choice starts on the new plan.
-    pub(super) fn poll_choice(&mut self, notify: Notify) -> Option<Result<(), String>> {
+    pub(super) fn poll_choice(&mut self, notify: Notify) -> Option<Result<(), Message>> {
         let (choice, task) = self.choosing.as_mut()?;
         let (_, done) = task.poll();
         let done = done?;
@@ -333,7 +334,7 @@ impl Preview {
         self.choosing = None;
         let result = match done {
             Some((plan, outcome)) => self.apply(&choice, plan, outcome),
-            None => Err(text::CHOICE_INTERRUPTED.to_owned()),
+            None => Err(text::CHOICE_INTERRUPTED.into()),
         };
         self.start_next(notify);
         Some(result)
@@ -345,10 +346,10 @@ impl Preview {
         choice: &Choice,
         plan: TidyPlan,
         outcome: ChoiceOutcome,
-    ) -> Result<(), String> {
+    ) -> Result<(), Message> {
         match (choice, outcome) {
-            (_, ChoiceOutcome::Unit(Err(e))) => Err(e.to_string()),
-            (_, ChoiceOutcome::Cancelled) => Err(text::CHOICE_INTERRUPTED.to_owned()),
+            (_, ChoiceOutcome::Unit(Err(e))) => Err(exec::error_text(&e)),
+            (_, ChoiceOutcome::Cancelled) => Err(text::CHOICE_INTERRUPTED.into()),
             (Choice::Unit { unit, .. }, ChoiceOutcome::Unit(Ok(()))) => {
                 self.plan = plan;
                 self.other_open.remove(unit);
@@ -372,7 +373,7 @@ impl Preview {
                     .map(|u| u.id)
                     .collect();
                 sync_checked(&self.plan, &mut self.checked, &chosen);
-                self.note = Some(text::bulk_done(n, extension, system));
+                self.note = Some(Message::new(|l| text::bulk_done(l, n, extension, system)));
                 Ok(())
             }
             // `run_choice` pairs each choice with its outcome kind.
@@ -392,7 +393,7 @@ impl Preview {
 
     /// [`run_choice`] then [`Preview::apply`] on this thread; a refused choice (`TidyChoice`) changes nothing.
     #[cfg(test)]
-    pub(super) fn choose(&mut self, unit: u32, system: &str) -> Result<(), String> {
+    pub(super) fn choose(&mut self, unit: u32, system: &str) -> Result<(), Message> {
         let choice = Choice::Unit {
             unit,
             system: system.to_owned(),
@@ -444,7 +445,7 @@ pub(super) enum Stage {
     },
     /// Preview of a switch: what changes, the keys question, « Basculer ».
     Switch(Box<switch::SwitchPreview>),
-    Failed(String),
+    Failed(Message),
     /// `apply_tidy` / `undo_tidy` then the identity step, in a worker. Not left before the end; a window closed
     /// meanwhile waits for it at exit (bounded), the journal makes the next start finish the rest.
     Running {
@@ -482,6 +483,9 @@ pub(super) struct TidyUi {
     pub switch_ready: Option<Box<switch::SwitchAnalysis>>,
     /// What the user changed in the settings during a run, to write once it is over.
     pub kept_changes: Vec<ConfigChange>,
+    /// `config.toml` may hold what a run wrote and could not be read since: the settings in memory at that time. Nothing
+    /// is written until it is read again.
+    pub unread_since: Option<Box<crate::config::Config>>,
 }
 
 pub(super) type ConfigChange = Box<dyn Fn(&mut crate::config::Config)>;
@@ -540,7 +544,7 @@ impl TidyUi {
                 }
                 Some(Some(Err(e))) => self.stage = Stage::Failed(e),
                 Some(None) => {
-                    self.stage = Stage::Failed(text::analysis_failed("tâche interrompue"));
+                    self.stage = Stage::Failed(interrupted());
                 }
                 None => {}
             }
@@ -560,7 +564,7 @@ impl TidyUi {
                 self.focus_first = true;
             }
             Some(Some(Err(e))) => self.stage = Stage::Failed(e),
-            Some(None) => self.stage = Stage::Failed(text::analysis_failed("tâche interrompue")),
+            Some(None) => self.stage = Stage::Failed(interrupted()),
             None => {}
         }
         changed
@@ -636,6 +640,16 @@ pub(super) fn bios_candidates(plan: &TidyPlan, names: &[String]) -> Vec<(PathBuf
     out
 }
 
+fn analysis_failed(e: &LibraryError) -> Message {
+    let e = exec::error_text(e);
+    Message::new(|l| text::analysis_failed(l, e.shown(l)))
+}
+
+fn interrupted() -> Message {
+    let why = crate::library::text::TASK_INTERRUPTED;
+    Message::new(|l| text::analysis_failed(l, why.get(l)))
+}
+
 /// Runs the analysis in a worker: own SQLite connection, `plan_tidy` (read only), then the md5 of the few BIOS
 /// candidates. Nothing is written.
 pub(super) fn spawn_plan(
@@ -649,27 +663,26 @@ pub(super) fn spawn_plan(
 ) -> PlanTask {
     Task::spawn_pinning_catalog("tidy-plan", notify, move |cancel, progress| {
         if !roms.is_dir() {
-            return Err(text::no_roms_folder(&roms));
+            return Err(Message::new(|l| text::no_roms_folder(l, &roms)));
         }
-        let library =
-            Library::open_existing(&db).map_err(|e| text::analysis_failed(&e.to_string()))?;
+        let library = Library::open_existing(&db).map_err(|e| analysis_failed(&e))?;
         let catalogue = crate::bios_import::firmware_catalogue(manager.as_deref());
         let names = firmware_names(&catalogue, &prefs);
         let options = TidyOptions::new(&roms, &journals)
-            .map_err(|e| text::analysis_failed(&e.to_string()))?
+            .map_err(|e| analysis_failed(&e))?
             .with_systems_dir(&systems)
             .with_firmware_names(&names);
         let plan = match library.plan_tidy(&options, cancel, &mut |p: &ScanProgress| {
             progress(p.clone());
         }) {
             Ok(plan) => plan,
-            Err(LibraryError::Cancelled) => return Err(text::ANALYSIS_STOPPED.to_owned()),
-            Err(e) => return Err(text::analysis_failed(&e.to_string())),
+            Err(LibraryError::Cancelled) => return Err(text::ANALYSIS_STOPPED.into()),
+            Err(e) => return Err(analysis_failed(&e)),
         };
         let mut bios = Vec::new();
         for (path, unit) in bios_candidates(&plan, &names) {
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err(text::ANALYSIS_STOPPED.to_owned());
+                return Err(text::ANALYSIS_STOPPED.into());
             }
             let absolute = options.roms_root().join(&path);
             if let Ok(Identification::Known { targets, .. }) =

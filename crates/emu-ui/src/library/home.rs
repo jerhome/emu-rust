@@ -2,7 +2,7 @@
 //! The grid is one focusable widget: arrows / Page / Home / End move the selection, Enter plays, F toggles the
 //! favorite. Tab leaves it for the bar; `/` or Ctrl+F jumps to the search field, Échap clears the search.
 
-use crate::lang;
+use crate::lang::{self, Tr};
 use crate::theme;
 use egui::{
     Align2, Color32, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, Rect, RichText,
@@ -14,6 +14,8 @@ use super::cd32x::{self, Cd32xMark};
 use super::grid::{self, Nav};
 use super::{Focus, LibraryEvent, LibraryUi, Page, View, text};
 
+const FAVORITE_MARK: &str = "★";
+
 const CARD_W: f32 = 168.0;
 const COVER_H: f32 = 210.0;
 const TITLE_H: f32 = 44.0;
@@ -21,6 +23,7 @@ const CARD_H: f32 = COVER_H + TITLE_H;
 const GAP: f32 = theme::SP_M;
 impl LibraryUi {
     pub(super) fn home(&mut self, ui: &mut Ui) {
+        let l = lang::of(ui.ctx());
         let dialog_open = self.dialog.is_some()
             || self.cores.import.is_active()
             || self.snapshot_busy()
@@ -35,7 +38,7 @@ impl LibraryUi {
                 let search = ui.add(
                     TextEdit::singleline(&mut self.filter.search)
                         .id(search_id)
-                        .hint_text(text::SEARCH_HINT)
+                        .hint_text(text::SEARCH_HINT.get(l))
                         .desired_width(240.0),
                 );
                 if self.focus == Some(Focus::Search) {
@@ -52,9 +55,9 @@ impl LibraryUi {
                 }
                 ui.separator();
                 for (view, label) in [
-                    (View::All, text::VIEW_ALL),
-                    (View::Favorites, text::VIEW_FAVORITES),
-                    (View::Recent, text::VIEW_RECENT),
+                    (View::All, text::VIEW_ALL.get(l)),
+                    (View::Favorites, text::VIEW_FAVORITES.get(l)),
+                    (View::Recent, text::VIEW_RECENT.get(l)),
                 ] {
                     if ui.selectable_label(self.view == view, label).clicked() {
                         self.view = view;
@@ -62,9 +65,9 @@ impl LibraryUi {
                     }
                 }
                 let sort = if self.filter.sort == SortOrder::Title {
-                    text::SORT_TITLE
+                    text::SORT_TITLE.get(l)
                 } else {
-                    text::SORT_LAST_PLAYED
+                    text::SORT_LAST_PLAYED.get(l)
                 };
                 if ui.button(sort).clicked() {
                     self.filter.sort = match self.filter.sort {
@@ -76,9 +79,9 @@ impl LibraryUi {
                 ui.separator();
                 let scanning = self.scan.is_some();
                 let scan_label = if scanning {
-                    text::SCAN_CANCEL
+                    text::SCAN_CANCEL.get(l)
                 } else {
-                    text::SCAN
+                    text::SCAN.get(l)
                 };
                 if ui
                     .add_enabled(
@@ -93,34 +96,31 @@ impl LibraryUi {
                         self.start_scan(ui.ctx());
                     }
                 }
-                if ui.button(text::OPEN_ROM_FOLDER).clicked() {
+                if ui.button(text::OPEN_ROM_FOLDER.get(l)).clicked() {
                     self.open_rom_folder();
                 }
-                if ui.button(text::DESKTOP_BUTTON).clicked() {
+                if ui.button(text::DESKTOP_BUTTON.get(l)).clicked() {
                     self.launch_desktop("atarist");
                 }
-                if ui.button(text::AMIGA_DESKTOP_BUTTON).clicked() {
+                if ui.button(text::AMIGA_DESKTOP_BUTTON.get(l)).clicked() {
                     self.launch_desktop("amiga");
                 }
-                if ui.button(text::CPC_BASIC_BUTTON).clicked() {
+                if ui.button(text::CPC_BASIC_BUTTON.get(l)).clicked() {
                     self.launch_desktop("cpc");
                 }
-                if ui.button(text::C64_BASIC_BUTTON).clicked() {
+                if ui.button(text::C64_BASIC_BUTTON.get(l)).clicked() {
                     self.launch_desktop("c64");
                 }
-                if ui.button(text::CORES).clicked() {
+                if ui.button(text::CORES.get(l)).clicked() {
                     self.set_page(Page::Cores);
                 }
-                if ui
-                    .button(crate::help::text::BUTTON.get(lang::of(ui.ctx())))
-                    .clicked()
-                {
+                if ui.button(crate::help::text::BUTTON.get(l)).clicked() {
                     self.open_help(None);
                 }
-                if ui.button(text::SETTINGS).clicked() {
+                if ui.button(text::SETTINGS.get(l)).clicked() {
                     self.set_page(Page::Settings);
                 }
-                if ui.button(text::QUIT).clicked() {
+                if ui.button(text::QUIT.get(l)).clicked() {
                     self.events.push(LibraryEvent::Quit);
                 }
             });
@@ -143,6 +143,7 @@ impl LibraryUi {
                     ui.colored_label(
                         super::WARNING,
                         super::tidy::text::switch_end_banner(
+                            l,
                             &due.switch.custom_id,
                             due.block,
                             &due.retired_name,
@@ -152,7 +153,7 @@ impl LibraryUi {
                         && ui
                             .add_enabled(
                                 !dialog_open && !self.capture,
-                                egui::Button::new(super::tidy::text::SWITCH_REMOVE_AND_END),
+                                egui::Button::new(super::tidy::text::SWITCH_REMOVE_AND_END.get(l)),
                             )
                             .clicked()
                     {
@@ -172,16 +173,19 @@ impl LibraryUi {
                     } else {
                         super::WARNING
                     };
-                    ui.colored_label(color, banner.text.shown(lang::of(ui.ctx())));
+                    ui.colored_label(color, banner.text.shown(l));
                     if ui
-                        .add_enabled(!dialog_open, egui::Button::new(text::FIRMWARE_IMPORT))
+                        .add_enabled(
+                            !dialog_open,
+                            egui::Button::new(text::FIRMWARE_IMPORT.get(l)),
+                        )
                         .clicked()
                     {
                         self.cores.import.start(Some(banner.wanted.clone()));
                     }
                 });
                 for line in &banner.lines {
-                    super::weak(ui, line.shown(lang::of(ui.ctx())));
+                    super::weak(ui, line.shown(l));
                 }
             }
             if let Some(game) = self
@@ -193,20 +197,24 @@ impl LibraryUi {
                     for label in labels {
                         badge(ui, label);
                     }
-                    super::weak(ui, text::NOTE_32X);
+                    super::weak(ui, text::NOTE_32X.get(l));
                 });
             }
             self.pad_notice_line(ui, !dialog_open);
             self.status_line(ui);
-            if !self.unclassified.is_empty() && ui.small_button(text::UNCLASSIFIED_SHOW).clicked() {
+            if !self.unclassified.is_empty()
+                && ui.small_button(text::UNCLASSIFIED_SHOW.get(l)).clicked()
+            {
                 let list = self.unclassified.clone();
                 self.open_dialog(super::Dialog::Unclassified(list));
             }
-            if self.scan_errors.total > 0 && ui.small_button(text::SCAN_ERRORS_SHOW).clicked() {
+            if self.scan_errors.total > 0
+                && ui.small_button(text::SCAN_ERRORS_SHOW.get(l)).clicked()
+            {
                 self.open_dialog(super::Dialog::ScanErrors(self.scan_errors.clone()));
             }
             if !self.has_dat && !self.games.is_empty() {
-                super::weak(ui, text::NO_DAT);
+                super::weak(ui, text::NO_DAT.get(l));
             }
             if !self.config.covers.download && !self.capture {
                 ui.horizontal(|ui| {
@@ -216,14 +224,14 @@ impl LibraryUi {
                     }
                 });
             } else if let Some(status) = self.covers.status() {
-                super::weak(ui, status);
+                super::weak(ui, status.shown(l));
             }
-            super::weak(ui, text::HOME_HINT);
+            super::weak(ui, text::HOME_HINT.get(l));
             if self.selected_game().is_some_and(|g| g.is_dir) {
-                super::weak(ui, text::DOS_FOLDER_HINT);
+                super::weak(ui, text::DOS_FOLDER_HINT.get(l));
             }
             if let Some(line) = self.cd32x_help() {
-                super::weak(ui, line);
+                super::weak(ui, line.get(l));
             }
         });
 
@@ -281,7 +289,7 @@ impl LibraryUi {
                             ui,
                             system_entry_id(None),
                             self.filter.system.is_none(),
-                            text::ALL_SYSTEMS,
+                            text::ALL_SYSTEMS.get(l),
                             all,
                             None,
                         )
@@ -314,24 +322,34 @@ impl LibraryUi {
 
     /// Nothing to show: one short sentence + the action that fixes it, as buttons (keyboard reachable).
     fn empty_state(&mut self, ui: &mut Ui) {
+        let l = lang::of(ui.ctx());
         let filtered = !self.filter.search.is_empty() || self.filter.system.is_some();
         let (title, hint) = if self.games.is_empty() {
             if self.scan.is_some() {
-                (text::EMPTY_LIBRARY, String::new())
+                (text::EMPTY_LIBRARY.get(l), String::new())
             } else if self.config.library.roots.is_empty() {
                 (
-                    text::EMPTY_LIBRARY,
-                    text::empty_hint(&self.dirs.root.join("roms")),
+                    text::EMPTY_LIBRARY.get(l),
+                    text::empty_hint(l, &self.dirs.root.join("roms")),
                 )
             } else {
-                (text::EMPTY_NO_FILES, text::EMPTY_NO_FILES_HINT.to_owned())
+                (
+                    text::EMPTY_NO_FILES.get(l),
+                    text::EMPTY_NO_FILES_HINT.get(l).to_owned(),
+                )
             }
         } else if filtered {
-            (text::NO_MATCH, text::NO_MATCH_HINT.to_owned())
+            (text::NO_MATCH.get(l), text::NO_MATCH_HINT.get(l).to_owned())
         } else if self.view == View::Favorites {
-            (text::EMPTY_FAVORITES, text::EMPTY_FAVORITES_HINT.to_owned())
+            (
+                text::EMPTY_FAVORITES.get(l),
+                text::EMPTY_FAVORITES_HINT.get(l).to_owned(),
+            )
         } else {
-            (text::EMPTY_RECENT, text::EMPTY_RECENT_HINT.to_owned())
+            (
+                text::EMPTY_RECENT.get(l),
+                text::EMPTY_RECENT_HINT.get(l).to_owned(),
+            )
         };
         let no_games = self.games.is_empty();
         let scanning = self.scan.is_some();
@@ -344,14 +362,11 @@ impl LibraryUi {
                     .color(theme::TEXT),
             );
             if scanning && no_games {
-                ui.label(
-                    RichText::new(text::scan_running(lang::of(ui.ctx()), 0, 0))
-                        .color(theme::TEXT_WEAK),
-                );
+                ui.label(RichText::new(text::scan_running(l, 0, 0)).color(theme::TEXT_WEAK));
             } else {
                 ui.label(RichText::new(hint).color(theme::TEXT_WEAK));
                 if no_games {
-                    ui.label(RichText::new(text::EMPTY_CORES_HINT).color(theme::TEXT_WEAK));
+                    ui.label(RichText::new(text::EMPTY_CORES_HINT.get(l)).color(theme::TEXT_WEAK));
                 }
             }
             ui.add_space(theme::SP_M);
@@ -360,19 +375,19 @@ impl LibraryUi {
                 ui.add_space((ui.available_width() / 2.0 - 160.0).max(0.0));
                 if no_games {
                     if self.config.library.roots.is_empty() {
-                        settings = ui.button(text::EMPTY_ADD_FOLDER).clicked();
+                        settings = ui.button(text::EMPTY_ADD_FOLDER.get(l)).clicked();
                     }
                     let label = if self.config.library.roots.is_empty() {
-                        text::EMPTY_SCAN
+                        text::EMPTY_SCAN.get(l)
                     } else {
-                        text::EMPTY_RESCAN
+                        text::EMPTY_RESCAN.get(l)
                     };
                     scan = ui
                         .add_enabled(!scanning, egui::Button::new(label))
                         .clicked();
-                    cores = ui.button(text::EMPTY_CORES_BUTTON).clicked();
+                    cores = ui.button(text::EMPTY_CORES_BUTTON.get(l)).clicked();
                 } else if filtered {
-                    clear = ui.button(text::NO_MATCH_CLEAR).clicked();
+                    clear = ui.button(text::NO_MATCH_CLEAR.get(l)).clicked();
                 }
             });
         });
@@ -393,6 +408,7 @@ impl LibraryUi {
     }
 
     fn grid(&mut self, ui: &mut Ui, dialog_open: bool) {
+        let l = lang::of(ui.ctx());
         if self.visible.is_empty() {
             self.empty_state(ui);
             return;
@@ -535,9 +551,9 @@ impl LibraryUi {
                         }
                         if let Some(marked) = toggle {
                             let label = if marked {
-                                text::CD32X_MENU_OFF
+                                text::CD32X_MENU_OFF.get(l)
                             } else {
-                                text::CD32X_MENU_ON
+                                text::CD32X_MENU_ON.get(l)
                             };
                             if ui.button(label).clicked() {
                                 mark_pos = Some(pos);
@@ -659,7 +675,7 @@ fn system_entry(
 
 impl LibraryUi {
     /// Help line about the « CD 32X » mark of the selected game: the invitation (ADR 0024 §4) or the key.
-    pub(super) fn cd32x_help(&self) -> Option<&'static str> {
+    pub(super) fn cd32x_help(&self) -> Option<Tr> {
         let game = self.selected_game()?;
         let manual = &self.config.library.cd32x;
         if !cd32x::can_toggle(game, manual) {
@@ -729,7 +745,7 @@ fn paint_card(
         painter.text(
             cover.right_top() + Vec2::new(-8.0, 6.0),
             Align2::RIGHT_TOP,
-            text::FAVORITE_MARK,
+            FAVORITE_MARK,
             FontId::proportional(18.0),
             theme::WARN,
         );
@@ -813,11 +829,12 @@ fn switch_banner(
     enabled: bool,
 ) -> Option<bool> {
     use super::tidy::text as t;
+    let l = lang::of(ui.ctx());
     let uncertain = proposal.kind == emu_library::SwitchKind::Uncertain;
     let line = if uncertain {
-        t::switch_banner_uncertain(&proposal.official.name)
+        t::switch_banner_uncertain(l, &proposal.official.name)
     } else {
-        t::switch_banner(&proposal.official.name)
+        t::switch_banner(l, &proposal.official.name)
     };
     let mut pick = None;
     ui.horizontal_wrapped(|ui| {
@@ -827,10 +844,13 @@ fn switch_banner(
         } else {
             (t::SWITCH_START_RECOMMENDED, t::SWITCH_BANNER_DISMISS)
         };
-        if ui.add_enabled(enabled, egui::Button::new(yes)).clicked() {
+        if ui
+            .add_enabled(enabled, egui::Button::new(yes.get(l)))
+            .clicked()
+        {
             pick = Some(true);
         }
-        if ui.button(no).clicked() {
+        if ui.button(no.get(l)).clicked() {
             pick = Some(false);
         }
     });

@@ -69,11 +69,13 @@ impl LibraryUi {
             let message = match done {
                 Some((Ok(done), left)) => {
                     state.usage = Some(left);
-                    text::discs_cleared(done.removed, done.freed, done.in_use, done.kept).into()
+                    Message::new(|l| {
+                        text::discs_cleared(l, done.removed, done.freed, done.in_use, done.kept)
+                    })
                 }
                 Some((Err(e), left)) => {
                     state.usage = Some(left);
-                    let message = self.for_user(&text::discs_clear_failed(&e).into());
+                    let message = self.for_user(&Message::new(|l| text::discs_clear_failed(l, &e)));
                     tracing::warn!("{}", message.log());
                     message
                 }
@@ -112,32 +114,33 @@ impl LibraryUi {
     }
 
     pub(super) fn extracted_discs_rows(&mut self, ui: &mut Ui) {
+        let l = lang::of(ui.ctx());
         self.poll_extracted_discs(ui.ctx());
         let capture = self.capture;
         let state = &mut self.extracted_discs;
         swallow_held_keys(ui.ctx(), &mut state.keys_held);
         let usage = state.usage;
         ui.label(usage.map_or_else(
-            || text::DISCS_MEASURING.to_owned(),
-            |u| text::discs_extracted(u.discs, u.bytes),
+            || text::DISCS_MEASURING.get(l).to_owned(),
+            |u| text::discs_extracted(l, u.discs, u.bytes),
         ));
         let focus = std::mem::take(&mut state.focus);
         let mut clear = false;
         if let Some(usage) = usage.filter(|_| state.asking) {
-            ui.label(text::discs_clear_question(usage.discs, usage.bytes));
+            ui.label(text::discs_clear_question(l, usage.discs, usage.bytes));
             ui.horizontal(|ui| {
                 // Safe default first.
-                let no = ui.button(text::LAUNCH_CANCEL);
+                let no = ui.button(text::LAUNCH_CANCEL.get(l));
                 if focus {
                     no.request_focus();
                 }
-                clear = ui.button(text::DISCS_CLEAR_YES).clicked();
+                clear = ui.button(text::DISCS_CLEAR_YES.get(l)).clicked();
                 if no.clicked() {
                     state.refuse();
                 }
             });
         } else {
-            let ask = ui.button(text::DISCS_CLEAR);
+            let ask = ui.button(text::DISCS_CLEAR.get(l));
             if focus {
                 ask.request_focus();
             }
@@ -146,9 +149,9 @@ impl LibraryUi {
             }
         }
         if state.clearing.is_some() {
-            weak(ui, text::DISCS_CLEARING);
+            weak(ui, text::DISCS_CLEARING.get(l));
         } else if let Some(message) = &state.message {
-            weak(ui, message.shown(lang::of(ui.ctx())));
+            weak(ui, message.shown(l));
         }
         if clear {
             self.clear_extracted_discs(&ui.ctx().clone());

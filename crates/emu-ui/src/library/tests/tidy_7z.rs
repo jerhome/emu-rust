@@ -174,7 +174,7 @@ fn a_tidying_and_its_undo_are_refused_during_an_extraction() {
     r.end_extraction();
 
     r.preview();
-    let apply = tidy_text::apply(1);
+    let apply = tidy_text::apply(Lang::Fr, 1);
     r.focus(&apply);
     launch_then_enter(&mut r);
     assert!(r.status().contains(IN_PROGRESS), "{}", r.status());
@@ -189,15 +189,15 @@ fn a_tidying_and_its_undo_are_refused_during_an_extraction() {
     assert!(r.rom(&["snes", "Zelda.7z"]) && !r.rom(&["Zelda.7z"]));
     // The first scan without a DAT offers to download one.
     r.h.ui.dialog = None;
-    r.press(tidy_text::UNDO);
-    r.focus(tidy_text::UNDO_CONFIRM_YES);
+    r.press(tidy_text::UNDO.get(Lang::Fr));
+    r.focus(tidy_text::UNDO_CONFIRM_YES.get(Lang::Fr));
     launch_then_enter(&mut r);
     assert!(r.status().contains(IN_PROGRESS), "{}", r.status());
     assert!(r.rom(&["snes", "Zelda.7z"]), "not undone");
     r.end_extraction();
 
-    r.press(tidy_text::UNDO);
-    r.press(tidy_text::UNDO_CONFIRM_YES);
+    r.press(tidy_text::UNDO.get(Lang::Fr));
+    r.press(tidy_text::UNDO_CONFIRM_YES.get(Lang::Fr));
     r.until("the undo", |r| {
         matches!(r.h.ui.tidy.stage, Stage::Report(_)) && r.h.ui.scan.is_none()
     });
@@ -437,7 +437,7 @@ fn a_cd_in_an_archive_is_tidied_then_launched() {
         let seen = r.drawn();
         assert!(!seen.contains("reste refusé au lancement"), "{seen}");
         // The cartridge of the rig, and the CD.
-        r.press(&tidy_text::apply(2));
+        r.press(&tidy_text::apply(Lang::Fr, 2));
         r.until("the report", |r| {
             matches!(r.h.ui.tidy.stage, Stage::Report(_)) && r.h.ui.scan.is_none()
         });

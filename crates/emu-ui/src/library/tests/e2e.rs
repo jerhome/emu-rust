@@ -311,7 +311,11 @@ fn play_anyway(h: &mut Harness, core: &Path, file: &Path, saved: bool) -> App {
     }
     h.frame(Vec::new());
     h.frame(Vec::new());
-    assert_eq!(h.drawn().contains(text::UNPROTECTED_SAVED_KEPT), saved);
+    assert_eq!(
+        h.drawn()
+            .contains(text::UNPROTECTED_SAVED_KEPT.get(Lang::Fr)),
+        saved
+    );
     h.key(egui_key(NavKey::Left));
     let mut events = h.key(egui_key(NavKey::Activate));
     loop {
@@ -497,7 +501,10 @@ fn clearing_the_dos_cache_keeps_the_copy_being_played() {
         let config = h.ui.config.clone();
         h.ui = LibraryUi::open(bench.dirs.clone(), config.clone(), false);
         h.ui.clear_dos_cache();
-        assert_eq!(h.ui.dos_cache.message, Some(text::dos_cache_cleared(1)));
+        assert_eq!(
+            h.ui.dos_cache.message,
+            Some(Message::new(|l| text::dos_cache_cleared(l, 1)))
+        );
         assert!(played.is_file() && !unused.exists());
 
         // The command line.
@@ -772,9 +779,8 @@ fn an_archive_changed_during_the_conversion_is_said_in_the_library() {
         };
         let message = message.shown(Lang::Fr);
         assert!(
-            message.contains(
-                "« Keen » : Ke en.7z : archive modifiée pendant la conversion : réessayez"
-            ),
+            message
+                .contains("« Keen » : Ke en.7z : archive changed during the conversion: try again"),
             "{message}"
         );
     }
@@ -933,7 +939,7 @@ fn a_state_of_before_starting_over_is_refused_without_a_question() {
             assert!(!loaded);
             let last = &said[..said.len() - before];
             assert!(
-                matches!(last, [m] if m.contains("autres copies des disquettes") && !m.contains("même nom")),
+                matches!(last, [m] if m.contains("other copies of the floppy disks") && !m.contains("same name")),
                 "explained, no question: {last:?}"
             );
         }

@@ -45,7 +45,7 @@ impl ProbedDisc {
         let folder = content.parent().unwrap_or(content);
         let unread = |e: LibraryError| {
             tracing::warn!(
-                "en-tête du CD extrait illisible : {}",
+                "unreadable header of the extracted CD: {}",
                 e.relative_to(folder)
             );
         };

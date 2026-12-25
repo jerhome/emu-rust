@@ -27,7 +27,7 @@ use crate::GameContent;
 use crate::archived_disc::{DiscFailure, FoundDisc, ProbedDisc};
 use crate::content::{has_7z_ext, has_zip_ext, playlist_lists_7z};
 use crate::cores_ui;
-use crate::lang::{self, Lang, Message};
+use crate::lang::{self, Message, Tr};
 use crate::launch_prepare::{
     ContentInput, Plan, PrepareInput, PreparedGame, ResolvedLaunch, core_extensions,
     may_need_preparation, needs_plan, plan, prepare_options, throttled,
@@ -290,7 +290,7 @@ impl LibraryUi {
         }
         if self.preparation.is_some() {
             // The core in use is the one of the game being prepared: it is not released.
-            self.set_status(text::PREPARE_BUSY.to_owned(), Level::Warn);
+            self.set_status(text::PREPARE_BUSY, Level::Warn);
             return None;
         }
         // Whoever extracts it: without the extensions of the core, it is `App::build`.
@@ -308,8 +308,9 @@ impl LibraryUi {
                 Ok(None) => return Some(request),
                 Err(e) => {
                     let why = crate::ui::text::launch_error(&e);
-                    let why = why.shown(Lang::Fr);
-                    let message = self.for_user(&text::launch_failed(&request.title, why).into());
+                    let message = self.for_user(&Message::new(|l| {
+                        text::launch_failed(l, &request.title, why.shown(l))
+                    }));
                     self.abort_preparation(message);
                     return None;
                 }
@@ -320,7 +321,9 @@ impl LibraryUi {
 
     /// The archive may be the next one to move (ADR 0027 « Rangement »).
     fn refuse_during_tidy(&mut self, title: &str) {
-        let message = self.for_user(&text::game_failed(title, text::PREPARE_DURING_TIDY).into());
+        let message = self.for_user(&Message::new(|l| {
+            text::game_failed(l, title, text::PREPARE_DURING_TIDY.get(l))
+        }));
         tracing::info!("{}", message.log());
         self.cores.set_in_use(None);
         self.abort_launch(message);
@@ -490,6 +493,7 @@ impl LibraryUi {
 
     /// `true`: « Annuler » (button, Échap, or the same keys sent by a pad).
     fn draw_preparation(&mut self, ctx: &egui::Context) -> bool {
+        let l = lang::of(ctx);
         let scan_runs = self.scan.is_some();
         let Some(Preparation {
             stage,
@@ -502,21 +506,21 @@ impl LibraryUi {
         swallow_held_keys(ctx, keys_held);
         // The search of a CD decodes nothing: it does not wait for the scan.
         let scanning = scan_runs && !matches!(stage, Stage::FindingDisc { .. });
-        let mut note = text::PREPARE_NOTE;
+        let mut note = text::PREPARE_NOTE.get(l);
         let (body, progress, cancelling) = match stage {
-            Stage::Listing { next, .. } => (text::prepare_body(next.title()), None, false),
+            Stage::Listing { next, .. } => (text::prepare_body(l, next.title()), None, false),
             Stage::FindingDisc { args, .. } => {
-                note = text::DISC_NOTE;
-                (text::finding_body(&args.title), None, false)
+                note = text::DISC_NOTE.get(l);
+                (text::finding_body(l, &args.title), None, false)
             }
             Stage::ExtractingDisc {
                 args,
                 task,
                 progress,
             } => {
-                note = text::DISC_NOTE;
+                note = text::DISC_NOTE.get(l);
                 (
-                    text::prepare_body(&args.title),
+                    text::prepare_body(l, &args.title),
                     progress.as_ref(),
                     task.is_cancelled(),
                 )
@@ -529,9 +533,9 @@ impl LibraryUi {
                 ..
             } => (
                 if matches!(input.spec, ContentSpec::ZipCopy { .. }) {
-                    text::prepare_dos_body(&request.title)
+                    text::prepare_dos_body(l, &request.title)
                 } else {
-                    text::prepare_body(&request.title)
+                    text::prepare_body(l, &request.title)
                 },
                 progress.as_ref(),
                 task.is_cancelled(),
@@ -542,15 +546,16 @@ impl LibraryUi {
         let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
         egui::Modal::new(egui::Id::unique("library-prepare")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::PREPARE_TITLE);
+            ui.heading(text::PREPARE_TITLE.get(l));
             ui.label(body);
             // One widget whatever it shows: the id of the button after it, thus its focus, depends on their number.
             ui.vertical(|ui| match progress.filter(|p| p.total > 0 && !cancelling) {
                 #[allow(clippy::cast_precision_loss)] // display only
                 Some(p) => {
-                    ui.add(ProgressBar::new(p.done as f32 / p.total as f32).text(
-                        cores_ui::text::progress(lang::of(ui.ctx()), p.done, Some(p.total)),
-                    ));
+                    ui.add(
+                        ProgressBar::new(p.done as f32 / p.total as f32)
+                            .text(cores_ui::text::progress(l, p.done, Some(p.total))),
+                    );
                     let entry = crate::ui::text::sanitize_core_line(&p.entry);
                     ui.add(Label::new(RichText::new(entry).small().weak()).truncate());
                 }
@@ -558,16 +563,16 @@ impl LibraryUi {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(if cancelling {
-                            text::PREPARE_CANCELLING
+                            text::PREPARE_CANCELLING.get(l)
                         } else if scanning {
-                            text::PREPARE_WAITS_SCAN
+                            text::PREPARE_WAITS_SCAN.get(l)
                         } else {
-                            text::PREPARE_READING
+                            text::PREPARE_READING.get(l)
                         });
                     });
                 }
             });
-            let c = ui.button(text::LAUNCH_CANCEL);
+            let c = ui.button(text::LAUNCH_CANCEL.get(l));
             if focus {
                 c.request_focus();
             }
@@ -579,6 +584,7 @@ impl LibraryUi {
 
     /// `Some(true)`: « Jouer quand même ». `Some(false)`: « Annuler » (button or Échap), which has the focus.
     fn draw_unprotected(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let l = lang::of(ctx);
         let Some(Preparation {
             stage:
                 Stage::Unprotected {
@@ -597,18 +603,18 @@ impl LibraryUi {
         let mut answer = ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false);
         egui::Modal::new(egui::Id::unique("library-unprotected")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::UNPROTECTED_TITLE);
-            ui.label(text::unprotected_body(&request.title));
+            ui.heading(text::UNPROTECTED_TITLE.get(l));
+            ui.label(text::unprotected_body(l, &request.title));
             if *saved_disks {
-                ui.label(text::UNPROTECTED_SAVED_KEPT);
+                ui.label(text::UNPROTECTED_SAVED_KEPT.get(l));
             }
-            ui.label(text::UNPROTECTED_NO_STATES);
+            ui.label(text::UNPROTECTED_NO_STATES.get(l));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(text::UNPROTECTED_ANYWAY).clicked() {
+                if ui.button(text::UNPROTECTED_ANYWAY.get(l)).clicked() {
                     answer = Some(true);
                 }
-                let c = ui.button(text::LAUNCH_CANCEL);
+                let c = ui.button(text::LAUNCH_CANCEL.get(l));
                 if focus {
                     c.request_focus();
                 }
@@ -622,6 +628,7 @@ impl LibraryUi {
 
     /// `Some(true)`: « Extraire », which has the focus. `Some(false)`: « Annuler » (button or Échap).
     fn draw_disc_question(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let l = lang::of(ctx);
         let limit = self.config.library.archive_cache_bytes();
         let Some(Preparation {
             stage: Stage::AskingDisc { args, offer },
@@ -636,21 +643,21 @@ impl LibraryUi {
         let mut answer = ctx.input(|i| i.key_pressed(Key::Escape)).then_some(false);
         egui::Modal::new(egui::Id::unique("library-disc")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::DISC_TITLE);
-            ui.label(text::disc_question(&args.title, offer.bytes));
+            ui.heading(text::DISC_TITLE.get(l));
+            ui.label(text::disc_question(l, &args.title, offer.bytes));
             if let Some(total) = offer.over_limit {
-                ui.label(text::disc_will_be_over_limit(total, limit));
+                ui.label(text::disc_will_be_over_limit(l, total, limit));
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let extract = ui.button(text::DISC_EXTRACT);
+                let extract = ui.button(text::DISC_EXTRACT.get(l));
                 if focus {
                     extract.request_focus();
                 }
                 if extract.clicked() {
                     answer = Some(true);
                 }
-                if ui.button(text::LAUNCH_CANCEL).clicked() {
+                if ui.button(text::LAUNCH_CANCEL.get(l)).clicked() {
                     answer = Some(false);
                 }
             });
@@ -735,7 +742,7 @@ impl LibraryUi {
             && let Some(total) = made.over_limit
         {
             let message = self.over_limit_text(total);
-            tracing::warn!("{message}");
+            tracing::warn!("{}", message.log());
             self.set_status(message, Level::Warn);
         }
         match result {
@@ -769,16 +776,22 @@ impl LibraryUi {
                 self.forget_firmware_banner();
                 return;
             }
-            Some(Err(e)) => e.to_string(),
-            Some(Ok(false)) | None => text::CD32X_FILE_CHANGED.to_owned(),
+            Some(Err(e)) => {
+                let e = e.to_string();
+                Message::new(|_| e.clone())
+            }
+            Some(Ok(false)) | None => text::CD32X_FILE_CHANGED.into(),
         };
-        let message = self.for_user(&text::cd32x_not_stored(&args.title, &why).into());
+        let message = self.for_user(&Message::new(|l| {
+            text::cd32x_not_stored(l, &args.title, why.shown(l))
+        }));
         tracing::warn!("{}", message.log());
     }
 
     /// `total`: what the cache holds, not what it has too much.
-    pub(super) fn over_limit_text(&self, total: u64) -> String {
-        text::disc_over_limit(total, self.config.library.archive_cache_bytes())
+    pub(super) fn over_limit_text(&self, total: u64) -> Message {
+        let limit = self.config.library.archive_cache_bytes();
+        Message::new(|l| text::disc_over_limit(l, total, limit))
     }
 
     fn disc_failed(&mut self, title: &str, failure: &DiscFailure) {
@@ -856,8 +869,8 @@ impl LibraryUi {
     }
 
     fn fail_preparation(&mut self, title: &str, why: &Message) {
-        let message = self.for_user(&Message::new(|l| text::game_failed(title, why.shown(l))));
-        tracing::error!("lancement impossible : {}", message.log());
+        let message = self.for_user(&Message::new(|l| text::game_failed(l, title, why.shown(l))));
+        tracing::error!("cannot launch: {}", message.log());
         self.abort_preparation(message);
     }
 
@@ -873,13 +886,13 @@ impl LibraryUi {
         self.end_cancelled_with(text::PREPARE_CANCELLED);
     }
 
-    fn end_cancelled_with(&mut self, status: &str) {
+    fn end_cancelled_with(&mut self, status: Tr) {
         self.preparation = None;
         if let Some(m) = self.cores.manager() {
             cores_ui::release(m);
         }
         self.cores.set_in_use(None);
-        tracing::info!("préparation du jeu annulée");
+        tracing::info!("game preparation cancelled");
         self.reload_games();
         self.set_status(status, Level::Info);
         self.focus = Some(Focus::Grid);
@@ -901,7 +914,9 @@ impl LibraryUi {
             _ => true,
         };
         if !ended {
-            tracing::warn!("{}", text::PREPARE_EXIT_UNFINISHED);
+            tracing::warn!(
+                "the window is closed but the extraction is not finished: its files will be deleted later"
+            );
         }
     }
 }
