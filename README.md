@@ -31,26 +31,41 @@ Détails : [packaging/README.txt](packaging/README.txt).
 En jeu : **Échap** ouvre le menu, **F2** sauvegarde l'état, **F4** le recharge. Sur les ordinateurs (Atari ST, Amiga…),
 le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 
-## Systèmes pris en charge
+## Systèmes
 
-| Système | Dossier dans `roms/` | Core par défaut | Fichier d'origine (BIOS) |
-|---|---|---|---|
-| Mega Drive | `megadrive` | genesis_plus_gx | aucun |
-| Master System, Game Gear | `mastersystem`, `gamegear` | genesis_plus_gx | aucun |
-| Super Nintendo | `snes` | snes9x | aucun |
-| NES | `nes` | mesen | aucun |
-| Game Boy, Game Boy Color | `gb`, `gbc` | gambatte | aucun |
-| Game Boy Advance | `gba` | mgba | facultatif |
-| 32X | `32x` | picodrive | aucun |
-| Mega CD | `megacd` | genesis_plus_gx | **à fournir** |
-| Mega CD 32X | `megacd` | picodrive | **à fournir** (celui du Mega CD) |
-| PlayStation | `psx` | pcsx_rearmed | facultatif, conseillé |
-| 3DO | `3do` | opera | facultatif, conseillé |
-| Atari ST | `atarist` | hatari | EmuTOS, libre, téléchargé |
-| Amiga | `amiga` | puae | Kickstart facultatif, conseillé |
-| PC MS-DOS | `dos` | dosbox_pure | aucun |
-| Amstrad CPC | `cpc` | cap32 | aucun |
-| Commodore 64 | `c64` | vice_x64 | aucun |
+| Système | Pris en charge | Dossier dans `roms/` | Core par défaut | Fichier d'origine (BIOS) |
+|---|---|---|---|---|
+| Mega Drive | oui | `megadrive` | genesis_plus_gx | aucun |
+| Master System, Game Gear | oui | `mastersystem`, `gamegear` | genesis_plus_gx | aucun |
+| Super Nintendo | oui | `snes` | snes9x | aucun |
+| NES | oui | `nes` | mesen | aucun |
+| Game Boy, Game Boy Color | oui | `gb`, `gbc` | gambatte | aucun |
+| Game Boy Advance | oui | `gba` | mgba | facultatif |
+| 32X | oui | `32x` | picodrive | aucun |
+| Mega CD | oui | `megacd` | genesis_plus_gx | **à fournir** |
+| Mega CD 32X | oui | `megacd` | picodrive | **à fournir** (celui du Mega CD) |
+| PlayStation | oui | `psx` | pcsx_rearmed | facultatif, conseillé |
+| 3DO | oui | `3do` | opera | facultatif, conseillé |
+| Atari ST | oui | `atarist` | hatari | EmuTOS, libre, téléchargé |
+| Amiga | oui | `amiga` | puae | Kickstart facultatif, conseillé |
+| PC MS-DOS | oui | `dos` | dosbox_pure | aucun |
+| Amstrad CPC | oui | `cpc` | cap32 | aucun |
+| Commodore 64 | oui | `c64` | vice_x64 | aucun |
+| PC Engine CD | prévu en 8.4 | — | à choisir | **à fournir** |
+| Amiga CD32 | prévu en 8.4 | — | puae | à préciser |
+| Neo Geo CD | prévu en 8.4 | — | neocd | **à fournir** |
+| Arcade : Neo Geo | prévu en 8.5 | — | FinalBurn Neo | **à fournir** |
+| Arcade : CPS2 | prévu en 8.5 | — | FinalBurn Neo | à préciser |
+| Arcade : autres bornes | prévu en 8.5 | — | MAME 2003-Plus | selon le jeu |
+| Sharp X68000 | prévu en 8.6 | — | à choisir | **à fournir** |
+| Macintosh 68k | prévu en 8.6 | — | minivmac | **à fournir** |
+| Thomson | prévu en 8.6 | — | theodore, à vérifier | **à fournir** |
+| Oric | prévu en 8.6 | — | oricutron, à vérifier | **à fournir** |
+| ZX Spectrum | prévu en 8.6 | — | à choisir | **à fournir** |
+| Apple II | prévu en 8.6 | — | à trouver | **à fournir** |
+| Atari 800 | prévu en 8.6 | — | atari800 | **à fournir** |
+
+Pour les systèmes prévus, le core et les fichiers à fournir peuvent encore changer.
 
 **Autres machines** : l'écran **Cores** permet d'ajouter des systèmes libretro à cartouches, comme l'Atari Lynx. Ils
 sont marqués « non testé », sans garantie.
