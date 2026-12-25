@@ -148,10 +148,10 @@ fichier par son empreinte et le range au bon endroit grâce au bouton **Importer
 ### CD dans une archive
 
 Un CD de Mega CD, de PlayStation ou de 3DO peut rester dans son `.zip` ou son `.7z`. L'archive contient **un seul
-CD** : un fichier `.cue` et ses pistes, ou un seul fichier `.iso`, `.chd` ou `.pbp`. Au premier lancement, emu-rust
-demande à l'**extraire** dans son cache et indique la place nécessaire ; cela peut être long. Ensuite, le CD est
-réutilisé sans question. Votre archive n'est jamais modifiée. Les sauvegardes et les états portent le nom de
-l'archive.
+CD** : un fichier `.cue` et ses pistes, ou un seul fichier `.iso`, `.chd` ou, pour la PlayStation seulement, `.pbp`.
+Au premier lancement, emu-rust demande à l'**extraire** dans son cache et indique la place nécessaire ; cela peut être
+long. Ensuite, le CD est réutilisé sans question. Votre archive n'est jamais modifiée. Les sauvegardes et les états
+portent le nom de l'archive.
 
 - **Ranger l'archive** : dans `roms/megacd/`, `roms/psx/` ou `roms/3do/`. Ailleurs, un CD absent de la base
   d'identification reste dans les fichiers non classés.

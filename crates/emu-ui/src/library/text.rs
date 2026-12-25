@@ -785,6 +785,11 @@ pub fn prepare_body(game: &str) -> String {
     format!("Extraction de « {} » avant le lancement.", clean(game))
 }
 
+/// Above [`PREPARE_READING`]: the CD may be in the cache already, nothing is extracted yet.
+pub fn finding_body(game: &str) -> String {
+    format!("Jeu : « {} ».", clean(game))
+}
+
 /// The question before the CD of an archive is extracted (design v8.1 §9.3.10).
 pub const DISC_TITLE: &str = "CD dans une archive";
 pub const DISC_EXTRACT: &str = "Extraire";

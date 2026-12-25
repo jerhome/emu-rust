@@ -418,6 +418,81 @@ fn count_searches(r: &mut Rig) -> Arc<AtomicUsize> {
     searches
 }
 
+/// Before the question, and for a CD that is already there: nothing is extracted, and nothing says so.
+#[test]
+fn looking_for_a_cd_is_not_called_an_extraction() {
+    for format in FORMATS {
+        let mut r = rig();
+        r.add(
+            &format!("Dune.{format}"),
+            &pack_cd(format, "Dune", &track(4704)),
+        );
+        let (go, orders) = std::sync::mpsc::channel::<()>();
+        let orders = Mutex::new(orders);
+        let real = DiscPreparer::default().find;
+        r.h.ui.disc_preparer.find = Arc::new(move |archive, options, cancel| {
+            orders.lock().unwrap().recv().unwrap();
+            real(archive, options, cancel)
+        });
+        for extracted in [false, true] {
+            r.play();
+            r.until("the window", |r| r.h.ui.preparing());
+            r.draw_dialog();
+            for part in ["Lecture de l'archive…", "« Dune »", "Annuler"] {
+                assert!(r.drawn.contains(part), "{part}: {}", r.drawn);
+            }
+            assert!(
+                !r.drawn.to_lowercase().contains("extraction"),
+                "extracted: {extracted}\n{}",
+                r.drawn
+            );
+            go.send(()).unwrap();
+            if !extracted {
+                r.until("the question", |r| r.drawn.contains(QUESTION));
+                r.frame(Vec::new());
+                r.accept();
+            }
+        }
+        r.until("the launch", |r| !r.launched.is_empty());
+    }
+}
+
+/// Only an extraction waits for the scan.
+#[test]
+fn looking_for_a_cd_does_not_wait_for_the_scan() {
+    let mut r = rig();
+    let archive = r.add("Dune.zip", &pack_cd("zip", "Dune", &track(4704)));
+    // The header of a NES dump has to be removed: the scan decodes this one.
+    let mut rom = b"NES\x1a\x01\x01".to_vec();
+    rom.resize(16 + 24 * 1024, 7);
+    let other = archive.with_file_name("Other.7z");
+    std::fs::write(other, pack("7z", &[("Other.nes", &rom)])).unwrap();
+    let (go, orders) = std::sync::mpsc::channel::<()>();
+    let orders = Mutex::new(orders);
+    let real = DiscPreparer::default().find;
+    r.h.ui.disc_preparer.find = Arc::new(move |archive, options, cancel| {
+        orders.lock().unwrap().recv().unwrap();
+        real(archive, options, cancel)
+    });
+
+    let gate = crate::library::decode_gate();
+    let held = gate
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ctx = r.h.ctx.clone();
+    r.h.ui.start_scan(&ctx);
+    r.play();
+    r.until("the window", |r| r.h.ui.preparing());
+    r.draw_dialog();
+    assert!(r.h.ui.scan.is_some(), "the scan decoded without the gate");
+    assert!(r.drawn.contains("Lecture de l'archive…"), "{}", r.drawn);
+    go.send(()).unwrap();
+    r.until("the question", |r| r.drawn.contains(QUESTION));
+    assert!(r.h.ui.scan.is_some(), "the search waited for the scan");
+    drop(held);
+    r.until("the end of the scan", |r| r.h.ui.scan.is_none());
+}
+
 /// The archive and the extracted `.cue`.
 fn cd_of(request: &LaunchRequest) -> (PathBuf, PathBuf) {
     match &request.spec {

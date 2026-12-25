@@ -488,7 +488,7 @@ impl LibraryUi {
 
     /// `true`: « Annuler » (button, Échap, or the same keys sent by a pad).
     fn draw_preparation(&mut self, ctx: &egui::Context) -> bool {
-        let scanning = self.scan.is_some();
+        let scan_runs = self.scan.is_some();
         let Some(Preparation {
             stage,
             focus,
@@ -498,12 +498,14 @@ impl LibraryUi {
             return false;
         };
         swallow_held_keys(ctx, keys_held);
+        // The search of a CD decodes nothing: it does not wait for the scan.
+        let scanning = scan_runs && !matches!(stage, Stage::FindingDisc { .. });
         let mut note = text::PREPARE_NOTE;
         let (body, progress, cancelling) = match stage {
             Stage::Listing { next, .. } => (text::prepare_body(next.title()), None, false),
             Stage::FindingDisc { args, .. } => {
                 note = text::DISC_NOTE;
-                (text::prepare_body(&args.title), None, false)
+                (text::finding_body(&args.title), None, false)
             }
             Stage::ExtractingDisc {
                 args,
