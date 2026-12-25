@@ -436,7 +436,7 @@ impl Worker {
             return;
         }
         tracing::warn!(
-            "covers: source unreachable, {} missing records of this session cancelled",
+            "covers: source unreachable, {} missing records of this session canceled",
             self.session_missing.len()
         );
         for id in self.session_missing.drain(..) {

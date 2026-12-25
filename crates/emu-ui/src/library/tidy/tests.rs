@@ -534,3 +534,47 @@ fn the_folders_a_tidying_leaves_alone_are_named_in_the_preview_text() {
     // With the official catalog alone no folder is reserved.
     assert!(plan(&tree(), &[]).reserved_folders.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_rom_folder_that_cannot_be_read_is_named_without_its_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = crate::config::DataDirs::under(dir.path());
+    let roms = dirs.root.join("roms");
+    std::fs::create_dir_all(&roms).unwrap();
+    Library::open(&dirs.library_db).unwrap();
+    let allow = |mode| std::fs::set_permissions(&roms, std::fs::Permissions::from_mode(mode));
+    allow(0o000).unwrap();
+    // root reads everything.
+    let readable = std::fs::read_dir(&roms).is_ok();
+    let mut task = spawn_plan(
+        dirs.library_db.clone(),
+        roms.clone(),
+        dirs.tidy_journals.clone(),
+        dirs.custom_systems.clone(),
+        None,
+        CorePreferences::default(),
+        std::sync::Arc::new(|| {}),
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let done = loop {
+        if let Some(done) = task.poll().1 {
+            break done;
+        }
+        assert!(std::time::Instant::now() < end, "the analysis");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    allow(0o755).unwrap();
+    if readable {
+        return;
+    }
+    let Some(Err(message)) = done else {
+        panic!("the folder cannot be read");
+    };
+    for l in [Lang::Fr, Lang::En] {
+        let message = message.shown(l);
+        assert!(message.contains("roms"), "{message}");
+        assert!(!message.contains(dir.path().to_str().unwrap()), "{message}");
+    }
+}

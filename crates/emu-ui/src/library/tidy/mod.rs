@@ -662,14 +662,16 @@ pub(super) fn spawn_plan(
     notify: Notify,
 ) -> PlanTask {
     Task::spawn_pinning_catalog("tidy-plan", notify, move |cancel, progress| {
+        let shown = exec::WithoutFolders::above(&[&roms, &journals]);
+        let failed = |e: &LibraryError| shown.message(&analysis_failed(e));
         if !roms.is_dir() {
             return Err(Message::new(|l| text::no_roms_folder(l, &roms)));
         }
-        let library = Library::open_existing(&db).map_err(|e| analysis_failed(&e))?;
+        let library = Library::open_existing(&db).map_err(|e| failed(&e))?;
         let catalogue = crate::bios_import::firmware_catalogue(manager.as_deref());
         let names = firmware_names(&catalogue, &prefs);
         let options = TidyOptions::new(&roms, &journals)
-            .map_err(|e| analysis_failed(&e))?
+            .map_err(|e| failed(&e))?
             .with_systems_dir(&systems)
             .with_firmware_names(&names);
         let plan = match library.plan_tidy(&options, cancel, &mut |p: &ScanProgress| {
@@ -677,7 +679,7 @@ pub(super) fn spawn_plan(
         }) {
             Ok(plan) => plan,
             Err(LibraryError::Cancelled) => return Err(text::ANALYSIS_STOPPED.into()),
-            Err(e) => return Err(analysis_failed(&e)),
+            Err(e) => return Err(failed(&e)),
         };
         let mut bios = Vec::new();
         for (path, unit) in bios_candidates(&plan, &names) {
@@ -697,7 +699,7 @@ pub(super) fn spawn_plan(
                 });
             }
         }
-        let last = exec::read_last(&options, Some(&library), &systems);
+        let last = shown.last(exec::read_last(&options, Some(&library), &systems));
         Ok(Analysis { plan, bios, last })
     })
 }

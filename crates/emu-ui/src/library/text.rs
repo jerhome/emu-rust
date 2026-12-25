@@ -518,6 +518,19 @@ pub fn root_duplicate(l: Lang, path: &str) -> String {
     )
 }
 
+/// The settings a switch wrote could not be read: the game would write the old ones over them.
+pub fn launch_unread_config(l: Lang, game: &str, e: &str) -> String {
+    tr!(
+        l,
+        "« {} » n'est pas lancé : les réglages (config.toml) n'ont pas pu être relus ({}). Vérifiez ce \
+         fichier, puis réessayez.",
+        "\"{}\" is not launched: the settings (config.toml) could not be read again ({}). Check this \
+         file, then try again.",
+        clean(game),
+        clean(e)
+    )
+}
+
 pub fn save_failed(l: Lang, e: &str) -> String {
     tr!(
         l,
@@ -1158,13 +1171,13 @@ pub const PREPARE_WAITS_SCAN: Tr = Tr::new(
     "Un scan est en cours : l'extraction commence dès qu'il laisse la place.",
     "A scan is running: the extraction starts as soon as it makes room.",
 );
-pub const PREPARE_CANCELLING: Tr = Tr::new("Annulation en cours…", "Cancelling…");
+pub const PREPARE_CANCELLING: Tr = Tr::new("Annulation en cours…", "Canceling…");
 pub const PREPARE_NOTE: Tr = Tr::new(
     "L'archive n'est jamais modifiée ; les sauvegardes sont gardées comme pour un .zip.",
     "The archive is never modified; saves are kept as for a .zip.",
 );
 pub const PREPARE_CANCELLED: Tr =
-    Tr::new("Préparation du jeu annulée.", "Game preparation cancelled.");
+    Tr::new("Préparation du jeu annulée.", "Game preparation canceled.");
 pub const PREPARE_BUSY: Tr = Tr::new(
     "Un jeu est déjà en préparation.",
     "A game is already being prepared.",
@@ -1237,7 +1250,7 @@ pub const DISC_NOTE: Tr = Tr::new(
 );
 pub const DISC_CANCELLED: Tr = Tr::new(
     "Extraction annulée. Vous pouvez aussi décompresser l'archive vous-même, puis relancer un scan.",
-    "Extraction cancelled. You can also extract the archive yourself, then scan again.",
+    "Extraction canceled. You can also extract the archive yourself, then scan again.",
 );
 
 pub fn disc_question(l: Lang, game: &str, bytes: u64) -> String {
@@ -1397,7 +1410,7 @@ pub const DOS_SNAPSHOT_NOTE: Tr = Tr::new(
          only if the folder changes.",
 );
 pub const DOS_SNAPSHOT_CANCELLED: Tr =
-    Tr::new("Préparation du jeu annulée.", "Game preparation cancelled.");
+    Tr::new("Préparation du jeu annulée.", "Game preparation canceled.");
 pub const DOS_BUSY: Tr = Tr::new(
     "Un jeu DOS est déjà en préparation.",
     "A DOS game is already being prepared.",
@@ -1618,7 +1631,7 @@ pub fn cd32x_unmarked(l: Lang, game: &str, same_name: usize) -> String {
 pub const CUSTOM_ACCEPT_TITLE: Tr = Tr::new("Contenu non vérifié", "Content not verified");
 pub const CUSTOM_ACCEPT_YES: Tr = Tr::new("Accepter et continuer", "Accept and continue");
 pub const CUSTOM_UNTESTED_TITLE: Tr = Tr::new("Système non testé", "Custom system");
-pub const CUSTOM_TRY_AND_LAUNCH: Tr = Tr::new("Essayer puis lancer", "Try, then launch");
+pub const CUSTOM_TRY_AND_LAUNCH: Tr = Tr::new("Essayer puis lancer", "Test, then launch");
 pub const CUSTOM_LAUNCH: Tr = Tr::new("Lancer", "Launch");
 pub const CUSTOM_WORKS_FOR_ME: Tr = Tr::new("Ça marche chez moi", "Works for me");
 pub const CUSTOM_TRY_TITLE: Tr = Tr::new("Essai du jeu", "Game test");
@@ -1628,7 +1641,7 @@ pub const CUSTOM_TRY_NOTE: Tr = Tr::new(
 );
 pub const CUSTOM_TRY_CANCELLED: Tr = Tr::new(
     "Essai annulé : le jeu n'est pas lancé.",
-    "Test cancelled: the game is not launched.",
+    "Test canceled: the game is not launched.",
 );
 pub const CUSTOM_FAILED_TITLE: Tr = Tr::new("L'essai du jeu a échoué", "The game test failed");
 pub const CUSTOM_CHANGE_CORE: Tr = Tr::new("Changer de core", "Change core");

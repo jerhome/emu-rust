@@ -343,8 +343,9 @@ pub(crate) fn spawn_switch_plan(
     notify: Notify,
 ) -> SwitchPlanTask {
     Task::spawn_pinning_catalog("switch-plan", notify, move |cancel, progress| {
-        let failed = super::analysis_failed;
         let roms = dirs.root.join("roms");
+        let shown = exec::WithoutFolders::above(&[&roms, &dirs.tidy_journals]);
+        let failed = |e: &LibraryError| shown.message(&super::analysis_failed(e));
         if !roms.is_dir() {
             return Err(Message::new(|l| text::no_roms_folder(l, &roms)));
         }
@@ -381,6 +382,7 @@ pub(crate) fn spawn_switch_plan(
             (None, frozen)
         };
         let last = exec::read_last(&options, Some(&library), &dirs.custom_systems);
+        let last = shown.last(last);
         Ok(SwitchAnalysis {
             proposal,
             plan,

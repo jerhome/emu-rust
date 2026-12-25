@@ -986,9 +986,10 @@ impl LibraryUi {
     }
 
     fn launch(&mut self, args: LaunchArgs) {
-        // The game saves the settings it is given.
-        if let Err(message) = self.read_unread_config() {
-            tracing::warn!("{}", self.for_user(&message).log());
+        // Before anything is asked or extracted; [`Self::hold_launches_of_unread_config`] sees them all.
+        if let Err(message) = self.unread_config_refusal(&args.title) {
+            self.open_dialog(Dialog::Message(message));
+            return;
         }
         if self.preparing() {
             self.set_status(text::PREPARE_BUSY, Level::Warn);
@@ -996,6 +997,29 @@ impl LibraryUi {
         }
         if !self.list_before_launch(&args) {
             self.launch_listed(args);
+        }
+    }
+
+    /// The game saves the settings it is given: none starts with those of before a switch.
+    fn unread_config_refusal(&mut self, title: &str) -> Result<(), Message> {
+        let Err(e) = self.load_unread_config() else {
+            return Ok(());
+        };
+        let message = self.for_user(&Message::new(|l| text::launch_unread_config(l, title, &e)));
+        tracing::warn!("{}", message.log());
+        Err(message)
+    }
+
+    /// Last gate of every launch, whatever asked for it (dialog, install, restart, end of an extraction).
+    fn hold_launches_of_unread_config(&mut self) {
+        for event in std::mem::take(&mut self.events) {
+            if let LibraryEvent::Launch(request) | LibraryEvent::LaunchPrepared(request, _) = &event
+                && let Err(message) = self.unread_config_refusal(&request.title)
+            {
+                self.abort_preparation(message);
+            } else {
+                self.events.push(event);
+            }
         }
     }
 
@@ -1608,6 +1632,7 @@ impl LibraryUi {
         self.gate_dos_launches(&ctx);
         self.gate_custom_launches();
         self.gate_prepared_launches(&ctx);
+        self.hold_launches_of_unread_config();
         std::mem::take(&mut self.events)
     }
 

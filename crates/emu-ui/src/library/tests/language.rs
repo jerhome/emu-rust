@@ -371,6 +371,65 @@ fn a_language_chosen_during_an_undo_keeps_what_it_wrote() {
 }
 
 #[test]
+fn the_settings_an_undo_wrote_before_it_failed_are_read() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Undo);
+    finished(&h, &finish);
+    until_report(&mut h);
+    assert_eq!(h.ui.config, on_disk(&h));
+}
+
+/// The game would write the settings it is given over those of the switch.
+#[test]
+fn no_game_starts_with_the_settings_of_before_a_switch() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Switch);
+    finished(&h, &finish);
+    let aside = hide_config(&h);
+    until_report(&mut h);
+    h.ui.set_page(Page::Home);
+    let refused = |h: &mut Harness| {
+        in_both_languages(
+            h,
+            &[(
+                "les réglages (config.toml) n'ont pas pu être relus",
+                "the settings (config.toml) could not be read again",
+            )],
+        );
+        h.key(Key::Escape);
+        assert!(h.ui.dialog.is_none());
+    };
+    // Asked from the library.
+    h.ui.launch_desktop("atarist");
+    refused(&mut h);
+    // Past every other gate: an install that ended, a dialog, a game to start again.
+    let request = || LaunchRequest {
+        game: None,
+        title: "Dune".to_owned(),
+        core: CoreId::new("snes9x").unwrap(),
+        core_path: PathBuf::from("snes9x"),
+        content: GameContent::Files(vec![PathBuf::from("Dune.sfc")]),
+        computer: false,
+        warnings: Vec::new(),
+        system: None,
+        region: None,
+        spec: None,
+    };
+    h.ui.events.push(LibraryEvent::Launch(Box::new(request())));
+    assert!(h.frame(Vec::new()).is_empty());
+    refused(&mut h);
+    h.ui.restart(request());
+    assert!(h.frame(Vec::new()).is_empty());
+    refused(&mut h);
+
+    give_config_back(&h, &aside);
+    h.ui.events.push(LibraryEvent::Launch(Box::new(request())));
+    assert_eq!(h.frame(Vec::new()).len(), 1);
+    let core = h.ui.config.cores.preferred.get("snes").map(String::as_str);
+    assert_eq!(core, Some("bsnes"), "with the settings of the switch");
+}
+
+#[test]
 fn a_run_does_not_start_when_the_settings_cannot_be_saved_before_it() {
     let mut h = player(Lang::Fr);
     h.ui.set_page(Page::Settings);

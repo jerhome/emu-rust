@@ -874,7 +874,7 @@ impl LibraryUi {
         self.abort_preparation(message);
     }
 
-    fn abort_preparation(&mut self, message: Message) {
+    pub(super) fn abort_preparation(&mut self, message: Message) {
         self.cores.set_in_use(None);
         self.abort_launch(message);
         // After a game that was to start again.
@@ -892,7 +892,7 @@ impl LibraryUi {
             cores_ui::release(m);
         }
         self.cores.set_in_use(None);
-        tracing::info!("game preparation cancelled");
+        tracing::info!("game preparation canceled");
         self.reload_games();
         self.set_status(status, Level::Info);
         self.focus = Some(Focus::Grid);

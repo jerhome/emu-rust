@@ -81,9 +81,9 @@ for them.
   original system files whose status has not been checked. Personal use only.
 - **Next**, emu-rust installs the core, reads its settings in a separate process (a core that crashes does not take the
   application down with it), creates the `roms/<identifier>/` folder, scans and tells you where to put your games.
-- **First launch of each game**: a "custom system" warning; **Try, then launch** makes a trial run of a few seconds in a
+- **First launch of each game**: a "custom system" warning; **Test, then launch** runs a test of a few seconds in a
   separate process, on a copy of the game. A game that is made of several files, is in an archive or is larger than
-  256 MiB is not tried: only the warning appears, at each launch. **Works for me** removes the warning and the trial run
+  256 MiB is not tested: only the warning appears, at each launch. **Works for me** removes the warning and the test
   for this system and this core (not the acceptance of the core). The "untested" label stays.
 - **Settings > Custom systems**: name, extensions, cores (the order matters), ScreenScraper and IGDB numbers, system
   files to stop reporting, **Recalculate from the core** (reads the extensions of the core again),

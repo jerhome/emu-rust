@@ -516,6 +516,8 @@ pub(crate) fn run_job(
             crate::ui::text::display_message(&m, &hidden)
         });
     }
+    let shown = WithoutFolders::above(&[options.roms_root(), &dirs.tidy_journals]);
+    out.last = shown.last(std::mem::take(&mut out.last));
     out.saves = Some(saves);
     out
 }
@@ -911,6 +913,37 @@ pub(crate) fn demo_outcome(dirs: &DataDirs) -> Outcome {
     out
 }
 
+/// Leaves the data folder out of what a worker says: the text of an unreadable folder starts with its full path.
+pub(crate) struct WithoutFolders(crate::ui::text::HiddenFolders);
+
+impl WithoutFolders {
+    /// The folders `inside` keep their own name, what is above them goes away.
+    pub(crate) fn above(inside: &[&Path]) -> Self {
+        let parents = inside.iter().filter_map(|p| p.parent());
+        // The library reports the canonical form of the ROM folder.
+        let parents: Vec<PathBuf> = parents
+            .flat_map(|p| [Some(p.to_path_buf()), p.canonicalize().ok()])
+            .flatten()
+            .collect();
+        let data = parents.first().cloned().unwrap_or_default();
+        Self(crate::ui::text::HiddenFolders::new(&data, &parents))
+    }
+
+    pub(crate) fn message(&self, m: &Message) -> Message {
+        m.map(|m| crate::ui::text::display_message(m, &self.0))
+    }
+
+    pub(crate) fn last(&self, mut last: LastTidy) -> LastTidy {
+        for m in [&mut last.error, &mut last.undo_refusal]
+            .into_iter()
+            .flatten()
+        {
+            *m = self.message(m);
+        }
+        last
+    }
+}
+
 pub(crate) type RunTask = Task<TidyProgress, Outcome>;
 
 pub(crate) fn spawn_run(dirs: DataDirs, job: Job, notify: Notify) -> RunTask {
@@ -1034,6 +1067,43 @@ mod tests {
         }
         assert!(say().contains("remettez-le"), "{}", say());
         assert_eq!(undo_refusal(Ok(()), "mine", systems, roms), None);
+    }
+
+    /// What the task of the preview, and the end of a run, say of a journal folder that cannot be read.
+    #[test]
+    fn a_journal_folder_that_cannot_be_read_is_named_without_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::under(dir.path());
+        std::fs::create_dir_all(roms_root(&dirs)).unwrap();
+        // A file where the folder is expected.
+        std::fs::write(&dirs.tidy_journals, b"").unwrap();
+        Library::open(&dirs.library_db).unwrap();
+        let folder = dirs.tidy_journals.file_name().unwrap().to_str().unwrap();
+        let check = |m: &Message| {
+            for l in [Lang::Fr, Lang::En] {
+                let m = m.shown(l);
+                assert!(m.contains(folder), "{m}");
+                assert!(!m.contains(dir.path().to_str().unwrap()), "{m}");
+            }
+        };
+        let out = run_job(&dirs, Job::Recovery, &AtomicBool::new(false), &mut |_| {});
+        check(out.last.error.as_ref().expect("unreadable"));
+        out.messages.iter().for_each(check);
+
+        let shown = WithoutFolders::above(&[&roms_root(&dirs), &dirs.tidy_journals]);
+        let options = TidyOptions::new(&roms_root(&dirs), &dirs.tidy_journals).unwrap();
+        let last = shown.last(read_last(&options, None, &dirs.custom_systems));
+        check(last.error.as_ref().expect("unreadable"));
+        let unreadable = Err(LibraryError::Io {
+            path: dirs.tidy_journals.clone(),
+            source: std::io::Error::other("denied"),
+        });
+        let refusal = undo_refusal(unreadable, "mine", &dirs.custom_systems, &roms_root(&dirs));
+        let last = shown.last(LastTidy {
+            undo_refusal: refusal,
+            ..LastTidy::default()
+        });
+        check(last.undo_refusal.as_ref().expect("refused"));
     }
 
     #[derive(Default)]

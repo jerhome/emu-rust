@@ -732,11 +732,11 @@ fn a_key_held_since_the_launch_does_not_cancel() {
         while after < 10 {
             assert!(Instant::now() < deadline, "the extraction never started");
             r.h.frame(vec![event(true, true)]);
-            assert!(r.h.ui.preparing(), "{key:?}: cancelled");
+            assert!(r.h.ui.preparing(), "{key:?}: canceled");
             after += r.started();
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(r.ended.load(Ordering::SeqCst), 0, "{key:?}: cancelled");
+        assert_eq!(r.ended.load(Ordering::SeqCst), 0, "{key:?}: canceled");
         r.h.frame(vec![event(false, false)]);
         r.h.key(key);
         r.until("the end", |r| !r.h.ui.preparing());

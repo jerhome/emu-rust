@@ -95,7 +95,7 @@ impl Bench {
         let prepared = match prepare_game(&options, &mut |_, _| {}).unwrap() {
             GamePreparation::Ready(game) => Some(*game),
             GamePreparation::NotNeeded => None,
-            GamePreparation::Cancelled => panic!("cancelled"),
+            GamePreparation::Cancelled => panic!("canceled"),
         };
         build(options, prepared)
     }

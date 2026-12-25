@@ -147,6 +147,13 @@ impl LibraryUi {
     /// The settings a run wrote, with what the user changed meanwhile, which is saved. A file that cannot be read is
     /// never written over: every later save reads it first ([`Self::read_unread_config`]).
     fn reread_config(&mut self) {
+        // Neither the run nor a save writes a locked file: there is nothing to read again.
+        if self.config.is_locked() {
+            if !std::mem::take(&mut self.tidy.kept_changes).is_empty() {
+                self.save_config();
+            }
+            return;
+        }
         if self.tidy.unread_since.is_none() {
             self.tidy.unread_since = Some(Box::new(self.config.clone()));
         }
@@ -168,16 +175,28 @@ impl LibraryUi {
     /// Settings of the file, when what a run wrote was not read yet, with what the user changed since. An error leaves
     /// everything as it is, for the next try.
     pub(in crate::library) fn read_unread_config(&mut self) -> Result<(), Message> {
+        self.load_unread_config()
+            .map_err(|e| Message::new(|l| crate::library::text::save_failed(l, &e)))
+    }
+
+    /// [`Self::read_unread_config`]; the error is the cause alone.
+    pub(in crate::library) fn load_unread_config(&mut self) -> Result<(), String> {
         let Some(before) = self.tidy.unread_since.as_deref() else {
             return Ok(());
         };
-        let failed = |e: String| Message::new(|l| crate::library::text::save_failed(l, &e));
-        let mut config = Config::load(&self.dirs.config_file).map_err(|e| failed(e.to_string()))?;
-        for change in &self.tidy.kept_changes {
-            change(&mut config);
+        // No file: no run wrote one.
+        if self
+            .dirs
+            .config_file
+            .try_exists()
+            .is_ok_and(|exists| exists)
+        {
+            let mut config = Config::load(&self.dirs.config_file).map_err(|e| e.to_string())?;
+            for change in &self.tidy.kept_changes {
+                change(&mut config);
+            }
+            self.config = with_changes(config, before, &self.config).map_err(|e| e.to_string())?;
         }
-        self.config =
-            with_changes(config, before, &self.config).map_err(|e| failed(e.to_string()))?;
         self.tidy.kept_changes.clear();
         self.tidy.unread_since = None;
         Ok(())
@@ -274,8 +293,8 @@ impl LibraryUi {
             if exec::settings_may_have_changed(outcome) {
                 self.after_switch();
             } else {
-                // The run may have written the settings before it failed.
-                if !self.tidy.kept_changes.is_empty() {
+                // The run may have written the settings before it failed: the undo of a switch does.
+                if !self.tidy.kept_changes.is_empty() || outcome.kind == exec::RunKind::Undo {
                     self.reread_config();
                 }
                 // Rows were relocated by the run: reload them, then rescan so that the library matches the disk.
