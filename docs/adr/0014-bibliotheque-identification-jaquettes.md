@@ -100,6 +100,9 @@ existent sur le miroir GitHub. Remplace ce §3 pour les sources libretro.
 1. **Jaquette témoin** : après 8 absences consécutives de jeux identifiés, la source reçoit une demande pour une jaquette
    dont l'existence est connue. Trouvée : la source est saine, les absences sont vraies, le compteur repart à zéro. 404 :
    la source est en panne pour la session et ses absences ne sont pas enregistrées. Autre réponse : rien n'est conclu.
+   Il y a plusieurs témoins, de systèmes différents : la source n'est en panne que si tous sont absents.
+   Si l'une des deux sources refuse de répondre (403 / 429), l'absence donnée par l'autre ne vaut que si un témoin y a
+   été trouvé pendant la session ; sinon ses témoins sont demandés tout de suite, sans attendre 8 absences.
 2. **Noms de secours** (sources libretro) : nom complet, puis sans les langues, puis sans la révision. Jamais une autre
    région : la boîte pourrait être celle d'un autre pays. Un jeu compte pour une seule absence, quel que soit le nombre
    de noms essayés.

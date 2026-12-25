@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use emu_assets::http::{HttpClient, HttpConfig};
+use emu_assets::http::{CancelToken, HttpClient, HttpConfig};
 use emu_assets::{
     AssetError, CoverChain, CoverQuery, CoverSource, CoverSourceKind, DatDownload, IgdbCredentials,
     IgdbSource, ImageFormat, LibretroThumbnails, ScreenScraperCredentials, ScreenScraperSource,
@@ -87,6 +87,16 @@ impl Server {
 
     fn mount(&self, mock: Mock) {
         self.rt.block_on(mock.mount(&self.server));
+    }
+
+    /// Paths of every request received, in order.
+    fn paths(&self) -> Vec<String> {
+        self.rt
+            .block_on(self.server.received_requests())
+            .unwrap_or_default()
+            .iter()
+            .map(|r| r.url.path().to_owned())
+            .collect()
     }
 
     fn hits(&self, route: &str) -> usize {
@@ -211,22 +221,6 @@ fn titled(n: u32) -> CoverQuery {
     query(&format!("Game {n}"))
 }
 
-/// Identified game of one of 3 systems, by `n % 3`.
-fn titled_in_systems(n: u32) -> CoverQuery {
-    let mut q = titled(n);
-    q.database = [
-        "Sega - Mega Drive - Genesis",
-        "Nintendo - Game Boy",
-        "Sega - Master System - Mark III",
-    ][(n % 3) as usize]
-        .into();
-    q
-}
-
-fn titled_single_system(n: u32) -> CoverQuery {
-    titled(n)
-}
-
 fn unidentified(n: u32) -> CoverQuery {
     let mut q = titled(n);
     q.identified = false;
@@ -319,6 +313,535 @@ fn libretro_429_stops_the_source_for_the_session() {
     assert_eq!(s.hits(&format!("{RAW_SNES}/A.png")), 2);
 }
 
+fn mount_png(s: &Server, route: &str) {
+    s.mount(
+        Mock::given(path(route)).respond_with(ResponseTemplate::new(200).set_body_bytes(png())),
+    );
+}
+
+#[test]
+fn libretro_drops_the_language_group_but_keeps_the_region() {
+    let s = Server::start();
+    mount_png(&s, &format!("{RAW_SNES}/Dune%20%28USA%29.png"));
+    let mut source = mirrors(&s);
+    assert!(
+        source
+            .fetch(&query("Dune (USA) (En,Fr,De,Es,It)"))
+            .unwrap()
+            .is_some()
+    );
+    // The full name on both mirrors first.
+    assert_eq!(
+        s.paths(),
+        [
+            format!("{RAW_SNES}/Dune%20%28USA%29%20%28En%2CFr%2CDe%2CEs%2CIt%29.png"),
+            format!("{SNES}/Dune%20%28USA%29%20%28En%2CFr%2CDe%2CEs%2CIt%29.png"),
+            format!("{RAW_SNES}/Dune%20%28USA%29.png"),
+        ]
+    );
+}
+
+/// Names asked to the GitHub mirror, as wiremock sees them, for a game nobody has.
+fn raw_names_asked(title: &str, identified: bool) -> Vec<String> {
+    let s = Server::start();
+    let mut q = query(title);
+    q.identified = identified;
+    assert_eq!(mirrors(&s).fetch(&q).unwrap(), None);
+    let raw = format!("{RAW_SNES}/");
+    s.paths()
+        .iter()
+        .filter_map(|p| p.strip_prefix(&raw).map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn libretro_drops_the_revision_after_the_languages() {
+    assert_eq!(
+        raw_names_asked("A (Europe) (En,Fr) (Rev 1)", true),
+        [
+            "A%20%28Europe%29%20%28En%2CFr%29%20%28Rev%201%29.png",
+            "A%20%28Europe%29%20%28Rev%201%29.png",
+            "A%20%28Europe%29.png",
+        ]
+    );
+    // A revision without languages: two names. Same for a game no DAT identified.
+    for identified in [true, false] {
+        assert_eq!(
+            raw_names_asked("B (USA) (Rev A)", identified),
+            ["B%20%28USA%29%20%28Rev%20A%29.png", "B%20%28USA%29.png"]
+        );
+    }
+    // Region codes of languages; disc and any other mention stay.
+    assert_eq!(
+        raw_names_asked("C (Asia) (En-US,Zh-Hant) (Disc 2)", true),
+        [
+            "C%20%28Asia%29%20%28En-US%2CZh-Hant%29%20%28Disc%202%29.png",
+            "C%20%28Asia%29%20%28Disc%202%29.png",
+        ]
+    );
+    assert_eq!(
+        raw_names_asked("D (Japan) (Ja) (Beta)", true),
+        [
+            "D%20%28Japan%29%20%28Ja%29%20%28Beta%29.png",
+            "D%20%28Japan%29%20%28Beta%29.png",
+        ]
+    );
+    // Not language codes: untouched, one name.
+    assert_eq!(
+        raw_names_asked("E (USA, Europe) (SGB,En) (en)", true),
+        ["E%20%28USA%2C%20Europe%29%20%28SGB%2CEn%29%20%28en%29.png"]
+    );
+}
+
+#[test]
+fn libretro_asks_a_plain_name_once_per_mirror() {
+    let s = Server::start();
+    assert_eq!(mirrors(&s).fetch(&query("Plain (USA)")).unwrap(), None);
+    assert_eq!(
+        s.paths(),
+        [
+            format!("{RAW_SNES}/Plain%20%28USA%29.png"),
+            format!("{SNES}/Plain%20%28USA%29.png"),
+        ]
+    );
+}
+
+#[test]
+fn libretro_prefers_the_full_name_of_the_fallback() {
+    let s = Server::start();
+    mount_png(&s, &format!("{SNES}/F%20%28USA%29%20%28Rev%201%29.png"));
+    mount_png(&s, &format!("{RAW_SNES}/F%20%28USA%29.png"));
+    assert!(
+        mirrors(&s)
+            .fetch(&query("F (USA) (Rev 1)"))
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(s.hits(&format!("{RAW_SNES}/F%20%28USA%29.png")), 0);
+}
+
+#[test]
+fn libretro_a_failing_mirror_is_not_asked_the_other_names() {
+    for status in [500, 302] {
+        let s = Server::start();
+        s.mount(
+            Mock::given(path(format!("{RAW_SNES}/G%20%28Ja%29.png").as_str()))
+                .respond_with(ResponseTemplate::new(status)),
+        );
+        let err = mirrors(&s).fetch(&query("G (Ja)")).unwrap_err();
+        assert!(matches!(err, AssetError::Http { status: got } if got == status));
+        assert_eq!(
+            s.paths(),
+            [
+                format!("{RAW_SNES}/G%20%28Ja%29.png"),
+                format!("{SNES}/G%20%28Ja%29.png"),
+                format!("{SNES}/G.png"),
+            ]
+        );
+        // The next game asks it again.
+        assert!(mirrors(&s).fetch(&query("H")).unwrap().is_none());
+        assert_eq!(s.hits(&format!("{RAW_SNES}/H.png")), 1);
+    }
+}
+
+/// Witness covers as asked to the GitHub mirror (after `/raw/`): Mega Drive, then NES, then Game Boy.
+const WITNESS_MD: &str = "Sega_-_Mega_Drive_-_Genesis/master/Named_Boxarts/Sonic%20The%20Hedgehog%20%28USA%2C%20Europe%29.png";
+const WITNESS_NES: &str = "Nintendo_-_Nintendo_Entertainment_System/master/Named_Boxarts/Super%20Mario%20Bros.%20%28World%29.png";
+const WITNESS_GB: &str =
+    "Nintendo_-_Game_Boy/master/Named_Boxarts/Tetris%20%28World%29%20%28Rev%201%29.png";
+/// The same three on the fallback host.
+const THUMBS_MD: &str = "/Sega%20-%20Mega%20Drive%20-%20Genesis/Named_Boxarts/Sonic%20The%20Hedgehog%20%28USA%2C%20Europe%29.png";
+const THUMBS_NES: &str = "/Nintendo%20-%20Nintendo%20Entertainment%20System/Named_Boxarts/Super%20Mario%20Bros.%20%28World%29.png";
+const THUMBS_GB: &str =
+    "/Nintendo%20-%20Game%20Boy/Named_Boxarts/Tetris%20%28World%29%20%28Rev%201%29.png";
+
+fn raw_witness(witness: &str) -> String {
+    format!("/raw/{witness}")
+}
+
+/// Every witness present on both mirrors.
+fn mount_witnesses(s: &Server) {
+    for witness in [WITNESS_MD, WITNESS_NES, WITNESS_GB] {
+        mount_png(s, &raw_witness(witness));
+    }
+    for witness in [THUMBS_MD, THUMBS_NES, THUMBS_GB] {
+        mount_png(s, witness);
+    }
+}
+
+#[test]
+fn libretro_counts_one_absence_per_game_whatever_the_names() {
+    let s = Server::start();
+    mount_witnesses(&s);
+    let mut source = mirrors(&s);
+    // 3 names each: 7 games are 21 answers 404 per mirror, but 7 absences.
+    for n in 0..7 {
+        let title = format!("Game {n} (En) (Rev 1)");
+        assert_eq!(source.fetch(&query(&title)).unwrap(), None);
+    }
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 0);
+    assert_eq!(source.fetch(&titled(7)).unwrap(), None);
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 1);
+    assert_eq!(s.hits(THUMBS_MD), 1);
+}
+
+#[test]
+fn libretro_a_witness_found_means_the_absences_are_true() {
+    let s = Server::start();
+    // Mega Drive witness renamed: the next one is asked, and the third never.
+    mount_png(&s, &raw_witness(WITNESS_NES));
+    mount_png(&s, THUMBS_NES);
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    // A single system is enough to ask.
+    for n in 0..16 {
+        assert!(matches!(chain.fetch(&titled(n)), Ok(None)), "{n}");
+    }
+    assert_eq!(chain.stats().missing, 16);
+    assert!(!chain.stats().source_broken);
+    // Asked at the 8th and, the counter being back to zero, at the 16th.
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 2);
+    assert_eq!(s.hits(&raw_witness(WITNESS_NES)), 2);
+    assert_eq!(s.hits(&raw_witness(WITNESS_GB)), 0);
+    assert_eq!(s.hits(THUMBS_GB), 0);
+}
+
+/// 7 absences per mirror, then the 8th game.
+fn eighth_absence(s: &Server, source: &mut LibretroThumbnails) -> Result<bool, AssetError> {
+    for n in 0..7 {
+        assert_eq!(source.fetch(&titled(n)).unwrap(), None);
+    }
+    assert_eq!(s.paths().len(), 14);
+    source.fetch(&titled(7)).map(|found| found.is_some())
+}
+
+#[test]
+fn libretro_a_refused_witness_stops_the_mirror() {
+    for status in [403, 429] {
+        let s = Server::start();
+        for witness in [raw_witness(WITNESS_MD), THUMBS_MD.to_owned()] {
+            s.mount(
+                Mock::given(path(witness.as_str())).respond_with(ResponseTemplate::new(status)),
+            );
+        }
+        let mut source = mirrors(&s);
+        assert!(matches!(
+            eighth_absence(&s, &mut source),
+            Err(AssetError::Quota { retry_after: None })
+        ));
+        // No insistence: neither another witness nor another game.
+        assert!(source.fetch(&titled(8)).is_err());
+        assert_eq!(s.paths().len(), 18);
+    }
+}
+
+#[test]
+fn libretro_an_unreadable_witness_concludes_nothing() {
+    for answer in [
+        ResponseTemplate::new(500),
+        ResponseTemplate::new(302).insert_header("location", "/elsewhere"),
+        ResponseTemplate::new(400),
+        ResponseTemplate::new(200).set_body_string("not an image"),
+    ] {
+        let s = Server::start();
+        for witness in [raw_witness(WITNESS_MD), THUMBS_MD.to_owned()] {
+            s.mount(Mock::given(path(witness.as_str())).respond_with(answer.clone()));
+        }
+        let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+        for n in 0..7 {
+            assert!(matches!(chain.fetch(&titled(n)), Ok(None)));
+        }
+        // Not recorded absent, and the check starts again at the next absence.
+        assert!(chain.fetch(&titled(7)).is_err());
+        assert!(chain.fetch(&titled(8)).is_err());
+        assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 2);
+        assert_eq!(s.hits(&raw_witness(WITNESS_GB)), 2);
+        let stats = chain.stats();
+        assert_eq!((stats.missing, stats.errors), (7, 2), "{answer:?}");
+        assert!(!stats.source_broken);
+    }
+}
+
+#[test]
+fn libretro_an_unreadable_witness_outweighs_the_other_mirror() {
+    let s = Server::start();
+    s.mount(
+        Mock::given(path(raw_witness(WITNESS_MD).as_str()))
+            .respond_with(ResponseTemplate::new(503)),
+    );
+    mount_png(&s, THUMBS_MD);
+    assert!(matches!(
+        eighth_absence(&s, &mut mirrors(&s)),
+        Err(AssetError::Inconclusive)
+    ));
+}
+
+#[test]
+fn libretro_a_broken_mirror_lets_the_other_answer() {
+    let s = Server::start();
+    mount_png(&s, THUMBS_MD);
+    mount_png(&s, &format!("{SNES}/Late.png"));
+    let mut source = mirrors(&s);
+    // The GitHub mirror is broken at the 8th game, the fallback is healthy: a true absence.
+    assert!(!eighth_absence(&s, &mut source).unwrap());
+    assert!(source.fetch(&query("Late")).unwrap().is_some());
+    assert_eq!(s.hits(&format!("{RAW_SNES}/Late.png")), 0);
+}
+
+/// The GitHub mirror refuses every request.
+fn mount_refusing_raw(s: &Server) {
+    s.mount(
+        Mock::given(wiremock::matchers::path_regex("^/raw/"))
+            .respond_with(ResponseTemplate::new(429)),
+    );
+}
+
+#[test]
+fn libretro_a_refused_mirror_needs_the_other_proven_healthy() {
+    for identified in [true, false] {
+        let s = Server::start();
+        mount_refusing_raw(&s);
+        mount_png(&s, THUMBS_MD);
+        let mut source = mirrors(&s);
+        let mut q = titled(0);
+        q.identified = identified;
+        assert_eq!(source.fetch(&q).unwrap(), None);
+        assert_eq!(source.fetch(&q).unwrap(), None);
+        // Proven once for the session.
+        assert_eq!(s.hits(THUMBS_MD), 1, "{identified}");
+        // A reset forgets the proof.
+        source.reset();
+        assert_eq!(source.fetch(&q).unwrap(), None);
+        assert_eq!(s.hits(THUMBS_MD), 2, "{identified}");
+
+        let s = Server::start();
+        mount_refusing_raw(&s);
+        assert!(matches!(
+            mirrors(&s).fetch(&q),
+            Err(AssetError::SourceBroken)
+        ));
+        assert_eq!(s.hits(THUMBS_GB), 1, "{identified}");
+    }
+}
+
+#[test]
+fn libretro_a_refusal_between_two_names_asks_for_the_proof_too() {
+    let s = Server::start();
+    s.mount(
+        Mock::given(path(format!("{RAW_SNES}/I.png").as_str()))
+            .respond_with(ResponseTemplate::new(429)),
+    );
+    assert!(matches!(
+        mirrors(&s).fetch(&query("I (Ja)")),
+        Err(AssetError::SourceBroken)
+    ));
+}
+
+#[test]
+fn libretro_a_refused_witness_asks_for_the_proof_of_the_other_mirror() {
+    let s = Server::start();
+    mount_png(&s, &format!("{RAW_SNES}/Good.png"));
+    mount_png(&s, &raw_witness(WITNESS_MD));
+    s.mount(Mock::given(path(THUMBS_MD)).respond_with(ResponseTemplate::new(429)));
+    let mut source = mirrors(&s);
+    for n in 0..7 {
+        assert_eq!(source.fetch(&titled(n)).unwrap(), None);
+    }
+    // Puts the GitHub counter back to zero only: the fallback reaches its 8th absence first.
+    assert!(source.fetch(&query("Good")).unwrap().is_some());
+    assert_eq!(source.fetch(&titled(7)).unwrap(), None);
+    assert_eq!(s.hits(THUMBS_MD), 1);
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 1);
+}
+
+#[test]
+fn libretro_a_witness_doubt_never_suspends_the_source() {
+    let s = Server::start();
+    s.mount(
+        Mock::given(path(raw_witness(WITNESS_MD).as_str()))
+            .respond_with(ResponseTemplate::new(503)),
+    );
+    mount_png(&s, THUMBS_MD);
+    mount_png(&s, &format!("{SNES}/Late.png"));
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    for n in 0..7 {
+        assert!(matches!(chain.fetch(&titled(n)), Ok(None)));
+    }
+    for n in 7..13 {
+        assert!(
+            matches!(chain.fetch(&titled(n)), Err(AssetError::Inconclusive)),
+            "{n}"
+        );
+    }
+    assert!(chain.fetch(&query("Late")).unwrap().is_some());
+    assert!(!chain.offline());
+}
+
+/// Answers 404 and cancels `token` while doing so.
+fn cancelling(token: &CancelToken) -> impl wiremock::Respond + 'static {
+    let token = token.clone();
+    move |_: &wiremock::Request| {
+        token.cancel();
+        ResponseTemplate::new(404)
+    }
+}
+
+#[test]
+fn libretro_stops_asking_once_cancelled() {
+    // During the first name.
+    let s = Server::start();
+    let token = CancelToken::new();
+    s.mount(
+        Mock::given(path(format!("{RAW_SNES}/J%20%28Ja%29.png").as_str()))
+            .respond_with(cancelling(&token)),
+    );
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    let got = chain.fetch_with_deadline(&query("J (Ja)"), Duration::from_secs(30), Some(&token));
+    assert!(matches!(got, Err(AssetError::Cancelled)), "{got:?}");
+    assert_eq!(s.paths().len(), 1);
+
+    // During a witness.
+    let s = Server::start();
+    let token = CancelToken::new();
+    s.mount(Mock::given(path(raw_witness(WITNESS_MD).as_str())).respond_with(cancelling(&token)));
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    for n in 0..7 {
+        assert!(matches!(chain.fetch(&titled(n)), Ok(None)));
+    }
+    let got = chain.fetch_with_deadline(&titled(7), Duration::from_secs(30), Some(&token));
+    assert!(matches!(got, Err(AssetError::Cancelled)), "{got:?}");
+    assert_eq!(s.paths().len(), 17);
+}
+
+#[test]
+fn libretro_stops_asking_once_the_time_is_spent() {
+    let s = Server::start();
+    s.mount(
+        Mock::given(path(format!("{RAW_SNES}/K%20%28Ja%29.png").as_str()))
+            .respond_with(ResponseTemplate::new(404).set_delay(Duration::from_millis(1500))),
+    );
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    // Never an absence, and nothing held against the source, however often.
+    for _ in 0..4 {
+        let got = chain.fetch_with_deadline(&query("K (Ja)"), Duration::from_secs(1), None);
+        assert!(matches!(got, Err(AssetError::Inconclusive)), "{got:?}");
+    }
+    assert_eq!(s.paths().len(), 4);
+    assert_eq!(chain.stats().missing, 0);
+    assert!(!chain.offline());
+}
+
+#[test]
+fn libretro_counts_an_absence_when_every_name_it_was_asked_answered_404() {
+    let s = Server::start();
+    for n in 0..8 {
+        mount_png(&s, &format!("{SNES}/Game%20{n}%20%28Ja%29.png"));
+    }
+    let mut source = mirrors(&s);
+    // The GitHub mirror is asked the first name only: one absence per game all the same.
+    for n in 0..8 {
+        assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 0);
+        let title = format!("Game {n} (Ja)");
+        assert!(source.fetch(&query(&title)).unwrap().is_some());
+    }
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 1);
+}
+
+#[test]
+fn libretro_counts_no_absence_for_a_mirror_that_answered_something_else() {
+    for answer in [
+        ResponseTemplate::new(200).set_body_string("not an image"),
+        ResponseTemplate::new(500),
+    ] {
+        let s = Server::start();
+        for n in 0..10 {
+            s.mount(
+                Mock::given(path(format!("{RAW_SNES}/Game%20{n}.png").as_str()))
+                    .respond_with(answer.clone()),
+            );
+        }
+        mount_witnesses(&s);
+        let mut source = mirrors(&s);
+        // 404 on the full name, then something else on the second one.
+        for n in 0..10 {
+            assert!(source.fetch(&query(&format!("Game {n} (Ja)"))).is_err());
+        }
+        assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 0, "{answer:?}");
+        assert_eq!(s.hits(THUMBS_MD), 1, "{answer:?}");
+    }
+}
+
+#[test]
+fn libretro_returns_a_found_cover_whatever_the_other_witnesses_say() {
+    // Unreadable witness, then time running out while it is asked.
+    for (witness, budget) in [
+        (ResponseTemplate::new(503), Duration::from_secs(30)),
+        (
+            ResponseTemplate::new(404).set_delay(Duration::from_millis(1500)),
+            Duration::from_secs(1),
+        ),
+    ] {
+        let s = Server::start();
+        s.mount(Mock::given(path(raw_witness(WITNESS_MD).as_str())).respond_with(witness));
+        for n in 0..8 {
+            mount_png(&s, &format!("{SNES}/Game%20{n}.png"));
+        }
+        let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+        for n in 0..8 {
+            let got = chain.fetch_with_deadline(&titled(n), budget, None);
+            assert!(matches!(got, Ok(Some(_))), "{n}: {got:?}");
+        }
+        assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 1);
+    }
+}
+
+#[test]
+fn libretro_a_bad_image_is_no_absence_when_a_mirror_refuses() {
+    for answer in [
+        ResponseTemplate::new(200).set_body_string("not an image"),
+        ResponseTemplate::new(400),
+    ] {
+        let s = Server::start();
+        mount_refusing_raw(&s);
+        s.mount(Mock::given(path(format!("{SNES}/M.png").as_str())).respond_with(answer.clone()));
+        let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+        for _ in 0..2 {
+            let got = chain.fetch(&query("M"));
+            assert!(
+                matches!(got, Err(AssetError::Inconclusive)),
+                "{answer:?}: {got:?}"
+            );
+        }
+        assert_eq!(chain.stats().missing, 0);
+    }
+}
+
+#[test]
+fn libretro_an_error_outweighs_the_bad_image_of_the_other_mirror() {
+    for status in [500, 302] {
+        let s = Server::start();
+        s.mount(
+            Mock::given(path(format!("{RAW_SNES}/L.png").as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_string("not an image")),
+        );
+        s.mount(
+            Mock::given(path(format!("{SNES}/L.png").as_str()))
+                .respond_with(ResponseTemplate::new(status)),
+        );
+        let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+        let got = chain.fetch(&query("L"));
+        assert!(
+            matches!(got, Err(AssetError::Http { status: got }) if got == status),
+            "{got:?}"
+        );
+        assert_eq!(chain.stats().missing, 0);
+    }
+}
+
+#[test]
+fn libretro_never_asks_for_an_empty_name() {
+    assert_eq!(raw_names_asked(" (En)", true), ["%20%28En%29.png"]);
+}
+
 #[test]
 #[ignore = "real network (raw.githubusercontent.com)"]
 fn real_raw_mirror_serves_super_mario_world() {
@@ -337,7 +860,7 @@ fn libretro_all_404_is_source_broken_not_missing() {
     let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
     let mut results = Vec::new();
     for n in 0..12 {
-        results.push(chain.fetch(&titled_in_systems(n)));
+        results.push(chain.fetch(&titled(n)));
     }
     // Under the threshold a 404 is a plain absence; from the 8th on nothing is conclusive.
     assert!(results[..7].iter().all(|r| matches!(r, Ok(None))));
@@ -349,11 +872,14 @@ fn libretro_all_404_is_source_broken_not_missing() {
     let stats = chain.stats();
     assert_eq!((stats.missing, stats.errors, stats.found), (7, 0, 0));
     assert!(stats.source_broken);
-    // Broken sources are skipped: 8 requests per mirror, no more.
-    assert_eq!(
-        s.rt.block_on(s.server.received_requests()).unwrap().len(),
-        16
-    );
+    // The three witnesses of each mirror were missing too; broken sources are then skipped.
+    for witness in [WITNESS_MD, WITNESS_NES, WITNESS_GB] {
+        assert_eq!(s.hits(&raw_witness(witness)), 1);
+    }
+    for witness in [THUMBS_MD, THUMBS_NES, THUMBS_GB] {
+        assert_eq!(s.hits(witness), 1);
+    }
+    assert_eq!(s.paths().len(), 22);
     chain.reset();
     assert!(!chain.stats().source_broken);
     assert!(matches!(chain.fetch(&titled(99)), Ok(None)));
@@ -370,17 +896,10 @@ fn libretro_unidentified_404_never_count_towards_broken() {
     for n in 0..20 {
         assert!(matches!(chain.fetch(&unidentified(n)), Ok(None)));
     }
+    // Never counted: no witness asked.
+    assert_eq!(s.paths().len(), 40);
     assert!(matches!(chain.fetch(&query("Good")), Ok(Some(_))));
     assert!(!chain.stats().source_broken);
-}
-
-#[test]
-fn libretro_404_of_a_single_system_is_not_a_breakdown() {
-    let s = Server::start();
-    let mut source = mirrors(&s);
-    for n in 0..12 {
-        assert_eq!(source.fetch(&titled_single_system(n)).unwrap(), None);
-    }
 }
 
 #[test]

@@ -4,7 +4,6 @@
 //! Credentials never reach a log line or an error: ScreenScraper puts them in query strings (its media URLs too),
 //! so no URL built or received here is ever logged; `AssetError` carries no URL by construction.
 
-use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -81,6 +80,17 @@ pub struct CoverFound {
 pub trait CoverSource: Send {
     fn kind(&self) -> CoverSourceKind;
     fn fetch(&mut self, query: &CoverQuery) -> Result<Option<CoverFound>, AssetError>;
+    /// [`Self::fetch`] within the bounds of [`CoverChain::fetch_with_deadline`], for a source making several
+    /// requests: none is started once `cancel` is set (`Err(Cancelled)`) or `deadline` is past
+    /// (`Err(Inconclusive)`). The default, for sources that need no such check, ignores both.
+    fn fetch_until(
+        &mut self,
+        query: &CoverQuery,
+        _deadline: Option<Instant>,
+        _cancel: Option<&CancelToken>,
+    ) -> Result<Option<CoverFound>, AssetError> {
+        self.fetch(query)
+    }
     /// Forgets the session state (« Rechercher à nouveau »); called by [`CoverChain::reset`].
     fn reset(&mut self) {}
 }
@@ -93,6 +103,59 @@ pub fn thumbnail_file_name(title: &str) -> String {
         .collect();
     name.push_str(".png");
     name
+}
+
+/// Language codes of the No-Intro / Redump naming; a region suffix may follow (`En-US`, `Zh-Hant`).
+const LANGUAGES: &[&str] = &[
+    "Af", "Ar", "Bg", "Ca", "Cs", "Cy", "Da", "De", "El", "En", "Es", "Et", "Eu", "Fa", "Fi", "Fr",
+    "Ga", "Gd", "Gl", "He", "Hi", "Hr", "Hu", "Id", "Is", "It", "Ja", "Ko", "La", "Lt", "Lv", "Mk",
+    "Ms", "Nl", "No", "Pl", "Pt", "Ro", "Ru", "Sk", "Sl", "Sq", "Sr", "Sv", "Th", "Tl", "Tr", "Uk",
+    "Vi", "Zh",
+];
+
+/// Content of a `(...)` group listing only known languages (`En,Fr,De`, `Ja`, `En-US,Zh-Hant`).
+fn is_language_group(group: &str) -> bool {
+    group.split(',').all(|code| {
+        LANGUAGES.contains(&code.split_once('-').map_or(code, |(language, _)| language))
+    })
+}
+
+/// `title` without the ` (...)` groups whose content `drop` accepts.
+fn without_groups(title: &str, drop: impl Fn(&str) -> bool) -> String {
+    let mut kept = String::new();
+    let mut rest = title;
+    while let Some(start) = rest.find(" (") {
+        let Some(length) = rest[start + 2..].find(')') else {
+            break;
+        };
+        let end = start + 2 + length + 1;
+        let dropped = drop(&rest[start + 2..end - 1]);
+        kept.push_str(&rest[..if dropped { start } else { end }]);
+        rest = &rest[end..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// `Rev 1`, `Rev A`.
+fn is_revision_group(group: &str) -> bool {
+    group
+        .strip_prefix("Rev ")
+        .is_some_and(|revision| !revision.is_empty())
+}
+
+/// Names tried on the libretro mirrors, in order and without duplicates: full title, then without the language
+/// group, then without the languages and the revision (ADR 0014, 8.3). The region is never changed.
+fn thumbnail_titles(title: &str) -> Vec<String> {
+    let mut titles = vec![title.to_owned()];
+    let without_languages = without_groups(title, is_language_group);
+    let bare = without_groups(&without_languages, is_revision_group);
+    for name in [without_languages, bare] {
+        if !name.trim().is_empty() && !titles.contains(&name) {
+            titles.push(name);
+        }
+    }
+    titles
 }
 
 /// GET of an image, then validation (signature, limits, decode without downscaling). `404` = absent.
@@ -142,12 +205,22 @@ fn with_slash(base: &str) -> String {
 // ---------------------------------------------------------------------------------------------------------------
 // libretro-thumbnails
 
-/// Consecutive 404 of identified games without any success after which a mirror is judged broken for the session
-/// (ADR 0014, 7.0.2), provided they span at least [`BROKEN_MIN_SYSTEMS`] systems.
+/// Absent identified games in a row, without any success, after which a mirror is checked with the witnesses
+/// (ADR 0014, 8.3). Unidentified games (TOSEC names of computers) answer 404 legitimately and never count.
 const BROKEN_AFTER_404: u32 = 8;
-/// Distinct systems the consecutive identified 404 must cover; unidentified games (TOSEC names of computers) answer
-/// 404 legitimately and never count.
-const BROKEN_MIN_SYSTEMS: usize = 3;
+/// Witness covers, (libretro database, name): known to exist. Several, so that one renamed file does not look like a
+/// breakdown.
+const WITNESSES: [(&str, &str); 3] = [
+    (
+        "Sega - Mega Drive - Genesis",
+        "Sonic The Hedgehog (USA, Europe)",
+    ),
+    (
+        "Nintendo - Nintendo Entertainment System",
+        "Super Mario Bros. (World)",
+    ),
+    ("Nintendo - Game Boy", "Tetris (World) (Rev 1)"),
+];
 /// Simultaneous requests allowed on `raw.githubusercontent.com` (all `LibretroThumbnails` of the process).
 const RAW_MAX_CONCURRENT: u32 = 2;
 
@@ -190,18 +263,27 @@ enum MirrorState {
     Active,
     /// 403/429: no insistence for the session.
     Stopped,
-    /// `BROKEN_AFTER_404` consecutive 404 of identified games over `BROKEN_MIN_SYSTEMS` systems, no success.
+    /// `BROKEN_AFTER_404` absent identified games in a row, and every witness absent too.
     Broken,
 }
 
 enum Attempt {
     Found(CoverFound),
-    /// 404 from a healthy mirror (or unusable image content).
+    /// `404` / `410`.
     Absent,
+    /// No usable answer (transport, any status but 200 / 404 / 410 / 403 / 429): the mirror is not asked
+    /// another name for this game.
     Inconclusive(AssetError),
+    /// `200` that is not an acceptable image.
+    Unusable(AssetError),
     Stopped,
     Broken,
+    /// Not asked: cancelled, or out of time.
+    Halted(AssetError),
 }
+
+/// Checked before each request: `Some` forbids it.
+type Halt<'a> = &'a dyn Fn() -> Option<AssetError>;
 
 /// The only hosts allowed for covers (HTTPS only); loopback HTTP stays possible for tests, the client refusing it
 /// unless configured so.
@@ -223,10 +305,10 @@ struct Mirror {
     /// `None`: base refused (host not allowed); the mirror is never asked.
     base: Option<String>,
     raw: bool,
-    /// Consecutive 404 of identified games since the last success.
+    /// Absent identified games since the last success.
     misses: u32,
-    /// Databases of those 404.
-    miss_systems: HashSet<String>,
+    /// A witness cover was found during the session.
+    proven: bool,
     state: MirrorState,
 }
 
@@ -236,22 +318,17 @@ impl Mirror {
             base: mirror_base_allowed(base).then(|| with_slash(base)),
             raw,
             misses: 0,
-            miss_systems: HashSet::new(),
+            proven: false,
             state: MirrorState::Active,
         }
     }
 
-    fn reset_misses(&mut self) {
-        self.misses = 0;
-        self.miss_systems.clear();
-    }
-
-    fn url(&self, base: &str, query: &CoverQuery) -> String {
-        let name = thumbnail_file_name(&query.title);
+    fn url(&self, base: &str, database: &str, title: &str) -> String {
+        let name = thumbnail_file_name(title);
         let file = utf8_percent_encode(&name, PATH_SEGMENT);
         if self.raw {
             // Repository name = libretro database with spaces turned into underscores.
-            let repo = query.database.replace(' ', "_");
+            let repo = database.replace(' ', "_");
             format!(
                 "{base}{}/master/Named_Boxarts/{file}",
                 utf8_percent_encode(&repo, PATH_SEGMENT)
@@ -259,7 +336,7 @@ impl Mirror {
         } else {
             format!(
                 "{base}{}/Named_Boxarts/{file}",
-                utf8_percent_encode(&query.database, PATH_SEGMENT)
+                utf8_percent_encode(database, PATH_SEGMENT)
             )
         }
     }
@@ -272,7 +349,8 @@ impl Mirror {
         }
     }
 
-    fn attempt(&mut self, client: &HttpClient, query: &CoverQuery) -> Attempt {
+    /// One request for one name; counts nothing (see [`Mirror::record_absence`]).
+    fn attempt(&mut self, client: &HttpClient, halt: Halt, database: &str, title: &str) -> Attempt {
         let Some(base) = self.base.clone() else {
             return Attempt::Inconclusive(AssetError::UrlRefused);
         };
@@ -281,8 +359,12 @@ impl Mirror {
             MirrorState::Stopped => return Attempt::Stopped,
             MirrorState::Active => {}
         }
-        let url = self.url(&base, query);
+        let url = self.url(&base, database, title);
         let _permit = self.raw.then(RawPermit::acquire);
+        // After the permit: the wait for it may be long.
+        if let Some(e) = halt() {
+            return Attempt::Halted(e);
+        }
         let response = match client.send(&Request {
             method: Method::Get,
             url: &url,
@@ -294,36 +376,16 @@ impl Mirror {
             Err(e) => return Attempt::Inconclusive(e),
         };
         match response.status {
-            200 => {
-                self.reset_misses();
-                match crate::image::validate_cover(&response.body) {
-                    Ok(format) => Attempt::Found(CoverFound {
-                        source: CoverSourceKind::LibretroThumbnails,
-                        format,
-                        bytes: response.body,
-                    }),
-                    // The chain counts unusable content as "not found" for the source.
-                    Err(e) => Attempt::Inconclusive(e),
-                }
-            }
-            404 | 410 => {
-                if query.identified {
-                    self.misses += 1;
-                    self.miss_systems.insert(query.database.clone());
-                }
-                if self.misses >= BROKEN_AFTER_404 && self.miss_systems.len() >= BROKEN_MIN_SYSTEMS
-                {
-                    tracing::warn!(
-                        "jaquettes : {} : {} réponses 404 sans succès, source jugée en panne pour la session",
-                        self.name(),
-                        self.misses
-                    );
-                    self.state = MirrorState::Broken;
-                    Attempt::Broken
-                } else {
-                    Attempt::Absent
-                }
-            }
+            200 => match crate::image::validate_cover(&response.body) {
+                Ok(format) => Attempt::Found(CoverFound {
+                    source: CoverSourceKind::LibretroThumbnails,
+                    format,
+                    bytes: response.body,
+                }),
+                // The chain counts unusable content as "not found" for the source.
+                Err(e) => Attempt::Unusable(e),
+            },
+            404 | 410 => Attempt::Absent,
             403 | 429 => {
                 tracing::warn!(
                     "jaquettes : {} : HTTP {}, source arrêtée pour la session",
@@ -337,15 +399,80 @@ impl Mirror {
             status => Attempt::Inconclusive(AssetError::Http { status }),
         }
     }
+
+    /// Counts the absence of one identified game and returns the verdict on the mirror: `Active`, the absence is
+    /// true. At [`BROKEN_AFTER_404`] in a row, the witness covers are asked first.
+    fn record_absence(
+        &mut self,
+        client: &HttpClient,
+        halt: Halt,
+    ) -> Result<MirrorState, AssetError> {
+        self.misses += 1;
+        if self.misses < BROKEN_AFTER_404 {
+            return Ok(MirrorState::Active);
+        }
+        self.check_witnesses(client, halt)
+    }
+
+    /// The witness covers tell a mirror that lacks some games from a broken one (ADR 0014, 8.3). Their requests are
+    /// never counted. `Err`: nothing proven, no absence must be recorded; the next one checks again.
+    fn check_witnesses(
+        &mut self,
+        client: &HttpClient,
+        halt: Halt,
+    ) -> Result<MirrorState, AssetError> {
+        let mut doubt = false;
+        for (database, title) in WITNESSES {
+            match self.attempt(client, halt, database, title) {
+                Attempt::Halted(e) => return Err(e),
+                Attempt::Found(_) => {
+                    self.misses = 0;
+                    self.proven = true;
+                    return Ok(MirrorState::Active);
+                }
+                Attempt::Absent => {}
+                // No insistence after 403 / 429.
+                Attempt::Stopped | Attempt::Broken => return Ok(self.state),
+                Attempt::Inconclusive(AssetError::Cancelled) => return Err(AssetError::Cancelled),
+                // Not the error itself: [`CoverChain`] would hold it against the source, or take it for "not found".
+                Attempt::Inconclusive(_) | Attempt::Unusable(_) => doubt = true,
+            }
+        }
+        if doubt {
+            return Err(AssetError::Inconclusive);
+        }
+        if self.misses < BROKEN_AFTER_404 {
+            tracing::warn!(
+                "covers: {}: witness covers missing, source judged broken for the session",
+                self.name()
+            );
+        } else {
+            tracing::warn!(
+                "jaquettes : {} : {} réponses 404 sans succès, source jugée en panne pour la session",
+                self.name(),
+                self.misses
+            );
+        }
+        self.state = MirrorState::Broken;
+        Ok(self.state)
+    }
 }
 
 /// libretro-thumbnails: the GitHub mirror
 /// (`https://raw.githubusercontent.com/libretro-thumbnails/<system with _>/master/Named_Boxarts/<name>.png`)
 /// first, `https://thumbnails.libretro.com/<system>/Named_Boxarts/<name>.png` as a fallback. No account.
 ///
-/// Per mirror: 404 is "absent" only while it is healthy; [`BROKEN_AFTER_404`] consecutive 404 of identified games
-/// over at least [`BROKEN_MIN_SYSTEMS`] systems, without a success, make it "broken" for the session (`AssetError::SourceBroken`, nothing conclusive); 403/429 stop it; 3xx is
-/// inconclusive; at most 2 simultaneous requests on the GitHub host.
+/// Names tried, on both mirrors before the next name: the full title, without the language group, then without the
+/// revision too; never another region. A mirror answering anything but 200 or 404 is not asked the other names of
+/// that game.
+///
+/// Per mirror: a game counts for one absence when every name it was asked answered 404, even if the other mirror
+/// then had the cover; a found cover is returned whatever the witnesses say. After
+/// [`BROKEN_AFTER_404`] absent identified games without a success, the witness covers are asked: one found, the
+/// absences are true; all absent, the mirror is "broken" for the session (`AssetError::SourceBroken`, nothing
+/// conclusive); anything else concludes nothing (`AssetError::Inconclusive`). 403/429 stop it, and the other
+/// mirror's absences then count only once a witness was found there during the session, asked at once if need be.
+/// While a mirror refuses, a bad image from the other concludes nothing either. 3xx is inconclusive; at most 2 simultaneous requests on the GitHub host.
 pub struct LibretroThumbnails {
     client: HttpClient,
     mirrors: [Mirror; 2],
@@ -384,7 +511,11 @@ impl LibretroThumbnails {
 
     fn mirror_url(&self, index: usize, query: &CoverQuery) -> String {
         let mirror = &self.mirrors[index];
-        mirror.url(mirror.base.as_deref().unwrap_or_default(), query)
+        mirror.url(
+            mirror.base.as_deref().unwrap_or_default(),
+            &query.database,
+            &query.title,
+        )
     }
 }
 
@@ -394,24 +525,132 @@ impl CoverSource for LibretroThumbnails {
     }
 
     fn fetch(&mut self, query: &CoverQuery) -> Result<Option<CoverFound>, AssetError> {
+        self.fetch_until(query, None, None)
+    }
+
+    fn fetch_until(
+        &mut self,
+        query: &CoverQuery,
+        deadline: Option<Instant>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<CoverFound>, AssetError> {
+        let halt = || {
+            if cancel.is_some_and(CancelToken::is_cancelled) {
+                Some(AssetError::Cancelled)
+            } else {
+                deadline
+                    .is_some_and(|d| Instant::now() >= d)
+                    .then_some(AssetError::Inconclusive)
+            }
+        };
         if query.database.is_empty() || query.title.trim().is_empty() {
             return Ok(None);
         }
         let (mut absent, mut broken, mut stopped) = (false, false, false);
         let mut inconclusive: Option<AssetError> = None;
-        for mirror in &mut self.mirrors {
-            match mirror.attempt(&self.client, query) {
-                Attempt::Found(found) => return Ok(Some(found)),
-                Attempt::Absent => absent = true,
-                Attempt::Broken => broken = true,
-                Attempt::Stopped => stopped = true,
-                Attempt::Inconclusive(AssetError::Cancelled) => return Err(AssetError::Cancelled),
-                Attempt::Inconclusive(e) => {
-                    inconclusive.get_or_insert(e);
+        // Errors [`CoverChain`] takes for "not found" (bad image, 4xx): any other one outweighs them.
+        let mut unusable: Option<AssetError> = None;
+        // Per mirror: a name answered 404, one answered 200, and whether it is no longer asked about this game.
+        let mut not_found = [false; 2];
+        let mut answered = [false; 2];
+        let mut failed = [false; 2];
+        let mut found = None;
+        let titles = thumbnail_titles(&query.title);
+        'names: for title in &titles {
+            for (index, mirror) in self.mirrors.iter_mut().enumerate() {
+                if failed[index] {
+                    continue;
+                }
+                match mirror.attempt(&self.client, &halt, &query.database, title) {
+                    Attempt::Halted(e) => return Err(e),
+                    Attempt::Found(cover) => {
+                        mirror.misses = 0;
+                        answered[index] = true;
+                        found = Some(cover);
+                        break 'names;
+                    }
+                    Attempt::Absent => not_found[index] = true,
+                    Attempt::Broken => broken = true,
+                    Attempt::Stopped => stopped = true,
+                    Attempt::Inconclusive(AssetError::Cancelled) => {
+                        return Err(AssetError::Cancelled);
+                    }
+                    Attempt::Inconclusive(e) => {
+                        failed[index] = true;
+                        if matches!(
+                            e,
+                            AssetError::TooLarge { .. } | AssetError::Http { status: 400..=499 }
+                        ) {
+                            unusable.get_or_insert(e);
+                        } else {
+                            inconclusive.get_or_insert(e);
+                        }
+                    }
+                    Attempt::Unusable(e) => {
+                        mirror.misses = 0;
+                        answered[index] = true;
+                        unusable.get_or_insert(e);
+                    }
                 }
             }
         }
-        if let Some(e) = inconclusive {
+        // One absence at most per mirror and per game, whatever the number of names.
+        let mut unproven = None;
+        let mut verdicts = [None; 2];
+        for (index, (mirror, verdict)) in self.mirrors.iter_mut().zip(&mut verdicts).enumerate() {
+            // An absence only when every name this mirror was asked answered 404 (a refusal leaves it not Active).
+            if !not_found[index]
+                || answered[index]
+                || failed[index]
+                || mirror.state != MirrorState::Active
+            {
+                continue;
+            }
+            if !query.identified {
+                *verdict = Some(MirrorState::Active);
+                continue;
+            }
+            match mirror.record_absence(&self.client, &halt) {
+                Ok(state) => *verdict = Some(state),
+                Err(AssetError::Cancelled) => return Err(AssetError::Cancelled),
+                Err(e) => {
+                    unproven.get_or_insert(e);
+                }
+            }
+        }
+        if let Some(cover) = found {
+            return Ok(Some(cover));
+        }
+        // With one mirror refusing, the other's absence only counts once a witness proved it healthy.
+        for (index, verdict) in verdicts.iter_mut().enumerate() {
+            if *verdict != Some(MirrorState::Active)
+                || self.mirrors[1 - index].state != MirrorState::Stopped
+                || self.mirrors[index].proven
+            {
+                continue;
+            }
+            match self.mirrors[index].check_witnesses(&self.client, &halt) {
+                Ok(state) => *verdict = Some(state),
+                Err(AssetError::Cancelled) => return Err(AssetError::Cancelled),
+                Err(e) => {
+                    *verdict = None;
+                    unproven.get_or_insert(e);
+                }
+            }
+        }
+        for verdict in verdicts.into_iter().flatten() {
+            match verdict {
+                MirrorState::Active => absent = true,
+                MirrorState::Broken => broken = true,
+                MirrorState::Stopped => stopped = true,
+            }
+        }
+        // With a mirror refusing, a bad image from the other must not end up as "not found" in the chain.
+        if self.mirrors.iter().any(|m| m.state == MirrorState::Stopped) {
+            unusable = unusable.map(|_| AssetError::Inconclusive);
+        }
+        // An unproven absence outweighs what the other mirror says.
+        if let Some(e) = inconclusive.or(unproven).or(unusable) {
             Err(e)
         } else if absent {
             Ok(None)
@@ -426,7 +665,8 @@ impl CoverSource for LibretroThumbnails {
 
     fn reset(&mut self) {
         for mirror in &mut self.mirrors {
-            mirror.reset_misses();
+            mirror.misses = 0;
+            mirror.proven = false;
             mirror.state = MirrorState::Active;
         }
     }
@@ -1016,6 +1256,8 @@ impl CoverChain {
     /// - `cancel` set: `Err(Cancelled)`, nothing recorded.
     /// - Budget spent before every source was asked: `Err(Network("délai dépassé"))`, never `Ok(None)` (the
     ///   unasked sources might know the cover), and it does not count toward a source's 3-error shutdown.
+    /// - Budget spent while a source still had requests to make ([`CoverSource::fetch_until`]):
+    ///   `Err(Inconclusive)`, under the same rules.
     ///
     /// A request already in flight is not interrupted: the real worst case is `budget` plus one request
     /// (`HttpConfig::timeout`), so lower that timeout (e.g. 10 s) to hold a ~30 s total.
@@ -1099,7 +1341,7 @@ impl CoverChain {
                 }
                 SlotState::Active => {}
             }
-            match slot.source.fetch(query) {
+            match slot.source.fetch_until(query, deadline, cancel) {
                 Ok(Some(found)) => {
                     slot.network_errors = 0;
                     return Ok(Some(found));
@@ -1109,6 +1351,9 @@ impl CoverChain {
                     consulted = true;
                 }
                 Err(AssetError::Cancelled) => return Err(AssetError::Cancelled),
+                Err(AssetError::Inconclusive) => {
+                    inconclusive.get_or_insert(AssetError::Inconclusive);
+                }
                 Err(e @ (AssetError::Unauthorized | AssetError::UrlRefused)) => {
                     tracing::warn!("jaquettes : source {name} désactivée : {e}");
                     slot.state = SlotState::Off(Off::Refused);

@@ -479,3 +479,25 @@ fn chain_cancel_token_stops_the_fetch() {
     assert!(matches!(err, AssetError::Cancelled));
     assert_eq!(*a_calls.lock().unwrap(), 0);
 }
+
+#[test]
+#[ignore = "real network (raw.githubusercontent.com)"]
+fn real_raw_mirror_serves_every_witness() {
+    let client = HttpClient::new(crate::http::HttpConfig::default()).unwrap();
+    // Refused fallback host: only the GitHub mirror can answer.
+    let mut source = LibretroThumbnails::with_bases(
+        client,
+        LibretroThumbnails::RAW_BASE_URL,
+        "http://example.invalid/",
+    );
+    let absent: Vec<&str> = WITNESSES
+        .into_iter()
+        .filter(|(database, title)| {
+            let mut q = query(title);
+            q.database = (*database).into();
+            !matches!(source.fetch(&q), Ok(Some(_)))
+        })
+        .map(|(_, title)| title)
+        .collect();
+    assert!(absent.is_empty(), "{absent:?}");
+}
