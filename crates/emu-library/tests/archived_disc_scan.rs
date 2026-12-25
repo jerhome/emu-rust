@@ -342,6 +342,139 @@ fn an_unusable_cue_is_refused_without_any_path() {
     assert!(rewrite_cue(cue.as_bytes(), &files).is_err());
 }
 
+// ---- names that are not ASCII ----
+
+/// A `.zip` whose names are DOS bytes without the UTF-8 flag, as Windows Explorer and 7-Zip write them. `zip` only
+/// writes UTF-8: each entry is written under an ASCII stand-in, its `~` then replaced by the byte.
+fn dos_zip(files: &[(&str, u8, &[u8])]) -> Vec<u8> {
+    let plain: Vec<(&str, &[u8])> = files.iter().map(|(n, _, data)| (*n, *data)).collect();
+    let mut zip = zip_bytes(&plain);
+    for (name, byte, _) in files {
+        let name = name.as_bytes();
+        let Some(mark) = name.iter().position(|&b| b == b'~') else {
+            continue;
+        };
+        let found: Vec<usize> = (0..=zip.len() - name.len())
+            .filter(|&at| &zip[at..at + name.len()] == name)
+            .collect();
+        assert_eq!(found.len(), 2, "local header and central directory");
+        for at in found {
+            zip[at + mark] = *byte;
+        }
+    }
+    zip
+}
+
+/// (entry, name on disk) of the tracks of the CD read from a real archive.
+fn tracks_of(zip: &[u8]) -> Vec<(String, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cd.zip");
+    fs::write(&path, zip).unwrap();
+    let disc = read_archived_disc(&path, &AtomicBool::new(false))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    disc.tracks
+        .iter()
+        .map(|t| {
+            let disk = t.entry.rsplit('/').next().unwrap().to_owned();
+            (t.entry.clone(), disk)
+        })
+        .collect()
+}
+
+fn sheet(name: &[u8]) -> Vec<u8> {
+    [b"FILE \"", name, b"\" BINARY\r\n"].concat()
+}
+
+#[test]
+fn a_dos_name_of_a_zip_is_found_from_a_latin_1_and_a_utf_8_cue() {
+    // (byte in cp850 and/or cp437, the same letter in Latin-1, in UTF-8)
+    let cases: [(u8, &[u8], &str); 3] = [
+        (0x82, b"\xE9", "é"), // cp437 and cp850
+        (0x9A, b"\xDC", "Ü"), // cp437 and cp850
+        (0x9D, b"\xD8", "Ø"), // cp850 only
+    ];
+    for (byte, latin1, utf8) in cases {
+        let zip = dos_zip(&[
+            ("d/game.cue", 0, b"x"),
+            ("d/Piste ~ 1.bin", byte, b"data"),
+            ("d/other.bin", 0, b"more"),
+        ]);
+        let files = tracks_of(&zip);
+        assert_eq!(files[0].0, "d/Piste \u{FFFD} 1.bin");
+        for name in [
+            [b"Piste ", latin1, b" 1.bin"].concat(),
+            format!("piste {utf8} 1.BIN").into_bytes(),
+            // A sheet written with the same DOS bytes.
+            [&b"Piste "[..], &[byte], b" 1.bin"].concat(),
+        ] {
+            let out = rewrite_cue(&sheet(&name), &files).unwrap();
+            assert_eq!(out.cited, [0], "{byte:#x} {name:?}");
+            // The name of the file on disk, which only UTF-8 can write.
+            assert_eq!(out.text, sheet("Piste \u{FFFD} 1.bin".as_bytes()));
+        }
+    }
+}
+
+#[test]
+fn a_decomposed_name_matches_a_composed_one() {
+    let nfc = "Pok\u{E9}mon \u{C9}t\u{E9}.bin";
+    let nfd = "Poke\u{301}mon E\u{301}te\u{301}.bin";
+    for (entry, cited) in [(nfd, nfc), (nfc, nfd)] {
+        let files = pairs(&[(entry, entry)]);
+        let out = rewrite_cue(&sheet(cited.as_bytes()), &files).unwrap();
+        assert_eq!(out.cited, [0]);
+        assert_eq!(out.text, sheet(entry.as_bytes()));
+    }
+}
+
+#[test]
+fn two_possible_files_are_never_chosen_between() {
+    // Two DOS names that differ elsewhere once extracted, both possible for the cited one.
+    let files = pairs(&[("a\u{FFFD}.bin", "1"), ("a\u{FFFD}\u{FFFD}.bin", "2")]);
+    let refused = rewrite_cue(&sheet("a\u{E9}.bin".as_bytes()), &files).unwrap_err();
+    assert_eq!(
+        refused,
+        "le fichier .cue cite « a\u{E9}.bin », absent de l'archive"
+    );
+    // The exact name still wins.
+    let files = pairs(&[("\u{E9}.bin", "1"), ("\u{E8}.bin", "2")]);
+    let out = rewrite_cue(&sheet("\u{E8}.bin".as_bytes()), &files).unwrap();
+    assert_eq!(out.cited, [1]);
+    assert!(rewrite_cue(&sheet("\u{EA}.bin".as_bytes()), &files).is_err());
+}
+
+#[test]
+fn a_correct_name_never_stands_for_another_one() {
+    for (entry, cited) in [
+        ("\u{E8}.bin", "\u{E9}.bin"),
+        ("e\u{300}.bin", "\u{E9}.bin"),
+        ("\u{E8}.bin", "e\u{301}.bin"),
+        ("Pok\u{E9}\u{E9}.bin", "Pok\u{E9}.bin"),
+        ("\u{30B2}.bin", "\u{E9}.bin"),
+    ] {
+        let files = pairs(&[(entry, entry)]);
+        let refused = rewrite_cue(&sheet(cited.as_bytes()), &files);
+        assert!(refused.is_err(), "{cited} taken for {entry}");
+    }
+    // Only the name that lost its bytes may stand for the cited one.
+    let files = pairs(&[("\u{E8}.bin", "1"), ("\u{FFFD}.bin", "2")]);
+    let out = rewrite_cue(&sheet("\u{E9}.bin".as_bytes()), &files).unwrap();
+    assert_eq!(out.cited, [1]);
+}
+
+#[test]
+fn an_absent_ascii_name_is_still_refused() {
+    for entry in ["gam\u{FFFD}.bin", "game\u{301}.bin", "\u{FFFD}.bin"] {
+        let files = pairs(&[(entry, entry)]);
+        assert!(rewrite_cue(&sheet(b"game.bin"), &files).is_err(), "{entry}");
+    }
+    // Nor does an accented name match a plain one.
+    let files = pairs(&[("game.bin", "game.bin")]);
+    assert!(rewrite_cue(&sheet("gam\u{E9}.bin".as_bytes()), &files).is_err());
+}
+
 // ---- the scan ----
 
 #[test]

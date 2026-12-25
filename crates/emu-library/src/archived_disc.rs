@@ -313,7 +313,77 @@ fn is_file_line(line: &str) -> bool {
     words.next().is_some_and(|w| w.eq_ignore_ascii_case("FILE")) && words.next().is_some()
 }
 
-/// The file a `FILE` line names: same name, else same name whatever the case.
+/// Stands for a run of non-ASCII characters in [`folded`].
+const UNKNOWN: char = '\u{FFFD}';
+
+/// `name` in lower case, every run of non-ASCII characters as one [`UNKNOWN`]. A `.zip` without the UTF-8 flag keeps
+/// DOS bytes (cp437, cp850), listed as U+FFFD, and macOS writes an accented letter as the letter and a combining mark.
+fn folded(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii() {
+            out.push(c.to_ascii_lowercase());
+            continue;
+        }
+        // The letter before a combining mark is part of the accented letter.
+        if matches!(c, '\u{300}'..='\u{36F}') && out.ends_with(|p: char| p.is_ascii_alphabetic()) {
+            out.pop();
+        }
+        if !out.ends_with(UNKNOWN) {
+            out.push(UNKNOWN);
+        }
+    }
+    out
+}
+
+/// (combining mark, letters it goes on, the composed letters in the same order): the accented Latin letters. A name
+/// decomposed beyond these is refused rather than guessed.
+const ACCENTS: &[(char, &str, &str)] = &[
+    ('\u{300}', "AEIOUaeiou", "ÀÈÌÒÙàèìòù"),
+    (
+        '\u{301}',
+        "ACEINORSUYZaceinorsuyz",
+        "ÁĆÉÍŃÓŔŚÚÝŹáćéíńóŕśúýź",
+    ),
+    ('\u{302}', "AEIOUaeiou", "ÂÊÎÔÛâêîôû"),
+    ('\u{303}', "ANOano", "ÃÑÕãñõ"),
+    ('\u{304}', "AEIOUaeiou", "ĀĒĪŌŪāēīōū"),
+    ('\u{306}', "AGag", "ĂĞăğ"),
+    ('\u{307}', "EIZez", "ĖİŻėż"),
+    ('\u{308}', "AEIOUYaeiouy", "ÄËÏÖÜŸäëïöüÿ"),
+    ('\u{30A}', "AUau", "ÅŮåů"),
+    ('\u{30B}', "OUou", "ŐŰőű"),
+    ('\u{30C}', "CDENRSTZcdenrstz", "ČĎĚŇŘŠŤŽčďěňřšťž"),
+    ('\u{327}', "CSTcst", "ÇŞŢçşţ"),
+    ('\u{328}', "AEae", "ĄĘąę"),
+];
+
+/// `name` with each letter of [`ACCENTS`] followed by its mark as one character, in lower case.
+fn composed(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        let joined = ACCENTS
+            .iter()
+            .find(|a| a.0 == c)
+            .and_then(|(_, plain, accented)| {
+                let letter = out.chars().next_back()?;
+                accented
+                    .chars()
+                    .nth(plain.chars().position(|p| p == letter)?)
+            });
+        match joined {
+            Some(joined) => {
+                out.pop();
+                out.push(joined);
+            }
+            None => out.push(c),
+        }
+    }
+    out.to_lowercase()
+}
+
+/// The file a `FILE` line names: same name, else same name whatever the case, else the only one that is it once
+/// composed, or that lost bytes to U+FFFD and may be it when non-ASCII characters are taken as unknown.
 fn cited_file(name: &str, files: &[(String, String)]) -> Result<usize, String> {
     fn base(path: &str) -> &str {
         path.rsplit(['/', '\\']).next().unwrap_or(path)
@@ -327,6 +397,20 @@ fn cited_file(name: &str, files: &[(String, String)]) -> Result<usize, String> {
             files
                 .iter()
                 .position(|(entry, _)| base(entry).to_lowercase() == lower)
+        })
+        .or_else(|| {
+            let (lost, whole) = (folded(wanted), composed(wanted));
+            let mut alike = files
+                .iter()
+                .enumerate()
+                .filter(|(_, (entry, _))| {
+                    let entry = base(entry);
+                    // Two names read whole and different are two files.
+                    composed(entry) == whole || (entry.contains(UNKNOWN) && folded(entry) == lost)
+                })
+                .map(|(index, _)| index);
+            // Never a choice between two files.
+            alike.next().filter(|_| alike.next().is_none())
         })
         .ok_or_else(|| {
             let shown: String = wanted
