@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use emu_runtime::{
     ContentSpec, DiscEntry, DiscLookup, DiscSource, ExtractedDisc, FixedCue, MediaPolicy,
     MediaRules, MediaSet, PrepareOptions, PreparedLaunch, RuntimeError, UnprotectedCopy,
-    clear_zip_copies, extract_disc, find_disc, identity_request_for, prepare_launch,
-    reset_work_dir, resolve_game_identity, zip_copy_path,
+    clear_extracted_discs, clear_zip_copies, extract_disc, find_disc, identity_request_for,
+    prepare_launch, reset_work_dir, resolve_game_identity, zip_copy_path,
 };
 use test_dir::TestDir;
 
@@ -335,6 +335,65 @@ fn two_windows_play_the_same_cd() {
         assert!(is_free());
         play_cd(root, kind, &|| {}).unwrap();
         assert_eq!(cd_folders(root).len(), 1);
+    }
+}
+
+/// Neither to make room nor on request.
+#[test]
+fn a_window_does_not_delete_the_cd_of_the_other() {
+    for kind in ["zip", "7z"] {
+        let root = TestDir::new();
+        let root = root.path();
+        put_cd(root, kind);
+        let image = [7u8; 5000];
+        let bytes = sevenz::write(sevenz::Method::Lzma2, true, &[("New.iso", &image[..])], &[]);
+        let archive = root.join("New.7z");
+        fs::write(&archive, bytes).unwrap();
+        let options = PrepareOptions {
+            save_dir: root.join("saves"),
+            cache_dir: root.join("cache"),
+            state_dir: root.join("states"),
+            archive_cache_bytes: 5000,
+            unprotected: UnprotectedCopy::Refuse,
+            decode_gate: Arc::new(Mutex::new(())),
+        };
+        let source = DiscSource {
+            archive: &archive,
+            main: DiscEntry {
+                entry: "New.iso".into(),
+                size: 5000,
+                crc32: Some(crc32fast::hash(&image)),
+            },
+            tracks: Vec::new(),
+            fix_cue: None,
+        };
+        let never = AtomicBool::new(false);
+        // The size announced, then the one found out.
+        let extract_new = || {
+            let DiscLookup::Missing(offer) = find_disc(&source, &options, &never).unwrap() else {
+                panic!("already there");
+            };
+            let made = extract_disc(&source, &options, &mut |_| {}, &never).unwrap();
+            (offer.over_limit, made.over_limit)
+        };
+        let clear = || {
+            let cleared = clear_extracted_discs(&options.cache_dir).unwrap();
+            (cleared.removed, cleared.in_use)
+        };
+        let other = Window::run(root, "zz_second_window_with_a_cd", &[(CD_KIND, kind)]);
+        let played = cd_folders(root);
+        assert_eq!(played.len(), 1);
+        let (offered, found_out) = extract_new();
+        assert!(offered.is_some_and(|bytes| bytes > 5000));
+        assert_eq!(offered, found_out);
+        assert_eq!(cd_folders(root).len(), 2);
+        assert_eq!(clear(), (1, 1));
+        assert_eq!(cd_folders(root), played);
+        // Dead, it holds nothing any more.
+        other.kill();
+        assert_eq!(extract_new(), (None, None));
+        assert!(!cd_folders(root).contains(&played[0]));
+        assert_eq!(clear(), (1, 0));
     }
 }
 

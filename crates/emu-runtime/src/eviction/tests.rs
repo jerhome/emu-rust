@@ -9,6 +9,9 @@ use std::time::{Duration, SystemTime};
 use super::*;
 use crate::RuntimeError;
 use crate::crash::{BETWEEN_LOCKS, REFUSED_RENAMES, stopped_at};
+use crate::disc_copy::{
+    DiscEntry, DiscExtraction, DiscLookup, DiscOffer, DiscSource, extract_disc, find_disc,
+};
 use crate::identity::{
     GameIdentity, identity_request_for, relocate_identities, resolve_game_identity,
 };
@@ -112,14 +115,7 @@ impl Bench {
             Some(name) => GameIdentity::legacy(name, &self.saves(core)),
             None => self.identity(core, &spec),
         };
-        let options = PrepareOptions {
-            save_dir: self.root.path().join("saves"),
-            cache_dir: self.root.path().join("cache"),
-            state_dir: self.root.path().join("states"),
-            archive_cache_bytes: self.bytes,
-            unprotected: UnprotectedCopy::Refuse,
-            decode_gate: Arc::new(Mutex::new(())),
-        };
+        let options = self.options();
         let extensions = ["st", "m3u", "zip"].map(str::to_owned);
         let never = AtomicBool::new(false);
         prepare_launch(
@@ -131,6 +127,66 @@ impl Bench {
             &mut |_| {},
             &never,
         )
+    }
+
+    fn options(&self) -> PrepareOptions {
+        PrepareOptions {
+            save_dir: self.root.path().join("saves"),
+            cache_dir: self.root.path().join("cache"),
+            state_dir: self.root.path().join("states"),
+            archive_cache_bytes: self.bytes,
+            unprotected: UnprotectedCopy::Refuse,
+            decode_gate: Arc::new(Mutex::new(())),
+        }
+    }
+
+    /// Calls with the CD of `<name>.zip`, one file full of `fill`.
+    fn with_cd<T>(
+        &self,
+        name: &str,
+        fill: u8,
+        call: impl FnOnce(&DiscSource<'_>, &PrepareOptions, &AtomicBool) -> T,
+    ) -> T {
+        let data = [fill; DISK];
+        let zip = crate::content::tests::build_zip(&[(b"Disc.iso", &data, None)]);
+        let source = DiscSource {
+            archive: &self.rom("roms", &format!("{name}.zip"), &zip),
+            main: DiscEntry {
+                entry: "Disc.iso".into(),
+                size: DISK as u64,
+                crc32: Some(crc32fast::hash(&data)),
+            },
+            tracks: Vec::new(),
+            fix_cue: None,
+        };
+        call(&source, &self.options(), &AtomicBool::new(false))
+    }
+
+    fn extract_cd(&self, name: &str, fill: u8) -> DiscExtraction {
+        self.with_cd(name, fill, |source, options, cancel| {
+            extract_disc(source, options, &mut |_| {}, cancel).unwrap()
+        })
+    }
+
+    fn find_cd(&self, name: &str, fill: u8) -> DiscLookup {
+        self.with_cd(name, fill, |source, options, cancel| {
+            find_disc(source, options, cancel).unwrap()
+        })
+    }
+
+    fn offer(&self, name: &str, fill: u8) -> DiscOffer {
+        match self.find_cd(name, fill) {
+            DiscLookup::Missing(offer) => offer,
+            DiscLookup::Extracted(_) => panic!("already there"),
+        }
+    }
+
+    /// Extracted `age` seconds ago, played no more. Its folder.
+    fn played_cd(&self, name: &str, fill: u8, age: u64) -> PathBuf {
+        let made = self.extract_cd(name, fill);
+        let dir = made.disc.content().parent().unwrap().to_owned();
+        cd_used_at(&dir, workcopy::now_seconds() - age);
+        dir
     }
 
     fn launch(&self, core: &str, image: &Path) -> PreparedLaunch {
@@ -200,7 +256,7 @@ impl Bench {
             .filter(|path| fs::symlink_metadata(path).unwrap().is_dir())
             .map(|path| files(&path))
             .sum::<u64>();
-        folders + files(&self.cache(DOS).join("from-7z"))
+        folders + files(&self.cache(DOS).join("from-7z")) + files(&self.cache("archived.discs"))
     }
 
     /// One more disk makes the cache one byte too small.
@@ -228,6 +284,16 @@ impl Bench {
         fs::create_dir_all(self.states(core)).unwrap();
         fs::write(self.states(core).join(file), encode_state(&header, b"p")).unwrap();
     }
+}
+
+fn cd_used_at(dir: &Path, seconds: u64) {
+    let text = fs::read_to_string(dir.join("manifest")).unwrap();
+    let (head, _) = text.split_once("last_used\t").unwrap();
+    fs::write(
+        dir.join("manifest"),
+        format!("{head}last_used\t{seconds}\n"),
+    )
+    .unwrap();
 }
 
 fn dos_manifest(copy: &Path) -> PathBuf {
@@ -315,9 +381,8 @@ fn old_with(bench: &Bench, name: &str, bytes: &[u8]) -> PathBuf {
     dir
 }
 
-#[test]
-fn what_cannot_be_made_again_is_never_deleted() {
-    let cases: &[(&str, Protect)] = &[
+fn protected() -> Vec<(&'static str, Protect)> {
+    vec![
         ("written, same size", |b| {
             let mut data = vec![1; DISK];
             data[DISK - 1] = 9;
@@ -358,8 +423,12 @@ fn what_cannot_be_made_again_is_never_deleted() {
             drop(b.try_launch(ST, &images).unwrap());
             b.saves(ST).join("Old.disks")
         }),
-    ];
-    for (what, protect) in cases {
+    ]
+}
+
+#[test]
+fn what_cannot_be_made_again_is_never_deleted() {
+    for (what, protect) in protected() {
         let mut bench = Bench::new();
         let kept = protect(&bench);
         let before = names(&kept);
@@ -990,6 +1059,237 @@ fn the_copy_being_replaced_does_not_count() {
     bench.played(DOS, &game, 0);
     assert!(old.is_dir() && copy.is_file() && !WARNED.get());
     assert!(!own.exists() && !dead.exists() && making.is_file());
+}
+
+// ---- CDs -------------------------------------------------------------------------------------------------------
+
+/// A state holds the path of its CD, which comes back there.
+#[test]
+fn cds_are_in_the_same_list_even_with_a_state() {
+    let mut bench = Bench::new();
+    let dos = bench.played(DOS, &bench.game("A", 1), 1000);
+    let cd = bench.played_cd("Cd", 2, 700);
+    for core in [ST, "genesis_plus_gx"] {
+        bench.state(core, "Cd.state0", None);
+        bench.state(core, "Disc.state0", None);
+    }
+    let floppy = bench.played(ST, &bench.game("B", 3), 500);
+    bench.one_too_many();
+    bench.played(ST, &bench.game("C", 4), 0);
+    assert!(!dos.exists() && cd.is_dir() && floppy.is_dir());
+    bench.one_too_many();
+    bench.played(ST, &bench.game("D", 5), 0);
+    assert!(!cd.exists() && floppy.is_dir());
+    // It needs room too, and is found at the same place.
+    bench.one_too_many();
+    assert_eq!(bench.offer("Cd", 2).over_limit, None);
+    assert_eq!(bench.played_cd("Cd", 2, 10), cd);
+    assert!(cd.is_dir() && !floppy.exists());
+    // The oldest of the CDs first.
+    let next = bench.played_cd("Next", 6, 5);
+    bench.bytes = u64::MAX;
+    assert_eq!(bench.played_cd("Cd", 2, 1), cd);
+    bench.bytes = size_of(cd.clone()) + size_of(next.clone()) + DISK as u64 - 1;
+    for name in ["C", "D"] {
+        fs::remove_dir_all(bench.saves(ST).join(format!("{name}.disks"))).unwrap();
+    }
+    bench.extract_cd("Last", 7);
+    assert!(cd.is_dir() && !next.exists());
+}
+
+#[test]
+fn a_cd_being_played_is_kept_and_said_to_exceed_the_cache() {
+    let mut bench = Bench::new();
+    let playing = bench.extract_cd("Cd", 1).disc;
+    let cd = playing.content().parent().unwrap().to_owned();
+    cd_used_at(&cd, 1);
+    let recent = bench.played_cd("Recent", 2, 10);
+    bench.one_too_many();
+    assert_eq!(bench.offer("New", 3).over_limit, None);
+    let made = bench.extract_cd("New", 3);
+    assert_eq!(made.over_limit, None);
+    assert!(cd.is_dir() && !recent.exists());
+    // Two that stay.
+    bench.bytes = DISK as u64 + 10;
+    let new = made.disc.content().parent().unwrap().to_owned();
+    let kept = size_of(cd.clone()) + size_of(new.clone()) + DISK as u64;
+    assert_eq!(bench.offer("Next", 4).over_limit, Some(kept));
+    let next = bench.extract_cd("Next", 4);
+    assert_eq!(next.over_limit, Some(kept));
+    assert!(cd.is_dir() && new.is_dir());
+    drop((playing, made, next));
+    assert_eq!(bench.offer("Last", 5).over_limit, None);
+    assert_eq!(bench.extract_cd("Last", 5).over_limit, None);
+    assert_eq!(names(&bench.cache("archived.discs")).len(), 5 + 1);
+}
+
+/// Whatever protected them in 8.1.0 still does.
+#[test]
+fn a_cd_never_takes_the_place_of_protected_floppies() {
+    let mut cases = protected();
+    cases.push(("a savestate", |b| {
+        let dir = old(b);
+        b.state(ST, "Old.state0", None);
+        dir
+    }));
+    cases.push(("a savestate of another name", |b| {
+        let dir = old(b);
+        b.state(ST, "Else.state4", Some(WorkNote::of(&dir).as_str()));
+        dir
+    }));
+    cases.push(("a state that cannot be read", |b| {
+        let dir = old(b);
+        fs::create_dir_all(b.states(ST).join("Else.state0")).unwrap();
+        dir
+    }));
+    cases.push(("no registry", |b| {
+        let dir = old(b);
+        fs::remove_file(b.saves(ST).join(".emu-rust-games")).unwrap();
+        dir
+    }));
+    for (what, protect) in cases {
+        let mut bench = Bench::new();
+        let kept = protect(&bench);
+        let before = names(&kept);
+        let older = bench.played_cd("Older", 8, 5);
+        // The CD goes, though it is the most recent.
+        bench.bytes = size_of(kept.clone()) + DISK as u64;
+        assert_eq!(bench.extract_cd("New", 9).over_limit, None, "{what}");
+        assert!(!older.exists(), "{what}");
+        assert_eq!(names(&kept), before, "{what}");
+        // Even that would not do.
+        bench.bytes -= 1;
+        let next = bench.extract_cd("Next", 10);
+        let expected = size_of(kept.clone()) + DISK as u64;
+        assert_eq!(next.over_limit, Some(expected), "{what}");
+        assert_eq!(names(&kept), before, "{what}");
+    }
+}
+
+/// An estimate: only the lock, the registry and the states are looked at.
+#[test]
+fn the_offer_does_not_read_the_floppies_again() {
+    let mut bench = Bench::new();
+    let dir = old_with(&bench, "Disk.st", &[9; DISK]);
+    bench.bytes = DISK as u64 + 10;
+    let kept = Some(size_of(dir) + DISK as u64);
+    assert_eq!(bench.offer("New", 1).over_limit, None);
+    bench.state(ST, "Old.state0", None);
+    assert_eq!(bench.offer("New", 1).over_limit, kept);
+    fs::remove_file(bench.states(ST).join("Old.state0")).unwrap();
+    assert_eq!(bench.extract_cd("New", 1).over_limit, kept);
+}
+
+/// All that stays is counted, not only what was looked at before it was too much.
+#[test]
+fn what_exceeds_the_cache_is_counted_to_the_end() {
+    let mut bench = Bench::new();
+    let mut kept = DISK as u64;
+    for (n, name) in ["A", "B", "C"].into_iter().enumerate() {
+        let dir = bench.played(ST, &bench.game(name, n as u8), 1000 - n as u64);
+        bench.state(ST, &format!("{name}.state0"), None);
+        kept += size_of(dir);
+    }
+    let free = bench.played(ST, &bench.game("Free", 7), 1);
+    bench.bytes = DISK as u64 + 10;
+    assert_eq!(bench.offer("New", 8).over_limit, Some(kept));
+    assert_eq!(bench.extract_cd("New", 8).over_limit, Some(kept));
+    assert!(free.is_dir(), "for nothing");
+}
+
+/// What dead processes left goes with the extraction, not before the user has agreed.
+#[test]
+fn the_offer_deletes_nothing_and_does_not_count_what_is_dead() {
+    let mut bench = Bench::new();
+    let make = |dir: PathBuf| {
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Disk.st"), [5; DISK]).unwrap();
+        dir
+    };
+    let discs = bench.cache("archived.discs");
+    let from_7z = bench.cache(DOS).join("from-7z");
+    fs::create_dir_all(&from_7z).unwrap();
+    let temporary = from_7z.join(".Dead.zip.tmp-1");
+    fs::write(&temporary, [5; DISK]).unwrap();
+    let dead = [
+        make(bench.saves(ST).join(".Gone.disks.evicted-1-0")),
+        make(bench.saves(ST).join(".Dead.new-1")),
+        make(discs.join(".0a0a0a0a-5.evicted-7-0")),
+        make(discs.join(".0a0a0a0a-5.new-7")),
+        temporary,
+    ];
+    let live = make(discs.join(".0b0b0b0b-6.new-7"));
+    let lock = File::create(discs.join(".0b0b0b0b-6.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let kept = 2 * DISK as u64;
+    bench.bytes = kept - 1;
+    assert_eq!(bench.offer("New", 1).over_limit, Some(kept));
+    bench.bytes = kept;
+    assert_eq!(bench.offer("New", 1).over_limit, None);
+    assert!(dead.iter().all(|path| path.exists()));
+    assert_eq!(bench.extract_cd("New", 1).over_limit, None);
+    assert!(!dead.iter().any(|path| path.exists()) && live.is_dir());
+}
+
+#[test]
+fn a_cd_without_manifest_has_the_age_of_its_folder() {
+    let mut bench = Bench::new();
+    let recent = bench.played_cd("Recent", 1, 1000);
+    let damaged = bench.played_cd("Damaged", 2, 0);
+    fs::write(damaged.join("manifest"), b"x").unwrap();
+    bench.one_too_many();
+    let _playing = bench.extract_cd("New", 3);
+    assert!(!recent.exists() && damaged.is_dir());
+    bench.one_too_many();
+    bench.extract_cd("Next", 4);
+    assert!(!damaged.exists());
+}
+
+#[test]
+fn a_cd_that_cannot_be_deleted_is_untouched_and_the_next_one_goes() {
+    for strange in [false, true] {
+        let mut bench = Bench::new();
+        let held = bench.played_cd("Held", 1, 1000);
+        let next = bench.played_cd("Next", 2, 500);
+        if strange {
+            // Something nobody of us put there.
+            fs::create_dir(held.join("folder")).unwrap();
+        } else {
+            // A file open in another program, on Windows.
+            REFUSED_RENAMES.set(10);
+        }
+        let before = names(&held);
+        bench.one_too_many();
+        assert_eq!(bench.extract_cd("New", 3).over_limit, None);
+        assert_eq!(REFUSED_RENAMES.get(), 0);
+        assert_eq!(names(&held), before);
+        assert!(!next.exists());
+    }
+}
+
+#[test]
+fn a_kill_while_a_cd_goes_leaves_it_whole_or_gone() {
+    for at in 1.. {
+        let mut bench = Bench::new();
+        let cd = bench.played_cd("Old", 1, 1000);
+        bench.bytes = DISK as u64 + 10;
+        let (done, _) = stopped_at(at, || drop(bench.extract_cd("New", 2)));
+        assert!(!(done.is_some() && cd.exists()));
+        if cd.exists() {
+            let found = bench.find_cd("Old", 1);
+            assert!(matches!(found, DiscLookup::Extracted(_)), "killed at {at}");
+        }
+        bench.bytes = u64::MAX;
+        bench.extract_cd("New", 2);
+        let left = names(&bench.cache("archived.discs"));
+        let folders = left.iter().filter(|n| !n.ends_with(".lock"));
+        let hidden = folders.filter(|n| n.starts_with('.')).count();
+        assert_eq!(hidden, 0, "killed at {at}: {left:?}");
+        if done.is_some() {
+            assert!(at > 10, "{at} steps only");
+            return;
+        }
+    }
 }
 
 // ---- identities ------------------------------------------------------------------------------------------------

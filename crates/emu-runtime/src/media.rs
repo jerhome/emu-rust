@@ -851,6 +851,7 @@ impl<'a> Stage<'a> {
         match (self.means.room, self.jobs.iter().find(from_7z)) {
             (Some(room), Some(job)) => room
                 .make(self.reserved, 0, Some(&self.work_dir), self.means.cancel)
+                .map(drop)
                 .map_err(|e| extraction_error(&job.source, e)),
             _ => Ok(()),
         }

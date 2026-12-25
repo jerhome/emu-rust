@@ -768,6 +768,171 @@ fn a_cue_that_cannot_be_used_is_said_with_its_archive() {
     }
 }
 
+/// Windows and the names on disk ignore spaces and dots at the end.
+#[test]
+fn a_cue_is_known_by_its_name_on_disk() {
+    let big = vec![b' '; 64 * 1024 + 1];
+    let track = ("Track 1.bin", &b"first"[..]);
+    let any = |_: &[u8], _: &[(String, String)]| {
+        Ok(FixedCue {
+            text: b"fixed".to_vec(),
+            cited: vec![0],
+        })
+    };
+    for kind in KINDS {
+        let bench = Bench::new();
+        let refused = |cue: (&str, &[u8]), fix: Option<&FixCue<'_>>| {
+            let archive = bench.put_cd(kind, &[cue, track]);
+            let entry = |(name, data): (&str, &[u8])| DiscEntry {
+                entry: name.to_owned(),
+                size: data.len() as u64,
+                crc32: Some(crc32fast::hash(data)),
+            };
+            let error = bench.refused_as(&DiscSource {
+                archive: &archive,
+                main: entry(cue),
+                tracks: vec![entry(track)],
+                fix_cue: fix,
+            });
+            assert!(matches!(error, RuntimeError::DiscSheet { .. }), "{error}");
+        };
+        for name in ["Game.cue ", "Game.cue.", "CD/Game.CUE. ."] {
+            refused((name, CUE), None);
+            refused((name, &big), Some(&any));
+        }
+        // Whatever its name, it is read whole.
+        refused(("Game.txt", &big), Some(&any));
+    }
+}
+
+/// Cut at the end, they would all have one name.
+#[test]
+fn long_names_stay_distinct_and_do_not_change() {
+    let title = "A very long title, ".repeat(8);
+    let [cue, first, second] = [".cue", " (Track 1).bin", " (Track 2).bin"]
+        .map(|end| format!("{}{end}", title.trim_end_matches([' ', ','])));
+    let sheet = format!("FILE \"{first}\" BINARY\nFILE \"{second}\" BINARY\n");
+    let in_folder = format!("CD/{first}");
+    let files: Files<'_> = &[
+        (&cue, sheet.as_bytes()),
+        (&in_folder, b"first"),
+        (&second, b"second track"),
+    ];
+    for kind in KINDS {
+        let bench = Bench::new();
+        let archive = bench.put_cd(kind, files);
+        let disc = bench.extract(&archive, files).unwrap();
+        let (dir, path) = (folder(&disc), disc.content().to_owned());
+        let made = names(&dir);
+        assert_eq!(made.len(), 4, "{made:?}");
+        assert!(made.iter().all(|name| name.len() <= 120), "{made:?}");
+        assert_eq!(path.extension().unwrap(), "cue");
+        let mut tracks: Vec<Vec<u8>> = made
+            .iter()
+            .filter(|name| name.ends_with(".bin"))
+            .map(|name| fs::read(dir.join(name)).unwrap())
+            .collect();
+        tracks.sort();
+        assert_eq!(tracks, [&b"first"[..], b"second track"]);
+        drop(disc);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(bench.extract(&archive, files).unwrap().content(), path);
+        assert_eq!(names(&dir), made);
+
+        // One long name in two folders is still one name.
+        let twice = format!("Other/{first}");
+        let files: Files<'_> = &[("Game.cue", CUE), (&in_folder, b"1"), (&twice, b"2")];
+        let bench = Bench::new();
+        let archive = bench.put_cd(kind, files);
+        let error = bench.refused(&archive, files);
+        assert!(
+            matches!(error, RuntimeError::UnrepresentableName(_)),
+            "{error}"
+        );
+    }
+}
+
+/// Names written by a DOS or an old Windows program: the archive does not say how to read them (no UTF-8 flag). No core
+/// is handed a name with a replacement character.
+#[test]
+fn unreadable_letters_become_underscores_on_disk() {
+    let put = |bench: &Bench, names: [&[u8]; 3]| {
+        let data: [&[u8]; 3] = [b"any", b"first", b"second track"];
+        let entries = [0, 1, 2].map(|k| (names[k], data[k], None));
+        let archive = bench.put("Game.zip", &crate::content::tests::build_zip(&entries));
+        let [main, first, second] = [0, 1, 2].map(|k| DiscEntry {
+            entry: String::from_utf8_lossy(names[k]).into_owned(),
+            size: data[k].len() as u64,
+            crc32: Some(crc32fast::hash(data[k])),
+        });
+        (archive, main, vec![first, second])
+    };
+    // The names on disk, once extracted, deleted, then extracted again.
+    let extracted = |names_in: [&[u8]; 3]| {
+        let bench = Bench::new();
+        let (archive, main, tracks) = put(&bench, names_in);
+        let given = RefCell::new(Vec::new());
+        let fix = |_: &[u8], tracks: &[(String, String)]| {
+            *given.borrow_mut() = tracks.to_vec();
+            Ok(FixedCue {
+                text: b"fixed".to_vec(),
+                cited: vec![0, 1],
+            })
+        };
+        let entries: Vec<String> = tracks.iter().map(|t| t.entry.clone()).collect();
+        let source = DiscSource {
+            archive: &archive,
+            main,
+            tracks,
+            fix_cue: Some(&fix),
+        };
+        let disc = bench.extract_as(&source).unwrap();
+        let (dir, path) = (folder(&disc), disc.content().to_owned());
+        let made = names(&dir);
+        assert!(!made.iter().any(|n| n.contains('\u{FFFD}')), "{made:?}");
+        drop(disc);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(bench.extract_as(&source).unwrap().content(), path);
+        assert_eq!(names(&dir), made);
+        // The caller still gets the names of the archive.
+        let given = given.into_inner();
+        assert!(given.iter().map(|(entry, _)| entry).eq(&entries));
+        let [first, second] = [0, 1].map(|k| given[k].1.clone());
+        assert_eq!(fs::read(dir.join(&first)).unwrap(), b"first");
+        assert_eq!(fs::read(dir.join(&second)).unwrap(), b"second track");
+        [
+            path.file_name().unwrap().to_str().unwrap().into(),
+            first,
+            second,
+        ]
+    };
+    assert_eq!(
+        extracted([
+            b"CD/\x90t\x82.cue",
+            b"CD/Piste \x82 1.bin",
+            b"Piste \x82 2.bin"
+        ]),
+        ["_t_.cue", "Piste _ 1.bin", "Piste _ 2.bin"]
+    );
+    // One name for two: the one that was changed is marked, whichever comes first.
+    let [_, plain, marked] = extracted([b"Game.cue", b"Piste _.bin", b"PISTE \x82.bin"]);
+    assert_eq!(plain, "Piste _.bin");
+    assert!(marked.starts_with("PISTE _~") && marked.ends_with(".bin"));
+    let [_, first, second] = extracted([b"Game.cue", b"PISTE \x82.bin", b"Piste _.bin"]);
+    assert_eq!([&first, &second], [&marked, &plain]);
+    let [_, first, second] = extracted([b"Game.cue", b"Piste _\x82.bin", b"Piste \x82_.bin"]);
+    assert_ne!(first, second);
+
+    // The archive itself has one name for both: nothing tells them apart.
+    let bench = Bench::new();
+    let (archive, main, tracks) = put(&bench, [b"Game.cue", b"Piste \x82.bin", b"Piste \x8A.bin"]);
+    let error = bench.refused_as(&source(&archive, main, tracks));
+    assert!(
+        matches!(error, RuntimeError::UnrepresentableName(_)),
+        "{error}"
+    );
+}
+
 // ---- interruptions -------------------------------------------------------------------------------------------
 
 #[test]
@@ -1069,6 +1234,180 @@ fn without_a_lock_the_cd_is_played_and_nothing_is_deleted() {
     );
 }
 
+/// Another window extracts the same CD and plays it, while this one was still extracting.
+#[test]
+fn without_a_lock_a_cd_made_meanwhile_is_not_replaced() {
+    let bench = Bench::new();
+    let archive = bench.put_cd(Kind::Zip, CD);
+    let disc = bench.extract(&archive, CD).unwrap();
+    let (dir, name) = (folder(&disc), key(&disc));
+    drop(disc);
+    fs::remove_dir_all(&dir).unwrap();
+    let lock = lock_file(&bench.dir(), &name);
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let other = |cue: &[u8], tracks: &[(String, String)]| {
+        assert_is_cd(&bench.extract(&archive, CD).unwrap());
+        fs::write(dir.join("Track 1.bin"), b"MARK!").unwrap();
+        fix(cue, tracks)
+    };
+    let (main, tracks) = wanted(CD);
+    let source = DiscSource {
+        archive: &archive,
+        main,
+        tracks,
+        fix_cue: Some(&other),
+    };
+    let disc = bench.extract_as(&source).unwrap();
+    assert_eq!(folder(&disc), dir);
+    assert_eq!(fs::read(dir.join("Track 1.bin")).unwrap(), b"MARK!");
+    assert_eq!(visible(&bench.dir()), [name]);
+}
+
+// ---- deleted on request --------------------------------------------------------------------------------------
+
+/// What a process that is no more, or another one, has there.
+fn leave(bench: &Bench, name: &str) -> PathBuf {
+    let dir = bench.dir().join(name);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("Track 1.bin"), [1; 100]).unwrap();
+    dir
+}
+
+#[test]
+fn all_the_cds_go_except_those_in_use() {
+    let bench = Bench::new();
+    let cache = &bench.options.cache_dir;
+    assert_eq!(extracted_discs(cache), DiscsUsage::default());
+    assert_eq!(
+        clear_extracted_discs(cache).unwrap(),
+        DiscsCleared::default()
+    );
+    assert!(!cache.exists());
+    let playing = bench.extract(&bench.put_cd(Kind::Zip, CD), CD).unwrap();
+    let idle = bench.extract(&bench.put_cd(Kind::Zip, OTHER), OTHER);
+    let idle = folder(&idle.unwrap());
+    for name in [
+        "notes",
+        ".0A0A0A0A-5.new-7",
+        ".0a0a0a0a-5.new-7",
+        ".0a0a0a0a-5.evicted-7-0",
+        ".0b0b0b0b-6.new-7",
+    ] {
+        leave(&bench, name);
+    }
+    fs::write(bench.dir().join("0c0c0c0c-7"), b"mine").unwrap();
+    let making = holds(&lock_file(&bench.dir(), "0b0b0b0b-6"), false);
+    let size = |dir: &Path| size_of(dir.to_owned());
+    let (played, freed) = (size(&folder(&playing)), size(&idle));
+    let usage = extracted_discs(cache);
+    assert_eq!((usage.discs, usage.bytes), (2, played + freed + 300));
+
+    let cleared = clear_extracted_discs(cache).unwrap();
+    assert_eq!((cleared.removed, cleared.in_use), (1, 2));
+    assert_eq!(cleared.freed, freed + 200);
+    assert_is_cd(&playing);
+    let name = key(&playing);
+    let mut left = vec![&*name, ".0A0A0A0A-5.new-7", ".0b0b0b0b-6.new-7"];
+    left.extend(["0c0c0c0c-7", "notes"]);
+    left.sort();
+    assert_eq!(visible(&bench.dir()), left);
+
+    drop((playing, making));
+    let cleared = clear_extracted_discs(cache).unwrap();
+    assert_eq!((cleared.removed, cleared.in_use), (1, 0));
+    assert_eq!(cleared.freed, played + 100);
+    assert_eq!(extracted_discs(cache), DiscsUsage::default());
+    assert_eq!(
+        visible(&bench.dir()),
+        [".0A0A0A0A-5.new-7", "0c0c0c0c-7", "notes"]
+    );
+    assert!(lock_file(&bench.dir(), &name).is_file(), "never deleted");
+}
+
+#[test]
+fn a_cd_that_cannot_go_does_not_stop_the_others() {
+    let bench = Bench::new();
+    let cache = &bench.options.cache_dir;
+    let stuck = folder(&bench.extract(&bench.put_cd(Kind::Zip, CD), CD).unwrap());
+    let name = stuck.file_name().unwrap().to_str().unwrap().to_owned();
+    let other = || {
+        let made = bench.extract(&bench.put_cd(Kind::Zip, OTHER), OTHER);
+        folder(&made.unwrap())
+    };
+    // No lock: another window may be playing it.
+    let lock = lock_file(&bench.dir(), &name);
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let gone = other();
+    clear_extracted_discs(cache).unwrap_err();
+    assert!(!gone.exists());
+    assert_eq!(names(&stuck).len(), 4);
+    fs::remove_dir(&lock).unwrap();
+    // Something nobody of us put there.
+    fs::create_dir(stuck.join("folder")).unwrap();
+    let gone = other();
+    clear_extracted_discs(cache).unwrap_err();
+    assert!(!gone.exists());
+    assert_eq!(names(&stuck).len(), 5);
+    fs::remove_dir(stuck.join("folder")).unwrap();
+    // A file open in another program, on Windows.
+    REFUSED_RENAMES.set(u32::MAX);
+    let cleared = clear_extracted_discs(cache);
+    REFUSED_RENAMES.set(0);
+    let expected = DiscsCleared {
+        in_use: 1,
+        ..DiscsCleared::default()
+    };
+    assert_eq!(cleared.unwrap(), expected);
+    let archive = bench.put_cd(Kind::Zip, CD);
+    assert_is_cd(&bench.found(&archive, CD).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_goes_through_a_link() {
+    use std::os::unix::fs::symlink;
+    let bench = Bench::new();
+    let cache = &bench.options.cache_dir;
+    let dir = folder(&bench.extract(&bench.put_cd(Kind::Zip, CD), CD).unwrap());
+    let mine = bench.root.path().join("mine");
+    fs::rename(&dir, &mine).unwrap();
+    symlink(&mine, &dir).unwrap();
+    let cleared = clear_extracted_discs(cache).unwrap();
+    assert_eq!(cleared, DiscsCleared::default());
+    assert_eq!(extracted_discs(cache), DiscsUsage::default());
+    // The folder of all of them.
+    let away = bench.root.path().join("away");
+    fs::remove_file(&dir).unwrap();
+    fs::rename(&mine, &dir).unwrap();
+    fs::rename(bench.dir(), &away).unwrap();
+    symlink(&away, bench.dir()).unwrap();
+    clear_extracted_discs(cache).unwrap_err();
+    assert_eq!(extracted_discs(cache), DiscsUsage::default());
+    assert_eq!(names(&away.join(dir.file_name().unwrap())).len(), 4);
+}
+
+#[test]
+fn a_kill_while_deleting_hides_nothing_for_good() {
+    for at in 1.. {
+        let bench = Bench::new();
+        let archive = bench.put_cd(Kind::Zip, CD);
+        drop(bench.extract(&archive, CD).unwrap());
+        let cache = &bench.options.cache_dir;
+        let (done, steps) = stopped_at(at, || clear_extracted_discs(cache).unwrap());
+        if let Some(disc) = bench.found(&archive, CD) {
+            assert_is_cd(&disc);
+        }
+        clear_extracted_discs(cache).unwrap();
+        assert_eq!(visible(&bench.dir()), [""; 0], "killed at {at}");
+        if done.is_some() {
+            assert!(steps >= 5, "{steps}");
+            break;
+        }
+    }
+}
+
 /// A `.zip` does not wait for the `.7z` that the scan reads.
 #[test]
 fn only_a_7z_waits_for_the_gate() {
@@ -1109,7 +1448,7 @@ fn an_empty_entry_is_extracted() {
     assert_eq!(fs::read(folder(&disc).join("Track 2.bin")).unwrap(), b"");
 }
 
-/// It counts with the other copies, though it is not deleted to make room yet.
+/// Those deleted to make room for other copies are in `eviction/tests.rs`.
 #[test]
 fn a_cd_makes_older_copies_go() {
     let mut bench = Bench::new();

@@ -7,6 +7,7 @@
 //! inherited `<save_name>.srm` of a homonym (atomic, only when absent). Nothing is ever renamed, moved or deleted.
 
 use std::collections::hash_map::{self, HashMap};
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -31,8 +32,8 @@ pub struct GameIdentity {
     pub save_name: String,
     /// 1 = bare name (`save_name == base_name()`).
     pub index: u32,
-    /// `GET_SAVE_DIRECTORY`: `<saves>/<core_id>/` for index 1, `<saves>/<core_id>/<save_name>/` otherwise or
-    /// whatever the index under [`SaveScope::Game`].
+    /// `GET_SAVE_DIRECTORY`: `<saves>/<core_id>/` for index 1, `<saves>/<core_id>/<save_name>/` otherwise,
+    /// whatever the index under [`SaveScope::Game`] or for a CD of an archive that has another name than its saves.
     pub core_save_dir: PathBuf,
     /// Set only by the launch that attributed the name (or found the registry unusable).
     pub notice: Option<IdentityNotice>,
@@ -91,9 +92,13 @@ pub struct IdentityRequest<'a> {
     /// User `.m3u`, else first image, else the file (the archive for a zip); a CD's `.cue` / `.chd` / `.iso`; the
     /// folder of a game folder (fingerprinted by its file list, design v4.0 §10 n° 4).
     pub primary: Option<&'a Path>,
-    /// [`SaveScope::Game`]: `core_save_dir` is the per-game sub-folder for every game. Set by the caller
-    /// after [`identity_request_for`], which leaves [`SaveScope::Core`].
+    /// [`SaveScope::Game`]: `core_save_dir` is the per-game sub-folder for every game. [`identity_request_for`] gives
+    /// [`SaveScope::Core`]; the caller then applies the scope of the core with [`Self::widen_scope`].
     pub scope: SaveScope,
+    /// Name, without extension, of the file taken out of an archive that the core gets: some cores name files after
+    /// it. Two archives that each hold a `disc.cue` would share them, so they get the per-game sub-folder, unless it is
+    /// the `save_name`, which no other game has. Compared once that one is known: an archive renamed since keeps it.
+    inner_name: Option<&'a OsStr>,
 }
 
 impl GameIdentity {
@@ -141,25 +146,28 @@ impl IdentityRequest<'_> {
     pub fn fallback_identity(&self) -> GameIdentity {
         let base = game_name_from_str(&self.base_name);
         let mut identity = GameIdentity::legacy(&base, self.saves_core_dir);
-        identity.core_save_dir = core_save_dir(self.saves_core_dir, &base, 1, self.scope);
+        identity.core_save_dir = self.core_save_dir(&base, 1);
         identity
     }
 
-    /// Applies the scope of the core without narrowing the one the content asked for.
+    /// `GET_SAVE_DIRECTORY` of a game: the per-game sub-folder for a homonym, for every game under
+    /// [`SaveScope::Game`] (`no-game/` without content), and for a file of another name than its saves.
+    fn core_save_dir(&self, save_name: &str, index: u32) -> PathBuf {
+        let shared = index <= 1
+            && self.scope == SaveScope::Core
+            && self.inner_name.is_none_or(|inner| inner == save_name);
+        if shared {
+            self.saves_core_dir.to_path_buf()
+        } else {
+            self.saves_core_dir.join(save_name)
+        }
+    }
+
+    /// Applies the scope of the core without narrowing the one already asked for.
     pub fn widen_scope(&mut self, scope: SaveScope) {
         if scope == SaveScope::Game {
             self.scope = scope;
         }
-    }
-}
-
-/// `GET_SAVE_DIRECTORY` of a game: the per-game sub-folder for a homonym, or for every game under
-/// [`SaveScope::Game`] (`no-game/` without content).
-fn core_save_dir(saves_core_dir: &Path, save_name: &str, index: u32, scope: SaveScope) -> PathBuf {
-    if index <= 1 && scope == SaveScope::Core {
-        saves_core_dir.to_path_buf()
-    } else {
-        saves_core_dir.join(save_name)
     }
 }
 
@@ -193,21 +201,17 @@ pub fn identity_request_for<'a>(
             (game_name_from_path(archive), Some(archive.as_path()))
         }
     };
-    let scope = match spec {
-        // Some cores name files after the `.cue`: two archives that each hold a `disc.cue` would share them.
-        ContentSpec::ArchivedDisc { archive, disc }
-            if disc.content().file_stem() != archive.file_stem() =>
-        {
-            SaveScope::Game
-        }
-        _ => SaveScope::Core,
+    let inner_name = match spec {
+        ContentSpec::ArchivedDisc { disc, .. } => disc.content().file_stem(),
+        _ => None,
     };
     IdentityRequest {
         saves_core_dir,
         states_core_dir,
         base_name,
         primary,
-        scope,
+        scope: SaveScope::Core,
+        inner_name,
     }
 }
 
@@ -330,7 +334,7 @@ pub fn resolve_game_identity(req: &IdentityRequest<'_>) -> Result<GameIdentity, 
     Ok(GameIdentity {
         save_name: e.save_name.clone(),
         index: e.index,
-        core_save_dir: core_save_dir(saves, &e.save_name, e.index, req.scope),
+        core_save_dir: req.core_save_dir(&e.save_name, e.index),
         notice,
         base,
         fingerprint: Some(Fingerprint {

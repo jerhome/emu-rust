@@ -12,18 +12,18 @@ use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use zip::result::ZipError;
 use zip::{CompressionMethod, ZipArchive};
 
 use crate::archive::{ArchiveError, MAX_7Z_ENTRIES};
 use crate::content::{
-    ArchiveEntry, Limits, MAX_ARCHIVE_ENTRIES, OpenFailure, entry_file_name, open_archive_file,
+    ArchiveEntry, Limits, MAX_ARCHIVE_ENTRIES, OpenFailure, entry_file_names, open_archive_file,
 };
 use crate::crash;
 use crate::error::RuntimeError;
-use crate::eviction::{Room, size_of};
+use crate::eviction::{Purpose, Room, size_of};
 use crate::media::{has_ext, sweep};
 use crate::prepare::{COPIES_WAIT, Means, PrepareOptions, PrepareProgress, extraction_error};
 use crate::saves::{FileMode, read_bounded, sync_dir, write_atomic};
@@ -135,8 +135,8 @@ pub struct DiscExtraction {
 /// Looks for the CD in the cache. Reads the list of the archive, or all of it when it gives no CRC32 for a file of the CD.
 ///
 /// Blocks, first while a `.7z` is being decoded (`decode_gate`), then 10 s at most while another window extracts the
-/// same CD ([`RuntimeError::WorkingCopiesInUse`]): call it from a worker thread. Nothing is written but the lock and the
-/// date of the last use. A CD larger than the whole cache is refused here ([`RuntimeError::CacheTooSmall`]).
+/// same CD ([`RuntimeError::WorkingCopiesInUse`]): call it from a worker thread. Nothing is written but the locks and
+/// the date of the last use, nothing is deleted. A CD larger than the whole cache is refused here ([`RuntimeError::CacheTooSmall`]).
 ///
 /// Set `cancel` from any thread: see [`RuntimeError::is_cancelled`].
 pub fn find_disc(
@@ -159,6 +159,76 @@ pub fn extract_disc(
     cancel: &AtomicBool,
 ) -> Result<DiscExtraction, RuntimeError> {
     extract_within(source, options, DiscLimits::DEFAULT, progress, cancel)
+}
+
+/// Result of [`extracted_discs`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiscsUsage {
+    pub discs: u32,
+    /// What they take, with those being extracted or deleted.
+    pub bytes: u64,
+}
+
+/// The CDs of the cache. Reads the folders only, but blocks: not for the interface thread.
+pub fn extracted_discs(cache_dir: &Path) -> DiscsUsage {
+    let mut usage = DiscsUsage::default();
+    for (path, name) in our_folders(&cache_dir.join(FOLDER)).unwrap_or_default() {
+        usage.discs += u32::from(is_key(&name));
+        usage.bytes = usage.bytes.saturating_add(size_of(path));
+    }
+    usage
+}
+
+/// Result of [`clear_extracted_discs`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiscsCleared {
+    pub removed: u32,
+    /// Bytes, those of what dead processes left included.
+    pub freed: u64,
+    /// Kept: played or being extracted, here or in another window, or a file is open in another program (Windows).
+    pub in_use: u32,
+}
+
+/// Deletes the CDs of the cache, each one under its lock; those in use are kept and counted. They come back at the same
+/// path when they are extracted again. Blocks: not for the interface thread.
+///
+/// An error about one CD (no lock possible: it may be in use; something else in its folder) does not stop the others; the
+/// first one is returned at the end.
+pub fn clear_extracted_discs(cache_dir: &Path) -> io::Result<DiscsCleared> {
+    let dir = cache_dir.join(FOLDER);
+    let keys: BTreeSet<String> = our_folders(&dir)?
+        .iter()
+        .filter_map(|(_, name)| Some(key_of(name)?.to_owned()))
+        .collect();
+    let mut cleared = DiscsCleared::default();
+    let mut failure = None;
+    for key in keys {
+        let folder = dir.join(&key);
+        let before = occupied(&dir, &key);
+        match GameLocks::try_acquire_files([lock_file(&dir, &key)], Mode::Exclusive) {
+            Attempt::Held(_lock) => {
+                sweep(&dir, |name| hidden_key(name) == Some(&key));
+                match check_content(&folder) {
+                    Ok(()) if delete(&dir, &key).is_ok() => cleared.removed += 1,
+                    Ok(()) => cleared.in_use += 1,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        failure.get_or_insert(e);
+                    }
+                }
+            }
+            Attempt::Busy => {
+                sweep(&dir, |name| is_aside(name, &key));
+                cleared.in_use += 1;
+            }
+            Attempt::Impossible(e) => {
+                failure.get_or_insert(e);
+            }
+        }
+        let freed = before.saturating_sub(occupied(&dir, &key));
+        cleared.freed = cleared.freed.saturating_add(freed);
+    }
+    failure.map_or(Ok(cleared), Err)
 }
 
 /// A parameter, for the tests.
@@ -290,19 +360,27 @@ impl<'a> Work<'a> {
                     continue;
                 }
             };
-            return match self.usable(&plan)? {
-                Some(manifest) => Ok(DiscLookup::Extracted(self.found(&plan, manifest, lock))),
-                None => self.offer(&plan),
-            };
+            if let Some(manifest) = self.usable(&plan)? {
+                return Ok(DiscLookup::Extracted(self.found(&plan, manifest, lock)));
+            }
+            // What is left of this CD is looked at with the rest.
+            drop(lock);
+            return self.offer(&plan);
         }
     }
 
-    /// Everything that can be refused before the user is asked.
+    /// Everything that can be refused before the user is asked. Without any lock on the CD.
     fn offer(&self, plan: &Plan<'_>) -> Result<DiscLookup, RuntimeError> {
         self.check(plan)?;
+        let folder = self.folder(plan);
+        let replaced = size_of(folder.clone());
+        let over_limit = self
+            .room
+            .foresee(plan.total, replaced, Some(&folder), self.means.cancel)
+            .map_err(|e| self.error(e))?;
         Ok(DiscLookup::Missing(DiscOffer {
             bytes: plan.total,
-            over_limit: None,
+            over_limit,
         }))
     }
 
@@ -331,6 +409,7 @@ impl<'a> Work<'a> {
         sweep_dead(&self.dir);
         let mut deadline = Instant::now() + self.means.copies_wait;
         let mut builds = 0;
+        let mut over_limit = None;
         let (manifest, lock) = loop {
             let attempt = match self.lock(&plan, Mode::Shared) {
                 Attempt::Held(lock) => {
@@ -351,7 +430,7 @@ impl<'a> Work<'a> {
                     // Another window may just have made it.
                     if self.usable(&plan)?.is_none() {
                         sweep(&self.dir, |name| hidden_key(name) == Some(&plan.key));
-                        self.build(&mut plan)?;
+                        over_limit = self.build(&mut plan)?;
                         sweep(&self.dir, |name| hidden_key(name) == Some(&plan.key));
                         builds += 1;
                         deadline = Instant::now() + self.means.copies_wait;
@@ -370,7 +449,7 @@ impl<'a> Work<'a> {
                         if builds == MAX_BUILDS {
                             return Err(self.error(ArchiveError::Changed));
                         }
-                        self.build(&mut plan)?;
+                        over_limit = self.build(&mut plan)?;
                         builds += 1;
                     };
                 }
@@ -378,7 +457,7 @@ impl<'a> Work<'a> {
         };
         Ok(DiscExtraction {
             disc: self.found(&plan, manifest, lock),
-            over_limit: None,
+            over_limit,
         })
     }
 
@@ -446,24 +525,29 @@ impl<'a> Work<'a> {
             return Err(error(ArchiveError::Cancelled));
         }
         let source = self.source;
-        if has_ext(Path::new(&source.main.entry), "cue") {
-            if source.fix_cue.is_none() {
-                return Err(self.bad_sheet("fichier .cue non vérifié."));
-            }
-            if source.main.size > MAX_SHEET_BYTES {
-                return Err(self.bad_sheet("le fichier .cue est trop gros."));
-            }
+        let wanted = || std::iter::once(&source.main).chain(&source.tracks);
+        let on_disk = entry_file_names(wanted().map(|entry| entry.entry.as_bytes()));
+        // By the name it will have on disk: `Game.cue ` becomes `Game.cue`.
+        let is_cue = on_disk[0]
+            .as_ref()
+            .is_some_and(|name| has_ext(Path::new(name), "cue"));
+        if is_cue && source.fix_cue.is_none() {
+            return Err(self.bad_sheet("fichier .cue non vérifié."));
+        }
+        // Whatever its name, it will be read whole.
+        if source.fix_cue.is_some() && source.main.size > MAX_SHEET_BYTES {
+            return Err(self.bad_sheet("le fichier .cue est trop gros."));
         }
         let (mut reader, listed) = self.open()?;
         let mut files = Vec::new();
         let mut names = HashSet::from([MANIFEST.to_owned()]);
-        for wanted in std::iter::once(&source.main).chain(&source.tracks) {
+        for (wanted, name) in wanted().zip(on_disk) {
             let index = listed
                 .iter()
                 .find(|(_, entry)| entry == wanted)
                 .map(|(index, _)| *index)
                 .ok_or_else(|| error(ArchiveError::Changed))?;
-            let name = entry_file_name(wanted.entry.as_bytes())
+            let name = name
                 .filter(|name| names.insert(name.to_lowercase()))
                 .ok_or_else(|| RuntimeError::UnrepresentableName(PathBuf::from(&wanted.entry)))?;
             files.push(Wanted {
@@ -558,30 +642,39 @@ impl<'a> Work<'a> {
     }
 
     /// Under the exclusive lock, unless there is none. Everything that can be refused is, before anything is deleted.
-    fn build(&self, plan: &mut Plan<'_>) -> Result<(), RuntimeError> {
+    /// Returns [`DiscExtraction::over_limit`].
+    fn build(&self, plan: &mut Plan<'_>) -> Result<Option<u64>, RuntimeError> {
         let error = |e| self.error(e);
         self.check(plan)?;
-        let replaced = size_of(self.folder(plan));
-        self.room
-            .make(plan.total, replaced, None, self.means.cancel)
+        let folder = self.folder(plan);
+        let replaced = size_of(folder.clone());
+        let over_limit = self
+            .room
+            .make(plan.total, replaced, Some(&folder), self.means.cancel)
             .map_err(error)?;
         let hidden = self.new_hidden_dir(plan)?;
         crash::step();
-        let made = self
-            .fill(&hidden, plan)
-            .and_then(|()| self.publish(&hidden, plan).map_err(error));
-        if made.is_err() {
+        let made = self.fill(&hidden, plan).and_then(|()| {
+            // Without a lock, another window may have made it meanwhile, and be playing it.
+            if self.usable(plan)?.is_some() {
+                return Ok(false);
+            }
+            self.publish(&hidden, plan).map_err(error)?;
+            Ok(true)
+        });
+        if !matches!(made, Ok(true)) {
             sweep(&self.dir, |name| {
                 hidden.file_name() == Some(OsStr::new(name))
             });
         }
-        made?;
-        tracing::info!(
-            files = plan.files.len(),
-            bytes = plan.total,
-            "CD extracted from an archive"
-        );
-        Ok(())
+        if made? {
+            tracing::info!(
+                files = plan.files.len(),
+                bytes = plan.total,
+                "CD extracted from an archive"
+            );
+        }
+        Ok(over_limit)
     }
 
     fn new_hidden_dir(&self, plan: &Plan<'_>) -> Result<PathBuf, RuntimeError> {
@@ -686,18 +779,24 @@ impl<'a> Work<'a> {
     fn publish(&self, hidden: &Path, plan: &Plan<'_>) -> Result<(), ArchiveError> {
         let folder = self.folder(plan);
         if fs::symlink_metadata(&folder).is_ok() {
-            let aside = (0..MAX_HIDDEN)
-                .map(|n| self.dir.join(work_lock::evicted_dir_name(&plan.key, n)))
-                .find(|path| fs::symlink_metadata(path).is_err())
-                .ok_or_else(|| write_error(io::ErrorKind::AlreadyExists.into()))?;
-            rename(&folder, &aside).map_err(write_error)?;
-            crash::step();
+            set_aside(&self.dir, &plan.key).map_err(write_error)?;
         }
         rename(hidden, &folder).map_err(write_error)?;
         crash::step();
         sync_dir(&self.dir);
         Ok(())
     }
+}
+
+/// Renames the folder of a CD, to be deleted by a sweep. After an error, it is untouched.
+fn set_aside(dir: &Path, key: &str) -> io::Result<()> {
+    let aside = (0..MAX_HIDDEN)
+        .map(|n| dir.join(work_lock::evicted_dir_name(key, n)))
+        .find(|path| fs::symlink_metadata(path).is_err())
+        .ok_or(io::ErrorKind::AlreadyExists)?;
+    rename(&dir.join(key), &aside)?;
+    crash::step();
+    Ok(())
 }
 
 /// Windows refuses it while an antivirus reads one of the files.
@@ -757,6 +856,152 @@ fn hidden_key(name: &str) -> Option<&str> {
         .filter(|key| is_key(key))
 }
 
+/// The CD a folder of ours is about, finished or not.
+fn key_of(name: &str) -> Option<&str> {
+    if is_key(name) {
+        Some(name)
+    } else {
+        hidden_key(name)
+    }
+}
+
+/// A folder of the CD `key` being deleted.
+fn is_aside(name: &str, key: &str) -> bool {
+    hidden_key(name) == Some(key) && work_lock::folder_of_evicted_dir(name).is_some()
+}
+
+/// The folders of `<cache_dir>/archived.discs` that have a [`key_of`], sorted. No link is followed. Nothing there: none.
+fn our_folders(dir: &Path) -> io::Result<Vec<(PathBuf, String)>> {
+    match check_folder(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        checked => checked?,
+    }
+    let mut folders = Vec::new();
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        if item.file_type()?.is_dir()
+            && let Ok(name) = item.file_name().into_string()
+            && key_of(&name).is_some()
+        {
+            folders.push((item.path(), name));
+        }
+    }
+    folders.sort();
+    Ok(folders)
+}
+
+/// What the CD `key` takes now, with what is being made or deleted for it.
+fn occupied(dir: &Path, key: &str) -> u64 {
+    our_folders(dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, name)| key_of(name) == Some(key))
+        .fold(0, |sum, (path, _)| sum.saturating_add(size_of(path)))
+}
+
+/// Only files: we put nothing else there, and a folder could not be deleted entirely.
+fn check_content(folder: &Path) -> io::Result<()> {
+    check_folder(folder)?;
+    for item in fs::read_dir(folder)? {
+        if !item?.file_type()?.is_file() {
+            return Err(io::Error::other("unexpected content"));
+        }
+    }
+    Ok(())
+}
+
+/// Under the exclusive lock, once [`check_content`] has accepted the folder. An error means that it is untouched; what
+/// cannot be deleted after that waits, hidden, for the next sweep.
+fn delete(dir: &Path, key: &str) -> io::Result<()> {
+    set_aside(dir, key)?;
+    sync_dir(dir);
+    sweep(dir, |name| is_aside(name, key));
+    Ok(())
+}
+
+/// A CD that can be extracted again, seen by who needs room (`eviction.rs`).
+pub(crate) struct OldDisc {
+    /// `<cache_dir>/archived.discs`.
+    dir: PathBuf,
+    key: String,
+    folder: PathBuf,
+    pub size: u64,
+    /// Seconds since the Unix epoch.
+    pub last_used: u64,
+}
+
+impl OldDisc {
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    pub fn lock_file(&self) -> PathBuf {
+        lock_file(&self.dir, &self.key)
+    }
+
+    /// Under the exclusive lock: nobody played it, nor made it again, since it was listed.
+    pub fn is_unused_since(&self) -> bool {
+        last_used(&self.folder) == Some(self.last_used) && check_content(&self.folder).is_ok()
+    }
+
+    /// Now.
+    pub fn occupied(&self) -> u64 {
+        occupied(&self.dir, &self.key)
+    }
+
+    /// Under the exclusive lock.
+    pub fn delete(&self) -> io::Result<()> {
+        delete(&self.dir, &self.key)
+    }
+}
+
+/// Without a readable manifest, the date of the folder. `None`: there is no CD.
+fn last_used(folder: &Path) -> Option<u64> {
+    let meta = fs::symlink_metadata(folder).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    let modified = || {
+        let since = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(since.as_secs())
+    };
+    let noted = Manifest::read(&folder.join(MANIFEST)).map(|m| m.last_used);
+    Some(noted.or_else(modified).unwrap_or(0))
+}
+
+/// Size of all that `dir` holds, and each CD, without what dead processes left: it is deleted on the way, or only left
+/// out.
+pub(crate) fn old_discs(dir: &Path, purpose: Purpose) -> (u64, Vec<OldDisc>) {
+    if purpose == Purpose::Delete {
+        sweep_dead(dir);
+    }
+    let mut total = size_of(dir.to_owned());
+    let mut discs = Vec::new();
+    for (folder, name) in our_folders(dir).unwrap_or_default() {
+        let size = size_of(folder.clone());
+        if is_key(&name) {
+            discs.extend(last_used(&folder).map(|last_used| OldDisc {
+                dir: dir.to_owned(),
+                key: name,
+                folder,
+                size,
+                last_used,
+            }));
+        } else if purpose == Purpose::Foresee && is_leftover(dir, &name) {
+            total = total.saturating_sub(size);
+        }
+    }
+    (total, discs)
+}
+
+/// Whether [`sweep_dead`] would delete this hidden folder.
+fn is_leftover(dir: &Path, name: &str) -> bool {
+    hidden_key(name).is_some_and(|key| {
+        let free = || GameLocks::try_acquire_files([lock_file(dir, key)], Mode::Exclusive);
+        is_aside(name, key) || matches!(free(), Attempt::Held(_))
+    })
+}
+
 /// Deletes what dead processes left. A folder being made may be that of a live one, unless its CD can be locked. Without
 /// any lock possible, nothing goes.
 fn sweep_dead(dir: &Path) {
@@ -770,9 +1015,7 @@ fn sweep_dead(dir: &Path) {
         let of_key = |name: &str| hidden_key(name) == Some(&key);
         match GameLocks::try_acquire_files([lock_file(dir, &key)], Mode::Exclusive) {
             Attempt::Held(_lock) => sweep(dir, of_key),
-            Attempt::Busy => sweep(dir, |name| {
-                of_key(name) && work_lock::folder_of_evicted_dir(name).is_some()
-            }),
+            Attempt::Busy => sweep(dir, |name| is_aside(name, &key)),
             Attempt::Impossible(_) => {}
         }
     }

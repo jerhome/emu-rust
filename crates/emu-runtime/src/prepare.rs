@@ -192,7 +192,8 @@ pub(crate) fn is_dos(extensions: &[String]) -> bool {
 ///
 /// Before anything comes out of a `.7z`, older copies made from other ones are deleted, the least recently used first, if
 /// `options.archive_cache_bytes` would be exceeded: only those that can be made again as they were, never those of a
-/// game being played or that has a savestate. When that would not be enough, none is deleted, the game is prepared all
+/// game being played, nor the floppies of one that has a savestate. The CDs ([`crate::extract_disc`]) are among them.
+/// When that would not be enough, none is deleted, the game is prepared all
 /// the same and the log says so once.
 ///
 /// Set `cancel` from any thread; it is looked at between two chunks and while waiting. The call then returns an error

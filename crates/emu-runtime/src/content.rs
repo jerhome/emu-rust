@@ -384,13 +384,47 @@ fn create_private(path: &Path) -> io::Result<File> {
 /// The entry's directories are never used: nothing can land outside the destination directory.
 /// `None` for names that are empty, `.` or `..` once reduced.
 pub(crate) fn entry_file_name(raw: &[u8]) -> Option<String> {
+    let name = whole_entry_file_name(raw)?;
+    Some(shorten_keeping_extension(&name, MAX_ENTRY_NAME_BYTES, ""))
+}
+
+fn whole_entry_file_name(raw: &[u8]) -> Option<String> {
     let base = raw.rsplit(|&b| b == b'/' || b == b'\\').next()?;
-    let base = String::from_utf8_lossy(base);
-    let name = sanitize_component(&base, usize::MAX);
-    if name.is_empty() {
-        return None;
-    }
-    Some(shorten_keeping_extension(&name, MAX_ENTRY_NAME_BYTES))
+    let name = sanitize_component(&String::from_utf8_lossy(base), usize::MAX);
+    (!name.is_empty()).then_some(name)
+}
+
+/// Same, for files that go together in one folder. Names cut because they are too long, which may only differ past the
+/// cut (`… (Track 1).bin`), get a mark drawn from the whole name. A letter the archive does not say how to read
+/// (U+FFFD) becomes `_`; when that gives the name of another file, the changed one gets the mark too. The result does not
+/// depend on the order. Names that are the same in the archive stay so.
+pub(crate) fn entry_file_names<'n>(
+    raws: impl IntoIterator<Item = &'n [u8]>,
+) -> Vec<Option<String>> {
+    let wholes: Vec<Option<String>> = raws.into_iter().map(whole_entry_file_name).collect();
+    let on_disk = |whole: &str, marked: bool| {
+        let name = whole.replace(char::REPLACEMENT_CHARACTER, "_");
+        let mark = if marked || name.len() > MAX_ENTRY_NAME_BYTES {
+            format!("~{:08x}", crc32fast::hash(whole.as_bytes()))
+        } else {
+            String::new()
+        };
+        shorten_keeping_extension(&name, MAX_ENTRY_NAME_BYTES, &mark)
+    };
+    let plain: Vec<Option<String>> = wholes
+        .iter()
+        .map(|whole| Some(on_disk(whole.as_deref()?, false).to_lowercase()))
+        .collect();
+    wholes
+        .iter()
+        .zip(&plain)
+        .map(|(whole, name)| {
+            let whole = whole.as_deref()?;
+            let marked = whole.contains(char::REPLACEMENT_CHARACTER)
+                && plain.iter().filter(|other| *other == name).count() > 1;
+            Some(on_disk(whole, marked))
+        })
+        .collect()
 }
 
 /// Entry names become file names under a temporary folder: kept short for Windows' `MAX_PATH`.
@@ -400,9 +434,10 @@ const MAX_ENTRY_NAME_BYTES: usize = 120;
 /// is part of the name, not a file type, and keeping it would leave no room for the stem.
 const MAX_EXTENSION_BYTES: usize = 15;
 
-/// At most `max` bytes (on a char boundary), the extension kept so the core still recognises the file.
-fn shorten_keeping_extension(name: &str, max: usize) -> String {
-    if name.len() <= max {
+/// At most `max` bytes (on a char boundary), the extension kept so the core still recognises the file. `mark`, if any,
+/// is put before it, even when nothing is cut.
+fn shorten_keeping_extension(name: &str, max: usize, mark: &str) -> String {
+    if name.len() <= max && mark.is_empty() {
         return name.to_owned();
     }
     let (stem, ext) = match name.rsplit_once('.') {
@@ -411,12 +446,12 @@ fn shorten_keeping_extension(name: &str, max: usize) -> String {
         }
         _ => (name, ""),
     };
-    let mut end = max.saturating_sub(ext.len());
+    let mut end = max.saturating_sub(ext.len() + mark.len()).min(stem.len());
     while !stem.is_char_boundary(end) {
         end -= 1;
     }
     let stem = stem[..end].trim_end_matches(['.', ' ']);
-    format!("{stem}{ext}")
+    format!("{stem}{mark}{ext}")
 }
 
 /// Whether `name` ends with one of `extensions` (without the dot).
@@ -614,12 +649,12 @@ pub(crate) mod tests {
     fn extension_length_limit_is_inclusive() {
         let stem = "a".repeat(200);
         let at_limit = format!("{stem}.{}", "x".repeat(MAX_EXTENSION_BYTES));
-        let name = shorten_keeping_extension(&at_limit, MAX_ENTRY_NAME_BYTES);
+        let name = shorten_keeping_extension(&at_limit, MAX_ENTRY_NAME_BYTES, "");
         assert_eq!(name.len(), MAX_ENTRY_NAME_BYTES);
         assert!(name.ends_with(&format!(".{}", "x".repeat(MAX_EXTENSION_BYTES))));
         // One byte more: not an extension, the whole name is cut.
         let over = format!("{stem}.{}", "x".repeat(MAX_EXTENSION_BYTES + 1));
-        let name = shorten_keeping_extension(&over, MAX_ENTRY_NAME_BYTES);
+        let name = shorten_keeping_extension(&over, MAX_ENTRY_NAME_BYTES, "");
         assert_eq!(name.len(), MAX_ENTRY_NAME_BYTES);
         assert!(!name.contains('.'));
     }

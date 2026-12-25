@@ -15,9 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use emu_runtime::{
-    ArchiveError, ContentSpec, DiscEntry, DiscLookup, DiscOffer, DiscSource, ExtractedDisc,
-    FixedCue, PrepareOptions, RuntimeError, SaveScope, UnprotectedCopy, extract_disc, find_disc,
-    identity_request_for, needs_preparation, resolve_game_identity,
+    ArchiveError, ContentSpec, DiscEntry, DiscExtraction, DiscLookup, DiscOffer, DiscSource,
+    ExtractedDisc, FixedCue, PrepareOptions, RuntimeError, SaveNamePreview, SaveScope,
+    UnprotectedCopy, clear_extracted_discs, extract_disc, extracted_discs, find_disc,
+    identity_request_for, needs_preparation, preview_save_name, resolve_game_identity,
 };
 use test_dir::TestDir;
 
@@ -57,6 +58,8 @@ fn fix(cue: &[u8], tracks: &[(String, String)]) -> Result<FixedCue, String> {
 struct Bench {
     root: TestDir,
     cancel: AtomicBool,
+    /// The whole cache.
+    bytes: u64,
 }
 
 impl Bench {
@@ -64,6 +67,7 @@ impl Bench {
         Self {
             root: TestDir::new(),
             cancel: AtomicBool::new(false),
+            bytes: 1_000_000,
         }
     }
 
@@ -79,7 +83,7 @@ impl Bench {
             save_dir: data.join("saves"),
             cache_dir: data.join("cache"),
             state_dir: data.join("states"),
-            archive_cache_bytes: 1_000_000,
+            archive_cache_bytes: self.bytes,
             unprotected: UnprotectedCopy::Refuse,
             decode_gate: Arc::new(Mutex::new(())),
         }
@@ -112,8 +116,17 @@ impl Bench {
         inner: &str,
         track: &[u8],
     ) -> Result<ExtractedDisc, RuntimeError> {
+        self.extraction(archive, inner, track).map(|made| made.disc)
+    }
+
+    fn extraction(
+        &self,
+        archive: &Path,
+        inner: &str,
+        track: &[u8],
+    ) -> Result<DiscExtraction, RuntimeError> {
         let source = source(archive, inner, track);
-        extract_disc(&source, &self.options(), &mut |_| {}, &self.cancel).map(|made| made.disc)
+        extract_disc(&source, &self.options(), &mut |_| {}, &self.cancel)
     }
 }
 
@@ -243,6 +256,99 @@ fn the_files_of_the_core_are_those_of_the_archive() {
     assert_eq!(resolve("disc.zip", "disc", SaveScope::Game), own("disc"));
 }
 
+/// The saves keep the name they were given: so must the files the core names itself.
+#[test]
+fn a_renamed_archive_keeps_the_files_of_the_core() {
+    for (first, then) in [("disc.zip", "Game.zip"), ("Game.zip", "disc.zip")] {
+        let bench = Bench::new();
+        let options = bench.options();
+        let saves = options.save_dir.join("core");
+        let states = options.state_dir.join("core");
+        let resolve = |archive: &Path, track: &[u8]| {
+            let disc = bench.extract(archive, "disc", track).unwrap();
+            let spec = spec(archive, &disc);
+            let request = identity_request_for(&spec, &saves, &states);
+            let identity = resolve_game_identity(&request).unwrap();
+            assert_eq!(
+                preview_save_name(&request),
+                SaveNamePreview::Name(identity.save_name.clone())
+            );
+            (identity.save_name, identity.core_save_dir)
+        };
+        let archive = bench.put(first, &pack("zip", "disc", TRACK));
+        let before = resolve(&archive, TRACK);
+        let renamed = bench.root.path().join(then);
+        fs::rename(&archive, &renamed).unwrap();
+        assert_eq!(resolve(&renamed, TRACK), before, "{first}");
+        // Another game takes the first name: it does not get the files of the other one.
+        let other = b"another track";
+        let archive = bench.put(first, &pack("zip", "disc", other));
+        assert_ne!(resolve(&archive, other).1, before.1, "{first}");
+        assert_eq!(resolve(&renamed, TRACK), before, "{first}");
+    }
+}
+
+/// The name of the saves is not always that of the archive, to the letter.
+#[test]
+fn the_name_of_the_cd_is_compared_with_that_of_the_saves() {
+    let bench = Bench::new();
+    let options = bench.options();
+    let saves = options.save_dir.join("core");
+    let states = options.state_dir.join("core");
+    let archive = bench.put("disc..zip", &pack("zip", "disc", TRACK));
+    let disc = bench.extract(&archive, "disc", TRACK).unwrap();
+    let spec = spec(&archive, &disc);
+    let request = identity_request_for(&spec, &saves, &states);
+    assert_eq!(request.fallback_identity().save_name, "disc");
+    assert_eq!(request.fallback_identity().core_save_dir, saves);
+    assert_eq!(
+        resolve_game_identity(&request).unwrap().core_save_dir,
+        saves
+    );
+}
+
+/// Neither its savestate nor its age keeps a CD, only the one who plays it.
+#[test]
+fn a_cd_goes_to_make_room_unless_it_is_played() {
+    for kind in KINDS {
+        let mut bench = Bench::new();
+        let old = bench.put(&format!("Old.{kind}"), &pack(kind, "Old", TRACK));
+        let new = bench.put(&format!("New.{kind}"), &pack(kind, "New", TRACK));
+        let states = bench.options().state_dir.join("core");
+        fs::create_dir_all(&states).unwrap();
+        fs::write(states.join("Old.state0"), b"any").unwrap();
+        let playing = bench.extract(&old, "Old", TRACK).unwrap();
+        let path = playing.content().to_owned();
+        let bytes = (CUE.len() + TRACK.len()) as u64;
+        // One CD, not two.
+        bench.bytes = bytes + 10;
+        let kept = extracted_discs(&bench.options().cache_dir).bytes + bytes;
+        let offer = |bench: &Bench| match bench.find(&new, "New", TRACK).unwrap() {
+            DiscLookup::Missing(offer) => offer,
+            DiscLookup::Extracted(_) => panic!("nothing there yet"),
+        };
+        assert_eq!(offer(&bench).over_limit, Some(kept));
+        let made = bench.extraction(&new, "New", TRACK).unwrap();
+        assert_eq!(made.over_limit, Some(kept));
+        assert!(path.exists());
+        drop((playing, made));
+        assert_eq!(
+            clear_extracted_discs(&bench.options().cache_dir)
+                .unwrap()
+                .removed,
+            2
+        );
+
+        assert_eq!(bench.extract(&old, "Old", TRACK).unwrap().content(), path);
+        assert_eq!(offer(&bench).over_limit, None);
+        let made = bench.extraction(&new, "New", TRACK).unwrap();
+        assert_eq!(made.over_limit, None);
+        assert!(!path.exists());
+        drop(made);
+        assert_eq!(bench.extract(&old, "Old", TRACK).unwrap().content(), path);
+    }
+}
+
 #[test]
 fn a_scope_is_widened_never_narrowed() {
     let rom = PathBuf::from("Game.cue");
@@ -340,11 +446,14 @@ mod with_core {
             assert_eq!(images(&mut emulator), expected);
             emulator.save_state(1).unwrap();
             let state = emulator.serialize_state().unwrap();
+            let cache = bench.options().cache_dir;
+            let cleared = clear_extracted_discs(&cache).unwrap();
+            assert_eq!((cleared.removed, cleared.in_use), (0, 1));
             drop(emulator);
             assert!(is_free(&bench));
 
-            // Deleted to make room, extracted again: the state is found and loads.
-            fs::remove_dir_all(&bench.folders()[0]).unwrap();
+            // Deleted, extracted again: the state is found and loads.
+            assert_eq!(clear_extracted_discs(&cache).unwrap().removed, 1);
             let disc = bench.extract(&archive, "Inner", TRACK).unwrap();
             let content = spec(&archive, &disc);
             let mut emulator = Emulator::load_content(&core, content, options(&bench)).unwrap();
