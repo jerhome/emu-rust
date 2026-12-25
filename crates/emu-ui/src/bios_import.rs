@@ -11,6 +11,8 @@ use emu_assets::bios::{
 };
 use emu_assets::cores::{CoreId, CoreInfo, CoreManager, KnownFirmware};
 
+use crate::lang::Message;
+
 /// Key file of the Amiga Forever encrypted ROMs: imported unverified under this fixed name.
 pub const ROM_KEY_NAME: &str = "rom.key";
 
@@ -29,7 +31,7 @@ pub enum BiosIdentified {
     /// md5 known: installed under every target name (state of each target in the system folder).
     Known {
         md5: [u8; 16],
-        targets: Vec<(ExpectedFirmware, Result<TargetState, String>)>,
+        targets: Vec<(ExpectedFirmware, Result<TargetState, Message>)>,
     },
     /// Amiga Forever encrypted ROM: only an unverified import, under a name of `names` (`suggested` first when
     /// it is one of them); `rom.key` must be imported too.
@@ -78,7 +80,7 @@ pub fn identify_bios(
     system_dir: &Path,
     src: &Path,
     catalogue: &FirmwareCatalogue,
-) -> Result<BiosIdentified, String> {
+) -> Result<BiosIdentified, Message> {
     let identification =
         identify_firmware(src, catalogue).map_err(|e| import_error(e, system_dir))?;
     Ok(match identification {
@@ -131,7 +133,7 @@ pub struct BiosImportItem {
 /// Items of a known file: absent or free-BIOS targets are written; a target with the same content is skipped; a
 /// user file with another content is replaced (renamed first) only when `replace` was confirmed.
 pub fn known_import_items(
-    targets: &[(ExpectedFirmware, Result<TargetState, String>)],
+    targets: &[(ExpectedFirmware, Result<TargetState, Message>)],
     replace: bool,
 ) -> Vec<BiosImportItem> {
     targets
@@ -165,12 +167,12 @@ pub fn unverified_item(identified: &BiosIdentified, name: &str) -> Option<BiosIm
         })
 }
 
-/// Outcome of [`import_bios`], one French line per item.
+/// Outcome of [`import_bios`], one line per item.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BiosImportReport {
-    pub lines: Vec<String>,
+    pub lines: Vec<Message>,
     /// Alias copies that could not be made (shown as warnings, the import itself succeeded).
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
     pub installed: usize,
     pub failed: usize,
 }
@@ -195,26 +197,28 @@ pub fn import_bios(
         ) {
             Ok(outcome) => {
                 report.installed += 1;
-                report.lines.push(text::installed(
-                    &item.name,
-                    item.verified,
-                    outcome.backup.as_deref(),
-                ));
-                report
-                    .lines
-                    .extend(outcome.aliases.iter().map(crate::ps1_bios::alias_line));
+                report.lines.push(Message::new(|l| {
+                    text::installed(l, &item.name, item.verified, outcome.backup.as_deref())
+                }));
+                report.lines.extend(
+                    outcome
+                        .aliases
+                        .iter()
+                        .map(|a| Message::new(|l| crate::ps1_bios::alias_line(l, a))),
+                );
                 report.warnings.extend(
                     outcome
                         .alias_warnings
                         .iter()
-                        .map(|w| text::alias_warning(w)),
+                        .map(|w| Message::new(|l| text::alias_warning(l, w))),
                 );
             }
             Err(e) => {
                 report.failed += 1;
-                report
-                    .lines
-                    .push(format!("{} : {}", item.name, import_error(e, system_dir)));
+                let why = import_error(e, system_dir);
+                report.lines.push(Message::new(|l| {
+                    crate::cores_ui::text::labeled(l, &item.name, why.shown(l))
+                }));
             }
         }
     }
@@ -225,62 +229,90 @@ pub fn import_bios(
     report
 }
 
-/// French message of an import error (never the source path above `debug`): paths inside `system_dir` are shown
+/// Message of an import error (never the source path above `debug`): paths inside `system_dir` are shown
 /// relative to it, the others by their file name only.
-pub fn import_error(e: BiosError, system_dir: &Path) -> String {
+pub fn import_error(e: BiosError, system_dir: &Path) -> Message {
     match e.relative_to(system_dir) {
-        BiosError::TooLarge(n) => text::too_large(n),
-        BiosError::TargetExists(name) => text::target_exists(&name),
-        BiosError::Changed => text::changed_during_import(),
-        other => other.to_string(),
+        BiosError::TooLarge(n) => Message::new(|l| text::too_large(l, n)),
+        BiosError::TargetExists(name) => Message::new(|l| text::target_exists(l, &name)),
+        BiosError::Changed => text::CHANGED_DURING_IMPORT.into(),
+        other => Message::new(|_| other.to_string()),
     }
 }
 
 pub mod text {
-    //! Strings of the import (dialog and CLI), in one place for a future translation.
+    //! Strings of the import (dialog and CLI).
 
     use std::path::Path;
 
-    pub fn installed(name: &str, verified: bool, backup: Option<&Path>) -> String {
+    use crate::lang::{Lang, Tr, tr};
+
+    pub fn installed(l: Lang, name: &str, verified: bool, backup: Option<&Path>) -> String {
         let mut s = if verified {
-            format!("{name} : installé")
+            tr!(l, "{name} : installé", "{name}: installed")
         } else {
-            format!("{name} : installé (non vérifié)")
+            tr!(
+                l,
+                "{name} : installé (non vérifié)",
+                "{name}: installed (not verified)"
+            )
         };
         if let Some(b) = backup.and_then(|b| b.file_name()) {
-            s.push_str(&format!(", ancien fichier renommé {}", b.to_string_lossy()));
+            s.push_str(&tr!(
+                l,
+                ", ancien fichier renommé {}",
+                ", old file renamed {}",
+                b.to_string_lossy()
+            ));
         }
         s
     }
 
-    /// `detail` is the assets crate text, which names the alias (« alias scph5502.bin non créé : … »).
-    pub fn alias_warning(detail: &str) -> String {
-        format!(
-            "La copie du BIOS sous son autre nom n'a pas pu être créée ({detail}) : swanstation, \
-             beetle_psx et pcsx_rearmed risquent de ne pas trouver ce BIOS ; vous pouvez copier \
-             le fichier vous-même sous ce nom."
+    /// `detail` is the assets crate text, which names the alias.
+    pub fn alias_warning(l: Lang, detail: &str) -> String {
+        tr!(
+            l,
+            "La copie du BIOS sous son autre nom n'a pas pu être créée ({detail}) : {} risquent de ne pas trouver ce \
+             BIOS ; vous pouvez copier le fichier vous-même sous ce nom.",
+            "The copy of the BIOS under its other name could not be created ({detail}): {} may not find this BIOS; you \
+             can copy the file yourself under that name.",
+            crate::ps1_bios::PS1_CORES.get(l)
         )
     }
 
-    pub fn changed_during_import() -> String {
-        "Le fichier a changé depuis sa vérification : rien n'a été importé.".to_owned()
+    pub const CHANGED_DURING_IMPORT: Tr = Tr::new(
+        "Le fichier a changé depuis sa vérification : rien n'a été importé.",
+        "The file changed since it was checked: nothing was imported.",
+    );
+
+    pub fn too_large(l: Lang, size: u64) -> String {
+        tr!(
+            l,
+            "fichier trop volumineux pour un BIOS ({} Kio)",
+            "file too large for a BIOS ({} KiB)",
+            size / 1024
+        )
     }
 
-    pub fn too_large(size: u64) -> String {
-        format!("fichier trop volumineux pour un BIOS ({} Kio)", size / 1024)
+    pub fn target_exists(l: Lang, name: &str) -> String {
+        tr!(
+            l,
+            "un autre fichier existe déjà sous le nom {name} : conservé",
+            "another file already exists under the name {name}: kept"
+        )
     }
 
-    pub fn target_exists(name: &str) -> String {
-        format!("un autre fichier existe déjà sous le nom {name} : conservé")
-    }
-
-    pub const ROM_KEY_NOTE: &str = "ROM chiffrée d'Amiga Forever : importez aussi le fichier rom.key (même \
-                                    bouton), sinon le core ne pourra pas la lire.";
+    pub const ROM_KEY_NOTE: Tr = Tr::new(
+        "ROM chiffrée d'Amiga Forever : importez aussi le fichier rom.key (même bouton), sinon le core ne pourra pas \
+         la lire.",
+        "Encrypted ROM of Amiga Forever: import the file rom.key too (same button), or the core cannot read it.",
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang;
     use emu_assets::cores::parse_info;
 
     fn hex(b: &[u8]) -> String {
@@ -316,7 +348,7 @@ mod tests {
 
     #[test]
     fn alias_warning_text_keeps_detail_and_explains() {
-        let t = text::alias_warning("alias scph5502.bin non créé : denied");
+        let t = text::alias_warning(Lang::Fr, "alias scph5502.bin non créé : denied");
         assert!(
             t.contains("scph5502.bin") && t.contains("swanstation"),
             "{t}"
@@ -364,7 +396,11 @@ mod tests {
         let items = known_import_items(&targets, false);
         let report = import_bios(&system, &src, &items, Some(md5));
         assert_eq!((report.installed, report.failed), (0, 1), "{report:?}");
-        assert!(report.lines[0].contains("a changé depuis sa vérification"));
+        assert!(
+            report.lines[0]
+                .shown(Lang::Fr)
+                .contains("a changé depuis sa vérification")
+        );
         assert!(!system.join("kick.A500").exists());
     }
 
@@ -417,7 +453,7 @@ mod tests {
         assert!(!item.verified);
         let report = import_bios(&system, &src, &[item], None);
         assert_eq!(report.installed, 1, "{report:?}");
-        assert!(report.lines[0].contains("non vérifié"));
+        assert!(report.lines[0].shown(Lang::Fr).contains("non vérifié"));
     }
 
     #[test]
@@ -454,6 +490,7 @@ mod tests {
             io(system.path().join("amiga").join("kick.rom")),
             system.path(),
         );
+        let inside = inside.log();
         assert!(
             !inside.contains(&*system.path().to_string_lossy()),
             "{inside}"
@@ -468,6 +505,7 @@ mod tests {
         );
         let elsewhere = tempfile::tempdir().unwrap();
         let outside = import_error(io(elsewhere.path().join("src.rom")), system.path());
+        let outside = outside.log();
         assert!(
             !outside.contains(&*elsewhere.path().to_string_lossy()),
             "{outside}"

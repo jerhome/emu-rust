@@ -733,7 +733,7 @@ impl App {
             let system = table_system.clone()?;
             let keys = prefs.featured_options(id, &system);
             (!keys.is_empty()).then(|| Featured {
-                title: text::featured_title(&system),
+                title: Message::new(|l| text::featured_title(l, &system)),
                 keys,
             })
         });
@@ -1459,7 +1459,7 @@ impl App {
         }
         let next = toggle_joyport(if joy.port == 1 { "1" } else { "2" });
         if let Err(e) = self.emulator.set_option(JOYPORT_OPTION, next) {
-            let shown = self.for_user(&text::option_failed(&e).into());
+            let shown = self.for_user(&Message::new(|l| text::option_failed(l, &e)));
             self.overlay.osd.error(shown, Instant::now());
             return;
         }
@@ -1826,16 +1826,16 @@ impl App {
         let config = &self.options.config;
         let mut map = profile_map(config, &self.profile, style, profile);
         let outcome = apply_capture(&mut map, &config.hotkeys, key, port, button);
-        let notice = match outcome {
-            CaptureOutcome::Cancelled => text::KEYS_CANCELLED.to_owned(),
-            CaptureOutcome::Cleared => text::KEYS_CLEARED.to_owned(),
-            CaptureOutcome::Refused(action) => text::keys_refused(key, action),
-            CaptureOutcome::RefusedModifier => text::KEYS_REFUSED_MODIFIER.to_owned(),
+        let notice: Message = match outcome {
+            CaptureOutcome::Cancelled => text::KEYS_CANCELLED.into(),
+            CaptureOutcome::Cleared => text::KEYS_CLEARED.into(),
+            CaptureOutcome::Refused(action) => Message::new(|l| text::keys_refused(l, key, action)),
+            CaptureOutcome::RefusedModifier => text::KEYS_REFUSED_MODIFIER.into(),
             CaptureOutcome::Bound {
                 moved_from: Some(from),
-            } => text::keys_moved(style, key, from, (port, button)),
+            } => Message::new(|l| text::keys_moved(l, style, key, from, (port, button))),
             CaptureOutcome::Bound { moved_from: None } => {
-                text::keys_bound(style, key, port, button)
+                Message::new(|l| text::keys_bound(l, style, key, port, button))
             }
         };
         if matches!(
@@ -1979,7 +1979,7 @@ impl App {
 
     fn set_option(&mut self, key: &str, value: &str) {
         if let Err(e) = self.emulator.set_option(key, value) {
-            let shown = self.for_user(&text::option_failed(&e).into());
+            let shown = self.for_user(&Message::new(|l| text::option_failed(l, &e)));
             self.overlay.osd.error(shown, Instant::now());
             return;
         }

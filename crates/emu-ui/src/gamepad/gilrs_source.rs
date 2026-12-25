@@ -243,11 +243,11 @@ impl Translator {
                 };
                 pad.raw = pad.is_raw(&self.raw_guids);
                 let mode = match (pad.raw, trust) {
-                    (true, _) => " (mode brut)",
-                    (false, Trust::Guessed) => " (noms devinés)",
+                    (true, _) => " (raw mode)",
+                    (false, Trust::Guessed) => " (guessed names)",
                     _ => "",
                 };
-                tracing::info!("manette détectée{mode} : {:?} ({})", pad.name, pad.guid);
+                tracing::info!("controller found{mode}: {:?} ({})", pad.name, pad.guid);
                 let kind = pad.connected();
                 self.known.insert(id, pad);
                 kind
@@ -288,7 +288,7 @@ impl Translator {
             _ => return None,
         };
         if self.raw_log == Some(id) {
-            tracing::debug!("entrée brute : {input:?} = {value}");
+            tracing::debug!("raw input: {input:?} = {value}");
         }
         Some(PadEventKind::Raw { input, value })
     }
@@ -308,8 +308,8 @@ impl Translator {
             }
             pad.raw = raw;
             tracing::info!(
-                "manette réannoncée ({}) : {:?} ({})",
-                if raw { "mode brut" } else { "noms de gilrs" },
+                "controller announced again ({}): {:?} ({})",
+                if raw { "raw mode" } else { "names from gilrs" },
                 pad.name,
                 pad.guid
             );

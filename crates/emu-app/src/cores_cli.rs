@@ -462,7 +462,8 @@ fn import_bios_file(
     // The `.info` of the installed cores add expected names; the catalogue works without them.
     let manager = open_manager(dirs, config).ok();
     let catalogue = emu_ui::firmware_catalogue(manager.as_deref());
-    let identified = emu_ui::identify_bios(&dirs.system, file, &catalogue)?;
+    let identified =
+        emu_ui::identify_bios(&dirs.system, file, &catalogue).map_err(|e| e.log().to_owned())?;
     println!("Dossier des BIOS : {}", dirs.system.display());
     let policy = if replace {
         ImportPolicy::BackupAndReplace
@@ -505,7 +506,7 @@ fn import_bios_file(
                             t.name
                         );
                     }
-                    Err(e) => println!("{} : {e}", t.name),
+                    Err(e) => println!("{}: {}", t.name, e.log()),
                     _ => {}
                 }
             }
@@ -553,10 +554,10 @@ fn import_bios_file(
     };
     let report = emu_ui::import_bios(&dirs.system, file, &items, md5);
     for line in &report.lines {
-        println!("{line}");
+        println!("{}", line.log());
     }
     for warning in &report.warnings {
-        eprintln!("Attention : {warning}");
+        eprintln!("Warning: {}", warning.log());
     }
     Ok(report.failed == 0)
 }

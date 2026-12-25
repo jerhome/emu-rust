@@ -755,11 +755,17 @@ impl LibraryUi {
                     Some(Ok((system, n))) => {
                         let name =
                             emu_library::system(&system).map_or(system.as_str(), |s| &s.name);
-                        let msg = text::dat_imported(name, n);
+                        let msg = Message::new(|l| text::dat_imported(l, name, n));
                         self.set_status(msg, Level::Info);
                     }
-                    Some(Err(e)) => self.set_status(text::dat_failed(&e), Level::Error),
-                    None => self.set_status(text::dat_failed("tâche interrompue"), Level::Error),
+                    Some(Err(e)) => self.set_status(
+                        Message::new(|l| text::dat_failed(l, e.shown(l))),
+                        Level::Error,
+                    ),
+                    None => self.set_status(
+                        Message::new(|l| text::dat_failed(l, "task interrupted")),
+                        Level::Error,
+                    ),
                 }
                 self.reload_games();
                 self.covers.retry_missing();
@@ -781,20 +787,28 @@ impl LibraryUi {
                         } else {
                             Level::Warn
                         };
-                        let msg = text::dat_download_done(
-                            summary.updated.len(),
-                            summary.unchanged,
-                            &summary.failed,
-                            summary.offline,
-                        );
+                        let msg = Message::new(|l| {
+                            text::dat_download_done(
+                                l,
+                                summary.updated.len(),
+                                summary.unchanged,
+                                &summary.failed,
+                                summary.offline,
+                            )
+                        });
                         self.set_status(msg, level);
                         if !summary.updated.is_empty() {
                             // Titles changed: covers recorded missing under the old names may now be found.
                             self.covers.retry_missing();
                         }
                     }
-                    Some(Err(e)) => self.set_status(text::dat_failed(&e), Level::Error),
-                    None => self.set_status(text::dat_failed("tâche interrompue"), Level::Error),
+                    Some(Err(e)) => {
+                        self.set_status(Message::new(|l| text::dat_failed(l, &e)), Level::Error)
+                    }
+                    None => self.set_status(
+                        Message::new(|l| text::dat_failed(l, "task interrupted")),
+                        Level::Error,
+                    ),
                 }
                 self.reload_games();
                 self.refresh_settings_cache();
@@ -1340,8 +1354,7 @@ impl LibraryUi {
         }
         self.save_config();
         self.forget_firmware_banner();
-        self.cores
-            .set_preferences(cores_ui::preferences(&self.config.cores));
+        self.cores.set_preferences(&self.config.cores);
     }
 
     /// An install requested by a launch dialog finished: relaunch that game (success) or forget it.
@@ -1564,7 +1577,12 @@ impl LibraryUi {
             crate::copyable::message(ui, WARNING, b.shown(lang::of(ui.ctx())));
         }
         if let Some(p) = &self.dat_progress {
-            ui.label(text::dat_downloading(&p.system, p.done, p.total));
+            ui.label(text::dat_downloading(
+                lang::of(ui.ctx()),
+                &p.system,
+                p.done,
+                p.total,
+            ));
         } else if self.dat_download.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -1795,7 +1813,13 @@ impl LibraryUi {
                 | Dialog::FolderPath { .. }
                 | Dialog::Unclassified(_)
                 | Dialog::ScanErrors(_) => (text::LAUNCH_FAILED_TITLE, String::new()),
-                Dialog::OfferDat => (text::DAT_OFFER_TITLE, text::DAT_OFFER.to_owned()),
+                Dialog::OfferDat => {
+                    let l = lang::of(ui.ctx());
+                    (
+                        text::DAT_OFFER_TITLE.get(l),
+                        text::DAT_OFFER.get(l).to_owned(),
+                    )
+                }
             };
             ui.heading(title);
             // Selectable: an error can be copied into a report (ADR 0023 §1).
@@ -1818,7 +1842,7 @@ impl LibraryUi {
                         Some(r)
                     }
                     Dialog::OfferDat => {
-                        let r = ui.button(text::DAT_OFFER_YES);
+                        let r = ui.button(text::DAT_OFFER_YES.get(lang::of(ui.ctx())));
                         if r.clicked() {
                             choice = Some(Choice::DownloadDat);
                         }
@@ -1839,7 +1863,7 @@ impl LibraryUi {
                 // Safe default first: « Annuler » / « OK » gets the focus, never the launch.
                 let cancel_label = match dialog {
                     Dialog::Message(_) | Dialog::Notice(_) => text::OK,
-                    Dialog::OfferDat => text::DAT_OFFER_LATER,
+                    Dialog::OfferDat => text::DAT_OFFER_LATER.get(lang::of(ui.ctx())),
                     _ => text::LAUNCH_CANCEL,
                 };
                 let cancel = ui.button(cancel_label);

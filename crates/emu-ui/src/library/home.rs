@@ -210,13 +210,16 @@ impl LibraryUi {
             }
             if !self.config.covers.download && !self.capture {
                 ui.horizontal(|ui| {
-                    super::weak(ui, text::COVERS_DISABLED);
-                    if ui.small_button(text::COVERS_ENABLE).clicked() {
+                    super::weak(ui, text::COVERS_DISABLED.get(lang::of(ui.ctx())));
+                    if ui
+                        .small_button(text::COVERS_ENABLE.get(lang::of(ui.ctx())))
+                        .clicked()
+                    {
                         self.enable_cover_downloads();
                     }
                 });
             } else if let Some(status) = self.covers.status() {
-                super::weak(ui, status);
+                super::weak(ui, status.shown(lang::of(ui.ctx())));
             }
             super::weak(ui, text::HOME_HINT);
             if self.selected_game().is_some_and(|g| g.is_dir) {
@@ -529,7 +532,10 @@ impl LibraryUi {
                     let toggle = cd32x::can_toggle(game, manual)
                         .then(|| cd32x::cd32x_mark(game, manual) == Cd32xMark::Manual);
                     resp.context_menu(|ui| {
-                        if ui.button(text::COVER_RESET).clicked() {
+                        if ui
+                            .button(text::COVER_RESET.get(lang::of(ui.ctx())))
+                            .clicked()
+                        {
                             reset_pos = Some(pos);
                             ui.close();
                         }

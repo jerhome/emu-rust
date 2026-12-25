@@ -6,6 +6,8 @@ use std::path::Path;
 use emu_runtime::{InputBackend, InputFrame, JoypadButton, MAX_PORTS};
 use winit::keyboard::KeyCode;
 
+use crate::lang::{Lang, Message, Tr};
+
 /// Which physical pad a game uses; picks the default layout and the button names shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PadStyle {
@@ -125,13 +127,13 @@ impl PadStyle {
     }
 
     /// Name of a libretro button on this system's pad.
-    pub fn button_name(self, button: JoypadButton) -> &'static str {
+    pub fn button_name(self, l: Lang, button: JoypadButton) -> &'static str {
         use JoypadButton as B;
         match (self, button) {
-            (_, B::Up) => "Haut",
-            (_, B::Down) => "Bas",
-            (_, B::Left) => "Gauche",
-            (_, B::Right) => "Droite",
+            (_, B::Up) => Tr::new("Haut", "Up").get(l),
+            (_, B::Down) => Tr::new("Bas", "Down").get(l),
+            (_, B::Left) => Tr::new("Gauche", "Left").get(l),
+            (_, B::Right) => Tr::new("Droite", "Right").get(l),
             (Self::MasterSystem, B::Start) => "Pause",
             (Self::ThreeDo, B::Start) => "P",
             (_, B::Start) => "Start",
@@ -275,11 +277,14 @@ impl PadStyle {
 
     /// One line per binding for the startup log, e.g. `Z=B`.
     pub fn describe(self, map: &KeyMap) -> String {
-        map.bindings()
-            .iter()
-            .map(|(k, p, b)| format!("J{}:{:?}={}", p + 1, k, self.button_name(*b)))
-            .collect::<Vec<_>>()
-            .join(" ")
+        let line = |l| {
+            map.bindings()
+                .iter()
+                .map(|(k, p, b)| format!("J{}:{:?}={}", p + 1, k, self.button_name(l, *b)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        Message::new(line).log().to_owned()
     }
 }
 
@@ -839,15 +844,18 @@ mod tests {
     #[test]
     fn eight_bit_button_names_and_layouts() {
         use JoypadButton as B;
-        assert_eq!(PadStyle::MasterSystem.button_name(B::B), "1");
-        assert_eq!(PadStyle::MasterSystem.button_name(B::A), "2");
-        assert_eq!(PadStyle::MasterSystem.button_name(B::Start), "Pause");
-        assert_eq!(PadStyle::GameGear.button_name(B::B), "1");
-        assert_eq!(PadStyle::GameGear.button_name(B::Start), "Start");
+        assert_eq!(PadStyle::MasterSystem.button_name(Lang::Fr, B::B), "1");
+        assert_eq!(PadStyle::MasterSystem.button_name(Lang::Fr, B::A), "2");
+        assert_eq!(
+            PadStyle::MasterSystem.button_name(Lang::Fr, B::Start),
+            "Pause"
+        );
+        assert_eq!(PadStyle::GameGear.button_name(Lang::Fr, B::B), "1");
+        assert_eq!(PadStyle::GameGear.button_name(Lang::Fr, B::Start), "Start");
         for s in [PadStyle::GameBoy, PadStyle::Nes] {
-            assert_eq!(s.button_name(B::A), "A");
-            assert_eq!(s.button_name(B::B), "B");
-            assert_eq!(s.button_name(B::Select), "Select");
+            assert_eq!(s.button_name(Lang::Fr, B::A), "A");
+            assert_eq!(s.button_name(Lang::Fr, B::B), "B");
+            assert_eq!(s.button_name(Lang::Fr, B::Select), "Select");
             assert_eq!(
                 KeyMap::default_for(s).keys_for(0, B::A),
                 vec![KeyCode::KeyK]
@@ -910,11 +918,11 @@ mod tests {
     #[test]
     fn button_names_per_system() {
         use JoypadButton as B;
-        assert_eq!(PadStyle::MegaDrive.button_name(B::Y), "A");
-        assert_eq!(PadStyle::MegaDrive.button_name(B::A), "C");
-        assert_eq!(PadStyle::MegaDrive.button_name(B::Select), "Mode");
-        assert_eq!(PadStyle::Snes.button_name(B::Y), "Y");
-        assert_eq!(PadStyle::Snes.button_name(B::Select), "Select");
+        assert_eq!(PadStyle::MegaDrive.button_name(Lang::Fr, B::Y), "A");
+        assert_eq!(PadStyle::MegaDrive.button_name(Lang::Fr, B::A), "C");
+        assert_eq!(PadStyle::MegaDrive.button_name(Lang::Fr, B::Select), "Mode");
+        assert_eq!(PadStyle::Snes.button_name(Lang::Fr, B::Y), "Y");
+        assert_eq!(PadStyle::Snes.button_name(Lang::Fr, B::Select), "Select");
     }
 
     #[test]

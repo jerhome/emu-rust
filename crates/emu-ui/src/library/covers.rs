@@ -31,6 +31,7 @@ use super::text;
 use super::worker::Notify;
 use crate::config::Config;
 use crate::config_library::{CoversConfig, CredentialsConfig};
+use crate::lang::Message;
 
 /// Longest side of a decoded cover (cards are 168 × 210 logical points; room for HiDPI).
 pub(crate) const COVER_SIDE: u32 = 320;
@@ -54,7 +55,7 @@ pub(crate) trait CoverProvider {
     /// Games on screen this frame, first to load (called once per frame, cheap).
     fn visible(&mut self, games: &[GameId]);
     /// One-line status for the bottom bar (offline, queue length…), if any.
-    fn status(&self) -> Option<String>;
+    fn status(&self) -> Option<Message>;
     /// Settings may have changed (sources, credentials, download switch).
     fn configure(&mut self, _config: &Config) {}
     /// The game list changed (scan, DAT import): queue the new games.
@@ -82,7 +83,7 @@ impl CoverProvider for Placeholder {
 
     fn visible(&mut self, _games: &[GameId]) {}
 
-    fn status(&self) -> Option<String> {
+    fn status(&self) -> Option<Message> {
         None
     }
 }
@@ -971,22 +972,25 @@ impl CoverProvider for Covers {
         }
     }
 
-    fn status(&self) -> Option<String> {
+    fn status(&self) -> Option<Message> {
         if !self.alive {
-            return Some(text::COVERS_UNAVAILABLE.to_owned());
+            return Some(text::COVERS_UNAVAILABLE.into());
         }
         if self.status.offline {
-            Some(text::COVERS_OFFLINE.to_owned())
+            Some(text::COVERS_OFFLINE.into())
         } else if self.status.no_source {
-            Some(text::COVERS_NO_SOURCE.to_owned())
+            Some(text::COVERS_NO_SOURCE.into())
         } else if self.status.queued > 0 {
-            Some(text::covers_queued(self.status.queued))
+            Some(Message::new(|l| text::covers_queued(l, self.status.queued)))
         } else if self.status.found + self.status.missing > 0 || self.status.source_broken {
-            Some(text::covers_summary(
-                self.status.found,
-                self.status.missing,
-                self.status.source_broken,
-            ))
+            Some(Message::new(|l| {
+                text::covers_summary(
+                    l,
+                    self.status.found,
+                    self.status.missing,
+                    self.status.source_broken,
+                )
+            }))
         } else {
             None
         }

@@ -17,6 +17,7 @@ use emu_library::{
 
 use super::grid::detect_dat_system;
 use super::text;
+use crate::lang::Message;
 
 pub(crate) type Notify = Arc<dyn Fn() + Send + Sync>;
 
@@ -136,7 +137,7 @@ impl<P, R> Drop for Task<P, R> {
 
 pub(crate) type ScanTask = Task<ScanProgress, Result<ScanReport, String>>;
 /// Result: `(system id, entries)`.
-pub(crate) type DatTask = Task<(), Result<(String, u64), String>>;
+pub(crate) type DatTask = Task<(), Result<(String, u64), Message>>;
 
 /// The one [`ScanOptions::decode_gate`] of the application (ADR 0027): whatever decodes a `.7z`, scan or launch, holds
 /// it. A global, so that a library opened again after a game shares it with a task that is still ending.
@@ -169,7 +170,7 @@ pub(crate) fn spawn_dat_import(
     notify: Notify,
 ) -> DatTask {
     Task::spawn("dat", notify, move |_cancel, _progress| {
-        let dat = load_dat_file(&path).map_err(|e| e.to_string())?;
+        let dat = load_dat_file(&path).map_err(|e| Message::new(|_| e.to_string()))?;
         let id = match system_id {
             Some(id) => id,
             None => {
@@ -179,16 +180,17 @@ pub(crate) fn spawn_dat_import(
                     .unwrap_or_default();
                 detect_dat_system(&dat.name, &stem, systems())
                     .map(|s| s.id.clone())
-                    .ok_or_else(|| text::dat_unknown_system(&dat.name))?
+                    .ok_or_else(|| Message::new(|l| text::dat_unknown_system(l, &dat.name)))?
             }
         };
         if system(&id).is_none() {
-            return Err(text::dat_unknown_system(&id));
+            return Err(Message::new(|l| text::dat_unknown_system(l, &id)));
         }
-        let mut library = Library::open_existing(&db).map_err(|e| e.to_string())?;
+        let mut library =
+            Library::open_existing(&db).map_err(|e| Message::new(|_| e.to_string()))?;
         let n = library
             .import_dat(&id, &dat, None)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Message::new(|_| e.to_string()))?;
         Ok((id, n))
     })
 }

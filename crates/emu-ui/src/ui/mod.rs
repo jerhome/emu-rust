@@ -151,22 +151,27 @@ pub fn group_options<'a>(
     options: &'a [CoreOption],
     categories: &'a [CoreOptionCategory],
 ) -> Vec<(String, Vec<&'a CoreOption>)> {
-    group_options_with(options, categories, None)
+    group_options_with(Lang::default(), options, categories, None)
 }
 
 /// [`group_options`] with the options of `cores.toml` `featured_options` for the game's system shown first under
 /// their own title (« Réglages DOS », design v4.0 §4) instead of the built-in pinned list.
 pub fn group_options_with<'a>(
+    l: Lang,
     options: &'a [CoreOption],
     categories: &'a [CoreOptionCategory],
     featured: Option<&Featured>,
 ) -> Vec<(String, Vec<&'a CoreOption>)> {
     let known = |c: &str| categories.iter().any(|k| k.key == c);
     let (main_title, main_keys): (String, Vec<&str>) = match featured {
-        Some(f) if !f.keys.is_empty() => {
-            (f.title.clone(), f.keys.iter().map(String::as_str).collect())
-        }
-        _ => (text::OPTIONS_MAIN.to_owned(), PINNED_OPTIONS.to_vec()),
+        Some(f) if !f.keys.is_empty() => (
+            f.title.shown(l).to_owned(),
+            f.keys.iter().map(String::as_str).collect(),
+        ),
+        _ => (
+            text::OPTIONS_MAIN.get(l).to_owned(),
+            PINNED_OPTIONS.to_vec(),
+        ),
     };
     let pinned = |o: &CoreOption| main_keys.contains(&o.key.as_str());
     let mut groups = vec![
@@ -178,7 +183,7 @@ pub fn group_options_with<'a>(
                 .collect::<Vec<_>>(),
         ),
         (
-            text::OPTIONS_GENERAL.to_owned(),
+            text::OPTIONS_GENERAL.get(l).to_owned(),
             options
                 .iter()
                 .filter(|o| {
@@ -203,9 +208,9 @@ pub fn group_options_with<'a>(
 }
 
 /// Options shown first for the game's system (`CorePreferences::featured_options`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Featured {
-    pub title: String,
+    pub title: Message,
     pub keys: Vec<String>,
 }
 

@@ -655,11 +655,11 @@ fn untrusted_titles_are_sanitized_in_messages() {
         text::game_failed(&evil, &evil),
         text::install_question(&evil, &evil),
         text::firmware_question(&evil, std::slice::from_ref(&evil)),
-        text::dat_imported(&evil, 1),
-        text::dat_unknown_system(&evil),
+        text::dat_imported(Lang::Fr, &evil, 1),
+        text::dat_unknown_system(Lang::Fr, &evil),
         text::tampered(&evil),
         text::game_title(&evil),
-        text::dat_download_done(0, 0, &[(evil.clone(), evil.clone())], false),
+        text::dat_download_done(Lang::Fr, 0, 0, &[(evil.clone(), evil.clone())], false),
     ] {
         assert!(!msg.contains('\u{1b}') && !msg.contains('\u{7}'), "{msg}");
         assert!(msg.len() < 2 * 512 + 400, "{}", msg.len());
@@ -1655,7 +1655,7 @@ impl CoverProvider for ResetSpy {
         None
     }
     fn visible(&mut self, _games: &[GameId]) {}
-    fn status(&self) -> Option<String> {
+    fn status(&self) -> Option<Message> {
         None
     }
     fn reset(&mut self, game: Option<GameId>) {

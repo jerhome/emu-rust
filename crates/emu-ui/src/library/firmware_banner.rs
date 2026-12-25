@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use super::{LibraryUi, cd32x, grid, text};
 use crate::content::content_spec;
 use crate::game_options::{GameOptions, game_options_path};
-use crate::lang::{Lang, Message};
+use crate::lang::{Message, Tr};
 use crate::{GameContent, cores_ui};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,17 +44,19 @@ pub(crate) fn banner(advice: &FirmwareAdvice) -> Option<Banner> {
     let required = to_act.iter().any(|f| f.need == AdviceNeed::Required);
     let names: Vec<String> = to_act.iter().map(|f| f.name.clone()).collect();
     Some(Banner {
-        text: text::firmware_advice(&names, required).into(),
+        text: Message::new(|l| text::firmware_advice(l, &names, required)),
         lines: advice
             .files
             .iter()
             .map(|f| {
-                text::firmware_advice_line(
-                    &f.name,
-                    state_label(&f.state),
-                    Lang::Fr.pick(&f.benefit),
-                )
-                .into()
+                Message::new(|l| {
+                    text::firmware_advice_line(
+                        l,
+                        &f.name,
+                        state_label(&f.state),
+                        l.pick(&f.benefit),
+                    )
+                })
             })
             .collect(),
         required,
@@ -62,7 +64,7 @@ pub(crate) fn banner(advice: &FirmwareAdvice) -> Option<Banner> {
     })
 }
 
-fn state_label(state: &FirmwareState) -> &'static str {
+fn state_label(state: &FirmwareState) -> Tr {
     match state {
         FirmwareState::Missing | FirmwareState::CoreFallback { .. } => text::FIRMWARE_STATE_MISSING,
         FirmwareState::WrongHash { .. } => text::FIRMWARE_STATE_WRONG,
@@ -203,7 +205,7 @@ impl LibraryUi {
         match advice {
             Ok(advice) => banner(&advice?),
             Err(e) => {
-                tracing::warn!("fichiers d'origine de {core} : {e}");
+                tracing::warn!("original files of {core}: {e}");
                 None
             }
         }
@@ -213,6 +215,7 @@ impl LibraryUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang;
     use emu_assets::LocalizedText;
 
     fn advice(files: &[(&str, AdviceNeed, FirmwareState)]) -> FirmwareAdvice {

@@ -327,7 +327,7 @@ pub(crate) fn check_launch_firmware(
             variant_known,
         }),
         Err(e) => {
-            tracing::warn!("contrôle du BIOS de {core} impossible : {e}");
+            tracing::warn!("cannot check the BIOS of {core}: {e}");
             None
         }
     }
@@ -484,7 +484,7 @@ pub(crate) fn firmware_setup_for(
         };
     };
     tracing::info!(
-        "BIOS de {core_id} ({}, variante {:?}) : {:?}",
+        "BIOS of {core_id} ({}, variant {:?}): {:?}",
         lf.system,
         lf.variant,
         lf.check.state
@@ -533,7 +533,7 @@ pub fn prepare_launch_firmware(
     if setup.acknowledged_now
         && let Err(e) = loaded.options.save(options_path, loaded.locked)
     {
-        tracing::warn!("options du jeu non enregistrées : {e}");
+        tracing::warn!("game options not saved: {e}");
     }
     setup
 }

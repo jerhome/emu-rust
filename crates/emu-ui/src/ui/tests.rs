@@ -113,7 +113,10 @@ fn options_grouping() {
     assert_eq!(
         keys,
         vec![
-            (text::OPTIONS_GENERAL.to_owned(), vec!["b", "c"]),
+            (
+                text::OPTIONS_GENERAL.get(Lang::Fr).to_owned(),
+                vec!["b", "c"]
+            ),
             ("Cat video".to_owned(), vec!["a"]),
         ]
     );
@@ -130,7 +133,7 @@ fn amiga_main_options_come_first() {
     ];
     let cats = vec![cat("system"), cat("video"), cat("media")];
     let groups = group_options(&options, &cats);
-    assert_eq!(groups[0].0, text::OPTIONS_MAIN);
+    assert_eq!(groups[0].0, text::OPTIONS_MAIN.get(Lang::Fr));
     let main: Vec<&str> = groups[0].1.iter().map(|o| o.key.as_str()).collect();
     assert_eq!(
         main,
@@ -555,7 +558,7 @@ fn featured_options_come_first_under_their_title() {
             "absent".into(),
         ],
     };
-    let groups = group_options_with(&options, &cats, Some(&featured));
+    let groups = group_options_with(Lang::Fr, &options, &cats, Some(&featured));
     assert_eq!(groups[0].0, "Réglages DOS");
     let keys: Vec<&str> = groups[0].1.iter().map(|o| o.key.as_str()).collect();
     assert_eq!(keys, ["dosbox_pure_midi", "dosbox_pure_cycles"]);
@@ -698,7 +701,7 @@ fn keys_screen_without_names_is_unchanged() {
     let expected: Vec<&str> = PadStyle::Generic
         .buttons()
         .iter()
-        .map(|b| PadStyle::Generic.button_name(*b))
+        .map(|b| PadStyle::Generic.button_name(Lang::Fr, *b))
         .collect();
     assert_eq!(texts, expected);
     assert!(
@@ -821,15 +824,15 @@ fn disc_systems_say_cd() {
 #[test]
 fn featured_sections_have_short_titles() {
     assert_eq!(
-        text::featured_title("Sega - Mega-CD - Sega CD"),
+        text::featured_title(Lang::Fr, "Sega - Mega-CD - Sega CD"),
         "Réglages Mega CD"
     );
     assert_eq!(
-        text::featured_title("Nintendo - Game Boy Advance"),
+        text::featured_title(Lang::Fr, "Nintendo - Game Boy Advance"),
         "Réglages GBA"
     );
-    assert_eq!(text::featured_title("Sega - 32X"), "Réglages 32X");
-    assert_eq!(text::featured_title("DOS"), "Réglages DOS");
+    assert_eq!(text::featured_title(Lang::Fr, "Sega - 32X"), "Réglages 32X");
+    assert_eq!(text::featured_title(Lang::Fr, "DOS"), "Réglages DOS");
 }
 
 #[test]
@@ -1281,5 +1284,20 @@ fn states_refused_are_greyed_and_explained() {
         f.painted(&mut o)
             .iter()
             .any(|t| t.text == text::STATES_REFUSED.get(Lang::Fr))
+    );
+}
+
+#[test]
+fn key_messages_name_the_keys_and_buttons_in_the_language() {
+    use winit::keyboard::KeyCode;
+    let (style, up, left) = (PadStyle::Snes, JoypadButton::Up, JoypadButton::Left);
+    let moved = |l| text::keys_moved(l, style, KeyCode::Space, (0, up), (1, left));
+    assert_eq!(
+        moved(Lang::Fr),
+        "Conflit : Espace était liée à Joueur 1 Haut ; elle passe à Joueur 2 Gauche."
+    );
+    assert_eq!(
+        moved(Lang::En),
+        "Conflict: Space was assigned to Player 1 Up; it is now assigned to Player 2 Left."
     );
 }
