@@ -4,7 +4,7 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-25 — v8.1.1, essai réel fait
+## État au 2026-12-25 — v8.1.1 publiée, essai réel fait
 
 - **Essai réel fait sur le Mac** (fiche <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc>, bilan dans le #19) : aucun
   défaut lié au `.7z`. **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.0`.
@@ -50,8 +50,10 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
   - Noté au passage, non corrigé (lu dans le code, pas reproduit) : au lancement d'un jeu à disquettes en archive, « en cours
     d'utilisation » peut s'afficher à tort si l'extraction dépasse 10 s **et** qu'une autre fenêtre touche au même jeu à cet
     instant ; relancer suffit. Piste : faire repartir l'attente après l'extraction, comme `zip_copy.rs` (`MAX_BUILDS`).
-- **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.1`, posé une fois la CI de `main` verte.
-- **Suite** : version suivante, 8.2 (ticket #23, `needs-triage`). `~/7z-essai-81` et les copies `emu-rust-wt81*` d'OVH sont à
+- **v8.1.1 publiée** le 2026-12-25 (tag sur `ec07a57`, accord de l'utilisateur), CI verte sur les trois systèmes, empreintes des
+  paquets vérifiées ; #21 et #22 fermés. README refait ensuite (`de2da06`).
+- **Suite** : version suivante, 8.2 (ticket #23) : grill commencé le 2026-12-25 dans une autre session, branche `wip-8.2`,
+  worktree `../emu-rust-wt82`. `~/7z-essai-81` et les copies `emu-rust-wt81*` d'OVH sont à
   supprimer (garder les jeux et cores de `-assets/tests` s'ils servent encore).
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
