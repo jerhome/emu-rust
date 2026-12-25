@@ -7,13 +7,19 @@
 //! per core and file ».
 
 use emu_assets::cores::{
-    AdviceFile, AdviceNeed, CoreChoice, FirmwareAdvice, FirmwareState, KnownFirmware,
-    firmware_advice, firmware_advice_from_info,
+    AdviceFile, AdviceNeed, CoreChoice, CoreId, CorePreferences, FirmwareAdvice, FirmwareState,
+    FirmwareVariant, firmware_advice, firmware_advice_from_info,
 };
-use emu_library::Game;
+use emu_library::{Game, SystemKind};
+use emu_runtime::identity_request_for;
+
+use std::collections::BTreeMap;
 
 use super::{LibraryUi, cd32x, grid, text};
-use crate::cores_ui;
+use crate::content::{content_spec, game_key};
+use crate::game_identity::resolve_game;
+use crate::game_options::{GameOptions, game_options_dir, game_options_path};
+use crate::{GameContent, cores_ui};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Banner {
@@ -75,9 +81,36 @@ impl LibraryUi {
         computed
     }
 
-    /// Something may have changed on disk (import, core installed, preferred core, CD 32X mark): read again.
+    /// Something may have changed (import, core installed, preferred core, CD 32X mark, core options of the game
+    /// or global ones): compute again.
     pub(super) fn forget_firmware_banner(&mut self) {
         self.advice = None;
+    }
+
+    /// Options of the game under `core`, as the launch reads them, without writing anything for a game never
+    /// played: resolving an identity registers it, which looking at a game must not do. A played game is already
+    /// registered (its file may bear a homonym's name, or the one it had before being renamed).
+    fn banner_game_options(
+        &self,
+        game: &Game,
+        prefs: &CorePreferences,
+        core: &CoreId,
+        content: &GameContent,
+    ) -> BTreeMap<String, String> {
+        let dir = game_options_dir(&self.dirs.game_options, core.as_str());
+        if !dir.is_dir() {
+            return BTreeMap::new();
+        }
+        let spec = content_spec(core.as_str(), content, prefs);
+        let path = if game.play_count > 0 {
+            resolve_game(core.as_str(), spec, &self.dirs).options_path
+        } else {
+            let saves = self.dirs.saves.join(core.as_str());
+            let states = self.dirs.states.join(core.as_str());
+            let identity = identity_request_for(&spec, &saves, &states).fallback_identity();
+            game_options_path(&self.dirs.game_options, core.as_str(), game_key(&identity))
+        };
+        GameOptions::load(&path).options.core_options
     }
 
     fn compute_banner(&self, game: &Game) -> Option<Banner> {
@@ -103,12 +136,7 @@ impl LibraryUi {
             CoreChoice::Installed(id) | CoreChoice::Install(id) => id,
             CoreChoice::Unknown => return None,
         };
-        // Region key of a region table (`"usa"`…); a model table (Amiga) never matches it: unknown variant.
-        let variant = crate::launch_firmware::region_variant(
-            game.region,
-            (!game.is_dir).then_some(game.path.as_path()),
-        );
-        let known = KnownFirmware::builtin();
+        let known = &self.known_firmware;
         let system = emu_library::system(&game.system)?;
         let advice = if system.is_custom() {
             // A core `cores.toml` does not list: its `.info` names the files; the user may have ignored some.
@@ -116,16 +144,45 @@ impl LibraryUi {
             let ignored = emu_library::catalog()
                 .custom(&system.id)
                 .map_or(&[][..], |c| c.ignored_firmware.as_slice());
-            firmware_advice_from_info(&core, info, ignored, &self.dirs.system, &known)
+            firmware_advice_from_info(&core, info, ignored, &self.dirs.system, known)
         } else {
+            // Variant and inputs of the launch: the same first file and core options.
+            let content =
+                crate::computer::dos::game_content(game, system.kind == SystemKind::Computer, None);
+            let global = self
+                .config
+                .core_options
+                .get(core.as_str())
+                .cloned()
+                .unwrap_or_default();
+            // Only a model table (Amiga) depends on the game's options; reading them may resolve its identity.
+            let kind = prefs.required_firmware(&core, &database).map(|r| r.variant);
+            let options = if kind == Some(FirmwareVariant::Model) {
+                self.banner_game_options(game, &prefs, &core, &content)
+            } else {
+                BTreeMap::new()
+            };
+            // A folder's name is no region tag.
+            let first_file = content
+                .first()
+                .filter(|_| !(kind == Some(FirmwareVariant::Region) && game.is_dir));
+            let (_, variant) = crate::launch_firmware::table_variant(
+                &prefs,
+                &core,
+                &database,
+                first_file,
+                game.region,
+                &global,
+                &options,
+            );
             firmware_advice(
                 &prefs,
                 &core,
                 &database,
-                variant,
+                variant.as_deref(),
                 infos.get(&core),
                 &self.dirs.system,
-                &known,
+                known,
             )
         };
         match advice {
@@ -141,7 +198,6 @@ impl LibraryUi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use emu_assets::cores::CoreId;
 
     fn advice(files: &[(&str, AdviceNeed, FirmwareState)]) -> FirmwareAdvice {
         FirmwareAdvice {

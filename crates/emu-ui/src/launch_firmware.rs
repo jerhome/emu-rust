@@ -285,6 +285,24 @@ pub(crate) fn launch_variant(
     }
 }
 
+/// Variant kind of the table of `core` for `system` (`None`: no table) and its key for this game, from the same
+/// inputs for the launch and for the library banner.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn table_variant(
+    prefs: &CorePreferences,
+    core: &CoreId,
+    system: &str,
+    first_file: Option<&Path>,
+    region: Option<emu_library::DiscRegion>,
+    global: &BTreeMap<String, String>,
+    game: &BTreeMap<String, String>,
+) -> (Option<FirmwareVariant>, Option<String>) {
+    let kind = prefs.required_firmware(core, system).map(|r| r.variant);
+    let frontend = prefs.frontend_options(core);
+    let key = kind.and_then(|v| launch_variant(v, first_file, region, &frontend, global, game));
+    (kind, key)
+}
+
 /// The pre-launch check of `core` for a game whose first file is `first_file` (`None`: no game). `None`: the core
 /// has neither a table nor a built-in ROM (the 1.0 `.info` check applies), or the table is invalid (logged).
 pub(crate) fn check_launch_firmware(
@@ -297,11 +315,9 @@ pub(crate) fn check_launch_firmware(
     game: &BTreeMap<String, String>,
 ) -> Option<LaunchFirmware> {
     let system = firmware_system_for(prefs, core, facts.database)?;
-    let frontend = prefs.frontend_options(core);
-    let table_variant = prefs.required_firmware(core, &system).map(|r| r.variant);
-    let variant = table_variant
-        .and_then(|v| launch_variant(v, first_file, facts.region, &frontend, global, game));
-    let variant_known = table_variant != Some(FirmwareVariant::Region) || variant.is_some();
+    let (kind, variant) =
+        table_variant(prefs, core, &system, first_file, facts.region, global, game);
+    let variant_known = kind != Some(FirmwareVariant::Region) || variant.is_some();
     let known = KnownFirmware::builtin();
     match check_core_firmware(system_dir, prefs, core, &system, variant.as_deref(), &known)? {
         Ok(check) => Some(LaunchFirmware {

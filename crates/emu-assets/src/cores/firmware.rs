@@ -414,19 +414,6 @@ pub fn firmware_enhancements(
     known: &KnownFirmware,
 ) -> Result<Vec<FirmwareEnhancement>, FirmwareError> {
     let mut found: Vec<FirmwareEnhancement> = Vec::new();
-    let info_md5 = |file: &str| {
-        info.and_then(|i| i.firmware.iter().find(|s| s.path == file))
-            .and_then(|s| s.md5)
-    };
-    let state_of = |file: &str| {
-        let spec = FirmwareSpec {
-            path: file.to_owned(),
-            description: file.to_owned(),
-            optional: true,
-            md5: info_md5(file),
-        };
-        check_one(system_dir, &spec, known, &[])
-    };
     if let Some(req) = prefs.required_firmware(core, system)
         && req.fallback.is_some()
     {
@@ -443,10 +430,28 @@ pub fn firmware_enhancements(
                 variant: Some(variant.clone()),
                 kind: EnhancementKind::Fallback,
                 benefit: FALLBACK_BENEFIT.to_owned(),
-                state: state_of(file),
+                state: file_state(system_dir, file, info, known),
             });
         }
     }
+    for e in optional_enhancements(prefs, core, system, info, system_dir, known)? {
+        if !found.iter().any(|f| f.file == e.file) {
+            found.push(e);
+        }
+    }
+    Ok(found)
+}
+
+/// The `optional_firmware` part of [`firmware_enhancements`].
+fn optional_enhancements(
+    prefs: &CorePreferences,
+    core: &CoreId,
+    system: &str,
+    info: Option<&CoreInfo>,
+    system_dir: &Path,
+    known: &KnownFirmware,
+) -> Result<Vec<FirmwareEnhancement>, FirmwareError> {
+    let mut found: Vec<FirmwareEnhancement> = Vec::new();
     // Inert unless the installed `.info` lists the file (an unconfirmed name is never proposed), except for
     // entries marked `outside_info` whose name comes from the core's own documentation.
     for opt in prefs.optional_firmware(core, system) {
@@ -457,19 +462,38 @@ pub fn firmware_enhancements(
         if !(listed || opt.outside_info) || found.iter().any(|e| e.file == opt.file) {
             continue;
         }
+        let state = file_state(system_dir, &opt.file, info, known);
         found.push(FirmwareEnhancement {
             file: opt.file.clone(),
             variant: None,
             kind: EnhancementKind::Optional,
             benefit: opt.benefit.clone(),
             // Dumps of other revisions exist and only some md5 are known: never claim a wrong hash.
-            state: match state_of(&opt.file) {
+            state: match state {
                 FirmwareState::WrongHash { .. } if opt.outside_info => FirmwareState::Unverified,
                 other => other,
             },
         });
     }
     Ok(found)
+}
+
+/// State of an original file named by `cores.toml`: md5 of `known`, else of the `.info`.
+fn file_state(
+    system_dir: &Path,
+    file: &str,
+    info: Option<&CoreInfo>,
+    known: &KnownFirmware,
+) -> FirmwareState {
+    let spec = FirmwareSpec {
+        path: file.to_owned(),
+        description: file.to_owned(),
+        optional: true,
+        md5: info
+            .and_then(|i| i.firmware.iter().find(|s| s.path == file))
+            .and_then(|s| s.md5),
+    };
+    check_one(system_dir, &spec, known, &[])
 }
 
 const FALLBACK_BENEFIT: &str = "BIOS d'origine : meilleure compatibilité que le remplaçant du core";
@@ -561,13 +585,15 @@ pub fn firmware_advice_from_info(
     }))
 }
 
-/// Banner data for `core` running a game of `system` (libretro database name) in region `variant`
-/// (`"usa"`…, `None` or a key absent from the table = unknown).
+/// Banner data for `core` running a game of `system` (libretro database name). `variant` is the key of the
+/// `required_firmware` table: region (`"usa"`…) or Amiga model (`"A500"`…); `None` or a key absent from the
+/// table = unknown.
 ///
-/// - `Required`: files of a `required_firmware` table **without** `fallback`. Known variant: that variant's file,
-///   listed unless it is satisfied (`Ok`, `Free`, or `Unverified`: present, no reference hash). Unknown variant:
-///   nothing when one file of the table is satisfied, else every distinct file of the table.
-/// - `Improves`: [`firmware_enhancements`] whose state is not `Ok` / `Free`.
+/// - `required_firmware` table: known variant, that variant's file, listed unless it is satisfied (`Ok`,
+///   `Free`, or `Unverified`: present, no reference hash). Unknown variant: nothing when one file of the table
+///   is satisfied, else every distinct file of the table. The files are `Required` without `fallback`,
+///   `Improves` with one.
+/// - `optional_firmware`: `Improves`, listed when the state is not `Ok` / `Free`.
 ///
 /// `Ok(None)` when no file needs an action: nothing is listed, or only `Improves` files that are `Unverified`
 /// (present, unknown revision: nothing to ask). Those are still listed when another file is actionable.
@@ -580,63 +606,29 @@ pub fn firmware_advice(
     system_dir: &Path,
     known: &KnownFirmware,
 ) -> Result<Option<FirmwareAdvice>, FirmwareError> {
-    let satisfied = |s: &FirmwareState| {
-        matches!(
-            s,
-            FirmwareState::Ok | FirmwareState::Free { .. } | FirmwareState::Unverified
-        )
-    };
+    let table = prefs.required_firmware(core, system);
+    let fallback_table = table.filter(|req| req.fallback.is_some());
     let mut files: Vec<AdviceFile> = Vec::new();
-    if let Some(req) = prefs.required_firmware(core, system)
-        && req.fallback.is_none()
-    {
-        if let Some(path) = req.files.values().find(|p| !is_safe_relative_path(p)) {
-            return Err(FirmwareError::UnsafePath(path.clone()));
-        }
-        if !req.files.contains_key(&req.default) {
-            return Err(FirmwareError::UnknownDefault(req.default.clone()));
-        }
-        let state_of = |file: &str| {
-            let md5 = info
-                .and_then(|i| i.firmware.iter().find(|s| s.path == file))
-                .and_then(|s| s.md5);
-            let spec = FirmwareSpec {
-                path: file.to_owned(),
-                description: file.to_owned(),
-                optional: false,
-                md5,
-            };
-            check_one(system_dir, &spec, known, &[])
+    if let Some(req) = table {
+        let (need, benefit) = if req.fallback.is_some() {
+            (AdviceNeed::Improves, FALLBACK_BENEFIT)
+        } else {
+            (AdviceNeed::Required, REQUIRED_BENEFIT)
         };
-        let mut candidates: Vec<(&String, FirmwareState)> = Vec::new();
-        match variant.and_then(|v| req.files.get(v)) {
-            Some(file) => candidates.push((file, state_of(file))),
-            None => {
-                for file in req.files.values() {
-                    if !candidates.iter().any(|(f, _)| *f == file) {
-                        candidates.push((file, state_of(file)));
-                    }
-                }
-                if candidates.iter().any(|(_, s)| satisfied(s)) {
-                    candidates.clear();
-                }
-            }
-        }
-        files.extend(
-            candidates
-                .into_iter()
-                .filter(|(_, s)| !satisfied(s))
-                .map(|(file, state)| AdviceFile {
-                    name: file.clone(),
-                    need: AdviceNeed::Required,
-                    benefit: REQUIRED_BENEFIT.to_owned(),
-                    state,
-                }),
-        );
+        let wanted = unsatisfied_table_files(req, variant, |file| {
+            file_state(system_dir, file, info, known)
+        })?;
+        files.extend(wanted.into_iter().map(|(file, state)| AdviceFile {
+            name: file.clone(),
+            need,
+            benefit: benefit.to_owned(),
+            state,
+        }));
     }
-    for e in firmware_enhancements(prefs, core, system, info, system_dir, known)? {
+    for e in optional_enhancements(prefs, core, system, info, system_dir, known)? {
         if matches!(e.state, FirmwareState::Ok | FirmwareState::Free { .. })
             || files.iter().any(|f| f.name == e.file)
+            || fallback_table.is_some_and(|req| req.files.values().any(|f| *f == e.file))
         {
             continue;
         }
@@ -654,6 +646,43 @@ pub fn firmware_advice(
         core: core.clone(),
         files,
     }))
+}
+
+/// Files of `req` to ask for: the file of a known `variant` unless it is satisfied; for an unknown one, every
+/// distinct file of the table unless one of them is satisfied.
+fn unsatisfied_table_files<'a>(
+    req: &'a RequiredFirmware,
+    variant: Option<&str>,
+    state_of: impl Fn(&str) -> FirmwareState,
+) -> Result<Vec<(&'a String, FirmwareState)>, FirmwareError> {
+    if let Some(path) = req.files.values().find(|p| !is_safe_relative_path(p)) {
+        return Err(FirmwareError::UnsafePath(path.clone()));
+    }
+    if !req.files.contains_key(&req.default) {
+        return Err(FirmwareError::UnknownDefault(req.default.clone()));
+    }
+    let satisfied = |s: &FirmwareState| {
+        matches!(
+            s,
+            FirmwareState::Ok | FirmwareState::Free { .. } | FirmwareState::Unverified
+        )
+    };
+    let mut candidates: Vec<(&String, FirmwareState)> = Vec::new();
+    match variant.and_then(|v| req.files.get(v)) {
+        Some(file) => candidates.push((file, state_of(file))),
+        None => {
+            for file in req.files.values() {
+                if !candidates.iter().any(|(f, _)| *f == file) {
+                    candidates.push((file, state_of(file)));
+                }
+            }
+            if candidates.iter().any(|(_, s)| satisfied(s)) {
+                candidates.clear();
+            }
+        }
+    }
+    candidates.retain(|(_, s)| !satisfied(s));
+    Ok(candidates)
 }
 
 #[cfg(test)]
@@ -1303,7 +1332,7 @@ mod tests {
     }
 
     #[test]
-    fn optional_state_follows_the_file() {
+    fn file_state_follows_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let info = mgba_info(true);
         std::fs::write(dir.path().join("gba_bios.bin"), b"not a bios").unwrap();
@@ -1538,5 +1567,154 @@ mod tests {
         assert_eq!(a.files[0].need, AdviceNeed::Improves);
         assert!(advice("nope", GBA, None, dir.path()).is_none());
         assert!(advice("picodrive", "Sega - 32X", None, dir.path()).is_none());
+    }
+    /// Fake fingerprints (md5 of "abc"): no real BIOS in tests.
+    fn fake_kickstarts() -> KnownFirmware {
+        KnownFirmware::parse(
+            "[firmware]\n\
+             \"kick34005.A500\" = [\"900150983cd24fb0d6963f7d28e17f72\"]\n\
+             \"kick37175.A500\" = [\"900150983cd24fb0d6963f7d28e17f72\"]\n\
+             \"kick40063.A600\" = [\"900150983cd24fb0d6963f7d28e17f72\"]\n\
+             \"kick40068.A1200\" = [\"900150983cd24fb0d6963f7d28e17f72\"]\n\
+             \"kick40068.A4000\" = [\"900150983cd24fb0d6963f7d28e17f72\"]\n",
+        )
+        .unwrap()
+    }
+
+    const AMIGA_CORES: [&str; 2] = ["puae", "puae2021"];
+
+    fn amiga_advice(core: &str, model: &str, dir: &Path) -> Option<FirmwareAdvice> {
+        firmware_advice(
+            &CorePreferences::builtin(),
+            &CoreId::new(core).unwrap(),
+            "Commodore - Amiga",
+            Some(model),
+            None,
+            dir,
+            &fake_kickstarts(),
+        )
+        .unwrap()
+    }
+
+    fn listed(advice: Option<FirmwareAdvice>) -> Vec<(String, AdviceNeed, FirmwareState)> {
+        advice
+            .map(|a| a.files)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| (f.name, f.need, f.state))
+            .collect()
+    }
+
+    #[test]
+    fn advice_fallback_known_variant_satisfied_is_silent() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kick34005.A500"), b"abc").unwrap();
+        for core in AMIGA_CORES {
+            assert_eq!(amiga_advice(core, "A500", dir.path()), None, "{core}");
+        }
+    }
+
+    #[test]
+    fn advice_fallback_known_variant_lists_its_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kick40063.A600"), b"abc").unwrap();
+        std::fs::write(dir.path().join("kick40068.A1200"), b"abc").unwrap();
+        for core in AMIGA_CORES {
+            assert_eq!(
+                listed(amiga_advice(core, "A500", dir.path())),
+                [(
+                    "kick34005.A500".to_owned(),
+                    AdviceNeed::Improves,
+                    FirmwareState::Missing
+                )],
+                "{core}"
+            );
+        }
+    }
+
+    #[test]
+    fn advice_fallback_unknown_variant_needs_one_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for core in ["pcsx_rearmed", "swanstation"] {
+            let all = advice(core, PSX, None, dir.path());
+            assert_eq!(
+                listed(all),
+                ["scph5502.bin", "scph5500.bin", "scph5501.bin"].map(|f| (
+                    f.to_owned(),
+                    AdviceNeed::Improves,
+                    FirmwareState::Missing
+                )),
+                "{core}"
+            );
+        }
+        // Satisfied through the .info-free path: a file without reference hash is Unverified.
+        std::fs::write(dir.path().join("scph5500.bin"), b"x").unwrap();
+        for core in ["pcsx_rearmed", "swanstation"] {
+            for variant in [None, Some("brazil")] {
+                let a = firmware_advice(
+                    &CorePreferences::builtin(),
+                    &CoreId::new(core).unwrap(),
+                    PSX,
+                    variant,
+                    None,
+                    dir.path(),
+                    &KnownFirmware::default(),
+                )
+                .unwrap();
+                assert_eq!(a, None, "{core} {variant:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn advice_fallback_expected_file_alone_and_its_wrong_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kick34005.A500"), b"abc").unwrap();
+        for core in AMIGA_CORES {
+            assert_eq!(
+                listed(amiga_advice(core, "A1200", dir.path())),
+                [(
+                    "kick40068.A1200".to_owned(),
+                    AdviceNeed::Improves,
+                    FirmwareState::Missing
+                )],
+                "{core}"
+            );
+        }
+        std::fs::write(dir.path().join("kick34005.A500"), b"xyz").unwrap();
+        for core in AMIGA_CORES {
+            assert_eq!(
+                listed(amiga_advice(core, "A500", dir.path())),
+                [(
+                    "kick34005.A500".to_owned(),
+                    AdviceNeed::Improves,
+                    // md5 of "xyz"
+                    FirmwareState::WrongHash {
+                        md5: [
+                            0xd1, 0x6f, 0xb3, 0x6f, 0x09, 0x11, 0xf8, 0x78, 0x99, 0x8c, 0x13, 0x61,
+                            0x91, 0xaf, 0x70, 0x5e
+                        ]
+                    }
+                )],
+                "{core}"
+            );
+        }
+    }
+
+    #[test]
+    fn advice_playstation_known_region_wants_its_bios_only() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("scph5500.bin"), b"x").unwrap();
+        for core in ["pcsx_rearmed", "swanstation"] {
+            assert_eq!(
+                listed(advice(core, PSX, Some("europe"), dir.path())),
+                [(
+                    "scph5502.bin".to_owned(),
+                    AdviceNeed::Improves,
+                    FirmwareState::Missing
+                )],
+                "{core}"
+            );
+        }
     }
 }

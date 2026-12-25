@@ -2281,3 +2281,221 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
 mod e2e;
 mod prepare;
 mod tidy_7z;
+
+// ---- « Fichiers d'origine » banner of an Amiga game (#21) ---------------------------------------------------
+
+/// One Amiga game (`file`, a blank disk) selected, `kickstarts` in `system/`. No reference md5: a file that is
+/// present counts as suitable.
+fn amiga_harness(file: &str, kickstarts: &[&str]) -> Harness {
+    let mut h = harness(false);
+    let path = h._tmp.path().join(file);
+    std::fs::write(&path, vec![0u8; 1024]).unwrap();
+    for name in kickstarts {
+        std::fs::write(h.ui.dirs.system.join(name), b"fake").unwrap();
+    }
+    let mut amiga = game(1, "amiga", "unused", None);
+    amiga.path = path;
+    amiga.title = "Game".into();
+    h.ui.known_firmware = KnownFirmware::default();
+    h.ui.games = vec![amiga];
+    h.ui.refilter(None);
+    h.ui.forget_firmware_banner();
+    h
+}
+
+/// The file the banner asks for first, and the number of files it lists.
+fn asked(h: &mut Harness) -> Option<(String, usize)> {
+    h.ui.firmware_banner().map(|b| (b.wanted, b.lines.len()))
+}
+
+fn one(name: &str) -> Option<(String, usize)> {
+    Some((name.to_owned(), 1))
+}
+
+#[test]
+fn amiga_banner_is_silent_when_the_kickstart_of_the_model_is_there() {
+    let mut h = amiga_harness("Game.adf", &["kick34005.A500"]);
+    assert_eq!(asked(&mut h), None);
+}
+
+#[test]
+fn amiga_banner_names_the_kickstart_of_the_model_only() {
+    let mut h = amiga_harness("Game.adf", &["kick40068.A1200"]);
+    assert_eq!(asked(&mut h), one("kick34005.A500"));
+    let mut aga = amiga_harness("Game (AGA).adf", &["kick34005.A500"]);
+    assert_eq!(asked(&mut aga), one("kick40068.A1200"));
+}
+
+#[test]
+fn amiga_banner_tells_a_wrong_kickstart() {
+    let mut h = amiga_harness("Game.adf", &["kick34005.A500"]);
+    h.ui.known_firmware = KnownFirmware::builtin();
+    let banner = h.ui.firmware_banner().expect("unexpected md5");
+    assert_eq!(banner.wanted, "kick34005.A500");
+    assert_eq!(banner.lines.len(), 1);
+    assert!(
+        banner.lines[0].contains("md5 inattendu"),
+        "{}",
+        banner.lines[0]
+    );
+}
+
+fn amiga_core() -> CoreId {
+    CoreId::new("puae").unwrap()
+}
+
+/// Writes `puae_model = model` in the options file of the game named `save_name`.
+fn write_model_option(dirs: &DataDirs, save_name: &str, model: &str) {
+    let path = crate::game_options::game_options_path(&dirs.game_options, "puae", save_name);
+    let mut options = crate::game_options::GameOptions::default();
+    options
+        .core_options
+        .insert("puae_model".into(), model.into());
+    options.save(&path, false).unwrap();
+}
+
+/// The file the launch of the selected game asks for.
+fn launch_wants(h: &mut Harness) -> Option<String> {
+    let game = h.ui.selected_game().unwrap().clone();
+    let content = crate::computer::dos::game_content(&game, true, None);
+    let args = LaunchArgs::new(
+        Some(game.id),
+        game.title.clone(),
+        "amiga",
+        Some("adf"),
+        content,
+        true,
+    );
+    let prefs = cores_ui::preferences(&h.ui.config.cores);
+    let gated =
+        h.ui.firmware_decision(&prefs, &amiga_core(), &args, None)
+            .expect("puae has a Kickstart table");
+    match gated.decision {
+        FirmwareDecision::FallbackFirstTime { wanted, .. } => Some(wanted),
+        _ => None,
+    }
+}
+
+#[test]
+fn amiga_banner_and_launch_agree_on_the_model_of_the_options() {
+    // Global settings.
+    let mut h = amiga_harness("Game.adf", &[]);
+    h.ui.config
+        .core_options
+        .entry("puae".into())
+        .or_default()
+        .insert("puae_model".into(), "A4030".into());
+    assert_eq!(asked(&mut h), one("kick40068.A4000"));
+    assert_eq!(launch_wants(&mut h).as_deref(), Some("kick40068.A4000"));
+
+    // The game's own options win, for a game never launched and for one already played.
+    for played in [0, 1] {
+        let mut h = amiga_harness("Game.adf", &[]);
+        h.ui.games[0].play_count = played;
+        write_model_option(&h.ui.dirs, "Game", "A600");
+        assert_eq!(asked(&mut h), one("kick40063.A600"), "played {played}");
+        assert_eq!(launch_wants(&mut h).as_deref(), Some("kick40063.A600"));
+    }
+}
+
+#[test]
+fn amiga_banner_reads_the_options_of_a_homonym_under_its_own_name() {
+    let mut h = amiga_harness("Game.adf", &[]);
+    // Another game of the same name was launched first: this one is « Game (2) ».
+    let other = h._tmp.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let other = other.join("Game.adf");
+    std::fs::write(&other, vec![1u8; 2048]).unwrap();
+    let prefs = cores_ui::preferences(&h.ui.config.cores);
+    for path in [other, h.ui.games[0].path.clone()] {
+        let spec = crate::content::content_spec("puae", &GameContent::Files(vec![path]), &prefs);
+        crate::game_identity::resolve_game("puae", spec, &h.ui.dirs);
+    }
+    write_model_option(&h.ui.dirs, "Game", "A600");
+    write_model_option(&h.ui.dirs, "Game (2)", "A4030");
+    h.ui.games[0].play_count = 1;
+    assert_eq!(asked(&mut h), one("kick40068.A4000"));
+}
+
+#[test]
+fn amiga_banner_of_a_game_never_launched_registers_nothing() {
+    let mut h = amiga_harness("Game.adf", &[]);
+    write_model_option(&h.ui.dirs, "Another game", "A600");
+    assert_eq!(asked(&mut h), one("kick34005.A500"));
+    assert!(!h.ui.dirs.saves.join("puae").exists());
+}
+
+#[test]
+fn amiga_banner_follows_the_options_changed_after_it_was_computed() {
+    // Global core options edited from the in-game menu, the game restarting.
+    let mut h = amiga_harness("Game.adf", &[]);
+    assert_eq!(asked(&mut h), one("kick34005.A500"));
+    let mut config = h.ui.config.clone();
+    config
+        .core_options
+        .entry("puae".into())
+        .or_default()
+        .insert("puae_model".into(), "A600".into());
+    h.ui.config_from_game(config);
+    assert_eq!(asked(&mut h), one("kick40063.A600"));
+
+    // The game's options, changed by a launch dialog of the library.
+    let path = crate::game_options::game_options_path(&h.ui.dirs.game_options, "puae", "Game");
+    h.ui.update_game_options(&path, |o| {
+        o.core_options.insert("puae_model".into(), "A4030".into());
+    });
+    assert_eq!(asked(&mut h), one("kick40068.A4000"));
+
+    // Back from a game whose menu changed them.
+    write_model_option(&h.ui.dirs, "Game", "A1200");
+    // Without a database the game list would be emptied on the way back: keep the harness's one.
+    let amiga = h.ui.games[0].clone();
+    h.ui.db = None;
+    h.ui.game_over(None, None);
+    h.ui.games = vec![amiga];
+    h.ui.refilter(None);
+    assert_eq!(asked(&mut h), one("kick40068.A1200"));
+}
+
+#[test]
+fn amiga_banner_goes_away_after_the_import() {
+    let mut h = amiga_harness("Game.adf", &[]);
+    assert_eq!(asked(&mut h), one("kick34005.A500"));
+    std::fs::write(h.ui.dirs.system.join("kick34005.A500"), b"fake").unwrap();
+    h.ui.import_closed(true);
+    assert_eq!(asked(&mut h), None);
+}
+
+/// One PlayStation game already played, selected, its core having per-game options; no BIOS.
+fn psx_harness(path: &str, is_dir: bool) -> Harness {
+    let mut h = harness(false);
+    let mut psx = game(1, "psx", "unused", None);
+    psx.path = h._tmp.path().join(path);
+    psx.title = "Game".into();
+    psx.play_count = 1;
+    psx.is_dir = is_dir;
+    if is_dir {
+        std::fs::create_dir_all(&psx.path).unwrap();
+    } else {
+        std::fs::write(&psx.path, b"fake").unwrap();
+    }
+    let options = h.ui.dirs.game_options.join("pcsx_rearmed");
+    std::fs::create_dir_all(options).unwrap();
+    h.ui.games = vec![psx];
+    h.ui.refilter(None);
+    h.ui.forget_firmware_banner();
+    h
+}
+
+#[test]
+fn region_banner_never_touches_the_identity_registry() {
+    let mut h = psx_harness("Game (Japan).chd", false);
+    assert_eq!(asked(&mut h), one("scph5500.bin"));
+    assert!(!h.ui.dirs.saves.join("pcsx_rearmed").exists());
+}
+
+#[test]
+fn region_banner_takes_no_region_from_a_folder_name() {
+    let mut h = psx_harness("Game (Japan)", true);
+    assert_eq!(asked(&mut h).map(|(_, files)| files), Some(3));
+}

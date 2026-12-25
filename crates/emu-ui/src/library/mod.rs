@@ -29,7 +29,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{Color32, Key, RichText, Ui};
 use emu_assets::cores::FirmwareVariant;
-use emu_assets::cores::{CoreId, FirmwareStatus};
+use emu_assets::cores::{CoreId, FirmwareStatus, KnownFirmware};
 use emu_library::{
     DiscRegion, Game, GameFilter, GameId, Library, OpenOutcome, ScanProgress, SortOrder,
     SystemKind, filter_games, systems,
@@ -331,6 +331,8 @@ pub(crate) struct LibraryUi {
     dos_cache: dos::DosCache,
     /// « Fichier d'origine » banner of the selected game (`firmware_banner`).
     advice: Option<(GameId, Option<firmware_banner::Banner>)>,
+    /// Reference md5 of the banner: the embedded table. Tests replace it, no real BIOS being available to them.
+    known_firmware: KnownFirmware,
     /// First-run wizard, drawn instead of the home grid while `Some`.
     wizard: Option<wizard::Wizard>,
     tidy: tidy::TidyUi,
@@ -445,6 +447,7 @@ impl LibraryUi {
             preparer: Preparer::default(),
             dos_cache: dos::DosCache::default(),
             advice: None,
+            known_firmware: KnownFirmware::builtin(),
             wizard: None,
             tidy: tidy::TidyUi::default(),
             custom: custom_launch::State::default(),
@@ -1149,6 +1152,7 @@ impl LibraryUi {
         if let Err(e) = loaded.options.save(path, loaded.locked) {
             self.set_status(text::game_options_failed(&e.to_string()), Level::Warn);
         }
+        self.forget_firmware_banner();
     }
 
     /// « Ouvrir le dossier des ROMs » (design v3.0 §2.3): `<data>/roms` (created if missing) and the library roots.
@@ -1323,6 +1327,8 @@ impl LibraryUi {
     /// A game restarting keeps its core in use; only the configuration it edited comes back.
     pub(crate) fn config_from_game(&mut self, config: Config) {
         self.config = config;
+        // The in-game menu may have changed the model the banner was computed for.
+        self.forget_firmware_banner();
     }
 
     /// Back from a game (or a failed load): core released, config taken back, error shown.
