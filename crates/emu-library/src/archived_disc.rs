@@ -72,20 +72,20 @@ impl ArchivedDiscRefusal {
     pub fn message(self) -> &'static str {
         match self {
             Self::SeveralDiscs => {
-                "Several CDs in the archive: extract it, or convert each CD to CHD."
+                "several CDs in the archive: extract it, or convert each CD to CHD"
             }
             Self::TrackWithoutCue => {
-                "CD track without a .cue file in the archive: add the .cue, or extract the archive."
+                "CD track without a .cue file in the archive: add the .cue, or extract the archive"
             }
             Self::NoTrack => {
                 ".cue file without a readable track in the archive (.ecm tracks, for instance): convert the tracks back \
-                 to .bin, or convert the CD to CHD."
+                 to .bin, or convert the CD to CHD"
             }
             Self::SameName => {
-                "Two files of the CD would have the same name once extracted: extract the archive and \
-                 rename them."
+                "two files of the CD would have the same name once extracted: extract the archive and \
+                 rename them"
             }
-            Self::TooLarge => "CD too large: 2 GiB at most once extracted.",
+            Self::TooLarge => "CD too large: 2 GiB at most once extracted",
         }
     }
 }

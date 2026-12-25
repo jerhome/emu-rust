@@ -2054,3 +2054,19 @@ pub(super) fn is_plain_relative(path: &Path) -> bool {
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_m3u_entry_is_kept_whole_when_its_name_has_a_colon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let list = tmp.path().join("game.m3u");
+        fs::write(&list, "../Game: Part 2.st\n").unwrap();
+        assert_eq!(
+            read_playlist(&list),
+            Some(Err("../Game: Part 2.st".to_owned()))
+        );
+    }
+}

@@ -225,7 +225,7 @@ pub fn check_required(
 /// Label of a `CoreFallback` when the caller has none (a fallback without `builtin_firmware` is refused when
 /// `data/cores.toml` is parsed, so only hand-built tables get it).
 fn default_fallback_label() -> LocalizedText {
-    LocalizedText::new("ROM built into the core", "ROM built into the core")
+    LocalizedText::new("ROM intégrée au core", "ROM built into the core")
 }
 
 impl FirmwareCheck {
@@ -504,7 +504,7 @@ fn file_state(
 
 fn fallback_benefit() -> LocalizedText {
     LocalizedText::new(
-        "Original BIOS: better compatibility than the core's replacement",
+        "BIOS d'origine : meilleure compatibilité que le remplaçant du core",
         "Original BIOS: better compatibility than the replacement of the core",
     )
 }
@@ -540,14 +540,14 @@ pub struct FirmwareAdvice {
 
 fn required_benefit() -> LocalizedText {
     LocalizedText::new(
-        "Required BIOS: the game does not start without it",
+        "BIOS indispensable : sans lui, le jeu ne démarre pas",
         "Required BIOS: the game does not start without it",
     )
 }
 
 fn optional_benefit() -> LocalizedText {
     LocalizedText::new(
-        "Optional BIOS: improves the compatibility or accuracy of the core",
+        "BIOS facultatif : améliore la compatibilité ou la fidélité du core",
         "Optional BIOS: improves the compatibility or accuracy of the core",
     )
 }
@@ -1746,6 +1746,29 @@ mod tests {
                 )],
                 "{core}"
             );
+        }
+    }
+
+    #[test]
+    fn built_in_labels_keep_their_french_version() {
+        let labels = [
+            (default_fallback_label(), "ROM intégrée au core"),
+            (
+                fallback_benefit(),
+                "BIOS d'origine : meilleure compatibilité que le remplaçant du core",
+            ),
+            (
+                required_benefit(),
+                "BIOS indispensable : sans lui, le jeu ne démarre pas",
+            ),
+            (
+                optional_benefit(),
+                "BIOS facultatif : améliore la compatibilité ou la fidélité du core",
+            ),
+        ];
+        for (label, french) in labels {
+            assert_eq!(label.fr, french);
+            assert_ne!(label.fr, label.en, "{french}");
         }
     }
 }

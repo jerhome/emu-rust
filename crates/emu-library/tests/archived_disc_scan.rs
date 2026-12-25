@@ -213,7 +213,7 @@ fn a_cd_over_the_size_limit_once_extracted_is_refused() {
 }
 
 #[test]
-fn refusals_are_english_sentences_without_path() {
+fn refusals_are_english_causes_without_path() {
     use ArchivedDiscRefusal::*;
     for r in [SeveralDiscs, TrackWithoutCue, SameName, TooLarge] {
         let message = r.message();
@@ -224,11 +224,11 @@ fn refusals_are_english_sentences_without_path() {
     }
     assert_eq!(
         SeveralDiscs.message(),
-        "Several CDs in the archive: extract it, or convert each CD to CHD."
+        "several CDs in the archive: extract it, or convert each CD to CHD"
     );
     assert_eq!(
         TooLarge.message(),
-        "CD too large: 2 GiB at most once extracted."
+        "CD too large: 2 GiB at most once extracted"
     );
 }
 
@@ -1485,7 +1485,7 @@ fn a_cd_archive_past_two_gib_says_what_to_do() {
     };
     assert_eq!(
         error("psx"),
-        Some("archive too large: 2 GiB at most; extract it, or convert the CD to CHD."),
+        Some("archive too large: 2 GiB at most; extract it, or convert the CD to CHD"),
         "{report:?}"
     );
     assert_eq!(error("snes"), Some("archive too large"), "{report:?}");

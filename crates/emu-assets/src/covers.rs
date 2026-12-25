@@ -1121,7 +1121,10 @@ impl CoverChain {
                     match retry_after {
                         Some(delay) => {
                             let delay = delay.min(MAX_SUSPEND);
-                            tracing::info!("covers: source {name} paused {}", delay.as_secs());
+                            tracing::info!(
+                                "covers: source {name} paused for {} s",
+                                delay.as_secs()
+                            );
                             slot.state = SlotState::Suspended(Instant::now() + delay);
                         }
                         None => {

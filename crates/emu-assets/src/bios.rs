@@ -926,7 +926,7 @@ impl FreeBiosManager {
             }
             return Err(e.into());
         }
-        tracing::info!("{} installed: {}", bios.label(variant).fr, target.display());
+        tracing::info!("{} installed: {}", bios.label(variant).en, target.display());
         Ok(target)
     }
 

@@ -1064,12 +1064,11 @@ pub(crate) const SEGA_TRACK_ALONE: &str = "CD track without a .cue file: ignored
 pub(crate) const AUDIO_TRACK_ALONE: &str = "audio track of a disc: ignored";
 
 /// CD of a custom system, never read in an archive (design v8.1 §9.3.1).
-const ZIPPED_DISC: &str =
-    "CDs cannot be read from an archive: extract it or convert the CD to CHD.";
+const ZIPPED_DISC: &str = "CDs cannot be read from an archive: extract it or convert the CD to CHD";
 
 /// A CD archive past [`MAX_DISC_ARCHIVE_BYTES`].
 const CD_ARCHIVE_TOO_BIG: &str =
-    "archive too large: 2 GiB at most; extract it, or convert the CD to CHD.";
+    "archive too large: 2 GiB at most; extract it, or convert the CD to CHD";
 
 fn analyze_archive(
     cat: &'static Catalog,
