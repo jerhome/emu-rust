@@ -429,7 +429,7 @@ fn game_over_returns_home_and_records_history() {
     h.ui.game_started(&request);
     let mut config = h.ui.config.clone();
     config.video.scale = 5;
-    h.ui.game_over(Some(config), Some("boom".into()));
+    h.ui.game_over(Some(config), Some(Message::same("boom")));
     assert_eq!(h.ui.page, Page::Home);
     assert_eq!(h.ui.config.video.scale, 5);
     assert!(matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m.log() == "boom"));
@@ -2421,14 +2421,14 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
     let root = h.ui.dirs.root.clone();
     let inside = root.join("roms").join("snes").join("a.sfc");
     let msg = format!("{} : illisible", inside.display());
-    h.ui.set_status(msg.clone(), Level::Warn);
+    h.ui.set_status(Message::same(msg.clone()), Level::Warn);
     let shown = h.ui.status.as_ref().unwrap().0.clone();
     assert!(
         !shown.contains(&root.to_string_lossy().into_owned()),
         "{shown}"
     );
     assert!(shown.contains("a.sfc"), "{shown}");
-    h.ui.open_dialog(Dialog::Message(msg.into()));
+    h.ui.open_dialog(Dialog::Message(Message::same(msg)));
     let Some(Dialog::Message(shown)) = &h.ui.dialog else {
         panic!("message expected");
     };

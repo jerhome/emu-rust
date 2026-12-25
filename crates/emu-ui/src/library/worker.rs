@@ -170,7 +170,7 @@ pub(crate) fn spawn_dat_import(
     notify: Notify,
 ) -> DatTask {
     Task::spawn("dat", notify, move |_cancel, _progress| {
-        let dat = load_dat_file(&path).map_err(|e| Message::new(|_| e.to_string()))?;
+        let dat = load_dat_file(&path).map_err(|e| Message::same(e.to_string()))?;
         let id = match system_id {
             Some(id) => id,
             None => {
@@ -186,11 +186,10 @@ pub(crate) fn spawn_dat_import(
         if system(&id).is_none() {
             return Err(Message::new(|l| text::dat_unknown_system(l, &id)));
         }
-        let mut library =
-            Library::open_existing(&db).map_err(|e| Message::new(|_| e.to_string()))?;
+        let mut library = Library::open_existing(&db).map_err(|e| Message::same(e.to_string()))?;
         let n = library
             .import_dat(&id, &dat, None)
-            .map_err(|e| Message::new(|_| e.to_string()))?;
+            .map_err(|e| Message::same(e.to_string()))?;
         Ok((id, n))
     })
 }

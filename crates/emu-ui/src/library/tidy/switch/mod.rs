@@ -245,10 +245,7 @@ fn config_reason(e: &crate::config::ConfigError) -> Message {
         }
         ConfigError::Locked { .. } => text::SWITCH_CONFIG_LOCKED.into(),
         ConfigError::TooLarge { .. } => text::SWITCH_CONFIG_TOO_LARGE.into(),
-        other => {
-            let e = other.to_string();
-            Message::new(|_| e.clone())
-        }
+        other => Message::same(other.to_string()),
     }
 }
 

@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use emu_library::{Library, TidyOptions, TidyPlan, TidyStatus};
 
 use super::*;
-use crate::lang::Lang;
+use crate::lang::{Lang, Message};
 
 fn write(path: &Path, data: &[u8]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -287,11 +287,12 @@ fn stage_machine_poll_and_close() {
     let journals = t.journals.clone();
     let task: PlanTask = Task::spawn("tidy-test", Arc::new(|| {}), move |_, progress| {
         progress(ScanProgress::default());
-        let library = Library::open_in_memory().map_err(|e| e.to_string())?;
-        let options = TidyOptions::new(&roms, &journals).map_err(|e| e.to_string())?;
+        let library = Library::open_in_memory().map_err(|e| Message::same(e.to_string()))?;
+        let options =
+            TidyOptions::new(&roms, &journals).map_err(|e| Message::same(e.to_string()))?;
         let plan = library
             .plan_tidy(&options, &AtomicBool::new(false), &mut |_| {})
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Message::same(e.to_string()))?;
         Ok(Analysis {
             plan,
             bios: Vec::new(),
@@ -517,7 +518,7 @@ fn undo_needs_a_confirmation_and_an_idle_page() {
         focus: true,
     });
     assert!(ui.may_undo());
-    ui.stage = Stage::Failed("x".into());
+    ui.stage = Stage::Failed(Message::same("x"));
     assert!(!ui.may_undo());
     ui.close();
     assert!(ui.confirm_undo.is_none());

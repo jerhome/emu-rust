@@ -114,6 +114,6 @@ fn refused_disc_shows_the_core_error_naming_the_checked_bios() {
         "{core_error}"
     );
     // A refusal without any ERROR line keeps the generic message.
-    let other = UiError::Content("x".into());
+    let other = UiError::Content(emu_ui::Message::same("x"));
     assert_eq!(other.core_error(), None);
 }

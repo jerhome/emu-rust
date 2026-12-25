@@ -159,7 +159,7 @@ fn list_dir(dir: &Path, filter: &[String]) -> Listing {
     let read = match std::fs::read_dir(dir) {
         Ok(r) => r,
         Err(e) => {
-            listing.error = Some(Message::new(|_| e.to_string()));
+            listing.error = Some(Message::same(e.to_string()));
             return listing;
         }
     };
@@ -249,7 +249,7 @@ impl FileBrowser {
             Ok(_) => self.loading = Some(rx),
             Err(e) => {
                 self.loading = None;
-                self.error = Some(Message::new(|_| e.to_string()));
+                self.error = Some(Message::same(e.to_string()));
             }
         }
     }

@@ -1,13 +1,12 @@
 //! `docs/design/v8.2-langue.md` §6: French left outside the pairs of texts, in the sources and the data of every crate.
-//! Run by hand while the screens are converted, part of the suite once they all are:
-//! `cargo test -p emu-ui --test no_french_left -- --ignored`.
+//! A text goes in a `Tr`, a `tr!` or a `LocalizedText`, with its two versions.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What stays on purpose: end of the path, part of the finding, reason.
-const EXCEPTIONS: [(&str, &str, &str); 2] = [
+const EXCEPTIONS: [(&str, &str, &str); 7] = [
     (
         "emu-ui/src/lang.rs",
         "Français",
@@ -18,7 +17,18 @@ const EXCEPTIONS: [(&str, &str, &str); 2] = [
         "Langue / Language",
         "found by whoever reads only one of the two",
     ),
+    ("emu-ui/src/theme.rs", "\"le\"", ARTICLE),
+    ("emu-ui/src/theme.rs", "\"la\"", ARTICLE),
+    ("emu-ui/src/theme.rs", "\"les\"", ARTICLE),
+    ("emu-ui/src/theme.rs", "\"une\"", ARTICLE),
+    (
+        "emu-library/src/tidy/exec.rs",
+        "switch impossible: a unit is blocked",
+        "« impossible » is an English word too",
+    ),
 ];
+
+const ARTICLE: &str = "an article skipped in the title of a game, never shown";
 
 const WORDS: &str = "le la les des une du et est sur pas pour dans avec sans jeu jeux fichier fichiers dossier aucun \
                      aucune impossible retour manette clavier";
@@ -138,10 +148,19 @@ fn is_french(text: &str) -> bool {
     }
     // « F1, ? or Ctrl+H » names a key.
     let plain = plain.replace(", ?", ",");
+    // Only accented letters, upper and lower case: a table of characters (file names of an archive).
+    let letters = plain.chars().filter(|c| c.is_alphabetic()).count();
+    if letters >= 6 && !plain.contains(|c: char| c.is_ascii_alphanumeric() || c.is_whitespace()) {
+        return false;
+    }
+    // « = ?1 » is a parameter of an SQL query.
     let spaced = |mark: char| {
-        [' ', '\u{a0}', '\u{202f}']
-            .iter()
-            .any(|space| plain.contains(&format!("{space}{mark}")))
+        [' ', '\u{a0}', '\u{202f}'].iter().any(|space| {
+            plain
+                .split(&format!("{space}{mark}"))
+                .skip(1)
+                .any(|after| mark != '?' || !after.starts_with(|c: char| c.is_ascii_digit()))
+        })
     };
     plain.chars().any(|c| "àâäçéèêëîïôöùûüÿœæ«»".contains(c))
         || [':', ';', '?', '!'].into_iter().any(spaced)
@@ -153,7 +172,7 @@ fn is_french(text: &str) -> bool {
 /// What a file is allowed to write.
 #[derive(Clone, Copy, Default)]
 struct Rules {
-    /// `Lang::Fr` and `Lang::En`.
+    /// `Lang::Fr`, `Lang::En` and `Lang::default()`.
     names_languages: bool,
     /// The fields of a `LocalizedText`.
     reads_pairs: bool,
@@ -229,7 +248,9 @@ fn scan_rust(source: &str, rules: Rules) -> (Vec<(usize, String)>, BTreeSet<Stri
                 }
                 path.push_str(w);
                 if !rules.names_languages
-                    && (path.ends_with("Lang::Fr") || path.ends_with("Lang::En"))
+                    && ["Lang::Fr", "Lang::En", "Lang::default"]
+                        .iter()
+                        .any(|named| path.ends_with(named))
                 {
                     found.push((*line, path.clone()));
                 }
@@ -341,7 +362,6 @@ fn shown(path: &Path, crates: &Path) -> String {
 }
 
 #[test]
-#[ignore = "8.2: until every screen is converted (step 4)"]
 fn no_french_left() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut found = Vec::new();
@@ -425,7 +445,8 @@ fn left(l: Lang) {
     warn(r#"Erreur : "x""#);
     tr!(l, "un", "Le jeu", quoi("où"));
     let _ = (Lang::Fr, name.fr, "Loading: {échec}", "a\
-        b", "Scan");
+        b", "Scan", Lang::default());
+    sql("SELECT path FROM game WHERE id = ?1", "Quitter ?", "ÀÈÌÒÙàèìòù");
 }
 #[error("lecture impossible")]
 struct Unreadable;
@@ -454,9 +475,11 @@ fn placeholders() {
             (13, r#""où""#),
             (14, "Lang::Fr"),
             (14, ".fr"),
-            (17, r#""lecture impossible""#),
-            (22, r#""Aucun core""#),
-            (29, r#""{name} : {e}""#),
+            (15, "Lang::default"),
+            (16, r#""Quitter ?""#),
+            (18, r#""lecture impossible""#),
+            (23, r#""Aucun core""#),
+            (30, r#""{name} : {e}""#),
         ]
     );
     assert_eq!(tests, BTreeSet::from(["fixtures".to_owned()]));

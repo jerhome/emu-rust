@@ -1272,10 +1272,7 @@ fn about_file(l: Lang, name: &str, why: &str) -> String {
 
 /// The errors about a file taken out of an archive; `None` for the others.
 pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message> {
-    extraction_reason(Lang::default(), e)?;
-    Some(Message::new(|l| {
-        extraction_reason(l, e).unwrap_or_default()
-    }))
+    Message::try_new(|l| extraction_reason(l, e))
 }
 
 fn extraction_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Option<String> {
@@ -1334,6 +1331,37 @@ fn extraction_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Option<String> {
     })
 }
 
+/// Why the CD of an archive cannot be used, and what to do about it.
+pub(crate) fn disc_refusal(refusal: emu_library::ArchivedDiscRefusal) -> Message {
+    use emu_library::ArchivedDiscRefusal as R;
+    match refusal {
+        R::SeveralDiscs => Tr::new(
+            "Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD.",
+            "Several CDs in the archive: extract it, or convert each CD to CHD.",
+        ),
+        R::TrackWithoutCue => Tr::new(
+            "Piste de CD sans fichier .cue dans l'archive : ajoutez le .cue, ou décompressez-la.",
+            "CD track without a .cue file in the archive: add the .cue, or extract the archive.",
+        ),
+        R::NoTrack => Tr::new(
+            "Fichier .cue sans piste lisible dans l'archive (pistes .ecm, par exemple) : remettez les pistes en \
+             .bin, ou convertissez le CD en CHD.",
+            ".cue file without a readable track in the archive (.ecm tracks, for instance): convert the tracks back \
+             to .bin, or convert the CD to CHD.",
+        ),
+        R::SameName => Tr::new(
+            "Deux fichiers du CD auraient le même nom une fois extraits : décompressez l'archive et renommez-les.",
+            "Two files of the CD would have the same name once extracted: extract the archive and rename them.",
+        ),
+        R::TooLarge => Tr::new(
+            "CD trop gros : 2 Gio au plus une fois extrait.",
+            "CD too large: 2 GiB at most once extracted.",
+        ),
+        other => return Message::same(other.message()),
+    }
+    .into()
+}
+
 /// Why a game could not be extracted, without the folder of the file.
 pub(crate) fn preparation_error(e: &emu_runtime::RuntimeError) -> Message {
     runtime_reason(e)
@@ -1366,10 +1394,10 @@ pub(crate) fn runtime_detail(e: &emu_runtime::RuntimeError) -> String {
 
 /// A runtime error, without any folder. The detail of the runtime, in English, goes to the Journal.
 pub(crate) fn runtime_reason(e: &emu_runtime::RuntimeError) -> Message {
-    if known_reason(Lang::default(), e).is_err() {
+    Message::try_new(|l| known_reason(l, e).ok()).unwrap_or_else(|| {
         tracing::warn!("detail: {}", runtime_detail(e));
-    }
-    Message::new(|l| known_reason(l, e).unwrap_or_else(|vague| vague))
+        Message::new(|l| known_reason(l, e).unwrap_or_else(|vague| vague))
+    })
 }
 
 /// `Err`: the shown text leaves out the detail, for the Journal only.
@@ -1535,7 +1563,7 @@ pub fn launch_error(e: &crate::UiError) -> Message {
         U::Runtime(E::Libretro(L::CoreCopy { path, source })) => {
             Message::new(|l| core_copy_failed(l, path, source))
         }
-        other => Message::new(|_| other.to_string()),
+        other => Message::same(other.to_string()),
     }
 }
 

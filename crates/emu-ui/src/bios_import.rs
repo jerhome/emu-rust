@@ -236,7 +236,7 @@ pub fn import_error(e: BiosError, system_dir: &Path) -> Message {
         BiosError::TooLarge(n) => Message::new(|l| text::too_large(l, n)),
         BiosError::TargetExists(name) => Message::new(|l| text::target_exists(l, &name)),
         BiosError::Changed => text::CHANGED_DURING_IMPORT.into(),
-        other => Message::new(|_| other.to_string()),
+        other => Message::same(other.to_string()),
     }
 }
 

@@ -151,13 +151,13 @@ fn with_source<T>(
     let disc = match read_archived_disc(archive, cancel) {
         Ok(None) => return Ok(None),
         Ok(Some(Ok(disc))) => disc,
-        Ok(Some(Err(refusal))) => return Err(DiscFailure::Refused(refusal.message().into())),
+        Ok(Some(Err(refusal))) => return Err(DiscFailure::Refused(text::disc_refusal(refusal))),
         Err(LibraryError::Cancelled) => return Err(DiscFailure::Cancelled),
         Err(e) => {
             let folder = archive.parent().unwrap_or(archive);
-            return Err(DiscFailure::Refused(
-                e.relative_to(folder).to_string().into(),
-            ));
+            return Err(DiscFailure::Refused(Message::same(
+                e.relative_to(folder).to_string(),
+            )));
         }
     };
     let entry = |file: emu_library::ArchivedFile| DiscEntry {

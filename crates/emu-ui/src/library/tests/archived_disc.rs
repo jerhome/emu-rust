@@ -742,7 +742,7 @@ fn a_refused_archive_is_explained_without_a_path() {
             (None, format!("« Dune » : {name}: ")),
             (
                 Some(&two),
-                "« Dune » : several CDs in the archive: extract it, or convert each CD to CHD"
+                "« Dune » : Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD."
                     .to_owned(),
             ),
             (

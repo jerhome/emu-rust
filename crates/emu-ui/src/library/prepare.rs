@@ -776,10 +776,7 @@ impl LibraryUi {
                 self.forget_firmware_banner();
                 return;
             }
-            Some(Err(e)) => {
-                let e = e.to_string();
-                Message::new(|_| e.clone())
-            }
+            Some(Err(e)) => Message::same(e.to_string()),
             Some(Ok(false)) | None => text::CD32X_FILE_CHANGED.into(),
         };
         let message = self.for_user(&Message::new(|l| {

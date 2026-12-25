@@ -710,7 +710,7 @@ mod archived_disc {
                 &error,
                 dir.path(),
                 &format!("Two.{format}"),
-                "several CDs in the archive: extract it, or convert each CD to CHD",
+                "Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD.",
             );
             // The name is not said twice when the reason already has it.
             let sheet: &[u8] = b"FILE \"gone.bin\" BINARY\r\n";

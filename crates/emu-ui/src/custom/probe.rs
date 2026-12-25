@@ -49,7 +49,7 @@ pub(crate) fn probe_core(
 
 /// Words of the system or of the core: the same whatever the language.
 fn untranslated(why: &str) -> Message {
-    Message::new(|_| why.to_owned())
+    Message::same(why)
 }
 
 /// What a probe verdict gives: the report of a core that ran, or why it gives nothing.

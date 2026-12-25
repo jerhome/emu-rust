@@ -66,7 +66,7 @@ fn now_unix() -> u64 {
 
 /// An error on one line, without the folders of the user.
 fn without_folders(dirs: &DataDirs, config: &Config, e: &impl std::fmt::Display) -> String {
-    let message = Message::new(|_| e.to_string());
+    let message = Message::same(e.to_string());
     emu_ui::user_message(dirs, config, None, &GameContent::NoGame, &message)
         .log()
         .to_owned()

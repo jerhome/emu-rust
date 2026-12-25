@@ -19,7 +19,7 @@ use super::{LaunchRequest, Level, LibraryEvent, LibraryUi, Page, text};
 use crate::app::{App, open_gamepad, pad_poll_interval};
 use crate::egui_layer::EguiLayer;
 use crate::gamepad::{GamepadInput, GamepadSettings, GamepadSource, NavKey, PadBackend, PadInfo};
-use crate::lang::Message;
+use crate::lang::{Message, Tr};
 use crate::launch_prepare::PreparedGame;
 use crate::{LaunchOptions, LibraryOptions, LibraryScreen, UiError};
 
@@ -219,7 +219,7 @@ impl Host {
 
     /// Opens the pad backend once. Only a real attempt (backend enabled) counts as "opened": a disabled pad is
     /// retried once it is enabled in the settings.
-    fn open_pad_if_needed(&mut self) -> Option<&'static str> {
+    fn open_pad_if_needed(&mut self) -> Option<Tr> {
         if !should_open_gamepad(
             self.gamepad_allowed,
             self.library.config().input.gamepad.enabled,

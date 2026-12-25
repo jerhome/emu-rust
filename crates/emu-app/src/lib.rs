@@ -333,7 +333,7 @@ fn failure_message(e: &emu_ui::UiError, clean: impl Fn(&Message) -> Message) -> 
             let hint = native_text::failure_hint(l, diagnostics::CORE_EXTENSION, e.core_error());
             format!("{e}\n{hint}")
         }),
-        other => Message::new(|_| other.to_string()),
+        other => Message::same(other.to_string()),
     };
     clean(&message)
 }
@@ -467,7 +467,7 @@ pub fn run(flavor: Flavor) -> ExitCode {
             match prepare(c.data_dir, c.system_dir, None).and_then(|(dirs, config)| {
                 // Publishes the catalog only: this command resumes no tidying.
                 start_up(&dirs, false);
-                cores_cli::run(&c.action, &dirs, &config).map_err(|e| Message::new(|_| e.clone()))
+                cores_cli::run(&c.action, &dirs, &config).map_err(Message::same)
             }) {
                 Ok(true) => ExitCode::SUCCESS,
                 Ok(false) => ExitCode::FAILURE,

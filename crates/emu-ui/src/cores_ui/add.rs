@@ -1019,6 +1019,7 @@ mod tests {
                 None,
                 dirs.system.clone(),
                 CorePreferences::builtin(),
+                crate::lang::Lang::Fr,
             );
             ui.set_cache_dir(dirs.cache_dir());
             ui.set_probe_command(shell(

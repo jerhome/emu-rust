@@ -39,7 +39,7 @@ use crate::game_options::{GameOptions, LoadedGameOptions, effective_core_options
 use crate::gamepad::{GamepadNotice, GamepadSettings, NavKey, PadBackend, PadMap, UnrecognizedPad};
 use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
-use crate::lang::{self, Lang, Message};
+use crate::lang::{self, Lang, Message, Tr};
 use crate::launch_firmware::{GameFacts, firmware_setup_for};
 use crate::launch_prepare::{
     ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, resolve_launch,
@@ -270,12 +270,12 @@ pub(crate) fn pad_poll_interval(has_pad: bool) -> Duration {
 pub(crate) fn open_gamepad(
     allowed: bool,
     config: &crate::Config,
-) -> (Option<PadBackend>, Option<&'static str>) {
+) -> (Option<PadBackend>, Option<Tr>) {
     match crate::gamepad::open_backend(allowed, &config.input.gamepad) {
         Ok(pad) => (pad, None),
         Err(e) => {
             tracing::warn!("controllers not available: {e}");
-            (None, Some(text::GAMEPAD_UNAVAILABLE.get(Lang::default())))
+            (None, Some(text::GAMEPAD_UNAVAILABLE))
         }
     }
 }
@@ -490,8 +490,8 @@ pub(crate) fn run(
     let mut app = App::build(options, prepared, false)?;
     let (pad, notice) = open_gamepad(app.options.gamepad, &app.options.config);
     app.set_gamepad(pad);
-    if notice.is_some() {
-        app.warn(text::GAMEPAD_UNAVAILABLE);
+    if let Some(notice) = notice {
+        app.warn(notice);
     }
     app.say_disc_notices(notices);
     app.advise_cache();
@@ -2453,7 +2453,7 @@ impl App {
                 tracing::info!("core: {}", m.text);
             }
             // The words of the core, in no language of ours.
-            let message = Message::new(|_| m.text.clone());
+            let message = Message::same(m.text.clone());
             self.overlay.osd.push(message, level, m.duration, now);
         }
         if status.video_updated
