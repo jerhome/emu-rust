@@ -112,7 +112,7 @@ pub enum RuntimeError {
     DiscSheet {
         /// File name of the archive, never its path. Untrusted text: clean it before display.
         archive: String,
-        /// French, without any path. It may hold a name written in the `.cue`: untrusted too.
+        /// French, without any path nor final full stop. It may hold a name written in the `.cue`: untrusted too.
         reason: String,
     },
     /// A copy made from a `.7z` (DOS), or a CD out of an archive, would not fit in the whole cache; nothing was decoded.

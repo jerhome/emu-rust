@@ -543,11 +543,11 @@ impl<'a> Work<'a> {
             .as_ref()
             .is_some_and(|name| has_ext(Path::new(name), "cue"));
         if is_cue && source.fix_cue.is_none() {
-            return Err(self.bad_sheet("fichier .cue non vérifié."));
+            return Err(self.bad_sheet("fichier .cue non vérifié"));
         }
         // Whatever its name, it will be read whole.
         if source.fix_cue.is_some() && source.main.size > MAX_SHEET_BYTES {
-            return Err(self.bad_sheet("le fichier .cue est trop gros."));
+            return Err(self.bad_sheet("le fichier .cue est trop gros"));
         }
         let (mut reader, listed) = self.open()?;
         let mut files = Vec::new();
@@ -730,10 +730,10 @@ impl<'a> Work<'a> {
             let fixed = fix(&text, &tracks).map_err(|reason| self.bad_sheet(reason))?;
             let cited: BTreeSet<usize> = fixed.cited.into_iter().collect();
             if cited.is_empty() || cited.last() >= Some(&tracks.len()) {
-                return Err(self.bad_sheet("le fichier .cue ne cite aucune piste."));
+                return Err(self.bad_sheet("le fichier .cue ne cite aucune piste"));
             }
             if cited.len() > MAX_TRACKS {
-                return Err(self.bad_sheet("le fichier .cue cite plus de 99 pistes."));
+                return Err(self.bad_sheet("le fichier .cue cite plus de 99 pistes"));
             }
             create_new(&dir.join(&plan.files[0].name))
                 .and_then(|mut out| {

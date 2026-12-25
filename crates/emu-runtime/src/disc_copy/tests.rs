@@ -84,7 +84,7 @@ fn fix(cue: &[u8], tracks: &[(String, String)]) -> Result<FixedCue, String> {
             .iter()
             .position(|(entry, _)| entry.rsplit('/').next() == Some(name))
             .ok_or(format!(
-                "le fichier .cue cite « {name} », absent de l'archive."
+                "le fichier .cue cite « {name} », absent de l'archive"
             ))?;
         fixed.text.extend(format!("[{}]", tracks[k].1).bytes());
         fixed.cited.push(k);
@@ -162,9 +162,12 @@ impl Bench {
         self.check(made.map(|made| made.disc))
     }
 
-    /// No message shows where the archive is.
+    /// No message shows where the archive is. The interface ends the sentence itself.
     fn check<T>(&self, result: Result<T, RuntimeError>) -> Result<T, RuntimeError> {
         result.inspect_err(|e| {
+            if let RuntimeError::DiscSheet { reason, .. } = e {
+                assert!(!reason.ends_with('.'), "{reason}");
+            }
             let (text, root) = (e.to_string(), self.root.path().to_string_lossy());
             assert!(!text.contains(&*root), "{text}");
         })
@@ -858,7 +861,7 @@ fn a_cue_that_cannot_be_used_is_said_with_its_archive() {
         let name = kind.file();
         assert_eq!(
             error,
-            format!("{name} : le fichier .cue cite « Track 2.bin », absent de l'archive.")
+            format!("{name} : le fichier .cue cite « Track 2.bin », absent de l'archive")
         );
         let big = vec![b' '; 64 * 1024 + 1];
         let big: Files<'_> = &[("Game.cue", &big), ("Track 1.bin", b"first")];
