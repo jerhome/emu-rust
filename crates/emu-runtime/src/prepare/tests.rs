@@ -84,7 +84,7 @@ impl Bench {
             Err(error) => {
                 let text = error.to_string();
                 let folder = self.root.path().to_string_lossy();
-                assert!(text.starts_with("Game.7z : "), "{text}");
+                assert!(text.starts_with("Game.7z: "), "{text}");
                 assert!(!text.contains(&*folder), "{text}");
                 assert_eq!(names(&self.tmp), [""; 0], "left after: {text}");
                 match error {

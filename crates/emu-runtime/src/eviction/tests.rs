@@ -43,7 +43,6 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        WARNED.set(false);
         Self {
             root: TestDir::new(),
             bytes: u64::MAX,
@@ -312,11 +311,56 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-fn warnings(lines: &[String]) -> usize {
-    lines
-        .iter()
-        .filter(|l| l.contains("Les copies à garder dépassent la place prévue"))
-        .count()
+// ---- what the caller is told -----------------------------------------------------------------------------------
+
+#[test]
+fn floppies_over_the_limit_are_told_and_nothing_is_said_when_it_holds() {
+    let mut bench = Bench::new();
+    let [a, b] = [("A", 1), ("B", 2)].map(|(n, f)| bench.game(n, f));
+    assert_eq!(bench.launch(ST, &a).over_limit(), None);
+    // Already copied: nothing was made.
+    bench.bytes = 1;
+    assert_eq!(bench.launch(ST, &a).over_limit(), None);
+    fs::remove_dir_all(bench.saves(ST)).unwrap();
+    assert_eq!(bench.launch(ST, &b).over_limit(), Some(DISK as u64));
+}
+
+#[test]
+fn a_dos_copy_over_the_limit_is_told_and_nothing_is_said_when_it_holds() {
+    let mut bench = Bench::new();
+    let [a, b, c] = [("A", 1), ("B", 2), ("C", 3)].map(|(n, f)| bench.game(n, f));
+    // Being played: it stays.
+    let playing = bench.launch(DOS, &a);
+    assert_eq!(playing.over_limit(), None);
+    let held = bench.used();
+    bench.bytes = held + 2 * DISK as u64;
+    assert_eq!(bench.launch(DOS, &b).over_limit(), None);
+    bench.bytes = DISK as u64;
+    let over = bench.launch(DOS, &c).over_limit();
+    assert!(
+        over.is_some_and(|total| total >= held + DISK as u64),
+        "{over:?}"
+    );
+}
+
+#[test]
+fn a_game_without_a_copy_says_nothing_about_the_limit() {
+    let mut bench = Bench::new();
+    bench.played(ST, &bench.game("Old", 1), 100);
+    bench.bytes = 1;
+    let cartridge = ContentSpec::File(bench.game("Cartridge", 2));
+    let identity = bench.identity(ST, &cartridge);
+    let ready = prepare_launch(
+        ST,
+        cartridge,
+        &identity,
+        &["st".to_owned()],
+        &bench.options(),
+        &mut |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(ready.over_limit(), None);
 }
 
 // ---- which ones ------------------------------------------------------------------------------------------------
@@ -617,24 +661,28 @@ fn nothing_goes_when_that_would_not_be_enough() {
     let written = bench.played(ST, &bench.game("Written", 2), 500);
     fs::write(written.join("Disk.st"), [9; DISK]).unwrap();
     bench.bytes = 2 * DISK as u64 - 1;
-    let lines = logged(|| {
-        bench.played(ST, &bench.game("New", 3), 0);
-    });
+    assert!(
+        bench
+            .launch(ST, &bench.game("New", 3))
+            .over_limit()
+            .is_some()
+    );
     assert_eq!(
         bench.listed(ST),
         ["Intact.disks", "New.disks", "Written.disks"]
     );
     assert_eq!(fs::read(intact.join("Disk.st")).unwrap(), [1; DISK]);
-    assert_eq!(warnings(&lines), 1, "{lines:?}");
-    // Once per session.
-    let lines = logged(|| {
-        bench.played(ST, &bench.game("Next", 4), 0);
-    });
-    assert_eq!(warnings(&lines), 0, "{lines:?}");
+    // Told at each launch: saying it once is up to the caller.
+    assert!(
+        bench
+            .launch(ST, &bench.game("Next", 4))
+            .over_limit()
+            .is_some()
+    );
 }
 
 #[test]
-fn the_advice_gives_megabytes_and_no_path_is_logged() {
+fn no_path_is_logged_when_the_limit_cannot_be_held() {
     let mut bench = Bench::new();
     let root = bench.root.path().to_string_lossy().into_owned();
     let written = bench.played(ST, &bench.game("Written", 2), 500);
@@ -647,10 +695,11 @@ fn the_advice_gives_megabytes_and_no_path_is_logged() {
     let mut lines = logged(|| {
         let large = vec![7; 2_500_000];
         let bytes = support::write(Method::Lzma2, true, &[("Large.st", &large)], &[]);
-        bench.played(ST, &bench.rom("roms", "Large.7z", &bytes), 0);
+        let over = bench
+            .launch(ST, &bench.rom("roms", "Large.7z", &bytes))
+            .over_limit();
+        assert!(over.is_some_and(|total| total > 2_500_000), "{over:?}");
     });
-    let advice = "Les copies à garder dépassent la place prévue (3 Mo sur 1 Mo) : augmentez le cache dans les Réglages.";
-    assert!(lines.iter().any(|l| l.contains(advice)), "{lines:?}");
     bench.bytes = bench.used();
     lines.extend(logged(|| {
         bench.played(ST, &bench.game("Small", 6), 0);
@@ -682,11 +731,11 @@ fn a_folder_that_cannot_be_renamed_is_untouched_and_the_next_one_goes() {
         let before = names(&held);
         bench.one_too_many();
         REFUSED_RENAMES.set(1);
-        bench.played(ST, &bench.game("New", 3), 0);
+        let over = bench.launch(ST, &bench.game("New", 3)).over_limit();
         assert_eq!(REFUSED_RENAMES.get(), 0);
         assert_eq!(names(&held), before);
         assert_eq!(next.is_dir(), only_one);
-        assert_eq!(WARNED.get(), only_one);
+        assert_eq!(over.is_some(), only_one);
     }
 }
 
@@ -1056,8 +1105,8 @@ fn the_copy_being_replaced_does_not_count() {
     lock.try_lock().unwrap();
     bench.game("Dos", 3);
     bench.bytes = bench.used() - 2 * DISK as u64;
-    bench.played(DOS, &game, 0);
-    assert!(old.is_dir() && copy.is_file() && !WARNED.get());
+    assert_eq!(bench.launch(DOS, &game).over_limit(), None);
+    assert!(old.is_dir() && copy.is_file());
     assert!(!own.exists() && !dead.exists() && making.is_file());
 }
 
@@ -1163,8 +1212,12 @@ fn a_cd_never_takes_the_place_of_protected_floppies() {
         let older = bench.played_cd("Older", 8, 5);
         // The CD goes, though it is the most recent.
         bench.bytes = size_of(kept.clone()) + DISK as u64;
-        let new = bench.played_cd("New", 9, 3);
-        assert!(!WARNED.get() && !older.exists(), "{what}");
+        let made = bench.extract_cd("New", 9);
+        assert_eq!(made.over_limit, None, "{what}");
+        let new = made.disc.content().parent().unwrap().to_owned();
+        drop(made);
+        cd_used_at(&new, workcopy::now_seconds() - 3);
+        assert!(!older.exists(), "{what}");
         assert_eq!(content(&kept), before, "{what}");
         // Even that would not do: the CD goes all the same, and only it.
         bench.bytes -= 1;
@@ -1231,10 +1284,7 @@ fn the_older_cds_go_even_when_that_is_not_enough() {
     let expected = Some(left + DISK as u64);
     assert_eq!(bench.offer("New", 6).over_limit, expected);
     assert!(cds.iter().all(|cd| cd.is_dir()), "only foreseen");
-    let mut made = None;
-    let lines = logged(|| made = Some(bench.extract_cd("New", 6)));
-    assert_eq!(warnings(&lines), 1, "{lines:?}");
-    let made = made.unwrap();
+    let made = bench.extract_cd("New", 6);
     assert_eq!(made.over_limit, expected);
     assert!(!cds.iter().any(|cd| cd.exists()));
     assert!(others.iter().all(|copy| copy.exists()));
@@ -1310,12 +1360,13 @@ fn no_cd_goes_for_nothing_when_something_else_needs_room() {
         &mut |_| {},
         &never,
     );
-    assert!(matches!(ready.unwrap().into_ready(), Ready::Extracted(_)));
-    assert!(all_there() && !WARNED.get());
+    let ready = ready.unwrap();
+    assert_eq!(ready.over_limit(), None);
+    assert!(matches!(ready.into_ready(), Ready::Extracted(_)));
+    assert!(all_there());
     for (core, name, fill) in [(ST, "New", 7), (DOS, "Other", 8)] {
-        WARNED.set(false);
-        bench.played(core, &bench.game(name, fill), 0);
-        assert!(all_there() && WARNED.get(), "{core}");
+        let over = bench.launch(core, &bench.game(name, fill)).over_limit();
+        assert!(all_there() && over.is_some(), "{core}");
     }
 }
 

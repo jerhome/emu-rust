@@ -404,7 +404,7 @@ fn an_archive_refused_at_a_direct_load_leaves_nothing() {
     let core = mock_core::build(Variant::Default);
     let bad = bench.put("Bad.7z", &sevenz::wrong_crc("a.bin", ROM).build());
     let error = bench.launch_directly(&core, &bad).err().expect("refused");
-    assert_eq!(error.to_string(), "Bad.7z : archive abîmée");
+    assert_eq!(error.to_string(), "Bad.7z: damaged archive");
     assert!(bench.content_dirs().is_empty());
 }
 
@@ -984,6 +984,29 @@ fn a_direct_load_and_a_disk_of_the_menu_make_room_too() {
     assert!(folder("B").is_dir() && !folder("A").exists() && folder("C").is_dir());
 }
 
+#[test]
+fn a_load_that_made_the_copies_itself_says_when_they_exceed_the_cache() {
+    let bench = Bench::new(&DISKS);
+    let core = mock_core::build(Variant::Default);
+    let held = one_disk(&bench, "Held", 1);
+    let emu = load_within(&bench, &core, &held, u64::MAX);
+    assert_eq!(emu.cache_over_limit(), None);
+    drop(emu);
+    // Already copied: nothing was made.
+    let emu = load_within(&bench, &core, &held, 1);
+    assert_eq!(emu.cache_over_limit(), None);
+    drop(emu);
+    let emu = load_within(&bench, &core, &one_disk(&bench, "Over", 2), 1);
+    assert!(
+        emu.cache_over_limit()
+            .is_some_and(|total| total >= DISK as u64)
+    );
+    drop(emu);
+    let rom = ContentSpec::File(bench.put("Plain.st", &[3; DISK]));
+    let emu = load_within(&bench, &core, &rom, 1);
+    assert_eq!(emu.cache_over_limit(), None);
+}
+
 /// Playing without writing on the disks leaves them as they were: only the state says that the game needs them.
 #[test]
 fn a_state_keeps_the_disks_it_was_made_with() {
@@ -1055,7 +1078,7 @@ fn the_disks_of_a_7z_follow_it_there_and_back() {
     let report = relocate(&here, &there);
     assert_eq!((report.entries, report.manifests), (1, 0));
     assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
-    assert!(report.skipped[0].1.contains("autre fenêtre"));
+    assert!(report.skipped[0].1.contains("another window"));
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
     drop(emu);
     relocate(&there, &here);

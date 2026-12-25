@@ -66,7 +66,7 @@ pub enum RuntimeError {
     InvalidLaunch(String),
     /// [`crate::prepare_launch`] failed or was cancelled ([`Self::is_cancelled`]); nothing is left behind.
     /// `.zip` errors keep [`Self::Archive`], [`Self::NoContentInArchive`] and [`Self::ContentTooLarge`].
-    #[error("{archive} : {source}")]
+    #[error("{archive}: {source}")]
     Extraction {
         /// File name of the archive, never its path. Untrusted text: clean it before display.
         archive: String,
@@ -98,26 +98,26 @@ pub enum RuntimeError {
     /// since, or none on one side. The core would write to the files whose path the state holds. The game goes on
     /// untouched. Asked beforehand: [`crate::Emulator::state_work_dir`].
     #[error(
-        "sauvegarde d'état refusée : elle a été faite avec d'autres copies des disquettes (disquettes réinitialisées ou dossier de sauvegardes déplacé depuis)"
+        "save state refused: it was made with other copies of the floppy disks (disks reset or save folder moved since)"
     )]
     StateOfOtherWorkDir,
     /// The working copies of the game, or its extracted CD, are being made or deleted by another window; nothing was done.
-    #[error("copies de travail de {game} utilisées par une autre fenêtre : réessayez")]
+    #[error("working copies of {game} in use by another window: try again")]
     WorkingCopiesInUse {
         /// `GameIdentity::save_name`; for a CD, name of the archive without its extension.
         game: String,
     },
     /// The `.cue` of a CD in an archive cannot be used; nothing was kept.
-    #[error("{archive} : {reason}")]
+    #[error("{archive}: {reason}")]
     DiscSheet {
         /// File name of the archive, never its path. Untrusted text: clean it before display.
         archive: String,
-        /// French, without any path nor final full stop. It may hold a name written in the `.cue`: untrusted too.
+        /// English, without any path nor final full stop. It may hold a name written in the `.cue`: untrusted too.
         reason: String,
     },
     /// A copy made from a `.7z` (DOS), or a CD out of an archive, would not fit in the whole cache; nothing was decoded.
     #[error(
-        "{archive} : une fois décompressé ({needed} octets), il dépasse le cache ({limit} octets) ; augmentez le cache dans les Réglages"
+        "{archive}: once decompressed ({needed} bytes), it is larger than the cache ({limit} bytes); increase the cache in Settings"
     )]
     CacheTooSmall {
         /// File name of the archive, never its path. Untrusted text: clean it before display.

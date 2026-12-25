@@ -552,7 +552,7 @@ fn a_folder_in_place_of_the_copy_is_said_and_kept() {
     bench.put(&stored(V1), 1);
     fs::create_dir_all(bench.copy().join("mine")).unwrap();
     let error = extraction(bench.launch().unwrap_err());
-    assert!(error.to_string().contains("dossier"), "{error}");
+    assert!(error.to_string().contains("folder"), "{error}");
     assert!(bench.copy().join("mine").is_dir());
 }
 

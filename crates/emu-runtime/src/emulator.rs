@@ -178,6 +178,7 @@ pub struct Emulator {
     pub(crate) state_root: PathBuf,
     pub(crate) cache_root: PathBuf,
     pub(crate) archive_cache_bytes: u64,
+    cache_over_limit: Option<u64>,
     /// SRAM as last restored or written; `flush_sram` writes only when the core's copy differs.
     sram_snapshot: Vec<u8>,
     /// Holds the file extracted from an archive. Never read: its drop removes the folder. Declared after `core`, so
@@ -497,7 +498,7 @@ impl Emulator {
         let mut core = Core::load(core_path, config)?;
         let mut media_rules = None;
         let mut folder_content_name = None;
-        let ready = match ready {
+        let (ready, cache_over_limit) = match ready {
             // Not prepared by the caller: done here, without progress nor cancellation.
             Ready::Spec(spec) => prepare::prepare_unprepared(
                 spec,
@@ -516,7 +517,7 @@ impl Emulator {
                 limits,
                 &options.decode_gate,
             )?,
-            prepared => prepared,
+            prepared => (prepared, None),
         };
         let source = match ready {
             Ready::Extracted(extracted) => {
@@ -663,6 +664,7 @@ impl Emulator {
             state_root: options.state_dir,
             cache_root: options.cache_dir,
             archive_cache_bytes: options.archive_cache_bytes,
+            cache_over_limit,
             sram_snapshot,
             _content_dir: content_dir,
             prepared,
@@ -698,10 +700,10 @@ impl Emulator {
         crate::added::session_work_dir(self)
     }
 
-    /// Same as [`PreparedLaunch::over_limit`], for the copies the load made itself: `None` after [`Self::load_prepared`],
-    /// whose caller already knows.
+    /// Same as [`PreparedLaunch::over_limit`], for the copies the load made itself: after [`Self::load_prepared`],
+    /// `None` for those of the preparation, whose caller already knows.
     pub fn cache_over_limit(&self) -> Option<u64> {
-        todo!("8.2, step 3, runtime-av")
+        self.cache_over_limit
     }
 
     /// The working copies are temporary ([`crate::UnprotectedCopy::UseTemporary`]): nothing written on the disks is

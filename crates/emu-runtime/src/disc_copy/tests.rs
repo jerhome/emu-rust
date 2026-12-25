@@ -586,7 +586,7 @@ fn a_file_in_place_of_a_folder_is_said_and_kept() {
         bench.extract(&archive, CD).map(drop),
     ] {
         let error = result.unwrap_err().to_string();
-        assert!(error.contains("occupe la place"), "{error}");
+        assert!(error.contains("is in the place of"), "{error}");
     }
     assert_eq!(fs::read(&dir).unwrap(), b"mine");
 }
@@ -604,7 +604,7 @@ fn no_link_is_followed() {
             bench.extract(&archive, CD).map(drop),
         ] {
             let error = result.unwrap_err().to_string();
-            assert!(error.contains("occupe la place"), "{error}");
+            assert!(error.contains("is in the place of"), "{error}");
         }
     };
     let mine = bench.root.path().join("mine");
@@ -861,7 +861,7 @@ fn a_cue_that_cannot_be_used_is_said_with_its_archive() {
         let name = kind.file();
         assert_eq!(
             error,
-            format!("{name} : le fichier .cue cite « Track 2.bin », absent de l'archive")
+            format!("{name}: le fichier .cue cite « Track 2.bin », absent de l'archive")
         );
         let big = vec![b' '; 64 * 1024 + 1];
         let big: Files<'_> = &[("Game.cue", &big), ("Track 1.bin", b"first")];

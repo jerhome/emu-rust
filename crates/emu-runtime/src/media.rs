@@ -851,7 +851,7 @@ impl<'a> Stage<'a> {
         match (self.means.room, self.jobs.iter().find(from_7z)) {
             (Some(room), Some(job)) => room
                 .make(self.reserved, 0, Some(&self.work_dir), self.means.cancel)
-                .map(drop)
+                .map(|total| self.means.note_over_limit(total))
                 .map_err(|e| extraction_error(&job.source, e)),
             _ => Ok(()),
         }
@@ -1729,7 +1729,7 @@ fn remove_link(path: &Path) -> io::Result<()> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskSlot {
     pub index: u32,
-    /// Core label, else file name, else `Disque <n>`.
+    /// Core label, else file name, else `Disk <n>`.
     pub label: String,
     pub path: Option<PathBuf>,
 }
@@ -1778,7 +1778,7 @@ impl Disks<'_> {
                             .and_then(Path::file_stem)
                             .map(|s| s.to_string_lossy().into_owned())
                     })
-                    .unwrap_or_else(|| format!("Disque {}", index + 1));
+                    .unwrap_or_else(|| format!("Disk {}", index + 1));
                 DiskSlot { index, label, path }
             })
             .collect()
