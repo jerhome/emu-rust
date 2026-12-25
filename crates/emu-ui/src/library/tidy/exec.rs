@@ -919,10 +919,18 @@ pub(crate) struct WithoutFolders(crate::ui::text::HiddenFolders);
 impl WithoutFolders {
     /// The folders `inside` keep their own name, what is above them goes away.
     pub(crate) fn above(inside: &[&Path]) -> Self {
-        let parents = inside.iter().filter_map(|p| p.parent());
-        // The library reports the canonical form of the ROM folder.
-        let parents: Vec<PathBuf> = parents
-            .flat_map(|p| [Some(p.to_path_buf()), p.canonicalize().ok()])
+        // The library reports the canonical form of the ROM folder, which may be a link.
+        let parents: Vec<PathBuf> = inside
+            .iter()
+            .flat_map(|p| {
+                let parent = p.parent();
+                let real = p.canonicalize().ok();
+                [
+                    parent.map(Path::to_path_buf),
+                    parent.and_then(|p| p.canonicalize().ok()),
+                    real.and_then(|p| p.parent().map(Path::to_path_buf)),
+                ]
+            })
             .flatten()
             .collect();
         let data = parents.first().cloned().unwrap_or_default();
@@ -1067,6 +1075,23 @@ mod tests {
         }
         assert!(say().contains("remettez-le"), "{}", say());
         assert_eq!(undo_refusal(Ok(()), "mine", systems, roms), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_real_place_of_a_linked_rom_folder_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("disk").join("games");
+        std::fs::create_dir_all(&real).unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let roms = data.join("roms");
+        std::os::unix::fs::symlink(&real, &roms).unwrap();
+        // The temporary folder is always hidden: look at what is left of the path inside it.
+        let real = roms.canonicalize().unwrap();
+        let said = Message::new(|_| format!("{}: denied", real.join("snes").display()));
+        let shown = WithoutFolders::above(&[&roms]).message(&said);
+        assert_eq!(shown.log(), "games/snes: denied");
     }
 
     /// What the task of the preview, and the end of a run, say of a journal folder that cannot be read.
@@ -1840,7 +1865,7 @@ mod tests {
             journal: PathBuf::from("/j/journal-5.txt"),
             reason: emu_library::TidyRefusal::AlreadyUndone,
         });
-        assert!(t.contains("this organizing has already been undone"));
+        assert!(t.contains("this reorganization has already been undone"));
         assert!(!t.contains("illisible"));
         let t = error_text(&LibraryError::Io {
             path: PathBuf::from("/j/journal-5.txt"),

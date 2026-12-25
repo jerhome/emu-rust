@@ -83,12 +83,12 @@ a single CD per archive, 2 GiB at most. Limits and details: [manual](docs/manuel
 ## Controllers
 
 The keyboard works everywhere. A controller that is not recognized properly is set up once in **Settings**,
-**Controllers**, and the application remembers it.
+**Controller**, and the application remembers it.
 
 | Controller | Support | Tested |
 |---|---|---|
-| PlayStation 4 (DualShock 4) | recognized out of the box; **PS** = hotkey | Windows, macOS |
-| Super Nintendo-style USB | set up once; **Select** = hotkey | macOS; Windows, after setup |
+| PlayStation 4 (DualShock 4) | recognized out of the box; **PS** = shortcut button | Windows, macOS |
+| Super Nintendo-style USB | set up once; **Select** = shortcut button | macOS; Windows, after setup |
 | Xbox, 8BitDo and other controllers in the SDL database | recognized out of the box | no |
 
 ## Roadmap

@@ -32,7 +32,7 @@ pub fn step_counter(l: Lang, n: usize, total: usize) -> String {
 pub const WELCOME: Tr = Tr::new(
     "Quelques réglages pour commencer : le dossier de vos jeux, les cores qui les font tourner, puis les commandes. \
      Chaque étape peut être passée et l'assistant se relance depuis Réglages.",
-    "A few settings to get started: the folder of your games, the cores that run them, then the controls. You can skip \
+    "A few settings to get started: your ROM folder, the cores that run your games, then the controls. You can skip \
      any step, and run this wizard again from Settings.",
 );
 pub const WELCOME_LEGAL: Tr = Tr::new(
@@ -106,13 +106,13 @@ pub const CORES_INTRO: Tr = Tr::new(
 );
 pub const CORES_NO_GAMES: Tr = Tr::new(
     "Aucun jeu trouvé : pas de core à proposer. Vous pourrez en installer plus tard depuis la page Cores.",
-    "No game found, so no core to suggest. You can install some later from the Cores page.",
+    "No game found, so no core to suggest. You can install some later from the Cores screen.",
 );
 pub const CORES_NO_MANAGER: Tr = Tr::new(
     "Gestionnaire de cores indisponible sur cette plate-forme : passez cette étape.",
     "The core manager is not available on this platform: skip this step.",
 );
-pub const CORES_OPEN_PAGE: Tr = Tr::new("Ouvrir la page Cores", "Open the Cores page");
+pub const CORES_OPEN_PAGE: Tr = Tr::new("Ouvrir la page Cores", "Open the Cores screen");
 pub const CORES_RETRY: Tr = Tr::new("Réessayer", "Retry");
 pub const CORES_NOTE: Tr = Tr::new(
     "Seuls les cores sont téléchargés, jamais de jeu ni de BIOS. Rien ne part sans votre clic.",
@@ -127,7 +127,7 @@ pub const CORES_UNKNOWN: Tr = Tr::new(
 );
 pub const CORES_CAPTURE: Tr = Tr::new(
     "Téléchargement désactivé dans ce mode.",
-    "Downloads are disabled in this mode.",
+    "Downloads are turned off in this mode.",
 );
 
 pub fn cores_install(l: Lang, n: usize) -> String {
@@ -143,8 +143,8 @@ pub fn cores_offline(l: Lang, e: &str) -> String {
         l,
         "Serveur des cores injoignable ({e}). Vérifiez la connexion puis « Réessayer », ou installez-les plus tard \
          depuis la page Cores.",
-        "The core server cannot be reached ({e}). Check your connection and use \"Retry\", or install the cores later \
-         from the Cores page."
+        "The core server cannot be reached ({e}). Check your connection and use \"Retry\", or install the cores \
+             later from the Cores screen."
     )
 }
 
@@ -202,7 +202,7 @@ pub fn host_key(l: Lang, key: &str) -> String {
 pub const PAD_TITLE: Tr = Tr::new("Manette", "Controller");
 pub const PAD_DISABLED: Tr = Tr::new(
     "Manettes désactivées : réactivez-les dans Réglages > Manette.",
-    "Controllers are disabled: enable them in Settings > Controller.",
+    "Controllers are turned off: turn them on in Settings > Controller.",
 );
 pub const PAD_NONE: Tr = Tr::new(
     "Aucune manette détectée. Branchez-la maintenant, ou configurez-la plus tard dans Réglages > Manette.",
@@ -226,5 +226,5 @@ pub const JOURNAL_REMINDER: Tr = Tr::new(
 pub const BIOS_REMINDER: Tr = Tr::new(
     "Certains systèmes demandent un BIOS que vous fournissez : la bibliothèque le signale sur le jeu concerné, avec la \
      marche à suivre.",
-    "Some systems need a BIOS that you provide: the library says so on the game, with what to do.",
+    "Some systems need a BIOS that you provide: the library points out the games concerned and tells you what to do.",
 );

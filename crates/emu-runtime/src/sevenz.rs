@@ -647,7 +647,7 @@ impl<'c> Source<'c> {
     fn check(&mut self, refill: bool) -> io::Result<()> {
         if is_cancelled(self.cancel) {
             self.stopped = Some(ArchiveError::Cancelled);
-            return Err(io::Error::other("cancelled"));
+            return Err(io::Error::other("canceled"));
         }
         self.reads = self.reads.wrapping_add(1);
         if (refill || self.reads.is_multiple_of(256))

@@ -326,7 +326,7 @@ pub fn scan_done(l: Lang, r: &ScanReport) -> String {
         s.push_str(&tr!(
             l,
             ", {} fichiers non lus",
-            ", {} unread files",
+            ", files skipped: {}",
             r.errors.len()
         ));
     }
@@ -334,7 +334,7 @@ pub fn scan_done(l: Lang, r: &ScanReport) -> String {
         s.push_str(&tr!(
             l,
             ", {} fichiers non classés",
-            ", {} unclassified files",
+            ", unclassified files: {}",
             r.unclassified
         ));
     }
@@ -342,7 +342,7 @@ pub fn scan_done(l: Lang, r: &ScanReport) -> String {
         s.push_str(&tr!(
             l,
             ", {} archives ignorées (images de deux ordinateurs différents)",
-            ", {} archives ignored (images of two different computers)",
+            ", archives ignored (images of two different computers): {}",
             r.ignored_mixed_archives
         ));
     }
@@ -586,7 +586,7 @@ pub fn dat_download_done(
     let mut s = tr!(
         l,
         "Base de jeux : {updated} DAT mis à jour, {unchanged} inchangés",
-        "Game database: {updated} DAT updated, {unchanged} unchanged"
+        "Game database: DATs updated: {updated}, unchanged: {unchanged}"
     );
     if !failed.is_empty() {
         let names: Vec<String> = failed
@@ -760,7 +760,7 @@ pub const UNCLASSIFIED_HELP: Tr = Tr::new(
 pub const UNCLASSIFIED_SHOW: Tr =
     Tr::new("Voir les fichiers non classés", "Show unclassified files");
 
-pub const SCAN_ERRORS_SHOW: Tr = Tr::new("Voir les fichiers non lus", "Show unread files");
+pub const SCAN_ERRORS_SHOW: Tr = Tr::new("Voir les fichiers non lus", "Show skipped files");
 pub const SCAN_ERRORS_HELP: Tr = Tr::new(
     "Le scan n'a pas pu lire ces fichiers ou n'y a reconnu aucun jeu. Raison pour chacun :",
     "The scan could not read these files, or recognized no game in them. The reason for each one:",
@@ -768,7 +768,7 @@ pub const SCAN_ERRORS_HELP: Tr = Tr::new(
 
 pub fn scan_errors_title(l: Lang, n: usize) -> String {
     let s = plural(l, n as u64);
-    tr!(l, "{n} fichier(s) non lu(s)", "{n} unread file{s}")
+    tr!(l, "{n} fichier(s) non lu(s)", "{n} skipped file{s}")
 }
 
 pub fn scan_errors_more(l: Lang, n: usize) -> String {
@@ -1056,7 +1056,7 @@ pub const PAD_REMAP_MODE: Tr = Tr::new(
 pub const LEARN_TITLE: Tr = Tr::new("Configurer une manette", "Set up a controller");
 pub const LEARN_NOTE: Tr = Tr::new(
     "Pour une manette non reconnue ou mal configurée : on vous demande un bouton à la fois.",
-    "For a controller that is not recognized, or set up wrong: you are asked for one button at a time.",
+    "For a controller that is not recognized, or is set up incorrectly: you are asked for one button at a time.",
 );
 pub const LEARN_CONFIGURE: Tr = Tr::new("Configurer", "Set up");
 pub const LEARN_FORGET: Tr = Tr::new("Oublier", "Forget");
@@ -1169,7 +1169,7 @@ pub const PREPARE_TITLE: Tr = Tr::new("Préparation du jeu…", "Preparing the g
 pub const PREPARE_READING: Tr = Tr::new("Lecture de l'archive…", "Reading the archive…");
 pub const PREPARE_WAITS_SCAN: Tr = Tr::new(
     "Un scan est en cours : l'extraction commence dès qu'il laisse la place.",
-    "A scan is running: the extraction starts as soon as it makes room.",
+    "A scan is running: the extraction will start as soon as the scan allows it.",
 );
 pub const PREPARE_CANCELLING: Tr = Tr::new("Annulation en cours…", "Canceling…");
 pub const PREPARE_NOTE: Tr = Tr::new(
@@ -1317,7 +1317,11 @@ pub fn discs_extracted(l: Lang, discs: u32, bytes: u64) -> String {
 
 pub fn discs_clear_question(l: Lang, discs: u32, bytes: u64) -> String {
     let what = match discs {
-        0 => tr!(l, "les restes d'extraction", "what is left of extractions"),
+        0 => tr!(
+            l,
+            "les restes d'extraction",
+            "the leftover extraction files"
+        ),
         1 => tr!(l, "1 CD extrait", "1 extracted CD"),
         n => tr!(l, "{n} CD extraits", "{n} extracted CDs"),
     };
@@ -1544,24 +1548,24 @@ pub const HELP_HINT: Tr = Tr::new(
 
 // ---- Sega CD 32X manual mark (ADR 0024 §2, §4, design v7.5 §3) ----------------------------------------------------
 
-pub const CD32X_TITLE: Tr = Tr::same("CD 32X");
-pub const CD32X_MENU_ON: Tr = Tr::new("Ce jeu est un CD 32X", "This game is a CD 32X");
-pub const CD32X_MENU_OFF: Tr = Tr::new("Ce n'est pas un CD 32X", "This is not a CD 32X");
+pub const CD32X_TITLE: Tr = Tr::new("CD 32X", "32X CD");
+pub const CD32X_MENU_ON: Tr = Tr::new("Ce jeu est un CD 32X", "This game is a 32X CD");
+pub const CD32X_MENU_OFF: Tr = Tr::new("Ce n'est pas un CD 32X", "This is not a 32X CD");
 /// Help line when the selected game may be a CD 32X (unknown content, e.g. every `.chd`).
 pub const CD32X_INVITE: Tr = Tr::new(
     "Jeu Sega CD 32X ? Clic droit > Ce jeu est un CD 32X (ou touche X)",
-    "Sega CD 32X game? Right-click > This game is a CD 32X (or X key)",
+    "Sega CD 32X game? Right-click > This game is a 32X CD (or X key)",
 );
 /// Help line of a game that can be marked by hand.
-pub const CD32X_KEY_ON: Tr = Tr::new("X : ce jeu est un CD 32X", "X: this game is a CD 32X");
+pub const CD32X_KEY_ON: Tr = Tr::new("X : ce jeu est un CD 32X", "X: this game is a 32X CD");
 /// Help line of a game marked by hand.
-pub const CD32X_KEY_OFF: Tr = Tr::new("X : ce n'est pas un CD 32X", "X: this is not a CD 32X");
+pub const CD32X_KEY_OFF: Tr = Tr::new("X : ce n'est pas un CD 32X", "X: this is not a 32X CD");
 
 pub fn cd32x_save_failed(l: Lang, game: &str, e: &str) -> String {
     tr!(
         l,
         "Marque CD 32X de « {} » annulée, réglages non enregistrés : {}",
-        "CD 32X mark of \"{}\" undone, settings not saved: {}",
+        "32X CD mark of \"{}\" undone, settings not saved: {}",
         clean(game),
         clean(e)
     )
@@ -1577,7 +1581,7 @@ pub fn cd32x_not_stored(l: Lang, game: &str, e: &str) -> String {
     tr!(
         l,
         "Marque CD 32X de « {} » non enregistrée : {}",
-        "CD 32X mark of \"{}\" not saved: {}",
+        "32X CD mark of \"{}\" not saved: {}",
         clean(game),
         clean(e)
     )
@@ -1594,7 +1598,7 @@ pub fn cd32x_marked(l: Lang, game: &str, same_name: usize) -> String {
         l,
         "« {} » sera lancé avec le core picodrive, et non plus avec celui du Mega CD. Ses sauvegardes \
          faites avec genesis_plus_gx (.brm) ne sont pas reprises.",
-        "\"{}\" will be launched with the picodrive core, and no longer with the one of the Mega CD. Its \
+        "\"{}\" will be launched with the picodrive core instead of the usual Mega CD core. Its \
          saves made with genesis_plus_gx (.brm) are not carried over.",
         clean(game)
     );
@@ -1613,7 +1617,7 @@ pub fn cd32x_unmarked(l: Lang, game: &str, same_name: usize) -> String {
     let mut msg = tr!(
         l,
         "« {} » n'est plus marqué CD 32X : il sera lancé avec le core habituel du Mega CD.",
-        "\"{}\" is no longer marked as a CD 32X: it will be launched with the usual Mega CD core.",
+        "\"{}\" is no longer marked as a 32X CD: it will be launched with the usual Mega CD core.",
         clean(game)
     );
     if same_name > 1 {
@@ -1628,9 +1632,9 @@ pub fn cd32x_unmarked(l: Lang, game: &str, same_name: usize) -> String {
 
 // ---- Systèmes non testés : lancement (ADR 0025 §5, §6, §7) ------------------------------------------------
 
-pub const CUSTOM_ACCEPT_TITLE: Tr = Tr::new("Contenu non vérifié", "Content not verified");
+pub const CUSTOM_ACCEPT_TITLE: Tr = Tr::new("Contenu non vérifié", "Unverified content");
 pub const CUSTOM_ACCEPT_YES: Tr = Tr::new("Accepter et continuer", "Accept and continue");
-pub const CUSTOM_UNTESTED_TITLE: Tr = Tr::new("Système non testé", "Custom system");
+pub const CUSTOM_UNTESTED_TITLE: Tr = Tr::new("Système non testé", "Untested custom system");
 pub const CUSTOM_TRY_AND_LAUNCH: Tr = Tr::new("Essayer puis lancer", "Test, then launch");
 pub const CUSTOM_LAUNCH: Tr = Tr::new("Lancer", "Launch");
 pub const CUSTOM_WORKS_FOR_ME: Tr = Tr::new("Ça marche chez moi", "Works for me");
@@ -1647,7 +1651,7 @@ pub const CUSTOM_FAILED_TITLE: Tr = Tr::new("L'essai du jeu a échoué", "The ga
 pub const CUSTOM_CHANGE_CORE: Tr = Tr::new("Changer de core", "Change core");
 pub const CUSTOM_CHANGE_CORE_HINT: Tr = Tr::new(
     "Choisissez un autre core pour ce système dans « Core utilisé », puis relancez le jeu.",
-    "Choose another core for this system in \"Core used\", then launch the game again.",
+    "Choose another core for this system in \"Core used for each system\", then launch the game again.",
 );
 pub const CRASH_NOTICE_TITLE: Tr = Tr::new("Arrêt inattendu", "Unexpected stop");
 pub const CUSTOM_BUSY: Tr = Tr::new(
@@ -1670,8 +1674,8 @@ pub fn custom_untested_body(l: Lang, game: &str, system: &str, core: &str) -> St
         l,
         "« {} » est un jeu d'un système non testé ({}, core {}). Rien ne garantit qu'il démarre ni que \
          ses sauvegardes fonctionnent.",
-        "\"{}\" is a game of a custom system, not tested by emu-rust ({}, core {}). Nothing guarantees \
-         that it starts or that its saves work.",
+        "\"{}\" is a game of a custom system, not tested by emu-rust ({}, core {}). There is no guarantee that \
+             it will start or that its saves will work.",
         clean(game),
         clean(system),
         clean(core)
@@ -1740,7 +1744,7 @@ pub fn crash_notice(l: Lang, game: &str, core: &str, untested: bool) -> String {
     let base = tr!(
         l,
         "emu-rust s'est arrêté pendant « {} » avec {} : plantage, arrêt forcé ou coupure.",
-        "emu-rust stopped during \"{}\" with {}: crash, forced stop or power cut.",
+        "emu-rust stopped during \"{}\" with {}: crash, forced quit or power outage.",
         clean(game),
         clean(core)
     );
@@ -1781,13 +1785,12 @@ pub const EDIT_DEFINITION_GONE: Tr = Tr::new(
 );
 pub const CUSTOM_WAITING_PUBLICATION: Tr = Tr::new(
     "Le changement s'appliquera à la fin du scan ou du rangement en cours.",
-    "The change will apply at the end of the current scan or organizing.",
+    "The change will apply when the current scan or ROM reorganization is over.",
 );
 pub const CUSTOM_BUSY_TASK: Tr = Tr::new(
     "Impossible pendant un scan, un rangement, la préparation d'un jeu ou une mise à jour des DAT : \
          réessayez à la fin.",
-    "Not possible during a scan, an organizing, the preparation of a game or an update of the DATs: \
-         try again when it is over.",
+    "Not possible while scanning, organizing ROMs, preparing a game or updating the DATs: try again when it is over.",
 );
 pub const CUSTOM_NO_LIBRARY: Tr = Tr::new(
     "La bibliothèque est indisponible : réessayez après un redémarrage.",
@@ -1850,7 +1853,7 @@ pub fn retired_replaced_line(l: Lang, id: &str, official: Option<&str>) -> Strin
 
 pub const RETIRED_REPLACED_NOTE: Tr = Tr::new(
     "Seule l'annulation du rangement qui a fait la bascule le rend.",
-    "Only undoing the organizing that made the switch brings it back.",
+    "Only undoing the reorganization that made the switch brings it back.",
 );
 
 pub fn custom_switch_open(l: Lang, id: &str) -> String {
@@ -2034,12 +2037,12 @@ pub const EDIT_SEARCH_DAT: Tr = Tr::new(
     "Chercher la base d'identification",
     "Find the identification database",
 );
-pub const EDIT_UP: Tr = Tr::new("Monter", "Up");
-pub const EDIT_DOWN: Tr = Tr::new("Descendre", "Down");
+pub const EDIT_UP: Tr = Tr::new("Monter", "Move up");
+pub const EDIT_DOWN: Tr = Tr::new("Descendre", "Move down");
 pub const EDIT_REMOVE_CORE: Tr = Tr::new("Retirer", "Remove");
 pub const EDIT_NO_DATABASE: Tr = Tr::new(
     "Ce système n'a pas de nom de base libretro : aucune base ni jaquette n'est cherchée en ligne.",
-    "This system has no libretro database name: no database or cover is searched online.",
+    "This system has no libretro database name: no database or cover is searched for online.",
 );
 pub const EDIT_NUMBER_INVALID: Tr = Tr::new(
     "Un numéro doit être un entier positif (ou vide).",
@@ -2223,8 +2226,8 @@ mod tests {
             "1 CD deleted, 5 MB freed. 2 CDs kept: game in progress or CD in use. 1 CD kept: the folder contains a file \
              that you added."
         );
-        assert_eq!(scan_errors_title(Lang::En, 1), "1 unread file");
-        assert_eq!(scan_errors_title(Lang::En, 2), "2 unread files");
+        assert_eq!(scan_errors_title(Lang::En, 1), "1 skipped file");
+        assert_eq!(scan_errors_title(Lang::En, 2), "2 skipped files");
     }
 
     #[test]

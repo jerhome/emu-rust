@@ -256,7 +256,7 @@ sha256 = "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe"
 
 [[bios.variant]]
 id = "sf2"
-label = { fr = "GeneralUser GS — SoundFont General MIDI (32 Mo)", en = "GeneralUser GS — SoundFont General MIDI (32 MB)" }
+label = { fr = "GeneralUser GS — SoundFont General MIDI (32 Mo)", en = "GeneralUser GS — General MIDI SoundFont (32 MB)" }
 archive = "GeneralUser-GS.sf2"
 entry = ""
 size = 32319396

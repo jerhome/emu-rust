@@ -24,7 +24,7 @@ pub enum LibraryError {
     Archive { path: PathBuf, message: String },
     #[error("unknown system: {0}")]
     UnknownSystem(String),
-    #[error("operation cancelled")]
+    #[error("operation canceled")]
     Cancelled,
     /// 7.1 tidying: the OS lock of `<data>/rangement/lock` is held by another emu-rust.
     #[error("ROMs are already being organized in another emu-rust window")]
@@ -122,11 +122,11 @@ pub enum TidyRefusal {
 impl std::fmt::Display for TidyRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Interrupted => "an interrupted organizing must be resumed first",
-            Self::NothingToUndo => "no organizing to undo",
-            Self::NotLatest => "only the last organizing can be undone",
-            Self::AlreadyUndone => "this organizing has already been undone",
-            Self::NotClosed => "organizing not finished",
+            Self::Interrupted => "an interrupted reorganization must be resumed first",
+            Self::NothingToUndo => "no reorganization to undo",
+            Self::NotLatest => "only the last reorganization can be undone",
+            Self::AlreadyUndone => "this reorganization has already been undone",
+            Self::NotClosed => "reorganization not finished",
             Self::UnknownJournal => "unknown organizing journal",
             Self::SwitchPending => "a system switch must be finished first",
             Self::SwitchNotReversible => "this switch cannot be fully undone",

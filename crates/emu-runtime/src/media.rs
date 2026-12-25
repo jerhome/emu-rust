@@ -1283,7 +1283,7 @@ fn copy_file(
         let mut total = 0u64;
         loop {
             if is_cancelled(cancel) {
-                return Err(io::Error::other("cancelled"));
+                return Err(io::Error::other("canceled"));
             }
             let n = match limited.read(&mut buf) {
                 Ok(0) => break,

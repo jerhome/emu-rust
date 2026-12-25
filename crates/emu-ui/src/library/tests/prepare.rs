@@ -276,6 +276,25 @@ fn a_7z_is_extracted_with_its_progress_then_launched() {
     assert!(r.core_in_use(), "still in use");
 }
 
+/// The settings a switch wrote are still unread when the extraction ends.
+#[test]
+fn a_prepared_game_that_is_refused_releases_its_core() {
+    let mut r = rig();
+    r.extracting();
+    let core = CoreId::new("snes9x").unwrap();
+    r.h.ui.cores.set_in_use(Some(core));
+    let config = r.h.ui.dirs.config_file.clone();
+    let _ = std::fs::remove_file(&config);
+    std::fs::create_dir(&config).unwrap();
+    r.h.ui.tidy.unread_since = Some(Box::new(r.h.ui.config.clone()));
+    r.orders.send(Order::Finish).unwrap();
+    let events = r.until("the refusal", |r| r.h.ui.dialog.is_some());
+    assert!(events.is_empty(), "{events:?}");
+    let message = r.message().expect("said");
+    assert!(message.contains("n'ont pas pu être relus"), "{message}");
+    assert!(r.h.ui.cores.in_use().is_none() && !r.core_in_use());
+}
+
 #[test]
 fn an_extraction_is_cancelled_with_the_keyboard_the_pad_or_the_mouse() {
     let mut r = rig();

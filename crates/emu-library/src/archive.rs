@@ -811,7 +811,7 @@ mod test_point {
 }
 
 fn cancelled_error() -> io::Error {
-    io::Error::other("scan cancelled")
+    io::Error::other("scan canceled")
 }
 
 pub(crate) fn is_cancelled(cancel: &AtomicBool) -> bool {

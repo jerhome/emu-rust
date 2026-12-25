@@ -1658,7 +1658,8 @@ fn reserved_top(reserved: &BTreeSet<String>, path: &Path) -> Option<String> {
 
 const UNJOURNALABLE: &str = "path cannot be written to the journal: unit left in place";
 
-const JOURNAL_FULL: &str = "organizing journal full: unit left in place, run the organizing again";
+const JOURNAL_FULL: &str =
+    "organizing journal full: unit left in place, run the reorganization again";
 
 /// `rel` with every `<D>.emu-rust-part` component shown as `<D>`: the user never sees the assembly folder.
 fn without_part(rel: PathBuf) -> PathBuf {

@@ -184,13 +184,8 @@ impl LibraryUi {
         let Some(before) = self.tidy.unread_since.as_deref() else {
             return Ok(());
         };
-        // No file: no run wrote one.
-        if self
-            .dirs
-            .config_file
-            .try_exists()
-            .is_ok_and(|exists| exists)
-        {
+        // No file: no run wrote one. A place that cannot be looked at is an error of the read.
+        if !matches!(self.dirs.config_file.try_exists(), Ok(false)) {
             let mut config = Config::load(&self.dirs.config_file).map_err(|e| e.to_string())?;
             for change in &self.tidy.kept_changes {
                 change(&mut config);
@@ -220,7 +215,7 @@ impl LibraryUi {
             self.tidy.stage = Stage::Idle;
             if !ended {
                 tracing::warn!(
-                    "the window is closed but the organizing is not finished: it will be recovered at the next start"
+                    "the window is closed but the reorganization is not finished: it will be recovered at the next start"
                 );
             } else if !self.tidy.kept_changes.is_empty() {
                 self.reread_config();
@@ -293,10 +288,9 @@ impl LibraryUi {
             if exec::settings_may_have_changed(outcome) {
                 self.after_switch();
             } else {
-                // The run may have written the settings before it failed: the undo of a switch does.
-                if !self.tidy.kept_changes.is_empty() || outcome.kind == exec::RunKind::Undo {
-                    self.reread_config();
-                }
+                // Whatever its kind, the run may have written the settings before it failed: an undo, a switch that
+                // panicked, the end of an older switch.
+                self.reread_config();
                 // Rows were relocated by the run: reload them, then rescan so that the library matches the disk.
                 self.reload_games();
                 self.start_scan(ui.ctx());

@@ -379,6 +379,48 @@ fn the_settings_an_undo_wrote_before_it_failed_are_read() {
     assert_eq!(h.ui.config, on_disk(&h));
 }
 
+/// A tidy that is refused, or ends in a panic, may have written them as well.
+#[test]
+fn the_settings_are_read_again_after_any_run() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Tidy);
+    let mut written = on_disk(&h);
+    let preferred = &mut written.cores.preferred;
+    preferred.insert("snes".to_owned(), "bsnes".to_owned());
+    written.save(&h.ui.dirs.config_file).unwrap();
+    finish.send(()).unwrap();
+    until_report(&mut h);
+    assert_eq!(h.ui.config, written);
+}
+
+/// Reading it would fail for ever, and no game would start.
+#[test]
+fn a_locked_configuration_is_not_read_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("config.toml"), "[ui\n").unwrap();
+    let ui = started(tmp.path(), "fr-FR", false);
+    let ctx = egui::Context::default();
+    crate::ui::apply_style(&ctx);
+    let mut h = Harness { _tmp: tmp, ctx, ui };
+    let finish = background_run(&mut h, exec::RunKind::Tidy);
+    finish.send(()).unwrap();
+    until_report(&mut h);
+    assert!(h.ui.config.is_locked());
+    assert_eq!(h.ui.load_unread_config(), Ok(()));
+}
+
+#[test]
+fn settings_without_a_file_are_kept_after_a_run() {
+    let mut h = player(Lang::En);
+    std::fs::remove_file(&h.ui.dirs.config_file).unwrap();
+    let before = h.ui.config.clone();
+    assert_ne!(before, Config::default());
+    let finish = background_run(&mut h, exec::RunKind::Tidy);
+    finish.send(()).unwrap();
+    until_report(&mut h);
+    assert_eq!(h.ui.config, before);
+}
+
 /// The game would write the settings it is given over those of the switch.
 #[test]
 fn no_game_starts_with_the_settings_of_before_a_switch() {

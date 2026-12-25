@@ -509,8 +509,8 @@ pub fn other_root(l: Lang, journal: &Path) -> String {
          qu'il termine ce rangement ; si cet autre dossier n'existe plus, déplacez ce journal hors du \
          dossier des journaux (gardez-le : il permet de retrouver où sont allés les fichiers).",
         "The journal {} is about another ROM folder: it is neither replayed nor undoable here, and it \
-         blocks the organizing of this folder. First start emu-rust on the other ROM folder so that it \
-         finishes that organizing; if that folder no longer exists, move this journal out of the journal \
+         blocks the reorganization of this folder. First start emu-rust on the other ROM folder so that it \
+         finishes that reorganization; if that folder no longer exists, move this journal out of the journal \
          folder (keep it: it tells where the files went).",
         path(&journal_name(journal))
     )
@@ -534,7 +534,7 @@ pub const UNDO_INTERRUPTED_FINAL: Tr = Tr::new(
 pub const RUN_INTERRUPTED_RECOVERED: Tr = Tr::new(
     "Le rangement précédent a été interrompu : le jeu en cours de déplacement a été remis à sa \
          place, les autres restent rangés.",
-    "The previous organizing was interrupted: the game being moved was put back in its place, the \
+    "The previous reorganization was interrupted: the game being moved was put back in its place, the \
          others stay organized.",
 );
 
@@ -542,14 +542,14 @@ pub const RUN_INTERRUPTED_RECOVERED: Tr = Tr::new(
 pub const INTERRUPTED_RECOVERED: Tr = Tr::new(
     "Un rangement ou une annulation précédente avait été interrompu : la reprise est faite. Les jeux \
          déjà traités restent où ils sont ; consultez le dossier des ROMs si besoin.",
-    "A previous organizing or undo had been interrupted: it has now been recovered. The games \
+    "A previous reorganization or undo had been interrupted: it has now been recovered. The games \
          already processed stay where they are; check the ROM folder if needed.",
 );
 /// Start-up recovery while another window holds the tidying lock.
 pub const RECOVERY_BUSY: Tr = Tr::new(
     "Reprise du rangement interrompu reportée : une autre fenêtre d'emu-rust range déjà les ROMs. \
          Elle sera faite au prochain démarrage.",
-    "Recovery of the interrupted organizing postponed: another emu-rust window is already organizing \
+    "Recovery of the interrupted reorganization postponed: another emu-rust window is already organizing \
          the ROMs. It will be done at the next start.",
 );
 /// `--save-dir` points elsewhere: the identity registries of the usual saves folder are not touched.
@@ -564,8 +564,12 @@ pub const APPLY_UPDATING: Tr = Tr::new(
     "« Ranger » sera disponible une fois l'aperçu à jour.",
     "\"Organize\" will be available once the preview is up to date.",
 );
-pub const UNDO: Tr = Tr::new("Annuler le dernier rangement…", "Undo the last organizing…");
-pub const UNDO_CONFIRM_YES: Tr = Tr::new("Oui, annuler ce rangement", "Yes, undo this organizing");
+pub const UNDO: Tr = Tr::new(
+    "Annuler le dernier rangement…",
+    "Undo the last reorganization…",
+);
+pub const UNDO_CONFIRM_YES: Tr =
+    Tr::new("Oui, annuler ce rangement", "Yes, undo this reorganization");
 pub const UNDO_CONFIRM_NO: Tr = Tr::new("Non, garder le rangement", "No, keep it");
 
 pub fn undo_confirm(l: Lang, moved: u64, unix: i64) -> String {
@@ -574,7 +578,7 @@ pub fn undo_confirm(l: Lang, moved: u64, unix: i64) -> String {
         "Annuler le rangement du {} ({moved} fichier(s) déplacé(s)) ? Les jeux reviennent à leur place \
          d'origine. Une seule annulation est possible, et elle ne peut pas être arrêtée en cours de \
          route.",
-        "Undo the organizing of {} ({moved} file(s) moved)? The games go back to their original place. \
+        "Undo the reorganization of {} ({moved} file(s) moved)? The games go back to their original place. \
          Only one undo is possible, and it cannot be stopped along the way.",
         local_date(l, unix)
     )
@@ -590,7 +594,7 @@ pub fn last_tidy(l: Lang, moved: u64, unix: i64) -> String {
     tr!(
         l,
         "Dernier rangement : {date}, {moved} fichier(s) déplacé(s).",
-        "Last organizing: {date}, {moved} file(s) moved."
+        "Last reorganization: {date}, {moved} file(s) moved."
     )
 }
 
@@ -613,7 +617,7 @@ pub fn running(l: Lang, kind_undo: bool, done: u64, total: u64) -> String {
         tr!(
             l,
             "Annulation du rangement… {done} / {total} jeu(x)",
-            "Undoing the organizing… {done} / {total} game(s)"
+            "Undoing the reorganization… {done} / {total} game(s)"
         )
     } else {
         tr!(
@@ -624,15 +628,15 @@ pub fn running(l: Lang, kind_undo: bool, done: u64, total: u64) -> String {
     }
 }
 
-pub const REPORT_TIDY: Tr = Tr::new("Rapport du rangement", "Organizing report");
+pub const REPORT_TIDY: Tr = Tr::new("Rapport du rangement", "Reorganization report");
 pub const REPORT_UNDO: Tr = Tr::new("Rapport de l'annulation", "Undo report");
 pub const REPORT_RECOVERY: Tr = Tr::new(
     "Reprise d'un rangement interrompu",
-    "Recovery of an interrupted organizing",
+    "Recovery of an interrupted reorganization",
 );
 pub const CANCELLED: Tr = Tr::new(
     "Arrêté à votre demande : les jeux déjà traités le restent.",
-    "Stopped at your request: the games already processed stay so.",
+    "Stopped at your request: the games already processed stay where they are now.",
 );
 pub const UNDO_CANCELLED: Tr = Tr::new(
     "Annulation interrompue : elle est définitive. Les jeux qu'elle n'avait pas encore remis en \
@@ -694,8 +698,8 @@ pub const SKIPPED_TITLE: Tr = Tr::new("Sauvegardes non mises à jour :", "Saves 
 pub fn journal_line(kind: super::exec::RunKind, line: &str) -> String {
     let what = match kind {
         super::exec::RunKind::Tidy => "organizing ROMs",
-        super::exec::RunKind::Undo => "undoing the organizing",
-        super::exec::RunKind::Recovery => "recovering the organizing",
+        super::exec::RunKind::Undo => "undoing the reorganization",
+        super::exec::RunKind::Recovery => "recovering the reorganization",
         super::exec::RunKind::Switch => "switching system",
     };
     format!("{what}: {line}")
@@ -769,7 +773,7 @@ pub const SWITCH_KEYS_OFFICIAL: Tr = Tr::new(
 );
 pub const SWITCH_CORE_NOTE: Tr = Tr::new(
     "Votre core reste le premier choix pour ce système ; le core recommandé reste disponible dans l'écran Cores.",
-    "Your core stays the first choice for this system; the recommended core is still available in the Cores screen.",
+    "Your core stays the first choice for this system; the recommended core is still available on the Cores screen.",
 );
 pub const SWITCH_BLOCKED_TITLE: Tr = Tr::new(
     "Jeux à régler avant de basculer :",
@@ -812,8 +816,8 @@ pub fn switch_intro(l: Lang, official: &str, kind: emu_library::SwitchKind) -> S
             l,
             "Vos jeux de ce système seront rangés dans le dossier de {official} par le rangement, puis le \
          système personnalisé sera retiré.",
-            "Your games of this system will be moved to the folder of {official} by the organizing, then the \
-         custom system will be removed."
+            "Your games of this system will be moved to the folder of {official}, then the custom system will be \
+                 removed."
         ),
         emu_library::SwitchKind::Uncertain => tr!(
             l,
@@ -840,7 +844,7 @@ pub const SWITCH_UNDOABLE: Tr = Tr::new(
     "Annulable tant que vous ne rangez rien d'autre : « Annuler le dernier rangement » remet les \
          jeux en place et restaure le système personnalisé. Les jaquettes renommées ne sont pas défaites \
          (elles se retéléchargent sur action).",
-    "Can be undone as long as you organize nothing else: \"Undo the last organizing\" puts the games \
+    "Can be undone as long as you organize nothing else: \"Undo the last reorganization\" puts the games \
          back and restores the custom system. Renamed covers are not undone (they can be downloaded \
          again on request).",
 );
@@ -898,8 +902,8 @@ pub fn switch_end_failed(l: Lang, reason: &str) -> String {
         l,
         "La fin de la bascule n'a pas pu se faire : {reason}. Elle sera retentée au prochain démarrage ; \
          aucun rangement ni aucune annulation n'est possible d'ici là.",
-        "The end of the switch could not be done: {reason}. It will be tried again at the next start; no \
-         organizing or undo is possible until then."
+        "The switch could not be finished: {reason}. It will be tried again at the next start; until then, ROMs \
+             cannot be organized and nothing can be undone."
     )
 }
 
@@ -957,7 +961,7 @@ pub fn switch_end_banner(
     tr!(
         l,
         "Bascule de « {custom_id} » à terminer : {why}.",
-        "Switch of \"{custom_id}\" to be finished: {why}."
+        "The switch of \"{custom_id}\" is not finished: {why}."
     )
 }
 

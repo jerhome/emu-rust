@@ -360,7 +360,7 @@ pub const IMPORT_ONE: Tr = Tr::new("Importer…", "Import…");
 pub const IMPORT_TITLE: Tr = Tr::new("Importer un BIOS", "Import a BIOS");
 pub const IMPORT_NATIVE_OPEN: Tr = Tr::new(
     "Choisissez le fichier dans la fenêtre du système…",
-    "Choose the file in the system window…",
+    "Choose the file in the window that just opened…",
 );
 pub const IMPORT_WORKING: Tr = Tr::new("Vérification du fichier…", "Checking the file…");
 pub const IMPORT_NOTHING: Tr = Tr::new(
@@ -453,7 +453,7 @@ pub fn import_unverified_as(l: Lang, name: &str) -> String {
 
 // ---- « Core utilisé » (design v3.0 §3.3) -------------------------------------------------------------------
 
-pub const CORE_CHOICE_TITLE: Tr = Tr::new("Core utilisé par système", "Core used by system");
+pub const CORE_CHOICE_TITLE: Tr = Tr::new("Core utilisé par système", "Core used for each system");
 pub const CORE_NOT_INSTALLED: Tr = Tr::new("non installé", "not installed");
 
 /// What sets apart the cores of one system in « Core utilisé » (design v7.0 §3.5).
@@ -613,8 +613,8 @@ pub const BIOS_REPLACE: Tr = Tr::new(
 pub const BIOS_REPLACE_CONFIRM: Tr = Tr::new(
     "Remplacer votre TOS (fichier non installé par emu-rust, ou modifié depuis) ? Votre fichier sera renommé en « \
      .user-<date> », jamais effacé. Confirmer ?",
-    "Replace your TOS (a file emu-rust did not install, or changed since)? Your file will be renamed \
-     \".user-<date>\", never deleted. Confirm?",
+    "Replace your TOS (a file emu-rust did not install, or changed since)? Your file will be renamed with the \
+         suffix \".user-<date>\", never deleted. Confirm?",
 );
 pub const BIOS_REPLACE_YES: Tr = Tr::new("Oui, remplacer", "Yes, replace");
 pub const BIOS_MISSING: Tr = Tr::new("non installé", "not installed");
@@ -651,8 +651,8 @@ pub fn bios_note(l: Lang) -> String {
 pub const SOUNDFONT_REPLACE_CONFIRM: Tr = Tr::new(
     "Remplacer le SoundFont existant (fichier non installé par emu-rust, ou modifié depuis) ? Votre fichier sera \
      renommé en « .user-<date> », jamais effacé. Confirmer ?",
-    "Replace the existing SoundFont (a file emu-rust did not install, or changed since)? Your file will be renamed \
-     \".user-<date>\", never deleted. Confirm?",
+    "Replace the existing SoundFont (a file emu-rust did not install, or changed since)? Your file will be \
+         renamed with the suffix \".user-<date>\", never deleted. Confirm?",
 );
 pub const SOUNDFONT_INSTALLING: Tr = Tr::new(
     "Téléchargement du SoundFont (32 Mo)…",
@@ -668,13 +668,13 @@ pub const JIFFYDOS_USE_FOR_ALL: Tr = Tr::new(
 );
 pub const JIFFYDOS_USED_FOR_ALL: Tr = Tr::new(
     "JiffyDOS activé pour tous les jeux C64 (un réglage par jeu reste prioritaire).",
-    "JiffyDOS turned on for all C64 games (a setting of a game still wins).",
+    "JiffyDOS turned on for all C64 games (per-game settings still take priority).",
 );
 pub const SOUNDFONT_USE_FOR_ALL: Tr =
     Tr::new("Utiliser pour tous les jeux DOS", "Use for all DOS games");
 pub const SOUNDFONT_USED_FOR_ALL: Tr = Tr::new(
     "MIDI réglé sur GeneralUser GS pour tous les jeux DOS (un réglage par jeu reste prioritaire).",
-    "MIDI set to GeneralUser GS for all DOS games (a setting of a game still wins).",
+    "MIDI set to GeneralUser GS for all DOS games (per-game settings still take priority).",
 );
 
 pub fn soundfont_header(l: Lang, name: &str, version: &str, license: &str, file: &str) -> String {
@@ -801,7 +801,7 @@ pub fn add_no_info(l: Lang) -> String {
     tr!(
         l,
         "Liste vide : « {} » télécharge le catalogue et les fiches des cores.",
-        "Empty list: \"{}\" downloads the catalog and the information of the cores.",
+        "Empty list: \"{}\" downloads the catalog and the core information.",
         REFRESH.get(l)
     )
 }
@@ -858,10 +858,7 @@ pub fn accept_body(l: Lang, core: &str) -> String {
 }
 
 /// Ends [`add_failed_probe`], like a cause.
-pub const ADD_NO_SHEET: Tr = Tr::new(
-    "fiche du core introuvable.",
-    "information of the core not found.",
-);
+pub const ADD_NO_SHEET: Tr = Tr::new("fiche du core introuvable.", "core information not found.");
 
 pub fn add_failed_probe(l: Lang, why: &str) -> String {
     tr!(

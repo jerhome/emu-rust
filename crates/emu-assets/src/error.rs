@@ -27,7 +27,7 @@ pub enum AssetError {
     #[error("address refused")]
     UrlRefused,
     /// Stopped through a `CancelToken`; partial data is discarded, nothing is written.
-    #[error("cancelled")]
+    #[error("canceled")]
     Cancelled,
     /// `CoverChain`: no source could be asked (none configured, or all refused their credentials).
     #[error("no cover source available")]

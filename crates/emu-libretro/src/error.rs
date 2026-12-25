@@ -43,12 +43,12 @@ pub enum LibretroError {
     #[error("core needs a real file path for its content")]
     NeedsFullPath,
     /// `retro_serialize_size` returned 0.
-    #[error("core does not support savestates")]
+    #[error("core does not support save states")]
     SerializeUnsupported,
     #[error("core failed to serialize its state")]
     SerializeFailed,
     /// `retro_unserialize` returned false (wrong size, other core version, corrupt data).
-    #[error("core rejected the savestate")]
+    #[error("core rejected the save state")]
     UnserializeFailed,
     #[error("unknown core option `{0}`")]
     UnknownOption(String),
