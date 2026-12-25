@@ -1067,6 +1067,10 @@ pub(crate) const AUDIO_TRACK_ALONE: &str = "piste audio d'un disque : ignorée";
 const ZIPPED_DISC: &str =
     "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.";
 
+/// A CD archive past [`MAX_DISC_ARCHIVE_BYTES`].
+const CD_ARCHIVE_TOO_BIG: &str =
+    "archive trop grosse : 2 Gio au plus ; décompressez-la, ou convertissez le CD en CHD.";
+
 fn analyze_archive(
     cat: &'static Catalog,
     found: &Found,
@@ -1089,7 +1093,16 @@ fn analyze_archive(
     // Past the usual bound, only an archive of a CD is taken.
     let oversized = found.file_size > usual_max;
     let max_file = usual_max.max(MAX_DISC_ARCHIVE_BYTES);
-    let mut archive = ArchiveReader::open_bounded(&found.path, format, max_file, max_file, cancel)?;
+    // Past this bound the archive is not listed: only its folder says that it holds a CD, and that a CHD would do.
+    let cd_folder = cat
+        .systems()
+        .iter()
+        .any(|s| s.disc && !s.is_custom() && found.folders.contains(&s.id));
+    let mut archive = ArchiveReader::open_bounded(&found.path, format, max_file, max_file, cancel)
+        .map_err(|fault| match fault {
+            Fault::FileTooLarge if cd_folder => Failure::from(CD_ARCHIVE_TOO_BIG.to_owned()),
+            other => other.into(),
+        })?;
     // First file entry with a catalog extension, as emu-runtime picks the first accepted entry.
     let mut chosen = None;
     let mut saw_empty = false;

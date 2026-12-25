@@ -1465,3 +1465,61 @@ fn a_cue_of_99_tracks_is_rewritten() {
         (99, cue.into_bytes())
     );
 }
+
+/// Past the bound of a CD archive, nothing is read: the advice about CHD only under the folder of a CD console.
+#[test]
+fn a_cd_archive_past_two_gib_says_what_to_do() {
+    let mut fx = Base::in_memory();
+    let data = noise(4704, 1);
+    for rel in ["psx/big", "snes/big"] {
+        let path = put(&fx, Format::SevenZ, rel, &[("a.iso", &data)]);
+        // Sparse.
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_len(MAX_DISC_ARCHIVE_BYTES + 1).unwrap();
+    }
+    let report = fx.scan();
+    let error = |folder: &str| {
+        let of_folder = |p: &PathBuf| p.parent().unwrap().ends_with(folder);
+        let found = report.errors.iter().find(|e| of_folder(&e.0));
+        found.map(|e| e.1.as_str())
+    };
+    assert_eq!(
+        error("psx"),
+        Some(
+            "archive trop grosse : 2 Gio au plus ; décompressez-la, ou convertissez le CD en CHD."
+        ),
+        "{report:?}"
+    );
+    assert_eq!(error("snes"), Some("archive trop grosse"), "{report:?}");
+}
+
+#[test]
+fn the_two_discs_of_a_game_in_two_archives_are_two_games() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        for (disc, seed) in [(1, 1), (2, 2)] {
+            let data = noise(4704, seed);
+            let (cue, bin) = (
+                format!("Jeu (Disc {disc}).cue"),
+                format!("Jeu (Disc {disc}).bin"),
+            );
+            let sheet = format!("FILE \"{bin}\" BINARY\r\n");
+            put(
+                &fx,
+                format,
+                &format!("psx/Jeu (Disc {disc})"),
+                &[(&cue, sheet.as_bytes()), (&bin, &data)],
+            );
+        }
+        let report = fx.scan();
+        assert!(report.errors.is_empty(), "{format:?}: {report:?}");
+        let games = fx.lib.games().unwrap();
+        assert_eq!(games.len(), 2, "{format:?}: {games:?}");
+        for disc in [1, 2] {
+            let game = fx.game(&format!("Jeu (Disc {disc}).{}", format.ext()));
+            assert_eq!(game.entry, Some(format!("Jeu (Disc {disc}).cue")));
+        }
+        assert_ne!(games[0].id, games[1].id);
+        assert_ne!(games[0].crc32, games[1].crc32);
+    }
+}
