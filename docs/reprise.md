@@ -18,6 +18,13 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
       options du jeu, ou lire celles de son homonyme (le lancement reste juste) ;
     - quelques accès disque sur le fil de l'interface à chaque sélection d'un jeu Amiga (partage réseau lent) ;
     - `docs/design/v7.5-finition-pc.md` §8 décrit encore l'ancienne règle du bandeau.
+  - **CI rouge sur `05e6197`** (Windows seulement) : `preview_does_not_wait_for_a_launch_in_progress` relit un fichier
+    verrouillé ; correction en cours le 2026-12-25.
+  - **À discuter en rétro** (demande de l'utilisateur, 2026-12-25) : trop d'étapes de tests ? Doublons entre
+    `check.sh` (OVH) et la CI, et place de la relecture par rapport aux tests. Faits : le job Linux de la CI refait
+    fmt, clippy et tests de `check.sh` ; les tests Windows et macOS n'existent que sur la CI (les deux derniers échecs
+    de CI, 24 et 25/12, sont des tests Windows) ; les tests `window` n'existent que dans `check.sh`. Piste : tests
+    ciblés, relecture, corrections, puis une seule vérification complète.
   - **#22** : CD archivés, spec et ticket unique (8 étapes à cocher en commentaire). Décisions : ADR 0027, « 8.1.1 »,
     et grill 8.1, tour 3.
 - « FILE NOT FOUND » sur Maniac Mansion C64 : mauvaise face insérée, pas un défaut (utilisateur, 2026-12-25).
