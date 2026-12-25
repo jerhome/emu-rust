@@ -7,6 +7,7 @@ use std::path::Path;
 use super::tidy::switch::{SwitchAnalysis, SwitchPreview};
 use super::tidy::{Stage, exec::LastTidy};
 use super::{LibraryUi, Page};
+use crate::lang::{Lang, tr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Demo {
@@ -27,7 +28,7 @@ fn definition(id: &str, name: &str, database: &str, extensions: &str, core: &str
 
 /// One system alone, one with the id and database of an official system (a switch in place is proposed), a
 /// broken file, a removed definition and a replaced one.
-fn write_samples(dir: &Path) -> std::io::Result<()> {
+fn write_samples(dir: &Path, l: Lang) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.join(".retired"))?;
     let snes = emu_library::system("snes")
         .and_then(|s| s.libretro_name().map(str::to_owned))
@@ -47,7 +48,11 @@ fn write_samples(dir: &Path) -> std::io::Result<()> {
             "snes.toml",
             definition(
                 "snes",
-                "Super Nintendo (mes réglages)",
+                &tr!(
+                    l,
+                    "Super Nintendo (mes réglages)",
+                    "Super Nintendo (my settings)"
+                ),
                 &snes,
                 "\"sfc\", \"smc\", \"xyz\"",
                 "bsnes",
@@ -58,7 +63,7 @@ fn write_samples(dir: &Path) -> std::io::Result<()> {
             "nes.toml",
             definition(
                 "nes",
-                "Ma NES",
+                &tr!(l, "Ma NES", "My NES"),
                 "Nintendo - Nintendo Entertainment System (variante)",
                 "\"nes\"",
                 "nestopia",
@@ -127,15 +132,15 @@ impl LibraryUi {
             return;
         }
         let Some(dir) = private_temp_dir() else {
-            tracing::warn!("dossier temporaire des exemples non créé");
+            tracing::warn!("temporary folder of the samples not created");
             return;
         };
         // Nothing of the real data folder is read by the demo: no journal, no database.
         self.dirs.custom_systems = dir.clone();
         self.dirs.tidy_journals = dir.join("journals");
         self.dirs.library_db = dir.join("library.db");
-        if let Err(e) = write_samples(&dir) {
-            tracing::warn!("exemples de systèmes non écrits : {e}");
+        if let Err(e) = write_samples(&dir, self.config.language()) {
+            tracing::warn!("sample systems not written: {e}");
         }
         match demo {
             Demo::Settings => {

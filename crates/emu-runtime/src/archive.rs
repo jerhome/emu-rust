@@ -23,7 +23,7 @@ pub const MAX_7Z_CODERS: usize = 4;
 #[non_exhaustive]
 pub enum ArchiveError {
     /// Not an error for the user: see [`crate::RuntimeError::is_cancelled`].
-    #[error("extraction cancelled")]
+    #[error("extraction canceled")]
     Cancelled,
     /// Another `.7z` was still being decoded after a short wait, where the wait cannot be cancelled.
     #[error("another archive is being read, try again in a moment")]

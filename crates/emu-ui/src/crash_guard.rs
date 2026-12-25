@@ -68,7 +68,7 @@ pub(crate) fn begin_launch(cache: &Path, what: &LaunchWhat) -> Option<LaunchMark
     match create_marker(cache, what, std::process::id(), now_unix()) {
         Ok(marker) => Some(marker),
         Err(e) => {
-            tracing::warn!("témoin de lancement non créé : {e}");
+            tracing::warn!("launch marker not created: {e}");
             None
         }
     }
@@ -80,7 +80,7 @@ fn create_marker(
     pid: u32,
     started_unix: u64,
 ) -> Result<LaunchMarker, String> {
-    fs::create_dir_all(cache).map_err(|e| format!("{} : {e}", cache.display()))?;
+    fs::create_dir_all(cache).map_err(|e| format!("cache folder: {e}"))?;
     let text = toml::to_string(&MarkerFile {
         what: what.clone(),
         started_unix,
@@ -88,7 +88,7 @@ fn create_marker(
     .map_err(|e| e.to_string())?;
     let tmp = cache.join(file_name(pid, TMP_EXT));
     let marker = cache.join(file_name(pid, MARKER_EXT));
-    let mut file = File::create(&tmp).map_err(|e| format!("{} : {e}", tmp.display()))?;
+    let mut file = File::create(&tmp).map_err(|e| e.to_string())?;
     let made = file
         .try_lock()
         .map_err(|e| e.to_string())
@@ -112,7 +112,7 @@ impl Drop for LaunchMarker {
     fn drop(&mut self) {
         // Removed while still locked (the handle closes after this): no instance sees a free lock on it.
         if let Err(e) = fs::remove_file(&self.path) {
-            tracing::warn!("témoin de lancement non retiré : {e}");
+            tracing::warn!("launch marker not removed: {e}");
         }
     }
 }
@@ -182,7 +182,7 @@ pub(crate) fn orphan_markers(cache: &Path) -> Vec<CrashNotice> {
             }
         }
         if let Err(e) = fs::remove_file(&path) {
-            tracing::warn!("témoin {} non retiré : {e}", path.display());
+            tracing::warn!("launch marker {name} not removed: {e}");
         }
     }
     notices.sort_by_key(|n| n.started_unix);
@@ -211,7 +211,7 @@ pub fn check_previous_launches(dirs: &crate::DataDirs) {
 fn sweep_content_dirs(temp: &Path, now: std::time::SystemTime) -> usize {
     let removed = emu_runtime::sweep_stale_in(temp, now);
     if removed > 0 {
-        tracing::info!("{removed} dossier(s) temporaire(s) de contenu périmé(s) supprimé(s)");
+        tracing::info!("{removed} stale temporary content folders deleted");
     }
     removed
 }
@@ -223,7 +223,7 @@ fn read_previous_launches(cache: &Path, temp: &Path) -> Vec<CrashNotice> {
     let notices = orphan_markers(cache);
     for n in &notices {
         tracing::warn!(
-            "la session précédente s'est arrêtée pendant {} avec {} (système {})",
+            "the previous session stopped during {} with {} (system {})",
             n.what.game,
             n.what.core,
             n.what.system

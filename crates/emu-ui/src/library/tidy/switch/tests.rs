@@ -392,7 +392,12 @@ fn a_missing_retired_file_is_named_and_nothing_else_is_done() {
     // Forward end with neither the definition nor its retired copy: only the user can put the file back.
     std::fs::remove_file(d.dirs.custom_systems.join("mysnes.toml")).unwrap();
     assert_eq!(end_block(&d.dirs, &pending), EndBlock::RetiredMissing);
-    let line = text::switch_end_banner("mysnes", EndBlock::RetiredMissing, &pending.retired_name);
+    let line = text::switch_end_banner(
+        Lang::Fr,
+        "mysnes",
+        EndBlock::RetiredMissing,
+        &pending.retired_name,
+    );
     assert!(
         line.contains(&format!("systems/.retired/{}", pending.retired_name)),
         "{line}"
@@ -432,6 +437,7 @@ fn settings_failure_reasons_never_hold_the_config_path() {
     ];
     for e in &errors {
         let reason = config_reason(e);
+        let reason = reason.shown(Lang::Fr);
         assert!(
             !reason.contains("someone") && !reason.contains("config.toml"),
             "{reason}"
@@ -500,7 +506,7 @@ fn the_undo_is_refused_in_advance_and_says_why() {
     )
     .unwrap();
     let last = read();
-    let reason = last.undo_refusal.clone().expect("refused");
+    let reason = last.undo_refusal.as_ref().expect("refused").shown(Lang::Fr);
     assert!(
         reason.contains("supprimez d'abord le système (mysnes)"),
         "{reason}"
@@ -556,11 +562,15 @@ fn the_preview_asks_about_the_keys_only_when_the_two_profiles_differ_and_keeps_t
         "the user's keys by default"
     );
     assert!(
-        text::switch_intro("Super Nintendo", emu_library::SwitchKind::Uncertain)
-            .contains("si c'est la même machine")
+        text::switch_intro(
+            Lang::Fr,
+            "Super Nintendo",
+            emu_library::SwitchKind::Uncertain
+        )
+        .contains("si c'est la même machine")
     );
     assert!(
-        text::switch_intro("Super Nintendo", emu_library::SwitchKind::InPlace)
+        text::switch_intro(Lang::Fr, "Super Nintendo", emu_library::SwitchKind::InPlace)
             .contains("aucun fichier n'est déplacé")
     );
 }

@@ -222,7 +222,10 @@ impl Rig {
     fn assert_cancelled(&self) {
         assert_eq!(self.message(), None, "a cancellation is not an error");
         assert!(self.h.ui.dialog.is_none());
-        assert_eq!(self.status(), Some((text::PREPARE_CANCELLED, Level::Info)));
+        assert_eq!(
+            self.status(),
+            Some((text::PREPARE_CANCELLED.get(Lang::Fr), Level::Info))
+        );
         assert!(!self.core_in_use(), "core released");
         assert_eq!(self.h.ui.page, Page::Home);
     }
@@ -245,7 +248,10 @@ fn a_7z_is_extracted_with_its_progress_then_launched() {
         assert_eq!(extensions, &["smc", "sfc"], "from the .info");
     }
     let waiting = r.drawn();
-    assert!(waiting.contains(text::PREPARE_READING), "{waiting}");
+    assert!(
+        waiting.contains(text::PREPARE_READING.get(Lang::Fr)),
+        "{waiting}"
+    );
     assert!(!waiting.contains("Mio"), "no figure yet: {waiting}");
 
     r.orders
@@ -270,6 +276,25 @@ fn a_7z_is_extracted_with_its_progress_then_launched() {
     assert!(r.core_in_use(), "still in use");
 }
 
+/// The settings a switch wrote are still unread when the extraction ends.
+#[test]
+fn a_prepared_game_that_is_refused_releases_its_core() {
+    let mut r = rig();
+    r.extracting();
+    let core = CoreId::new("snes9x").unwrap();
+    r.h.ui.cores.set_in_use(Some(core));
+    let config = r.h.ui.dirs.config_file.clone();
+    let _ = std::fs::remove_file(&config);
+    std::fs::create_dir(&config).unwrap();
+    r.h.ui.tidy.unread_since = Some(Box::new(r.h.ui.config.clone()));
+    r.orders.send(Order::Finish).unwrap();
+    let events = r.until("the refusal", |r| r.h.ui.dialog.is_some());
+    assert!(events.is_empty(), "{events:?}");
+    let message = r.message().expect("said");
+    assert!(message.contains("n'ont pas pu être relus"), "{message}");
+    assert!(r.h.ui.cores.in_use().is_none() && !r.core_in_use());
+}
+
 #[test]
 fn an_extraction_is_cancelled_with_the_keyboard_the_pad_or_the_mouse() {
     let mut r = rig();
@@ -289,7 +314,7 @@ fn an_extraction_is_cancelled_with_the_keyboard_the_pad_or_the_mouse() {
         r.assert_cancelled();
     }
     r.extracting();
-    let cancel = button_center(&mut r, text::LAUNCH_CANCEL);
+    let cancel = button_center(&mut r, text::LAUNCH_CANCEL.get(Lang::Fr));
     click_at(&mut r.h, cancel);
     let events = r.until("the end", |r| !r.h.ui.preparing());
     assert!(events.is_empty(), "{events:?}");
@@ -363,7 +388,10 @@ fn a_refused_archive_is_explained_without_a_path() {
     assert!(events.is_empty(), "{events:?}");
     let message = r.message().expect("an error").to_owned();
     assert!(message.contains("« Zelda » : Zelda.7z : "), "{message}");
-    assert!(!message.contains(text::LAUNCH_FIX), "{message}");
+    assert!(
+        !message.contains(text::LAUNCH_FIX.get(Lang::Fr)),
+        "{message}"
+    );
     let temp = std::env::temp_dir().display().to_string();
     assert!(!message.contains(&temp), "{message}");
     assert!(!r.core_in_use(), "core released");
@@ -381,10 +409,7 @@ fn a_refused_archive_is_explained_without_a_path() {
         .unwrap();
     r.until("the end", |r| !r.h.ui.preparing());
     let message = r.message().expect("an error");
-    assert!(
-        message.contains("disque plein pendant l'extraction"),
-        "{message}"
-    );
+    assert!(message.contains("disk full during extraction"), "{message}");
 }
 
 /// The witness of a launch is written by `App::build`, after the extraction: a process killed before leaves none.
@@ -424,7 +449,10 @@ fn a_second_launch_does_not_disturb_the_one_being_prepared() {
     let other = r.archive("Other.7z", "Other.sfc");
     let again = r.request("snes9x", &other);
     assert!(r.launch(again).is_empty());
-    assert_eq!(r.status(), Some((text::PREPARE_BUSY, Level::Warn)));
+    assert_eq!(
+        r.status(),
+        Some((text::PREPARE_BUSY.get(Lang::Fr), Level::Warn))
+    );
     r.h.ui.launch_game(game(98, "snes", "Plain.sfc", None));
     assert!(r.h.ui.dialog.is_none());
     assert!(r.core_in_use());
@@ -485,7 +513,7 @@ fn the_other_ways_to_launch_go_through_the_extraction() {
     });
     r.h.frame(Vec::new());
     r.h.frame(Vec::new());
-    let anyway = button_center(&mut r, text::LAUNCH_ANYWAY);
+    let anyway = button_center(&mut r, text::LAUNCH_ANYWAY.get(Lang::Fr));
     click_at(&mut r.h, anyway);
     r.until("the extraction starts", |r| r.started() == 1);
     r.orders.send(Order::Finish).unwrap();
@@ -550,7 +578,10 @@ fn a_dos_game_is_converted_behind_the_same_window() {
     );
     r.h.frame(Vec::new());
     let seen = r.drawn();
-    assert!(seen.contains(&text::prepare_dos_body("Keen")), "{seen}");
+    assert!(
+        seen.contains(&text::prepare_dos_body(Lang::Fr, "Keen")),
+        "{seen}"
+    );
     r.h.key(Key::Escape);
     let events = r.until("the end", |r| !r.h.ui.preparing());
     assert!(events.is_empty(), "{events:?}");
@@ -648,7 +679,7 @@ fn the_journal_keeps_the_errors_not_the_cancellations() {
         let [(LogLevel::Error, line)] = errors.as_slice() else {
             panic!("one error expected: {errors:?}");
         };
-        assert!(line.contains("Zelda.7z : archive abîmée"), "{line}");
+        assert!(line.contains("Zelda.7z: damaged archive"), "{line}");
     });
 }
 
@@ -680,7 +711,10 @@ fn the_scan_and_the_extraction_share_one_gate() {
     }
     assert!(r.h.ui.scan.is_some(), "the scan decoded without the gate");
     assert!(r.h.ui.preparing(), "extracted without the gate");
-    assert!(seen.contains(text::PREPARE_WAITS_SCAN), "{seen}");
+    assert!(
+        seen.contains(text::PREPARE_WAITS_SCAN.get(Lang::Fr)),
+        "{seen}"
+    );
 
     drop(held);
     let events = r.until("both end", |r| !r.h.ui.preparing() && r.h.ui.scan.is_none());
@@ -717,11 +751,11 @@ fn a_key_held_since_the_launch_does_not_cancel() {
         while after < 10 {
             assert!(Instant::now() < deadline, "the extraction never started");
             r.h.frame(vec![event(true, true)]);
-            assert!(r.h.ui.preparing(), "{key:?}: cancelled");
+            assert!(r.h.ui.preparing(), "{key:?}: canceled");
             after += r.started();
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(r.ended.load(Ordering::SeqCst), 0, "{key:?}: cancelled");
+        assert_eq!(r.ended.load(Ordering::SeqCst), 0, "{key:?}: canceled");
         r.h.frame(vec![event(false, false)]);
         r.h.key(key);
         r.until("the end", |r| !r.h.ui.preparing());
@@ -746,15 +780,18 @@ fn a_copy_that_cannot_be_protected_is_asked_about() {
     r.asked();
     let seen = r.drawn();
     for wanted in [
-        text::UNPROTECTED_TITLE,
-        &text::unprotected_body("Zelda"),
-        text::UNPROTECTED_NO_STATES,
-        text::UNPROTECTED_ANYWAY,
-        text::LAUNCH_CANCEL,
+        text::UNPROTECTED_TITLE.get(Lang::Fr),
+        &text::unprotected_body(Lang::Fr, "Zelda"),
+        text::UNPROTECTED_NO_STATES.get(Lang::Fr),
+        text::UNPROTECTED_ANYWAY.get(Lang::Fr),
+        text::LAUNCH_CANCEL.get(Lang::Fr),
     ] {
         assert!(seen.contains(wanted), "{wanted}: {seen}");
     }
-    assert!(!seen.contains(text::UNPROTECTED_SAVED_KEPT), "{seen}");
+    assert!(
+        !seen.contains(text::UNPROTECTED_SAVED_KEPT.get(Lang::Fr)),
+        "{seen}"
+    );
     assert_eq!(r.message(), None);
     assert!(r.core_in_use(), "kept for the answer");
     assert!(r.h.ui.preparing(), "no other launch meanwhile");
@@ -781,7 +818,7 @@ fn the_question_is_cancelled_with_the_keyboard_the_pad_or_the_mouse() {
         r.assert_cancelled();
     }
     r.asked();
-    let cancel = button_center(&mut r, text::LAUNCH_CANCEL);
+    let cancel = button_center(&mut r, text::LAUNCH_CANCEL.get(Lang::Fr));
     click_at(&mut r.h, cancel);
     assert!(!r.h.ui.preparing());
     r.assert_cancelled();
@@ -796,7 +833,7 @@ fn playing_anyway_prepares_again_with_a_temporary_copy() {
         let before = r.started();
         match way {
             0 => {
-                let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+                let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY.get(Lang::Fr));
                 click_at(&mut r.h, anyway);
             }
             1 => {
@@ -842,7 +879,7 @@ fn playing_anyway_prepares_again_with_a_temporary_copy() {
 fn a_refusal_after_the_answer_is_an_error() {
     let mut r = rig();
     r.asked();
-    let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+    let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY.get(Lang::Fr));
     click_at(&mut r.h, anyway);
     r.until("prepared again", |r| r.started() == 2);
     r.orders.send(Order::Unprotected).unwrap();
@@ -895,10 +932,16 @@ fn the_question_says_that_saved_disks_are_kept() {
     r.until("the question", |r| r.h.ui.asking_unprotected());
     r.h.frame(Vec::new());
     let seen = r.drawn();
-    assert!(seen.contains(&text::unprotected_body("Zelda")), "{seen}");
-    assert!(seen.contains(text::UNPROTECTED_SAVED_KEPT), "{seen}");
+    assert!(
+        seen.contains(&text::unprotected_body(Lang::Fr, "Zelda")),
+        "{seen}"
+    );
+    assert!(
+        seen.contains(text::UNPROTECTED_SAVED_KEPT.get(Lang::Fr)),
+        "{seen}"
+    );
 
-    let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY);
+    let anyway = button_center(&mut r, text::UNPROTECTED_ANYWAY.get(Lang::Fr));
     click_at(&mut r.h, anyway);
     r.until("prepared again", |r| r.started() == 2);
     assert_eq!(

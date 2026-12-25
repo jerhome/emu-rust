@@ -403,17 +403,17 @@ pub enum StateOrigin {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StateFileError {
-    #[error("not an emu-rust savestate")]
+    #[error("not an emu-rust save state")]
     BadMagic,
-    #[error("unsupported savestate format version {0}")]
+    #[error("unsupported save state format version {0}")]
     UnsupportedVersion(u32),
-    #[error("truncated savestate")]
+    #[error("truncated save state")]
     Truncated,
-    #[error("savestate checksum mismatch (corrupt file)")]
+    #[error("save state checksum mismatch (corrupt file)")]
     Checksum,
-    #[error("invalid savestate header")]
+    #[error("invalid save state header")]
     BadHeader,
-    #[error("savestate belongs to core `{found}`, not `{expected}`")]
+    #[error("save state belongs to core `{found}`, not `{expected}`")]
     WrongCore { expected: String, found: String },
 }
 

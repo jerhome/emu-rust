@@ -17,7 +17,7 @@ use super::{Dialog, Focus, LaunchRequest, LibraryEvent, LibraryUi, notify, text}
 use crate::GameContent;
 use crate::computer::dos::{self, DosPlan};
 use crate::cores_ui;
-use crate::lang::{Lang, Message};
+use crate::lang::{self, Message};
 
 /// Snapshot being built for a launch.
 pub(super) struct SnapshotTask {
@@ -46,7 +46,7 @@ pub(super) struct ProgramsDialog {
 pub(super) struct DosCache {
     pub size: Option<u64>,
     rx: Option<Receiver<u64>>,
-    pub message: Option<String>,
+    pub message: Option<Message>,
 }
 
 impl LibraryUi {
@@ -70,14 +70,16 @@ impl LibraryUi {
     /// `Some` when the snapshot is current (launch now); `None` when a job or an error dialog took over.
     fn dos_gate(&mut self, request: LaunchRequest, ctx: &egui::Context) -> Option<LaunchRequest> {
         if self.snapshot.is_some() {
-            self.abort_launch(text::DOS_BUSY.to_owned());
+            self.abort_launch(text::DOS_BUSY);
             return None;
         }
         let prefs = cores_ui::preferences(&self.config.cores);
         let spec = match dos::spec_for_content(&request.content, &prefs, &request.core) {
             Ok(spec) => spec,
             Err(e) => {
-                self.abort_launch(text::launch_failed(&request.title, e.shown(Lang::Fr)));
+                self.abort_launch(Message::new(|l| {
+                    text::launch_failed(l, &request.title, e.shown(l))
+                }));
                 return None;
             }
         };
@@ -92,11 +94,7 @@ impl LibraryUi {
         match plan {
             Ok(DosPlan::Ready(_)) => Some(request),
             Ok(DosPlan::NeedsSnapshot { dir, snapshot, .. }) => {
-                tracing::info!(
-                    "instantané de {} vers {}",
-                    dir.display(),
-                    snapshot.display()
-                );
+                tracing::info!("copying the folder of \"{}\" into the cache", request.title);
                 let job = Job::spawn("dos-snapshot", notify(ctx), move |progress, cancel| {
                     let stop = AtomicBool::new(false);
                     snapshot_folder(
@@ -124,7 +122,9 @@ impl LibraryUi {
                 None
             }
             Err(e) => {
-                self.abort_launch(text::launch_failed(&request.title, e.shown(Lang::Fr)));
+                self.abort_launch(Message::new(|l| {
+                    text::launch_failed(l, &request.title, e.shown(l))
+                }));
                 None
             }
         }
@@ -140,6 +140,7 @@ impl LibraryUi {
 
     /// « Préparation du jeu… » window; on success the launch goes on.
     pub(super) fn snapshot_dialog(&mut self, ctx: &egui::Context) {
+        let l = lang::of(ctx);
         let Some(task) = &mut self.snapshot else {
             return;
         };
@@ -159,11 +160,7 @@ impl LibraryUi {
             };
             match result {
                 Ok(report) => {
-                    tracing::info!(
-                        "instantané prêt : {} fichiers, {} octets",
-                        report.files,
-                        report.bytes
-                    );
+                    tracing::info!("copy ready: {} files, {} bytes", report.files, report.bytes);
                     self.events
                         .push(LibraryEvent::Launch(Box::new(task.request)));
                 }
@@ -171,13 +168,15 @@ impl LibraryUi {
                     if let Some(m) = self.cores.manager() {
                         cores_ui::release(m);
                     }
-                    self.set_status(text::DOS_SNAPSHOT_CANCELLED.to_owned(), super::Level::Info);
+                    self.set_status(text::DOS_SNAPSHOT_CANCELLED, super::Level::Info);
                     self.focus = Some(Focus::Grid);
                 }
-                Err(e) => self.abort_launch(text::launch_failed(
-                    &task.request.title,
-                    crate::ui::text::dos_snapshot_failed(&e).shown(Lang::Fr),
-                )),
+                Err(e) => {
+                    let why = crate::ui::text::dos_snapshot_failed(&e);
+                    self.abort_launch(Message::new(|l| {
+                        text::launch_failed(l, &task.request.title, why.shown(l))
+                    }));
+                }
             }
             return;
         }
@@ -186,25 +185,26 @@ impl LibraryUi {
         let mut cancel = escape;
         egui::Modal::new(egui::Id::unique("library-dos-snapshot")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::DOS_SNAPSHOT_TITLE);
-            ui.label(text::dos_snapshot_body(&task.request.title));
+            ui.heading(text::DOS_SNAPSHOT_TITLE.get(l));
+            ui.label(text::dos_snapshot_body(l, &task.request.title));
             match task.progress.and_then(|p| p.total.map(|t| (p.done, t))) {
                 #[allow(clippy::cast_precision_loss)] // display only
                 Some((done, total)) if total > 0 => {
-                    ui.add(ProgressBar::new(done as f32 / total as f32).text(
-                        cores_ui::text::progress(crate::lang::of(ui.ctx()), done, Some(total)),
-                    ));
+                    ui.add(
+                        ProgressBar::new(done as f32 / total as f32)
+                            .text(cores_ui::text::progress(l, done, Some(total))),
+                    );
                 }
                 _ => {
                     ui.spinner();
                 }
             }
-            let c = ui.button(text::LAUNCH_CANCEL);
+            let c = ui.button(text::LAUNCH_CANCEL.get(l));
             if focus {
                 c.request_focus();
             }
             cancel |= c.clicked();
-            ui.label(RichText::new(text::DOS_SNAPSHOT_NOTE).small().weak());
+            ui.label(RichText::new(text::DOS_SNAPSHOT_NOTE.get(l)).small().weak());
         });
         if cancel {
             task.job.cancel();
@@ -222,7 +222,7 @@ impl LibraryUi {
         };
         let programs = dos::root_executables(&game.path);
         if programs.is_empty() {
-            self.set_status(text::DOS_NO_PROGRAM.to_owned(), super::Level::Warn);
+            self.set_status(text::DOS_NO_PROGRAM, super::Level::Warn);
             return;
         }
         let prefs = cores_ui::preferences(&self.config.cores);
@@ -262,6 +262,7 @@ impl LibraryUi {
     }
 
     pub(super) fn programs_dialog(&mut self, ctx: &egui::Context) {
+        let l = lang::of(ctx);
         let Some(d) = &mut self.programs else {
             return;
         };
@@ -278,12 +279,12 @@ impl LibraryUi {
         let focus = std::mem::take(&mut d.focus);
         egui::Modal::new(egui::Id::unique("library-dos-programs")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::DOS_PROGRAMS_TITLE);
+            ui.heading(text::DOS_PROGRAMS_TITLE.get(l));
             ui.label(&d.game.title);
             match &d.chosen {
                 None => {
                     if let Some(current) = &d.current {
-                        ui.label(text::dos_default_program(current));
+                        ui.label(text::dos_default_program(l, current));
                     }
                     egui::ScrollArea::vertical()
                         .max_height(300.0)
@@ -299,17 +300,19 @@ impl LibraryUi {
                             }
                         });
                     ui.horizontal(|ui| {
-                        if d.current.is_some() && ui.button(text::DOS_CLEAR_DEFAULT).clicked() {
+                        if d.current.is_some()
+                            && ui.button(text::DOS_CLEAR_DEFAULT.get(l)).clicked()
+                        {
                             choice = Some(Choice::ClearDefault);
                         }
-                        if ui.button(text::LAUNCH_CANCEL).clicked() || escape {
+                        if ui.button(text::LAUNCH_CANCEL.get(l)).clicked() || escape {
                             choice = Some(Choice::Close);
                         }
                     });
                 }
                 Some(p) => {
                     ui.label(RichText::new(p).strong());
-                    let once = ui.button(text::DOS_ONCE);
+                    let once = ui.button(text::DOS_ONCE.get(l));
                     if focus {
                         once.request_focus();
                     }
@@ -317,20 +320,16 @@ impl LibraryUi {
                         choice = Some(Choice::Once);
                     }
                     if d.autoboot {
-                        ui.label(RichText::new(text::DOS_AUTOBOOT_WINS).small().weak());
-                    } else if ui.button(text::DOS_BY_DEFAULT).clicked() {
+                        ui.label(RichText::new(text::DOS_AUTOBOOT_WINS.get(l)).small().weak());
+                    } else if ui.button(text::DOS_BY_DEFAULT.get(l)).clicked() {
                         choice = Some(Choice::Default);
                     }
-                    if ui
-                        .button(crate::ui::text::BACK.get(crate::lang::of(ui.ctx())))
-                        .clicked()
-                        || escape
-                    {
+                    if ui.button(crate::ui::text::BACK.get(l)).clicked() || escape {
                         choice = Some(Choice::Back);
                     }
                 }
             }
-            ui.label(RichText::new(text::DOS_PROGRAMS_HINT).small().weak());
+            ui.label(RichText::new(text::DOS_PROGRAMS_HINT.get(l)).small().weak());
         });
         let Some(choice) = choice else {
             return;
@@ -352,7 +351,7 @@ impl LibraryUi {
                 let path = d.options_path.clone();
                 self.programs = None;
                 self.update_game_options(&path, |o| o.dos.start = None);
-                self.set_status(text::DOS_DEFAULT_CLEARED.to_owned(), super::Level::Info);
+                self.set_status(text::DOS_DEFAULT_CLEARED, super::Level::Info);
                 self.focus = Some(Focus::Grid);
             }
             Choice::Once | Choice::Default => {
@@ -420,7 +419,7 @@ impl LibraryUi {
     /// snapshot is open (Windows could not delete it otherwise); while a snapshot is being built it refuses (`DOS_BUSY`).
     pub(super) fn clear_dos_cache(&mut self) {
         if self.snapshot.is_some() {
-            self.dos_cache.message = Some(text::DOS_BUSY.to_owned());
+            self.dos_cache.message = Some(text::DOS_BUSY.into());
             return;
         }
         let prefs = cores_ui::preferences(&self.config.cores);
@@ -432,21 +431,25 @@ impl LibraryUi {
             }
         }
         self.dos_cache.message = Some(match result {
-            Ok(in_use) => text::dos_cache_cleared(in_use),
-            Err(e) => text::dos_cache_failed(&e.to_string()),
+            Ok(in_use) => Message::new(|l| text::dos_cache_cleared(l, in_use)),
+            Err(e) => {
+                let e = e.to_string();
+                self.for_user(&Message::new(|l| text::dos_cache_failed(l, &e)))
+            }
         });
         self.refresh_dos_cache();
     }
 
     pub(super) fn dos_cache_section(&mut self, ui: &mut egui::Ui) {
+        let l = lang::of(ui.ctx());
         self.poll_dos_cache();
         self.section_title(
             ui,
-            text::DOS_CACHE_SECTION,
+            text::DOS_CACHE_SECTION.get(l),
             super::settings::help_anchor::SETTINGS,
         );
         let size = self.dos_cache.size;
-        let label = text::dos_cache_button(size);
+        let label = text::dos_cache_button(l, size);
         if ui
             .add_enabled(
                 !self.capture && size.is_some_and(|s| s > 0),
@@ -456,9 +459,9 @@ impl LibraryUi {
         {
             self.clear_dos_cache();
         }
-        super::weak(ui, text::DOS_CACHE_NOTE);
+        super::weak(ui, text::DOS_CACHE_NOTE.get(l));
         if let Some(m) = &self.dos_cache.message {
-            super::weak(ui, m.clone());
+            super::weak(ui, m.shown(l));
         }
     }
 }

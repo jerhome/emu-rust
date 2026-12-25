@@ -49,7 +49,7 @@ un dossier amiga/ de la bibliothèque (le dossier distingue .ipf Amiga et Atari 
 des étiquettes du nom de fichier, p. ex. (A1200) ou (A500+), sinon A500 ; réglable par jeu.
 Kickstart : jamais fourni ni téléchargé (propriété de Cloanto / Commodore). Sans Kickstart, le core utilise AROS, une
 ROM libre intégrée au core (compatibilité limitée : certains jeux ne démarrent pas). Pour une meilleure compatibilité,
-importez le vôtre : écran Cores ou dialogue AROS, bouton « Importer un BIOS... » ; l'application reconnaît le fichier
+importez le vôtre : écran Cores ou dialogue AROS, bouton « Importer un Kickstart... » ; l'application reconnaît le fichier
 par son empreinte et l'installe sous le nom attendu par le core (system/kick34005.A500, kick40068.A1200, ...). Un
 fichier remplacé est conservé (suffixe .user-<date>). Voir aussi docs/bios-utilisateur.md.
 Touches : Alt gauche / Alt droit = Amiga gauche / droite. Touche hôte : Ctrl droit (menu), comme pour l'Atari ST.
@@ -227,7 +227,7 @@ Cores are downloaded from the libretro buildbot (HTTPS), verified, and stored in
 are never downloaded: the Cores screen shows the missing ones. Covers are off by default (turn them on in Settings).
 The manual method below still works: --core accepts a path.
 Archives: cartridges, floppy disks and DOS games can also be read from a .zip or a .7z (without password). A Mega CD,
-PlayStation or 3DO CD in a .zip or .7z is extracted on first launch: a single CD per archive, 2 GB at most.
+PlayStation or 3DO CD in a .zip or .7z is extracted on first launch: a single CD per archive, 2 GiB at most.
 
 0a. Log and terminal (7.5)
 --------------------------
@@ -258,7 +258,7 @@ amiga/ folder of the library (the folder tells Amiga .ipf from Atari ST ones). T
 tags in the file name, e.g. (A1200) or (A500+), otherwise A500; adjustable per game.
 Kickstart: never provided or downloaded (property of Cloanto / Commodore). Without a Kickstart, the core uses AROS, a
 free ROM built into the core (limited compatibility: some games do not start). For better compatibility, import your
-own: Cores screen or AROS dialog, "Import a BIOS…" button; the application recognizes the file by its checksum and
+own: Cores screen or AROS dialog, "Import a Kickstart…" button; the application recognizes the file by its checksum and
 installs it under the name the core expects (system/kick34005.A500, kick40068.A1200, ...). A replaced file is kept
 (suffix .user-<date>). See also docs/bios-utilisateur.md (in French).
 Keys: Left Alt / Right Alt = left / right Amiga. Host key: Right Ctrl (menu), as for the Atari ST.
@@ -324,7 +324,8 @@ Free test data (development tools only, never distributed): jsmolka's gba-tests 
 PlayStation and 3DO (7.0): software rendering only (no OpenGL or Vulkan).
   Cores (Cores screen, libretro buildbot, HTTPS, verified): PlayStation = pcsx_rearmed (GPL-2.0, default, fast),
   swanstation (GPL-3.0, software rendering) and mednafen_psx / Beetle PSX (GPL-2.0, accurate, slower), to choose in
-  "Core used"; 3DO = opera (modified LGPL license, NON-COMMERCIAL use; downloaded on demand, never redistributed).
+  "Core used for each system"; 3DO = opera (modified LGPL license, NON-COMMERCIAL use; downloaded on demand, never
+  redistributed).
   Content: PlayStation .cue (+ tracks) .chd .iso .pbp .m3u; 3DO .cue .chd .iso. Put your CDs in roms/psx/ and
   roms/3do/ (a title often exists on several machines: a .chd outside these folders may stay unclassified). CD in a
   .zip or .7z: see "Archives" above.

@@ -112,7 +112,7 @@ impl CoverSettings {
             match CoverSourceKind::from_name(name) {
                 Some(k) if !sources.contains(&k) => sources.push(k),
                 Some(_) => {}
-                None => tracing::warn!("[covers] source inconnue ignorée : {name}"),
+                None => tracing::warn!("[covers] unknown source ignored: {name}"),
             }
         }
         let screenscraper = creds
@@ -174,7 +174,7 @@ pub(crate) fn network_chain(settings: &CoverSettings) -> Option<CoverChain> {
     let client = match HttpClient::new(cover_http_config()) {
         Ok(c) => c,
         Err(e) => {
-            tracing::warn!("jaquettes : client HTTP indisponible : {e}");
+            tracing::warn!("covers: HTTP client unavailable: {e}");
             return None;
         }
     };
@@ -353,7 +353,7 @@ impl Worker {
             Command::Reset(target) => self.reset_covers(target),
             Command::RetryMissing => {
                 if let Err(e) = self.db.clear_missing_covers() {
-                    tracing::warn!("jaquettes : {e}");
+                    tracing::warn!("covers: {e}");
                 }
                 if let Some(chain) = &mut self.chain {
                     chain.reset();
@@ -375,7 +375,7 @@ impl Worker {
                 let file = self.cached_path(id);
                 self.remove_cached(file);
                 if let Err(e) = self.db.clear_cover(id, CoverKind::Boxart) {
-                    tracing::warn!("jaquettes : {e}");
+                    tracing::warn!("covers: {e}");
                 }
             }
             None => {
@@ -390,7 +390,7 @@ impl Worker {
                     self.remove_cached(file);
                 }
                 if let Err(e) = self.db.clear_all_covers() {
-                    tracing::warn!("jaquettes : {e}");
+                    tracing::warn!("covers: {e}");
                 }
             }
         }
@@ -416,7 +416,7 @@ impl Worker {
             return;
         };
         if let Err(e) = self.cache.remove(&relative) {
-            tracing::warn!("jaquettes : suppression de {} : {e}", relative.display());
+            tracing::warn!("covers: cannot delete {}: {e}", relative.display());
         }
     }
 
@@ -436,14 +436,14 @@ impl Worker {
             return;
         }
         tracing::warn!(
-            "jaquettes : source injoignable, {} absence(s) de cette session annulée(s)",
+            "covers: source unreachable, {} missing records of this session canceled",
             self.session_missing.len()
         );
         for id in self.session_missing.drain(..) {
             self.outcomes.remove(&id);
         }
         if let Err(e) = self.db.clear_missing_covers() {
-            tracing::warn!("jaquettes : {e}");
+            tracing::warn!("covers: {e}");
         }
         self.refresh_back();
     }
@@ -543,10 +543,10 @@ impl Worker {
                             source: found.source.name().to_owned(),
                         };
                         if let Err(e) = self.db.set_cover(game.id, CoverKind::Boxart, &state) {
-                            tracing::warn!("jaquette non enregistrée : {e}");
+                            tracing::warn!("cover not recorded: {e}");
                         }
                     }
-                    Err(e) => tracing::warn!("jaquette non mise en cache : {e}"),
+                    Err(e) => tracing::warn!("cover not cached: {e}"),
                 }
                 Some(found.bytes)
             }
@@ -564,7 +564,7 @@ impl Worker {
                         self.session_missing.push(game.id);
                         self.outcomes.insert(game.id, false);
                     }
-                    Err(e) => tracing::warn!("jaquette : {e}"),
+                    Err(e) => tracing::warn!("cover: {e}"),
                 }
                 None
             }
@@ -574,7 +574,7 @@ impl Worker {
                 // `AssetError` never carries a URL nor a credential. Never a `Missing` here
                 // (`SourceBroken`, 3xx, quota, network: inconclusive).
                 tracing::warn!(
-                    "jaquette « {} » ({}) non obtenue : {e}",
+                    "cover of \"{}\" ({}) not obtained: {e}",
                     game.title,
                     game.system
                 );
@@ -776,7 +776,7 @@ impl Covers {
                 let db = match Library::open_existing(&db_path) {
                     Ok(db) => db,
                     Err(e) => {
-                        tracing::warn!("jaquettes : bibliothèque indisponible : {e}");
+                        tracing::warn!("covers: library unavailable: {e}");
                         return;
                     }
                 };
@@ -809,7 +809,7 @@ impl Covers {
                 cancel,
             }),
             Err(e) => {
-                tracing::error!("impossible de lancer la file des jaquettes : {e}");
+                tracing::error!("cannot start the cover queue: {e}");
                 None
             }
         }

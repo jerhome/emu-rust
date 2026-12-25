@@ -78,7 +78,7 @@ impl<P: Send + 'static, R: Send + 'static> Task<P, R> {
             });
         if let Err(e) = spawned {
             // The sender was dropped with the closure: `poll` reports the task as interrupted.
-            tracing::error!("impossible de lancer la tâche {name} : {e}");
+            tracing::error!("cannot start the task {name}: {e}");
         }
         Self {
             rx,

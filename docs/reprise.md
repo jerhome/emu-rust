@@ -21,6 +21,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Limites connues de l'étape 2** : à la manette, la grille de la bibliothèque ne laisse pas atteindre les Réglages ni le
   pied de page (repris par la 8.3) ; l'assistant et le menu en jeu, si. Une capture `--dump-window` sur un dossier de données
   neuf crée la base : l'installation passe ensuite pour existante, donc en français.
+- **Défaut ancien, non corrigé** : page Ranger, Journal, F1, puis « Journal » : Échap tourne entre l'Aide et le Journal
+  (`library/mod.rs`, `journal_back` et `help_back`).
 - **8.3 (#24)** : jaquettes commencées sur le PC le 2026-12-25, écrans à attendre ; spec prête, code sur le PC après la fusion de la 8.2 dans `main`.
 - README (feuille de route) mis à jour aussi sur `main` (`0acd956`), même contenu.
 

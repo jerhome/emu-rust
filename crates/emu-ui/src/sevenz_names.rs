@@ -88,7 +88,7 @@ pub(crate) fn extensions(path: &Path) -> Arc<Extensions> {
         return known;
     }
     if INTERFACE_THREAD.with(Cell::get) {
-        tracing::debug!("archive .7z pas encore listée : contenu inconnu");
+        tracing::debug!(".7z archive not listed yet: content unknown");
         return Arc::default();
     }
     let listed = Arc::new(list(path));

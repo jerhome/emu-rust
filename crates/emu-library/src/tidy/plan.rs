@@ -1162,7 +1162,7 @@ impl Classifier<'_> {
                 let status = if m == SEGA_TRACK_ALONE || m == AUDIO_TRACK_ALONE {
                     TidyStatus::Blocked(TidyBlock::UngroupedTracks)
                 } else {
-                    tracing::warn!("tidy: cannot analyse {}: {m}", found.path.display());
+                    tracing::warn!("tidy: cannot analyze {}: {m}", found.path.display());
                     TidyStatus::Unknown
                 };
                 return Ok(Some((Classified::status(status), false)));

@@ -25,7 +25,7 @@ pub enum RuntimeError {
     NoContentInArchive(PathBuf),
     #[error("content {path} is too large ({size} bytes)")]
     ContentTooLarge { path: PathBuf, size: u64 },
-    #[error("invalid savestate slot {0}")]
+    #[error("invalid save state slot {0}")]
     InvalidSlot(u8),
     #[error(transparent)]
     StateFile(#[from] crate::saves::StateFileError),
@@ -52,7 +52,7 @@ pub enum RuntimeError {
     #[error("game folder too large for a snapshot (limit {limit})")]
     SnapshotTooLarge { limit: u64 },
     /// `snapshot_folder` cancelled; the temporary file has been removed.
-    #[error("snapshot cancelled")]
+    #[error("snapshot canceled")]
     SnapshotCancelled,
     /// A file name of a game folder cannot be stored in a zip entry (control character, empty component…).
     #[error("file name cannot be stored in a snapshot: {0}")]
@@ -91,14 +91,14 @@ pub enum RuntimeError {
     /// Savestates are refused in a session without protection ([`crate::Emulator::is_unprotected`]): a state may hold the
     /// path of the working copies, which the core would then write to. Its working copies cannot be reset either.
     #[error(
-        "the working copies of this session are temporary: savestates and reset are not available"
+        "the working copies of this session are temporary: save states and reset are not available"
     )]
     UnprotectedSession,
     /// The state was made with other working copies than those of the session: started over since, in a folder moved
     /// since, or none on one side. The core would write to the files whose path the state holds. The game goes on
     /// untouched. Asked beforehand: [`crate::Emulator::state_work_dir`].
     #[error(
-        "save state refused: it was made with other copies of the floppy disks (disks reset or save folder moved since)"
+        "save state refused: it was made with other copies of the floppy disks (disks reset or saves folder moved since)"
     )]
     StateOfOtherWorkDir,
     /// The working copies of the game, or its extracted CD, are being made or deleted by another window; nothing was done.

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::gamepad::NavKey;
+use crate::library::demo::Demo;
 use crate::library::host::egui_key;
 use crate::library::tidy::{Stage, exec};
 use crate::library::worker::Task;
@@ -317,6 +318,246 @@ fn settings_not_saved_yet_are_before_a_run_that_reads_them_again() {
     h.ui.start_end_run(&ctx);
     until_report(&mut h);
     assert!(on_disk(&h).library.scan_on_start && h.ui.config.library.scan_on_start);
+}
+
+/// Makes `config.toml` impossible to read and to write: a folder takes its place. Gives where the file went.
+fn hide_config(h: &Harness) -> PathBuf {
+    let file = &h.ui.dirs.config_file;
+    let aside = file.with_extension("aside");
+    std::fs::rename(file, &aside).unwrap();
+    std::fs::create_dir(file).unwrap();
+    aside
+}
+
+fn give_config_back(h: &Harness, aside: &Path) {
+    let file = &h.ui.dirs.config_file;
+    std::fs::remove_dir(file).unwrap();
+    std::fs::rename(aside, file).unwrap();
+}
+
+#[test]
+fn a_configuration_not_read_again_after_a_switch_is_never_written_over() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Switch);
+    h.use_button(FOOTER);
+    finished(&h, &finish);
+    let aside = hide_config(&h);
+    until_report(&mut h);
+    // Read again before anything is written: still impossible, nothing is written and nothing is forgotten.
+    let switched = std::fs::read(&aside).unwrap();
+    h.ui.config.library.scan_on_start = true;
+    assert!(!h.ui.save_config());
+    assert!(matches!(h.ui.status, Some((_, Level::Warn))));
+    give_config_back(&h, &aside);
+    assert_eq!(
+        std::fs::read(&h.ui.dirs.config_file).unwrap(),
+        switched,
+        "the file is the switch's"
+    );
+    assert!(h.ui.save_config());
+    nothing_lost(&h);
+    assert!(on_disk(&h).library.scan_on_start, "changed while unread");
+}
+
+/// The end of an undo that failed is not a change of the settings, though the file may be written.
+#[test]
+fn a_language_chosen_during_an_undo_keeps_what_it_wrote() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Undo);
+    h.use_button(FOOTER);
+    finished(&h, &finish);
+    until_report(&mut h);
+    nothing_lost(&h);
+}
+
+#[test]
+fn the_settings_an_undo_wrote_before_it_failed_are_read() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Undo);
+    finished(&h, &finish);
+    until_report(&mut h);
+    assert_eq!(h.ui.config, on_disk(&h));
+}
+
+/// A tidy that is refused, or ends in a panic, may have written them as well.
+#[test]
+fn the_settings_are_read_again_after_any_run() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Tidy);
+    let mut written = on_disk(&h);
+    let preferred = &mut written.cores.preferred;
+    preferred.insert("snes".to_owned(), "bsnes".to_owned());
+    written.save(&h.ui.dirs.config_file).unwrap();
+    finish.send(()).unwrap();
+    until_report(&mut h);
+    assert_eq!(h.ui.config, written);
+}
+
+/// Reading it would fail for ever, and no game would start.
+#[test]
+fn a_locked_configuration_is_not_read_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("config.toml"), "[ui\n").unwrap();
+    let ui = started(tmp.path(), "fr-FR", false);
+    let ctx = egui::Context::default();
+    crate::ui::apply_style(&ctx);
+    let mut h = Harness { _tmp: tmp, ctx, ui };
+    let finish = background_run(&mut h, exec::RunKind::Tidy);
+    finish.send(()).unwrap();
+    until_report(&mut h);
+    assert!(h.ui.config.is_locked());
+    assert_eq!(h.ui.load_unread_config(), Ok(()));
+}
+
+#[test]
+fn settings_without_a_file_are_kept_after_a_run() {
+    let mut h = player(Lang::En);
+    std::fs::remove_file(&h.ui.dirs.config_file).unwrap();
+    let before = h.ui.config.clone();
+    assert_ne!(before, Config::default());
+    let finish = background_run(&mut h, exec::RunKind::Tidy);
+    finish.send(()).unwrap();
+    until_report(&mut h);
+    assert_eq!(h.ui.config, before);
+}
+
+/// The game would write the settings it is given over those of the switch.
+#[test]
+fn no_game_starts_with_the_settings_of_before_a_switch() {
+    let mut h = player(Lang::Fr);
+    let finish = background_run(&mut h, exec::RunKind::Switch);
+    finished(&h, &finish);
+    let aside = hide_config(&h);
+    until_report(&mut h);
+    h.ui.set_page(Page::Home);
+    let refused = |h: &mut Harness| {
+        in_both_languages(
+            h,
+            &[(
+                "les réglages (config.toml) n'ont pas pu être relus",
+                "the settings (config.toml) could not be read again",
+            )],
+        );
+        h.key(Key::Escape);
+        assert!(h.ui.dialog.is_none());
+    };
+    // Asked from the library.
+    h.ui.launch_desktop("atarist");
+    refused(&mut h);
+    // Past every other gate: an install that ended, a dialog, a game to start again.
+    let request = || LaunchRequest {
+        game: None,
+        title: "Dune".to_owned(),
+        core: CoreId::new("snes9x").unwrap(),
+        core_path: PathBuf::from("snes9x"),
+        content: GameContent::Files(vec![PathBuf::from("Dune.sfc")]),
+        computer: false,
+        warnings: Vec::new(),
+        system: None,
+        region: None,
+        spec: None,
+    };
+    h.ui.events.push(LibraryEvent::Launch(Box::new(request())));
+    assert!(h.frame(Vec::new()).is_empty());
+    refused(&mut h);
+    h.ui.restart(request());
+    assert!(h.frame(Vec::new()).is_empty());
+    refused(&mut h);
+
+    give_config_back(&h, &aside);
+    h.ui.events.push(LibraryEvent::Launch(Box::new(request())));
+    assert_eq!(h.frame(Vec::new()).len(), 1);
+    let core = h.ui.config.cores.preferred.get("snes").map(String::as_str);
+    assert_eq!(core, Some("bsnes"), "with the settings of the switch");
+}
+
+#[test]
+fn a_run_does_not_start_when_the_settings_cannot_be_saved_before_it() {
+    let mut h = player(Lang::Fr);
+    h.ui.set_page(Page::Settings);
+    h.ui.settings.dirty = true;
+    hide_config(&h);
+    let ctx = h.ctx.clone();
+    h.ui.start_end_run(&ctx);
+    assert!(matches!(h.ui.tidy.stage, Stage::Idle), "not started");
+    assert!(h.ui.settings.dirty, "still to save");
+    assert!(matches!(h.ui.status, Some((_, Level::Warn))));
+}
+
+/// Shows the same screen in French, in English, then in French again: nothing of it is rebuilt in between.
+#[track_caller]
+fn in_both_languages(h: &mut Harness, texts: &[(&str, &str)]) {
+    for lang in [Lang::Fr, Lang::En, Lang::Fr] {
+        h.ui.config.ui.language = Some(lang);
+        for (fr, en) in texts {
+            match lang {
+                Lang::Fr => shows(h, fr, en),
+                Lang::En => shows(h, en, fr),
+            }
+        }
+    }
+}
+
+#[test]
+fn every_page_of_the_library_is_in_both_languages() {
+    let mut h = harness(true);
+    in_both_languages(
+        &mut h,
+        &[("Rechercher (/ ou Ctrl+F)", "Search (/ or Ctrl+F)")],
+    );
+    h.ui.set_page(Page::Tidy);
+    h.ui.tidy.stage = Stage::Failed(crate::library::tidy::text::ANALYSIS_STOPPED.into());
+    in_both_languages(
+        &mut h,
+        &[
+            ("Ranger les ROMs", "Organize ROMs"),
+            ("Analyse arrêtée.", "Analysis stopped."),
+        ],
+    );
+    h.ui.open_custom_demo(Demo::SwitchPreview);
+    in_both_languages(
+        &mut h,
+        &[(
+            "Basculer vers le système officiel",
+            "Switch to the official system",
+        )],
+    );
+    let mut h = harness(true);
+    h.ui.open_custom_demo(Demo::Settings);
+    in_both_languages(
+        &mut h,
+        &[
+            ("Systèmes en erreur", "Systems with errors"),
+            ("Systèmes retirés", "Removed systems"),
+        ],
+    );
+}
+
+#[test]
+fn an_open_banner_follows_the_language() {
+    let mut h = harness(true);
+    h.ui.open_custom_demo(Demo::Banner);
+    h.ui.db_banner = Some(text::SCAN_STOPPED.into());
+    in_both_languages(
+        &mut h,
+        &[
+            ("Scan arrêté.", "Scan stopped."),
+            ("officiellement.", "officially."),
+        ],
+    );
+}
+
+#[test]
+fn an_open_dialog_follows_the_language() {
+    let mut h = harness(true);
+    open_megacd_dialog(&mut h, "Dune (Japan).cue", Some(DiscRegion::Japan));
+    in_both_languages(
+        &mut h,
+        &[
+            ("BIOS manquant", "Missing BIOS"),
+            ("Sega CD, Japon", "Sega CD, Japan"),
+        ],
+    );
 }
 
 /// The button asked for by the remap page may be pressed while a switch rewrites the settings.

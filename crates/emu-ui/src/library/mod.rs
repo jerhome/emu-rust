@@ -180,8 +180,8 @@ enum Dialog {
 #[derive(Debug, Clone, Default)]
 struct ScanErrors {
     total: usize,
-    /// `path : reason`, without any full path; at most [`MAX_SCAN_ERRORS_SHOWN`].
-    lines: Vec<String>,
+    /// `path: reason`, without any full path; at most [`MAX_SCAN_ERRORS_SHOWN`].
+    lines: Vec<Message>,
 }
 
 /// The Journal has them all.
@@ -242,9 +242,9 @@ pub(crate) struct FirmwareInfo {
     /// Name of the system of the table (« Mega CD / Sega CD »).
     system: Option<String>,
     /// Region of the game (« Europe »); `None` for a table that is not keyed by region, or a region unknown.
-    region: Option<&'static str>,
+    region: Option<DiscRegion>,
     /// Region table and unknown region: every file of the table with its region, any of them will do.
-    alternatives: Vec<String>,
+    alternatives: Vec<(String, Option<DiscRegion>)>,
     /// Other files of the table present in `system/`.
     others_present: Vec<String>,
 }
@@ -374,12 +374,12 @@ pub(crate) fn purge_missing_covers_once(db: &mut Library, config: &mut Config, p
         return;
     }
     if let Err(e) = db.clear_missing_covers() {
-        tracing::warn!("jaquettes : purge des absences impossible : {e}");
+        tracing::warn!("cannot clear the missing covers: {e}");
         return;
     }
     config.library.covers_missing_reset = COVERS_MISSING_RESET;
     if let Err(e) = config.save(path) {
-        tracing::warn!("réglages non enregistrés après la purge des jaquettes : {e}");
+        tracing::warn!("settings not saved after clearing the missing covers: {e}");
     }
 }
 
@@ -403,12 +403,18 @@ impl LibraryUi {
         }
         let (db, db_banner) = match Library::open(&dirs.library_db) {
             Ok((db, OpenOutcome::Recovered { quarantined })) => {
-                (Some(db), Some(text::recovered(&quarantined).into()))
+                let banner = Message::new(|l| text::recovered(l, &quarantined));
+                tracing::warn!("{}", banner.log());
+                (Some(db), Some(banner))
             }
             Ok((db, _)) => (Some(db), None),
             Err(e) => {
-                tracing::warn!("bibliothèque indisponible : {e}");
-                (None, Some(text::db_error(&e.to_string()).into()))
+                let e = e.to_string();
+                let hidden = crate::ui::text::HiddenFolders::of(&dirs, &config);
+                let banner = Message::new(|l| text::db_error(l, &e))
+                    .map(|m| crate::ui::text::display_message(m, &hidden));
+                tracing::warn!("{}", banner.log());
+                (None, Some(banner))
             }
         };
         let mut config = config;
@@ -575,7 +581,10 @@ impl LibraryUi {
             .any(|s| db.dat_info(&s.id).ok().flatten().is_some());
         match games {
             Ok(games) => self.games = games,
-            Err(e) => self.set_status(text::db_error(&e.to_string()), Level::Error),
+            Err(e) => self.set_status(
+                Message::new(|l| text::db_error(l, &e.to_string())),
+                Level::Error,
+            ),
         }
         // A game keeps its id when its file is renamed: its name tags may have changed.
         self.forget_firmware_banner();
@@ -630,9 +639,10 @@ impl LibraryUi {
             lines: Vec::new(),
         };
         for (path, reason) in errors {
-            let line = format!("{} : {reason}", path.display());
-            let line = crate::ui::text::display_message(&line, &hidden);
-            tracing::info!("scan : {line}");
+            let path = path.display();
+            let line = Message::new(|l| lang::tr!(l, "{path} : {reason}", "{path}: {reason}"))
+                .map(|line| crate::ui::text::display_message(line, &hidden));
+            tracing::info!("scan: {}", line.log());
             if self.scan_errors.lines.len() < MAX_SCAN_ERRORS_SHOWN {
                 self.scan_errors.lines.push(line);
             }
@@ -715,24 +725,26 @@ impl LibraryUi {
                     Some(Ok(report)) => {
                         self.report_scan_errors(&report.errors);
                         if report.cautious {
-                            tracing::info!("{}", text::SCAN_CAUTIOUS);
+                            tracing::info!("{}", Message::from(text::SCAN_CAUTIOUS).log());
                         }
                         if report.marker_failed {
-                            tracing::info!("{}", text::SCAN_MARKER_FAILED);
+                            tracing::info!("{}", Message::from(text::SCAN_MARKER_FAILED).log());
                         }
-                        self.set_status(text::scan_done(&report), Level::Info);
+                        self.set_status(Message::new(|l| text::scan_done(l, &report)), Level::Info);
                         self.unclassified = report.unclassified_paths.clone();
                         if report.unclassified > 0 {
-                            tracing::info!(
-                                "scan : {} fichier(s) non classé(s)",
-                                report.unclassified
-                            );
+                            tracing::info!("scan: {} unclassified files", report.unclassified);
                         }
                         offer_dat = true;
                     }
-                    Some(Err(e)) if cancelled => self.set_status(e, Level::Info),
-                    Some(Err(e)) => self.set_status(text::scan_failed(&e), Level::Error),
-                    None => self.set_status(text::scan_failed("tâche interrompue"), Level::Error),
+                    Some(Err(_)) if cancelled => self.set_status(text::SCAN_STOPPED, Level::Info),
+                    Some(Err(e)) => {
+                        self.set_status(Message::new(|l| text::scan_failed(l, &e)), Level::Error)
+                    }
+                    None => self.set_status(
+                        Message::new(|l| text::scan_failed(l, text::TASK_INTERRUPTED.get(l))),
+                        Level::Error,
+                    ),
                 }
                 self.reload_games();
                 self.covers.refresh();
@@ -819,25 +831,32 @@ impl LibraryUi {
     /// Writes `config.toml` (0600, atomic); `false` when the write failed (status line set). Locked file or
     /// capture: nothing written (a capture counts as written).
     fn save_config(&mut self) -> bool {
-        if self.capture {
-            return true;
-        }
-        match self.config.save(&self.dirs.config_file) {
+        match self.write_config() {
+            Ok(()) if self.capture => true,
             Ok(()) => {
                 self.set_status(text::SAVED, Level::Info);
                 true
             }
-            Err(e) => {
-                let msg = if self.config.is_locked() {
-                    text::LOCKED.into()
-                } else {
-                    let e = e.to_string();
-                    Message::new(|l| text::save_failed(l, &e))
-                };
-                self.set_status(msg, Level::Warn);
+            Err(message) => {
+                self.set_status(message, Level::Warn);
                 false
             }
         }
+    }
+
+    /// [`Self::save_config`] without the status line.
+    fn write_config(&mut self) -> Result<(), Message> {
+        if self.capture {
+            return Ok(());
+        }
+        if self.config.is_locked() {
+            return Err(text::LOCKED.into());
+        }
+        self.read_unread_config()?;
+        self.config.save(&self.dirs.config_file).map_err(|e| {
+            let e = e.to_string();
+            Message::new(|l| text::save_failed(l, &e))
+        })
     }
 
     /// Interface in `lang` from the next frame on, and at the next starts (a locked file: this session only, said on
@@ -873,24 +892,29 @@ impl LibraryUi {
         if !cd32x::set_manual_mark(&mut self.config.library.cd32x, &game, on) {
             return;
         }
-        if !self.save_config() {
+        let saved = self.write_config();
+        if let Err(reason) = saved {
             self.config.library.cd32x = before;
-            let reason = self
-                .status
-                .as_ref()
-                .map(|(m, _)| m.clone())
-                .unwrap_or_default();
-            self.set_status(text::cd32x_save_failed(&game.title, &reason), Level::Error);
+            let reason = self.for_user(&reason);
+            self.set_status(
+                Message::new(|l| text::cd32x_save_failed(l, &game.title, reason.shown(l))),
+                Level::Error,
+            );
             return;
+        }
+        if !self.capture {
+            self.set_status(text::SAVED, Level::Info);
         }
         self.forget_firmware_banner();
         let same = cd32x::manual_key(&game).map_or(1, |k| cd32x::same_key_count(&self.games, &k));
-        let message = if on {
-            text::cd32x_marked(&game.title, same)
-        } else {
-            text::cd32x_unmarked(&game.title, same)
-        };
-        self.open_dialog(Dialog::Notice(message.into()));
+        let message = Message::new(|l| {
+            if on {
+                text::cd32x_marked(l, &game.title, same)
+            } else {
+                text::cd32x_unmarked(l, &game.title, same)
+            }
+        });
+        self.open_dialog(Dialog::Notice(message));
     }
 
     // ---- launch flow -------------------------------------------------------------------------------------
@@ -940,7 +964,7 @@ impl LibraryUi {
     fn launch_desktop(&mut self, system_id: &str) {
         let title = emu_library::system(system_id).map_or_else(
             || system_id.to_owned(),
-            |s| text::desktop_title(system_id, &s.name),
+            |s| text::desktop_title(self.config.language(), system_id, &s.name),
         );
         self.launch(LaunchArgs::new(
             None,
@@ -962,12 +986,40 @@ impl LibraryUi {
     }
 
     fn launch(&mut self, args: LaunchArgs) {
+        // Before anything is asked or extracted; [`Self::hold_launches_of_unread_config`] sees them all.
+        if let Err(message) = self.unread_config_refusal(&args.title) {
+            self.open_dialog(Dialog::Message(message));
+            return;
+        }
         if self.preparing() {
-            self.set_status(text::PREPARE_BUSY.to_owned(), Level::Warn);
+            self.set_status(text::PREPARE_BUSY, Level::Warn);
             return;
         }
         if !self.list_before_launch(&args) {
             self.launch_listed(args);
+        }
+    }
+
+    /// The game saves the settings it is given: none starts with those of before a switch.
+    fn unread_config_refusal(&mut self, title: &str) -> Result<(), Message> {
+        let Err(e) = self.load_unread_config() else {
+            return Ok(());
+        };
+        let message = self.for_user(&Message::new(|l| text::launch_unread_config(l, title, &e)));
+        tracing::warn!("{}", message.log());
+        Err(message)
+    }
+
+    /// Last gate of every launch, whatever asked for it (dialog, install, restart, end of an extraction).
+    fn hold_launches_of_unread_config(&mut self) {
+        for event in std::mem::take(&mut self.events) {
+            if let LibraryEvent::Launch(request) | LibraryEvent::LaunchPrepared(request, _) = &event
+                && let Err(message) = self.unread_config_refusal(&request.title)
+            {
+                self.abort_preparation(message);
+            } else {
+                self.events.push(event);
+            }
         }
     }
 
@@ -987,7 +1039,7 @@ impl LibraryUi {
                 .is_some_and(|g| cd32x::effective_needs_32x(g, &self.config.library.cd32x));
         let over_limit = extracted
             .and_then(|d| d.over_limit)
-            .map(|total| Message::from(self.over_limit_text(total)));
+            .map(|total| self.over_limit_text(total));
         let explicit = self.explicit_core(&args.system_id);
         let needs = cores_ui::GameNeeds {
             needs_32x,
@@ -1026,8 +1078,10 @@ impl LibraryUi {
                             // `prepare_launch` marked the core in use.
                             cores_ui::release(&manager);
                         }
-                        let msg = text::game_failed(&args.title, refusal.message().get(Lang::Fr));
-                        self.open_dialog(Dialog::Message(msg.into()));
+                        let why = refusal.message();
+                        self.open_dialog(Dialog::Message(Message::new(|l| {
+                            text::game_failed(l, &args.title, why.get(l))
+                        })));
                         return;
                     }
                 }
@@ -1060,7 +1114,7 @@ impl LibraryUi {
                 let warnings = if names.is_empty() {
                     Vec::new()
                 } else {
-                    vec![text::firmware_warning(&names).into()]
+                    vec![Message::new(|l| text::firmware_warning(l, &names))]
                 };
                 self.events
                     .push(LibraryEvent::Launch(Box::new(request(id, path, warnings))));
@@ -1073,9 +1127,9 @@ impl LibraryUi {
                     needs_32x,
                 }),
                 // The desktop is not a library game: the core is installed from the cores screen.
-                None => self.open_dialog(Dialog::Message(
-                    text::desktop_needs_core(core.as_str()).into(),
-                )),
+                None => self.open_dialog(Dialog::Message(Message::new(|l| {
+                    text::desktop_needs_core(l, core.as_str())
+                }))),
             },
             LaunchCheck::FirmwareMissing { id, path, missing } => {
                 let free = database
@@ -1097,14 +1151,17 @@ impl LibraryUi {
             LaunchCheck::Failed(emu_assets::cores::CoreError::Tampered { id, .. }) => match game_id
             {
                 Some(game_id) => self.open_dialog(Dialog::Reinstall { core: id, game_id }),
-                None => self.open_dialog(Dialog::Message(text::tampered(id.as_str()).into())),
+                None => self.open_dialog(Dialog::Message(Message::new(|l| {
+                    text::tampered(l, id.as_str())
+                }))),
             },
             other => {
                 let msg = other
                     .blocking_message()
                     .unwrap_or_else(|| text::LAUNCH_FAILED_TITLE.into());
-                let msg = text::game_failed(&title, msg.shown(Lang::Fr));
-                self.open_dialog(Dialog::Message(msg.into()));
+                self.open_dialog(Dialog::Message(Message::new(|l| {
+                    text::game_failed(l, &title, msg.shown(l))
+                })));
             }
         }
     }
@@ -1177,7 +1234,7 @@ impl LibraryUi {
             // Neither a table nor a built-in ROM: the 1.0 `.info` check stands.
             return Some(check);
         };
-        tracing::info!("BIOS de {id} avant lancement : {:?}", gated.decision);
+        tracing::info!("BIOS of {id} before the launch: {:?}", gated.decision);
         if gated.decision == FirmwareDecision::Launch {
             return Some(LaunchCheck::Ready {
                 id,
@@ -1246,7 +1303,10 @@ impl LibraryUi {
         let mut loaded = crate::game_options::GameOptions::load(path);
         change(&mut loaded.options);
         if let Err(e) = loaded.options.save(path, loaded.locked) {
-            self.set_status(text::game_options_failed(&e.to_string()), Level::Warn);
+            self.set_status(
+                Message::new(|l| text::game_options_failed(l, &e.to_string())),
+                Level::Warn,
+            );
         }
         self.forget_firmware_banner();
     }
@@ -1268,7 +1328,7 @@ impl LibraryUi {
             && !self.capture
             && let Err(e) = std::fs::create_dir_all(&path)
         {
-            tracing::warn!("{} non créé : {e}", path.display());
+            tracing::warn!("roms folder not created: {e}");
         }
         // The container is known before any opener call (WSL2 would otherwise try explorer.exe).
         match plan_open_folder(
@@ -1305,7 +1365,7 @@ impl LibraryUi {
         };
         self.folder_task = None;
         match outcome {
-            FolderOutcome::Opened => self.set_status(text::FOLDER_OPENED.to_owned(), Level::Info),
+            FolderOutcome::Opened => self.set_status(text::FOLDER_OPENED, Level::Info),
             FolderOutcome::ShowPath { path, host_hint } => self.show_folder_path(path, host_hint),
         }
     }
@@ -1414,7 +1474,7 @@ impl LibraryUi {
             && let Some(game) = request.game
             && let Err(e) = db.record_played(game, now_unix())
         {
-            tracing::warn!("historique non enregistré : {e}");
+            tracing::warn!("history not saved: {e}");
         }
         self.cores.set_in_use(Some(request.core.clone()));
     }
@@ -1466,7 +1526,10 @@ impl LibraryUi {
         }
         match db.set_favorite(id, favorite) {
             Ok(()) => self.reload_games(),
-            Err(e) => self.set_status(e.to_string(), Level::Error),
+            Err(e) => {
+                let e = e.to_string();
+                self.set_status(Message::new(|_| e.clone()), Level::Error);
+            }
         }
     }
 
@@ -1569,36 +1632,29 @@ impl LibraryUi {
         self.gate_dos_launches(&ctx);
         self.gate_custom_launches();
         self.gate_prepared_launches(&ctx);
+        self.hold_launches_of_unread_config();
         std::mem::take(&mut self.events)
     }
 
     fn status_line(&self, ui: &mut Ui) {
+        let l = lang::of(ui.ctx());
         if let Some(b) = &self.db_banner {
-            crate::copyable::message(ui, WARNING, b.shown(lang::of(ui.ctx())));
+            crate::copyable::message(ui, WARNING, b.shown(l));
         }
         if let Some(p) = &self.dat_progress {
-            ui.label(text::dat_downloading(
-                lang::of(ui.ctx()),
-                &p.system,
-                p.done,
-                p.total,
-            ));
+            ui.label(text::dat_downloading(l, &p.system, p.done, p.total));
         } else if self.dat_download.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(text::DAT_DOWNLOAD.get(lang::of(ui.ctx())));
+                ui.label(text::DAT_DOWNLOAD.get(l));
             });
         }
         if let Some(p) = &self.scan_progress {
-            ui.label(text::scan_running(
-                lang::of(ui.ctx()),
-                p.files_seen,
-                p.hashed,
-            ));
+            ui.label(text::scan_running(l, p.files_seen, p.hashed));
         } else if self.scan.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(text::scan_running(lang::of(ui.ctx()), 0, 0));
+                ui.label(text::scan_running(l, 0, 0));
             });
         }
         if let Some((msg, level)) = &self.status {
@@ -1641,9 +1697,9 @@ impl LibraryUi {
                         cores_ui::release(m);
                     }
                     let msg = done.error.unwrap_or_else(|| "".into());
-                    self.open_dialog(Dialog::Message(
-                        text::launch_failed(&request.title, msg.shown(Lang::Fr)).into(),
-                    ));
+                    self.open_dialog(Dialog::Message(Message::new(|l| {
+                        text::launch_failed(l, &request.title, msg.shown(l))
+                    })));
                 }
             }
         }
@@ -1670,7 +1726,7 @@ impl LibraryUi {
         let l = lang::of(ctx);
         egui::Modal::new(egui::Id::unique("library-bios-dialog")).show(ctx, |ui| {
             ui.set_max_width(560.0);
-            ui.heading(text::LAUNCH_FIRMWARE_TITLE);
+            ui.heading(text::LAUNCH_FIRMWARE_TITLE.get(l));
             ui.label(cores_ui::text::bios_offer(
                 l,
                 &info.name,
@@ -1689,7 +1745,7 @@ impl LibraryUi {
                     if let Some(p) = progress {
                         ui.label(cores_ui::text::progress(l, p.done, p.total));
                     }
-                    let c = ui.button(text::LAUNCH_CANCEL);
+                    let c = ui.button(text::LAUNCH_CANCEL.get(l));
                     if focus {
                         c.request_focus();
                     }
@@ -1698,13 +1754,13 @@ impl LibraryUi {
                 return;
             }
             ui.horizontal(|ui| {
-                install = ui.button(text::BIOS_INSTALL_AND_LAUNCH).clicked();
-                let c = ui.button(text::LAUNCH_CANCEL);
+                install = ui.button(text::BIOS_INSTALL_AND_LAUNCH.get(l)).clicked();
+                let c = ui.button(text::LAUNCH_CANCEL.get(l));
                 if focus {
                     c.request_focus();
                 }
                 cancel |= c.clicked();
-                anyway = ui.button(text::LAUNCH_ANYWAY).clicked();
+                anyway = ui.button(text::LAUNCH_ANYWAY.get(l)).clicked();
             });
             ui.label(RichText::new(cores_ui::text::bios_note(l)).small().weak());
         });
@@ -1733,6 +1789,7 @@ impl LibraryUi {
     }
 
     fn dialog_ui(&mut self, ctx: &egui::Context) {
+        let l = lang::of(ctx);
         if matches!(self.dialog, Some(Dialog::FreeBios { .. })) {
             return self.free_bios_dialog(ctx);
         }
@@ -1783,28 +1840,26 @@ impl LibraryUi {
                         .and_then(|m| m.info(core))
                         .map_or_else(|| core.to_string(), |i| i.display_name);
                     let body = if *needs_32x {
-                        text::install_question_32x(&name, game)
+                        text::install_question_32x(l, &name, game)
                     } else {
-                        text::install_question(&name, game)
+                        text::install_question(l, &name, game)
                     };
-                    (text::LAUNCH_INSTALL_TITLE, body)
+                    (text::LAUNCH_INSTALL_TITLE.get(l), body)
                 }
                 Dialog::Firmware { request, missing } => (
-                    text::LAUNCH_FIRMWARE_TITLE,
+                    text::LAUNCH_FIRMWARE_TITLE.get(l),
                     format!(
                         "{}\n{}",
-                        text::firmware_question(&request.title, missing),
-                        text::FIRMWARE_NOTE
+                        text::firmware_question(l, &request.title, missing),
+                        text::FIRMWARE_NOTE.get(l)
                     ),
                 ),
-                Dialog::Reinstall { core, .. } => {
-                    (text::LAUNCH_FAILED_TITLE, text::tampered(core.as_str()))
-                }
-                Dialog::Message(m) => (
-                    text::LAUNCH_FAILED_TITLE,
-                    m.shown(lang::of(ui.ctx())).to_owned(),
+                Dialog::Reinstall { core, .. } => (
+                    text::LAUNCH_FAILED_TITLE.get(l),
+                    text::tampered(l, core.as_str()),
                 ),
-                Dialog::Notice(m) => (text::CD32X_TITLE, m.shown(lang::of(ui.ctx())).to_owned()),
+                Dialog::Message(m) => (text::LAUNCH_FAILED_TITLE.get(l), m.shown(l).to_owned()),
+                Dialog::Notice(m) => (text::CD32X_TITLE.get(l), m.shown(l).to_owned()),
                 Dialog::FreeBios { .. }
                 | Dialog::Firmware3 { .. }
                 | Dialog::Custom(_)
@@ -1812,14 +1867,11 @@ impl LibraryUi {
                 | Dialog::ChooseFolder(_)
                 | Dialog::FolderPath { .. }
                 | Dialog::Unclassified(_)
-                | Dialog::ScanErrors(_) => (text::LAUNCH_FAILED_TITLE, String::new()),
-                Dialog::OfferDat => {
-                    let l = lang::of(ui.ctx());
-                    (
-                        text::DAT_OFFER_TITLE.get(l),
-                        text::DAT_OFFER.get(l).to_owned(),
-                    )
-                }
+                | Dialog::ScanErrors(_) => (text::LAUNCH_FAILED_TITLE.get(l), String::new()),
+                Dialog::OfferDat => (
+                    text::DAT_OFFER_TITLE.get(l),
+                    text::DAT_OFFER.get(l).to_owned(),
+                ),
             };
             ui.heading(title);
             // Selectable: an error can be copied into a report (ADR 0023 §1).
@@ -1828,21 +1880,21 @@ impl LibraryUi {
             ui.horizontal(|ui| {
                 let first = match dialog {
                     Dialog::Install { core, game_id, .. } => {
-                        let r = ui.button(text::LAUNCH_INSTALL);
+                        let r = ui.button(text::LAUNCH_INSTALL.get(l));
                         if r.clicked() {
                             choice = Some(Choice::Install(core.clone(), *game_id));
                         }
                         Some(r)
                     }
                     Dialog::Reinstall { core, game_id } => {
-                        let r = ui.button(text::LAUNCH_REINSTALL);
+                        let r = ui.button(text::LAUNCH_REINSTALL.get(l));
                         if r.clicked() {
                             choice = Some(Choice::Install(core.clone(), *game_id));
                         }
                         Some(r)
                     }
                     Dialog::OfferDat => {
-                        let r = ui.button(text::DAT_OFFER_YES.get(lang::of(ui.ctx())));
+                        let r = ui.button(text::DAT_OFFER_YES.get(l));
                         if r.clicked() {
                             choice = Some(Choice::DownloadDat);
                         }
@@ -1862,16 +1914,16 @@ impl LibraryUi {
                 };
                 // Safe default first: « Annuler » / « OK » gets the focus, never the launch.
                 let cancel_label = match dialog {
-                    Dialog::Message(_) | Dialog::Notice(_) => text::OK,
-                    Dialog::OfferDat => text::DAT_OFFER_LATER.get(lang::of(ui.ctx())),
-                    _ => text::LAUNCH_CANCEL,
+                    Dialog::Message(_) | Dialog::Notice(_) => text::OK.get(l),
+                    Dialog::OfferDat => text::DAT_OFFER_LATER.get(l),
+                    _ => text::LAUNCH_CANCEL.get(l),
                 };
                 let cancel = ui.button(cancel_label);
                 if cancel.clicked() {
                     choice = Some(Choice::Close);
                 }
                 if matches!(dialog, Dialog::Firmware { .. })
-                    && ui.button(text::LAUNCH_ANYWAY).clicked()
+                    && ui.button(text::LAUNCH_ANYWAY.get(l)).clicked()
                 {
                     choice = Some(Choice::Launch);
                 }
@@ -1931,40 +1983,51 @@ impl LibraryUi {
         };
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let focus = std::mem::take(&mut self.focus_dialog);
+        let l = lang::of(ctx);
+        let region = info.region.map(|r| text::region_name(l, r));
+        let alternatives: Vec<String> = info
+            .alternatives
+            .iter()
+            .map(|(file, region)| {
+                text::file_with_region(file, region.map(|r| text::region_name(l, r)))
+            })
+            .collect();
         let (title, body, wanted) = match decision {
             FirmwareDecision::FallbackFirstTime {
                 label,
                 wanted,
                 others,
             } => (
-                text::fallback_title(wanted),
-                text::fallback_body(&request.title, Lang::Fr.pick(label), wanted, others),
+                text::fallback_title(l, wanted),
+                text::fallback_body(l, &request.title, l.pick(label), wanted, others),
                 wanted.clone(),
             ),
             FirmwareDecision::WrongHash { wanted, .. } => (
-                text::LAUNCH_FIRMWARE_TITLE.to_owned(),
-                text::wrong_firmware_body(&request.title, wanted),
+                text::LAUNCH_FIRMWARE_TITLE.get(l).to_owned(),
+                text::wrong_firmware_body(l, &request.title, wanted),
                 wanted.clone(),
             ),
             FirmwareDecision::Missing { wanted } => (
                 text::firmware_missing_title(
+                    l,
                     wanted,
                     info.system.as_deref(),
-                    info.region,
+                    region,
                     !info.alternatives.is_empty(),
                 ),
                 text::firmware_missing_body(
+                    l,
                     &request.title,
-                    info.region,
+                    region,
                     wanted,
-                    &info.alternatives,
+                    &alternatives,
                     &info.others_present,
                 ),
                 wanted.clone(),
             ),
             FirmwareDecision::Unreadable { wanted, error } => (
-                text::LAUNCH_FIRMWARE_TITLE.to_owned(),
-                text::unreadable_firmware_body(wanted, error),
+                text::LAUNCH_FIRMWARE_TITLE.get(l).to_owned(),
+                text::unreadable_firmware_body(l, wanted, error),
                 wanted.clone(),
             ),
             FirmwareDecision::Launch => (String::new(), String::new(), String::new()),
@@ -1987,10 +2050,10 @@ impl LibraryUi {
             // Selectable: the path can also be copied with the mouse or Ctrl+C.
             ui.add(egui::Label::new(RichText::new(&dir).monospace()).selectable(true));
             if retried {
-                ui.colored_label(WARNING, text::FIRMWARE_STILL_MISSING);
+                ui.colored_label(WARNING, text::FIRMWARE_STILL_MISSING.get(l));
             }
             if copied {
-                weak(ui, text::PATH_COPIED);
+                weak(ui, text::PATH_COPIED.get(l));
             }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
@@ -2003,31 +2066,31 @@ impl LibraryUi {
                 import = first.clicked();
                 let mut default = first;
                 if !first_time {
-                    let r = ui.button(text::FIRMWARE_RETRY);
+                    let r = ui.button(text::FIRMWARE_RETRY.get(l));
                     retry = r.clicked();
-                    copy = ui.button(text::COPY_PATH).clicked();
+                    copy = ui.button(text::COPY_PATH.get(l)).clicked();
                     if missing {
                         default = r;
                     }
                 }
                 if first_time {
-                    cont = ui.button(text::FALLBACK_CONTINUE).clicked();
+                    cont = ui.button(text::FALLBACK_CONTINUE.get(l)).clicked();
                 }
-                cancel |= ui.button(text::LAUNCH_CANCEL).clicked();
+                cancel |= ui.button(text::LAUNCH_CANCEL.get(l)).clicked();
                 if !first_time {
-                    anyway = ui.button(text::LAUNCH_ANYWAY).clicked();
+                    anyway = ui.button(text::LAUNCH_ANYWAY.get(l)).clicked();
                 }
                 if can_fallback {
-                    use_fallback = ui.button(text::USE_FALLBACK).clicked();
+                    use_fallback = ui.button(text::USE_FALLBACK.get(l)).clicked();
                 }
                 if focus {
                     default.request_focus();
                 }
             });
             if first_time {
-                weak(ui, text::FALLBACK_NOTE);
+                weak(ui, text::FALLBACK_NOTE.get(l));
             } else {
-                weak(ui, text::FIRMWARE_NO_DOWNLOAD);
+                weak(ui, text::FIRMWARE_NO_DOWNLOAD.get(l));
             }
         });
         if import {
@@ -2070,6 +2133,7 @@ impl LibraryUi {
     /// ROM folder choice, folder path (container, no file manager), unclassified files and unread files of
     /// the scan.
     fn folder_dialog(&mut self, ctx: &egui::Context) {
+        let l = lang::of(ctx);
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let focus = std::mem::take(&mut self.focus_dialog);
         let mut close = escape;
@@ -2082,7 +2146,7 @@ impl LibraryUi {
             ui.set_max_width(620.0);
             match dialog {
                 Dialog::ChooseFolder(roots) => {
-                    ui.heading(text::FOLDER_CHOOSE);
+                    ui.heading(text::FOLDER_CHOOSE.get(l));
                     for (i, root) in roots.iter().enumerate() {
                         let r = ui.button(root.display().to_string());
                         if focus && i == 0 {
@@ -2092,7 +2156,7 @@ impl LibraryUi {
                             open = Some(root.clone());
                         }
                     }
-                    close |= ui.button(text::LAUNCH_CANCEL).clicked();
+                    close |= ui.button(text::LAUNCH_CANCEL.get(l)).clicked();
                 }
                 Dialog::FolderPath {
                     path,
@@ -2100,11 +2164,11 @@ impl LibraryUi {
                     container,
                     copied,
                 } => {
-                    ui.heading(text::FOLDER_TITLE);
+                    ui.heading(text::FOLDER_TITLE.get(l));
                     ui.label(if *container {
-                        text::FOLDER_CONTAINER
+                        text::FOLDER_CONTAINER.get(l)
                     } else {
-                        text::FOLDER_NO_MANAGER
+                        text::FOLDER_NO_MANAGER.get(l)
                     });
                     ui.add(
                         egui::Label::new(RichText::new(path.display().to_string()).monospace())
@@ -2112,68 +2176,70 @@ impl LibraryUi {
                     );
                     if *container {
                         match host_hint {
-                            Some(h) => ui.label(text::folder_host(h)),
-                            None => ui.label(text::FOLDER_HOST_UNKNOWN),
+                            Some(h) => ui.label(text::folder_host(l, h)),
+                            None => ui.label(text::FOLDER_HOST_UNKNOWN.get(l)),
                         };
                     }
                     if *copied {
-                        weak(ui, text::PATH_COPIED);
+                        weak(ui, text::PATH_COPIED.get(l));
                     }
                     ui.horizontal(|ui| {
-                        let ok = ui.button(text::OK);
+                        let ok = ui.button(text::OK.get(l));
                         if focus {
                             ok.request_focus();
                         }
                         close |= ok.clicked();
-                        if ui.button(text::COPY_PATH).clicked() {
+                        if ui.button(text::COPY_PATH.get(l)).clicked() {
                             copy = Some(path.display().to_string());
                         }
                     });
                 }
                 Dialog::Unclassified(paths) => {
-                    ui.heading(text::unclassified_title(paths.len()));
-                    ui.label(text::UNCLASSIFIED_HELP);
+                    ui.heading(text::unclassified_title(l, paths.len()));
+                    ui.label(text::UNCLASSIFIED_HELP.get(l));
                     egui::ScrollArea::vertical()
                         .max_height(300.0)
                         .show(ui, |ui| {
                             for p in paths {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(text::unclassified_line(p)).small(),
+                                        RichText::new(text::unclassified_line(l, p)).small(),
                                     )
                                     .selectable(true),
                                 );
                             }
                         });
-                    let ok = ui.button(text::OK);
+                    let ok = ui.button(text::OK.get(l));
                     if focus {
                         ok.request_focus();
                     }
                     close |= ok.clicked();
                 }
                 Dialog::ScanErrors(errors) => {
-                    ui.heading(text::scan_errors_title(errors.total));
-                    ui.label(text::SCAN_ERRORS_HELP);
+                    ui.heading(text::scan_errors_title(l, errors.total));
+                    ui.label(text::SCAN_ERRORS_HELP.get(l));
                     egui::ScrollArea::vertical()
                         .max_height(300.0)
                         .show(ui, |ui| {
                             for line in &errors.lines {
                                 ui.add(
-                                    egui::Label::new(RichText::new(line).small()).selectable(true),
+                                    egui::Label::new(RichText::new(line.shown(l)).small())
+                                        .selectable(true),
                                 );
                             }
                         });
                     let more = errors.total - errors.lines.len();
                     if more > 0 {
-                        weak(ui, text::scan_errors_more(more));
+                        weak(ui, text::scan_errors_more(l, more));
                     }
                     ui.horizontal(|ui| {
-                        let ok = ui.button(text::OK);
+                        let ok = ui.button(text::OK.get(l));
                         if focus {
                             ok.request_focus();
                         }
                         close |= ok.clicked();
-                        crate::copyable::copy_button(ui, &crate::copyable::joined(&errors.lines));
+                        let lines: Vec<&str> = errors.lines.iter().map(|m| m.shown(l)).collect();
+                        crate::copyable::copy_button(ui, &lines.join("\n"));
                     });
                 }
                 _ => close = true,
@@ -2237,8 +2303,7 @@ fn firmware_info(
         .filter(|t| t.variant == FirmwareVariant::Region);
     let region = table
         .and(lf.variant.as_deref())
-        .and_then(DiscRegion::from_key)
-        .map(text::region_name);
+        .and_then(DiscRegion::from_key);
     let mut alternatives: Vec<(&String, &String)> = match table {
         Some(t) if !lf.variant_known => t.files.iter().collect(),
         _ => Vec::new(),
@@ -2252,9 +2317,7 @@ fn firmware_info(
         region,
         alternatives: alternatives
             .into_iter()
-            .map(|(key, file)| {
-                text::file_with_region(file, DiscRegion::from_key(key).map(text::region_name))
-            })
+            .map(|(key, file)| (file.clone(), DiscRegion::from_key(key)))
             .collect(),
         others_present: lf.check.others_present.clone(),
     }

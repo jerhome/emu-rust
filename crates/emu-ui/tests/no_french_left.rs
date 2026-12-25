@@ -114,14 +114,19 @@ fn tokens(source: &str) -> Vec<(usize, Token)> {
     out
 }
 
-/// Placeholders and escapes do not count.
+/// Placeholders count as a word, « x », whatever they hold; escapes do not count.
 fn is_french(text: &str) -> bool {
     let mut plain = String::new();
     let mut depth = 0;
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         match c {
-            '{' => depth += 1,
+            '{' => {
+                if depth == 0 {
+                    plain.push('x');
+                }
+                depth += 1;
+            }
             '}' => depth -= 1,
             '\\' => {
                 chars.next();
@@ -432,6 +437,10 @@ fn kept() { say("Aucun core") }
 mod tests {
     fn f() { say("Aucun jeu"); }
 }
+fn placeholders() {
+    say("from {} to {}; {name}: {e}");
+    say("{name} : {e}");
+}
 "##;
     let (found, tests) = scan_rust(source, Rules::default());
     let found: Vec<_> = found.iter().map(|(l, w)| (*l, w.as_str())).collect();
@@ -447,6 +456,7 @@ mod tests {
             (14, ".fr"),
             (17, r#""lecture impossible""#),
             (22, r#""Aucun core""#),
+            (29, r#""{name} : {e}""#),
         ]
     );
     assert_eq!(tests, BTreeSet::from(["fixtures".to_owned()]));

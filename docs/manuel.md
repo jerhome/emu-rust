@@ -84,10 +84,9 @@ rien n'est garanti pour eux.
 - **Ensuite** emu-rust installe le core, lit ses réglages dans un processus à part (un core qui plante n'emporte pas
   l'application), crée le dossier `roms/<identifiant>/`, scanne et vous dit où déposer vos jeux.
 - **Premier lancement de chaque jeu** : un avertissement « système non testé » ; **Essayer puis lancer** fait un essai
-  de quelques secondes dans un processus à part, sur une copie du jeu. Un jeu en plusieurs fichiers, dans une archive
-  ou de plus de 256 Mio n'est pas essayé : seul l'avertissement s'affiche, à chaque lancement. **Ça marche chez moi**
-  supprime l'avertissement et l'essai pour ce système et ce core (pas l'acceptation du core). L'étiquette « non
-  testé » reste.
+  de quelques secondes dans un processus à part, sur une copie du jeu. Un jeu en plusieurs fichiers, dans une archive ou
+  de plus de 256 Mio n'est pas essayé : seul l'avertissement s'affiche, à chaque lancement. **Ça marche chez moi**
+  supprime l'avertissement et l'essai pour ce système et ce core (pas l'acceptation du core).
 - **Réglages > Systèmes non testés** : nom, extensions, cores (l'ordre compte), numéros ScreenScraper et IGDB, fichiers
   système à ne plus signaler, **Recalculer depuis le core** (relit les extensions du core),
   **Chercher la base d'identification** (au plus trois requêtes, par le nom libretro de la machine ;
