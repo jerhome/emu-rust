@@ -839,7 +839,7 @@ pub fn discs_clear_question(discs: u32, bytes: u64) -> String {
         n => format!("{n} CD extraits"),
     };
     format!(
-        "Supprimer {what} et libérer {} ? Vos archives et vos sauvegardes ne sont pas touchées ; un CD supprimé est \
+        "Supprimer {what} et libérer jusqu'à {} ? Vos archives et vos sauvegardes ne sont pas touchées ; un CD supprimé est \
          extrait de nouveau quand vous y rejouez.",
         disc_space(bytes)
     )
@@ -906,8 +906,8 @@ pub const ARCHIVE_CACHE_LABEL: &str = "Cache d'extraction (place maximale des co
 pub fn archive_cache_note(min_mb: u64) -> String {
     format!(
         "Au-delà, des copies sont supprimées, les moins récemment utilisées d'abord, puis refaites au besoin : les CD \
-         extraits, sauf pendant leur partie, et les copies non modifiées tirées d'un .7z. Les copies qui portent une \
-         progression ne sont jamais supprimées. Minimum : {}.",
+         extraits, sauf pendant leur partie ou si leur dossier contient un fichier ajouté à la main, et les copies non \
+         modifiées tirées d'un .7z. Les copies qui portent une progression ne sont jamais supprimées. Minimum : {}.",
         archive_cache_size(min_mb)
     )
 }

@@ -126,7 +126,7 @@ pub(super) struct Preparation {
 }
 
 /// Removes the presses of Enter and Space as long as one of them is still down since the window opened.
-fn swallow_held_keys(ctx: &egui::Context, keys_held: &mut bool) {
+pub(super) fn swallow_held_keys(ctx: &egui::Context, keys_held: &mut bool) {
     if *keys_held {
         let press = [Key::Enter, Key::Space];
         *keys_held = ctx.input_mut(|i| {

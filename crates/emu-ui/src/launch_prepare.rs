@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use emu_assets::cores::{CoreId, CoreInfo};
+use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
 use emu_library::{DiscRegion, LibraryError};
 use emu_runtime::{
     ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MediaPolicy, PrepareOptions,
@@ -18,7 +18,8 @@ use crate::app::{launch_text, with_default_start};
 use crate::archived_disc::{DiscFailure, DiscPreparer, FoundDisc};
 use crate::computer::dos;
 use crate::content::{
-    content_spec, direct_rules, has_7z_ext, has_zip_ext, is_m3u, playlist_lists_7z, with_launch,
+    LaunchRefusal, content_spec, direct_rules, has_7z_ext, has_zip_ext, is_m3u, playlist_lists_7z,
+    with_launch,
 };
 use crate::game_identity::{ResolvedGame, resolve_game_with};
 use crate::game_options::{GameOptions, LoadedGameOptions};
@@ -492,6 +493,7 @@ fn prepare_disc_with(
     let files = std::slice::from_ref(&archive);
     let hidden = text::HiddenFolders::for_files(&options.dirs, &options.config, files);
     let prepare = prepare_options(&options.dirs, &options.config);
+    let mut over_limit_said = false;
     let probed = match (preparer.find)(&archive, &prepare, cancel) {
         Ok(FoundDisc::None) => return Ok(DiscPreparation::NotADisc),
         Ok(FoundDisc::Extracted(probed)) => Ok(probed),
@@ -499,6 +501,7 @@ fn prepare_disc_with(
             notice(DiscNotice::Extracting { bytes: offer.bytes });
             if let Some(bytes) = offer.over_limit {
                 notice(DiscNotice::OverLimit { bytes });
+                over_limit_said = true;
             }
             let mut report = throttled(|p| progress(p.done, p.total));
             (preparer.extract)(&archive, &prepare, &mut report, cancel)
@@ -519,13 +522,32 @@ fn prepare_disc_with(
             return Err(text::display_message(&why, &hidden));
         }
     };
+    // Only the extraction may find the cache too full: the offer was an estimate.
+    if let Some(bytes) = probed.over_limit.filter(|_| !over_limit_said) {
+        notice(DiscNotice::OverLimit { bytes });
+    }
+    let prefs = crate::cores_ui::preferences(&options.config.cores);
+    if is_of_another_console(options, &prefs, &core, probed.disc.content()) {
+        let why = text::archive_refused(files, LaunchRefusal::ForeignDisc.message());
+        return Err(text::display_message(&why, &hidden));
+    }
+    let needs_32x = probed.needs_32x
+        || (name_says_32x(&archive, probed.disc.content())
+            && cd_consoles(options, &prefs, &core)
+                .iter()
+                .any(|id| id == "megacd"));
     if options.game_system.is_none() {
-        let prefs = crate::cores_ui::preferences(&options.config.cores);
         options.game_system =
             crate::launch_firmware::content_database(&prefs, &core, Some(probed.disc.content()));
     }
-    // The 32X mark and the region of the header come with the probe of the CD (design v8.1 §9.3.7, steps 5 and 6).
-    settle_disc(options, archive, probed.disc, false, None, notice);
+    settle_disc(
+        options,
+        archive,
+        probed.disc,
+        needs_32x,
+        probed.region,
+        notice,
+    );
     Ok(DiscPreparation::Ready)
 }
 
@@ -546,15 +568,53 @@ fn disc_candidate(options: &LaunchOptions) -> Option<(PathBuf, CoreId)> {
     if prefs.folder_policy(&core).is_some() {
         return None;
     }
-    let consoles = emu_library::systems();
-    let plays_cds = prefs.systems().any(|(db, cores)| {
-        cores.contains(&core)
-            && options.game_system.as_deref().is_none_or(|own| own == db)
-            && consoles
-                .iter()
-                .any(|s| s.disc && !s.is_custom() && s.core_key() == db)
-    });
+    let plays_cds = !cd_consoles(options, &prefs, &core).is_empty();
     plays_cds.then(|| (archive.clone(), core))
+}
+
+/// The ids of the consoles with CDs that `core` plays; with `options.game_system`, that one only.
+fn cd_consoles(options: &LaunchOptions, prefs: &CorePreferences, core: &CoreId) -> Vec<String> {
+    let played = |database: &str| {
+        options
+            .game_system
+            .as_deref()
+            .is_none_or(|own| own == database)
+            && prefs
+                .systems()
+                .any(|(db, cores)| db == database && cores.contains(core))
+    };
+    emu_library::systems()
+        .iter()
+        .filter(|s| s.disc && !s.is_custom() && played(s.core_key()))
+        .map(|s| s.id.to_string())
+        .collect()
+}
+
+/// The rule of the library: the header names a known console, and not one of this launch. An unreadable or unknown
+/// header refuses nothing.
+fn is_of_another_console(
+    options: &LaunchOptions,
+    prefs: &CorePreferences,
+    core: &CoreId,
+    disc: &Path,
+) -> bool {
+    let Some(info) = emu_library::disc_info(disc).ok().flatten() else {
+        return false;
+    };
+    let found = info.format.system_id();
+    !cd_consoles(options, prefs, core)
+        .iter()
+        .any(|id| id == found)
+}
+
+/// A `.chd` is never read: its name, or that of its archive, says that it is a 32X one.
+fn name_says_32x(archive: &Path, disc: &Path) -> bool {
+    disc.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("chd"))
+        && [archive, disc].iter().any(|path| {
+            path.file_stem()
+                .is_some_and(|s| emu_library::name_needs_32x(&s.to_string_lossy()))
+        })
 }
 
 /// Hands the extracted CD to the launch.

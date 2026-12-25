@@ -1007,7 +1007,11 @@ fn the_extracted_cds_are_deleted_from_the_settings_after_a_confirmation() {
     let mut r = rig();
     r.open_settings();
     assert!(r.drawn.contains("CD extraits : 0 (0 Mo)"), "{}", r.drawn);
-    for part in ["Archives\n", "des CD extraits"] {
+    for part in [
+        "Archives\n",
+        "des CD extraits",
+        "un fichier ajouté à la main",
+    ] {
         assert!(r.drawn.contains(part), "{part}: {}", r.drawn);
     }
     r.click(CLEAR);
@@ -1019,7 +1023,7 @@ fn the_extracted_cds_are_deleted_from_the_settings_after_a_confirmation() {
     assert!(r.drawn.contains("CD extraits : 2 (4 Mo)"), "{}", r.drawn);
     let asked = |r: &Rig| {
         r.drawn
-            .contains("Supprimer 2 CD extraits et libérer 4 Mo ?")
+            .contains("Supprimer 2 CD extraits et libérer jusqu'à 4 Mo ?")
     };
 
     // « Annuler » has the focus, and Échap does the same without leaving the page. Then the button has it again.
@@ -1071,6 +1075,42 @@ fn a_cd_in_use_is_kept_and_explained() {
     );
     assert!(r.drawn.contains("CD extraits : 1 (2 Mo)"), "{}", r.drawn);
     assert!(cd_of(&played).1.is_file());
+}
+
+/// Enter kept down on the button asks, and nothing more: its repetitions would press « Annuler », then ask again.
+#[test]
+fn a_held_key_does_not_answer_the_question_of_the_deletion() {
+    let mut r = rig();
+    drop(extract_one(&mut r, "Dune", 1_200_000));
+    r.open_settings();
+    // The focus is back on the button.
+    r.click(CLEAR);
+    r.key(Key::Escape);
+    r.frame(Vec::new());
+    let press = || Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    for held in 0..6 {
+        r.frame(vec![press()]);
+        r.frame(Vec::new());
+        assert!(r.drawn.contains("libérer jusqu'à"), "{held}: {}", r.drawn);
+    }
+    r.frame(vec![Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    // Released, the same key answers: « Annuler » has the focus.
+    r.key(Key::Enter);
+    r.frame(Vec::new());
+    assert!(!r.drawn.contains("libérer jusqu'à"), "{}", r.drawn);
+    assert_eq!(r.extracted().len(), 1);
 }
 
 /// Not an error: the `.sbi` cannot be extracted again.

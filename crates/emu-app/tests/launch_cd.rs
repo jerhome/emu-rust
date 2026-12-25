@@ -29,14 +29,17 @@ struct Run {
 }
 
 fn setup(track: &[u8]) -> Run {
+    setup_for("genesis_plus_gx", track)
+}
+
+fn setup_for(name: &str, track: &[u8]) -> Run {
     let dir = test_dir::TestDir::new();
     let data = dir.path().join("data");
     let roms = dir.path().join("collection");
     fs::create_dir_all(&roms).unwrap();
-    let core = dir.path().join(format!(
-        "genesis_plus_gx_libretro{}",
-        std::env::consts::DLL_SUFFIX
-    ));
+    let core = dir
+        .path()
+        .join(format!("{name}_libretro{}", std::env::consts::DLL_SUFFIX));
     fs::copy(mock_core::build(Variant::Default), &core).unwrap();
     let archive = roms.join("Dune.7z");
     let sheet: &[u8] = b"FILE \"Dune.bin\" BINARY\r\n  TRACK 01 MODE1/2352\r\n";
@@ -158,4 +161,18 @@ fn ctrl_c_during_the_extraction_of_a_cd_leaves_no_incomplete_cd() {
     assert_eq!(wait(child).code(), Some(130), "{rest}");
     assert!(!rest.contains("ERROR"), "not an error: {rest}");
     assert_eq!(run.cached(), Vec::<String>::new());
+}
+
+#[test]
+fn a_32x_cd_is_said_to_another_core_than_picodrive() {
+    let mut track = vec![0; 60 * 2048];
+    track[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
+    let boot = b"32X Initial Program";
+    track[45 * 2048..][..boot.len()].copy_from_slice(boot);
+    for (core, warned) in [("picodrive", false), ("genesis_plus_gx", true)] {
+        let run = setup_for(core, &track);
+        let said = run.said();
+        assert_eq!(said.contains("seul le core picodrive"), warned, "{said}");
+        assert_eq!(run.cached(), ["Dune.bin", "Dune.cue"], "{said}");
+    }
 }

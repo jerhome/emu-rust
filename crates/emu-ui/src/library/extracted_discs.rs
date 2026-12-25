@@ -4,6 +4,7 @@
 use egui::Ui;
 use emu_runtime::{DiscsCleared, DiscsUsage, clear_extracted_discs, extracted_discs};
 
+use super::prepare::swallow_held_keys;
 use super::worker::Task;
 use super::{LibraryUi, notify, text, weak};
 
@@ -19,6 +20,8 @@ pub(super) struct State {
     measuring: Option<Task<(), DiscsUsage>>,
     clearing: Option<Task<(), Cleared>>,
     asking: bool,
+    /// The question just opened or closed: Enter and Space held since would answer it, or ask it again.
+    keys_held: bool,
     /// Gives the focus to « Annuler », or back to the button that asked.
     focus: bool,
     message: Option<String>,
@@ -29,6 +32,7 @@ impl State {
     pub(super) fn open(&mut self) {
         self.stale = true;
         self.asking = false;
+        self.keys_held = false;
         self.focus = false;
         self.message = None;
     }
@@ -36,6 +40,7 @@ impl State {
     /// « Annuler » or Échap; `false`: nothing was asked.
     pub(super) fn refuse(&mut self) -> bool {
         self.focus |= self.asking;
+        self.keys_held |= self.asking;
         std::mem::take(&mut self.asking)
     }
 
@@ -49,6 +54,7 @@ impl State {
         } else {
             self.message = None;
             self.asking = true;
+            self.keys_held = true;
             self.focus = true;
         }
     }
@@ -108,6 +114,7 @@ impl LibraryUi {
         self.poll_extracted_discs(ui.ctx());
         let capture = self.capture;
         let state = &mut self.extracted_discs;
+        swallow_held_keys(ui.ctx(), &mut state.keys_held);
         let usage = state.usage;
         ui.label(usage.map_or_else(
             || text::DISCS_MEASURING.to_owned(),
