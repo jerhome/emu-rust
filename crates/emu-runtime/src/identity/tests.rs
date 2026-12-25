@@ -1523,7 +1523,15 @@ fn snapshot(fx: &Fx) -> BTreeMap<PathBuf, (Option<Vec<u8>>, SystemTime)> {
         for e in fs::read_dir(&dir).unwrap() {
             let path = e.unwrap().path();
             let meta = fs::metadata(&path).unwrap();
-            let data = meta.is_file().then(|| fs::read(&path).unwrap());
+            // Windows refuses to read a locked file through another handle: the length of a lock file, which is
+            // never written, stands for its content.
+            let data = meta.is_file().then(|| {
+                if path.extension().is_some_and(|e| e == "lock") {
+                    meta.len().to_le_bytes().to_vec()
+                } else {
+                    fs::read(&path).unwrap()
+                }
+            });
             if meta.is_dir() {
                 dirs.push(path.clone());
             }

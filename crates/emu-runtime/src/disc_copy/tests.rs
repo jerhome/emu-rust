@@ -1290,7 +1290,8 @@ fn all_the_cds_go_except_those_in_use() {
     for name in [
         "notes",
         ".0A0A0A0A-5.new-7",
-        ".0a0a0a0a-5.new-7",
+        // Not `0a0a0a0a`: where the case is ignored, it would be the folder above.
+        ".0d0d0d0d-5.new-7",
         ".0a0a0a0a-5.evicted-7-0",
         ".0b0b0b0b-6.new-7",
     ] {
