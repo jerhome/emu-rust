@@ -63,7 +63,7 @@ pub(crate) fn resolve_game_with(
         ) {
             Ok(copied) => copied,
             Err(e) => {
-                tracing::warn!("game options not taken over: {e}");
+                tracing::warn!("game options not carried over: {e}");
                 false
             }
         };

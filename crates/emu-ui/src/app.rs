@@ -232,7 +232,7 @@ impl Restart {
                     }
                     if let Err(e) = std::fs::write(marker, b"") {
                         tracing::warn!(
-                            "marker against taking a memory card again not written: {e}"
+                            "marker that keeps a memory card from being copied again not written: {e}"
                         );
                     }
                 }
@@ -1369,7 +1369,7 @@ impl App {
                 self.overlay.set_notice(text::disk_adopted(name));
             }
             Some(Err(e)) => {
-                tracing::warn!("copy {name} not taken back: {e}");
+                tracing::warn!("copy {name} not put back in the list: {e}");
                 self.overlay
                     .set_notice(self.for_user(&text::disk_error(&e)));
             }

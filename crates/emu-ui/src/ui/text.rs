@@ -505,11 +505,11 @@ pub const DOS_CHANGE_PROGRAM_DONE: Tr = Tr::new(
 );
 pub const DOS_RESET: Tr = Tr::new(
     "Réinitialiser les modifications du jeu…",
-    "Reset the changes made to the game…",
+    "Undo all changes made to the game…",
 );
 pub const DOS_RESET_TITLE: Tr = Tr::new(
     "Réinitialiser les modifications du jeu",
-    "Reset the changes made to the game",
+    "Undo all changes made to the game",
 );
 pub const DOS_RESET_CONFIRM: Tr = Tr::new(
     "Les sauvegardes de ce jeu, ses réglages (SETUP), le programme de démarrage \
@@ -517,7 +517,7 @@ pub const DOS_RESET_CONFIRM: Tr = Tr::new(
                                      d'origine ne sont pas touchés. Le jeu redémarre.",
     "The saves of this game, its settings (SETUP), the chosen startup program and the controller mappings will be erased. Your original files are not touched. The game restarts.",
 );
-pub const DOS_RESET_YES: Tr = Tr::new("Oui, tout réinitialiser", "Yes, reset everything");
+pub const DOS_RESET_YES: Tr = Tr::new("Oui, tout réinitialiser", "Yes, undo everything");
 pub const DOS_SOUNDFONT_HINT: Tr = Tr::new(
     "Musique MIDI : installez le SoundFont libre GeneralUser GS (32 Mo) depuis l'écran Cores de la bibliothèque, \
      ou importez des ROM MT-32, puis redémarrez le jeu.",
@@ -629,7 +629,7 @@ pub const DISKS_RESET_CONFIRM: Tr = Tr::new(
                                        sauvegarde créées par le core, seront effacées et le jeu redémarré depuis \
                                        vos fichiers d'origine, qui ne sont jamais modifiés. Les sauvegardes d'état faites avant \
                                        ne pourront plus être chargées. Confirmer ?",
-    "The working copies (with the progress saved on the disks), added disks included, and the save disks created by the core will be erased, and the game will restart from your original files, which are never modified. The states saved before this can no longer be loaded. Confirm?",
+    "The working copies (with the progress saved on the disks), added disks included, and the save disks created by the core will be erased, and the game will restart from your original files, which are never modified. You will no longer be able to load the states saved before this. Confirm?",
 );
 pub const DISKS_RESET_YES: Tr = Tr::new("Oui, réinitialiser", "Yes, reset");
 pub const DISKS_HINT: Tr = Tr::new(
@@ -1171,7 +1171,7 @@ pub fn disc_over_limit(bytes: u64) -> Message {
         tr!(
             l,
             "Le cache dépassera sa limite : il occupera {}, les autres copies sont à garder.",
-            "The cache will go over its limit: it will take {}, the other copies must be kept.",
+            "The cache will exceed its limit: it will take {}, the other copies have to be kept.",
             in_mb(l, bytes)
         )
     })
@@ -1183,7 +1183,7 @@ pub fn copies_over_limit(total: u64, limit: u64) -> Message {
         tr!(
             l,
             "Les copies à garder dépassent la place prévue ({} sur {}) : augmentez le cache dans les Réglages.",
-            "The copies to keep take more than the planned space ({} of {}): increase the cache in Settings.",
+            "The copies to keep take up more than the space allowed ({} of {}): increase the cache in Settings.",
             in_mb(l, total),
             in_mb(l, limit)
         )
@@ -1379,7 +1379,7 @@ fn known_reason(l: Lang, e: &emu_runtime::RuntimeError) -> Result<String, String
             return Err(tr!(
                 l,
                 "suppression de {} refusée : rien n'a été supprimé.",
-                "{} may not be deleted: nothing was deleted.",
+                "deletion of {} refused: nothing was deleted.",
                 shown_file_name(path)
             ));
         }
@@ -1432,13 +1432,13 @@ pub(crate) fn dos_archive_failed(archive: &str, e: &emu_runtime::RuntimeError) -
                     tr!(
                         l,
                         "le fichier « {entry} » a un nom impossible (caractère comme « : »).",
-                        "the file \"{entry}\" has an impossible name (a character such as \":\")."
+                        "the file \"{entry}\" has a name that cannot be used (a character such as \":\")."
                     )
                 } else {
                     tr!(
                         l,
                         "le fichier « {entry} » a le même nom qu'un autre, aux majuscules près.",
-                        "the file \"{entry}\" has the same name as another one, but for the capitals."
+                        "the file \"{entry}\" has the same name as another one, except for uppercase and lowercase."
                     )
                 }
             })
@@ -1618,7 +1618,7 @@ pub const STATE_LOAD_YES: Tr = Tr::new("Oui, charger", "Yes, load");
 pub const STATE_OTHER_DISKS: Tr = Tr::new(
     "Cet état a été fait avant la version 8.1 : le charger peut faire écrire le jeu \
                                      sur d'autres disquettes que celles de la partie, même celles d'un autre jeu.",
-    "This state was made before version 8.1: loading it may make the game write to other disks than the ones in use, even those of another game.",
+    "This state was made before version 8.1: loading it may make the game write to disks other than the ones in use, even those of another game.",
 );
 
 fn state_doubts(l: Lang, doubts: StateDoubts, has_disks: bool) -> String {
@@ -1677,10 +1677,10 @@ pub const DISKS_CLEAN_INTRO: Tr = Tr::new(
     "Fichiers du dossier des copies que rien n'utilise (anciennes versions, \
                                      disquettes oubliées). Une copie peut contenir une disquette de \
                                      sauvegarde : rien n'est supprimé sans votre choix.",
-    "Files in the folder of the copies that nothing uses (old versions, forgotten disks). A copy may contain a save disk: nothing is deleted unless you choose it.",
+    "Unused files in the folder of the copies (old versions, forgotten disks). A copy may contain a save disk: nothing is deleted unless you choose it.",
 );
 pub const DISKS_CLEAN_NONE: Tr = Tr::new("Aucune copie inutilisée.", "No unused copy.");
-pub const DISKS_ADOPT: Tr = Tr::new("Reprendre", "Take back");
+pub const DISKS_ADOPT: Tr = Tr::new("Reprendre", "Put back in the list");
 pub const DISKS_CLEAN_YES: Tr = Tr::new("Oui, supprimer", "Yes, delete");
 pub const STALE_PLAYLIST: Tr = Tr::new("ancienne liste .m3u", "old .m3u list");
 

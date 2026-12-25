@@ -114,7 +114,7 @@ fn list(manager: &CoreManager) {
         println!("{}  {version}{update}", core.id);
     }
     if manager.catalog().is_none() {
-        println!("(catalog not checked: --refresh-cores to know about updates)");
+        println!("(catalog not checked: use --refresh-cores to check for updates)");
     }
 }
 
@@ -139,7 +139,7 @@ fn describe(status: &FirmwareStatus) -> String {
     let state = match &status.state {
         FirmwareState::Ok => "present".to_owned(),
         FirmwareState::Missing => "missing".to_owned(),
-        FirmwareState::WrongHash { .. } => "unexpected hash".to_owned(),
+        FirmwareState::WrongHash { .. } => "wrong hash".to_owned(),
         FirmwareState::Unverified => "present (cannot be verified)".to_owned(),
         FirmwareState::Free { label } => format!("free BIOS: {}", label.en),
         FirmwareState::Unreadable(e) => format!("unreadable: {e}"),
@@ -151,7 +151,7 @@ fn describe(status: &FirmwareStatus) -> String {
 
 fn fallback_text(label: &str) -> String {
     format!(
-        "missing: {label} used instead (limited compatibility, original recommended; not blocking)"
+        "missing: {label} used instead (limited compatibility, original recommended; games can still be launched)"
     )
 }
 
@@ -242,7 +242,7 @@ fn describe_required(line: &RequiredLine) -> String {
     let state = match &check.state {
         FirmwareState::Ok => "present".to_owned(),
         FirmwareState::Missing => "missing".to_owned(),
-        FirmwareState::WrongHash { .. } => "unexpected hash".to_owned(),
+        FirmwareState::WrongHash { .. } => "wrong hash".to_owned(),
         FirmwareState::Unverified => "present (cannot be verified)".to_owned(),
         FirmwareState::Free { label } => format!("free BIOS: {}", label.en),
         FirmwareState::Unreadable(e) => format!("unreadable: {e}"),
@@ -424,7 +424,7 @@ fn list_required(dirs: &DataDirs) {
                 "model"
             };
             println!(
-                "{system} ({}): files expected per {per}",
+                "{system} ({}): files expected for each {per}",
                 cores_list.join(", ")
             );
             for (file, models) in by_file {
