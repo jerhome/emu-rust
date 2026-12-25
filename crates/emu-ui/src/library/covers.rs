@@ -977,7 +977,7 @@ impl CoverProvider for Covers {
             return Some(text::COVERS_UNAVAILABLE.into());
         }
         if self.status.offline {
-            Some(text::COVERS_OFFLINE.into())
+            Some(Message::new(text::covers_offline))
         } else if self.status.no_source {
             Some(text::COVERS_NO_SOURCE.into())
         } else if self.status.queued > 0 {

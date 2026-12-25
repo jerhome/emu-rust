@@ -427,8 +427,9 @@ pub fn target_same(l: Lang, name: &str) -> String {
 pub fn target_other(l: Lang, name: &str) -> String {
     tr!(
         l,
-        "{name} : un autre fichier existe déjà sous ce nom (conservé sauf si vous choisissez « Remplacer »)",
-        "{name}: another file already has this name (kept unless you choose \"Replace\")"
+        "{name} : un autre fichier existe déjà sous ce nom (conservé sauf si vous choisissez « {} »)",
+        "{name}: another file already has this name (kept unless you choose \"{}\")",
+        IMPORT_REPLACE.get(l)
     )
 }
 
@@ -855,6 +856,12 @@ pub fn accept_body(l: Lang, core: &str) -> String {
         crate::ui::text::sanitize_core_line(core)
     )
 }
+
+/// Ends [`add_failed_probe`], like a cause.
+pub const ADD_NO_SHEET: Tr = Tr::new(
+    "fiche du core introuvable.",
+    "information of the core not found.",
+);
 
 pub fn add_failed_probe(l: Lang, why: &str) -> String {
     tr!(

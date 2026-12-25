@@ -124,10 +124,14 @@ pub const COVERS_ENABLE: Tr = Tr::new(
     "Activer le téléchargement des jaquettes",
     "Turn on the download of covers",
 );
-pub const COVERS_OFFLINE: Tr = Tr::new(
-    "Jaquettes : hors ligne (cache seulement). Réglages › Rechercher à nouveau pour réessayer.",
-    "Covers: offline (cache only). Settings › Search again to retry.",
-);
+pub fn covers_offline(l: Lang) -> String {
+    tr!(
+        l,
+        "Jaquettes : hors ligne (cache seulement). Pour réessayer : Réglages › « {} ».",
+        "Covers: offline (cache only). To retry: Settings › \"{}\".",
+        COVERS_RETRY.get(l)
+    )
+}
 pub const COVERS_NO_SOURCE: Tr = Tr::new(
     "Jaquettes : aucune source utilisable (sources désactivées ou identifiants refusés).",
     "Covers: no usable source (sources turned off or credentials refused).",

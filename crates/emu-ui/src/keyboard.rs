@@ -280,7 +280,7 @@ impl PadStyle {
         let line = |l| {
             map.bindings()
                 .iter()
-                .map(|(k, p, b)| format!("J{}:{:?}={}", p + 1, k, self.button_name(l, *b)))
+                .map(|(k, p, b)| format!("P{}:{:?}={}", p + 1, k, self.button_name(l, *b)))
                 .collect::<Vec<_>>()
                 .join(" ")
         };

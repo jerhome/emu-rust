@@ -313,7 +313,7 @@ impl CoresUi {
         };
         let Some(info) = self.manager.as_ref().and_then(|m| m.info(&core)) else {
             return self.back_to_list(Some(Message::new(|l| {
-                text::add_failed_probe(l, "information of the core not found.")
+                text::add_failed_probe(l, text::ADD_NO_SHEET.get(l))
             })));
         };
         let now = std::time::SystemTime::now()

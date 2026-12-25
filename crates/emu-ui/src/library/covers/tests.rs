@@ -463,7 +463,7 @@ fn status_lines() {
     }))
     .unwrap();
     covers.poll(&ctx);
-    assert_eq!(covers.status(), Some(text::COVERS_OFFLINE.into()));
+    assert_eq!(covers.status(), Some(Message::new(text::covers_offline)));
     tx.send(Reply::Status(WorkerStatus {
         queued: 3,
         ..WorkerStatus::default()
