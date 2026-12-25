@@ -74,11 +74,11 @@ rien n'est garanti pour eux.
 - **Ajouter** : sur l'écran **Cores**, après **Vérifier les mises à jour**, cliquez
   **Ajouter un système non testé…**. La liste montre les émulateurs non expérimentaux (**Tout afficher** ajoute les
   moteurs de jeu et les cores expérimentaux) et se filtre par machine. Les cores grisés disent pourquoi : rendu
-  matériel (prévu en 9.0), disques seulement (prévu en 8.4), arcade (prévu en 8.6). Une machine déjà prise en charge
+  matériel (prévu en 9.0), disques seulement (prévu en 8.4), arcade (prévu en 8.5). Une machine déjà prise en charge
   par emu-rust n'est pas proposée.
 - **La fiche** d'un core liste ses machines (une case chacune), sa licence, les fichiers système qu'il annonce
   (jamais téléchargés : **Importer un BIOS…** range les vôtres) et ses avertissements (expérimental, clavier complet
-  prévu en 8.5, pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une
+  prévu en 8.6, pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une
   seule fois par core : il peut contenir des fichiers système d'origine dont le statut n'est pas vérifié. Usage
   personnel seulement.
 - **Ensuite** emu-rust installe le core, lit ses réglages dans un processus à part (un core qui plante n'emporte pas
