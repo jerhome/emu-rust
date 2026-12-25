@@ -2,7 +2,7 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.1.1] - Non publié
+## [8.1.1] - 2026-12-25
 
 CD de console archivés (#22). Guide d'essai : `docs/guide-essai-8.1.1.md`. La base de la bibliothèque reste au schéma v8
 (aucune migration) ; un scan fait ensuite par une 8.1.0 ou plus ancienne retire les CD archivés de la bibliothèque, avec
@@ -26,20 +26,19 @@ leurs favoris, leur historique de jeu et leurs jaquettes, sans toucher aux fichi
   si le jeu a une sauvegarde d'état : elle se recharge une fois le CD réextrait. Les disquettes gardent leur protection.
 - **Rangement** : une archive à plusieurs CD, ou des pistes sans leur `.cue`, reste en place, car elle n'est pas jouable.
 
+### Corrigé
+
+- « Annuler » répond de nouveau à Entrée et à la manette pendant la préparation d'un `.7z`.
+- **Bandeau « Fichiers d'origine » de la bibliothèque** : il ne demande plus que le fichier utile au jeu sélectionné,
+  au lieu de tous ceux que le core connaît. Pour l'Amiga, c'est le Kickstart du modèle avec lequel le jeu sera lancé
+  (options du jeu, réglages, nom du fichier) : un jeu A500 dont le Kickstart est présent n'affiche plus rien. Même
+  règle pour la PlayStation et la 3DO, selon la région du jeu ; si elle est inconnue, un seul BIOS présent suffit (#21).
+
 ### Limites connues
 
 - Pas de changement de disque en jeu pour des CD archivés : un jeu en plusieurs CD donne un jeu par archive.
 - La marque 32X n'est pas cherchée dans un `.chd` : la mettre à la main (clic droit).
 - Des pistes aux noms japonais, archivées sur un Mac, peuvent être déclarées absentes.
-
-### Corrigé
-
-- « Annuler » répond de nouveau à Entrée et à la manette pendant la préparation d'un `.7z`.
-
-- **Bandeau « Fichiers d'origine » de la bibliothèque** : il ne demande plus que le fichier utile au jeu sélectionné,
-  au lieu de tous ceux que le core connaît. Pour l'Amiga, c'est le Kickstart du modèle avec lequel le jeu sera lancé
-  (options du jeu, réglages, nom du fichier) : un jeu A500 dont le Kickstart est présent n'affiche plus rien. Même
-  règle pour la PlayStation et la 3DO, selon la région du jeu ; si elle est inconnue, un seul BIOS présent suffit (#21).
 
 ## [8.1.0] - 2026-12-25
 

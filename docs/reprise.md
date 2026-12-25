@@ -4,7 +4,7 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-25 — v8.1.0 publiée, essai réel fait
+## État au 2026-12-25 — v8.1.1, essai réel fait
 
 - **Essai réel fait sur le Mac** (fiche <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc>, bilan dans le #19) : aucun
   défaut lié au `.7z`. **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.0`.
@@ -29,8 +29,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
       s'ils ralentissent.
   - **#22, code terminé le 2026-12-25** : CD Mega CD, PlayStation et 3DO en `.zip` ou `.7z`, reconnus sans extraction puis
     extraits au lancement. Contrat et décisions de l'utilisateur : `docs/design/v8.1-archives-7z.md` §9.3 (§9.3.13).
-    Relu lot par lot puis en entier (`code-review`, opus), sans bloquant. **Reste** : essai réel
-    (`docs/guide-essai-8.1.1.md`), puis accord de l'utilisateur pour la fusion dans `main` et le tag `v8.1.1`.
+    Relu lot par lot puis en entier (`code-review`, opus), sans bloquant. Guide d'essai :
+    `docs/guide-essai-8.1.1.md`.
   - **Dettes du #22** (notées, aucun ticket pour le moment : choix de l'utilisateur) :
     - fichiers cachés du Finder (`__MACOSX/`, `._x`) : ignorés pour les CD seulement ; cartouches, disquettes et jeux DOS
       archivés peuvent être gênés (vu dans le code, pas essayé) ;
@@ -42,8 +42,12 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - « FILE NOT FOUND » sur Maniac Mansion C64 : mauvaise face insérée, pas un défaut (utilisateur, 2026-12-25).
 - Maniac Mansion Amiga ne démarre pas sur le Mac, en `.7z` comme décompressé : pas un défaut du `.7z`.
 - **v8.1.0 publiée** le 2026-12-25 (tag sur 88d1234, posé par l'utilisateur), CI verte ; #19 et #14 fermés.
-- **Suite** : essai réel de la 8.1.1 (fiche <https://claude.ai/artifact/TDqmSkRwaZznrKVVY1BsJB>, base `essais`, f01 à f11 ; ne pas y
-  écrire ; build `fded20f`), puis livraison. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
+- **Essai réel de la 8.1.1 fait sur le Mac le 2026-12-25** (build `fded20f`, Dune Mega CD en `.7z`) : extraction, jeu à la
+  manette Super Nintendo, deuxième partie sans question, état rechargé après « Supprimer les CD extraits » et réextraction :
+  OK. Pas essayé : CD 32X, PlayStation et 3DO archivés, Windows.
+- **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.1`, posé une fois la CI de `main` verte.
+- **Suite** : version suivante, 8.2 (ticket #23, `needs-triage`). `~/7z-essai-81` et les copies `emu-rust-wt81*` d'OVH sont à
+  supprimer (garder les jeux et cores de `-assets/tests` s'ils servent encore).
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 
