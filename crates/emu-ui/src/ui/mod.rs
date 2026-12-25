@@ -628,7 +628,7 @@ pub fn show(ctx: &Context, overlay: &mut Overlay, data: &UiData<'_>) -> Vec<UiAc
                 }
             }
             Screen::Journal => {
-                screen_window(ctx, text::LOG_TITLE, |ui, max_height| {
+                screen_window(ctx, text::LOG_TITLE.get(lang::of(ctx)), |ui, max_height| {
                     ui.set_height(max_height.min(460.0));
                     // Escape goes through `Overlay::back` (menu key), like every sub-screen.
                     if overlay.log_panel.show(ui, false) == Some(log_panel::LogEvent::Close) {
@@ -716,7 +716,7 @@ fn locked_banner(
     ui.colored_label(crate::theme::WARN, text::CONFIG_LOCKED.get(l));
     if overlay.confirm_unlock {
         ui.horizontal(|ui| {
-            ui.label(text::UNLOCK_CONFIRM);
+            ui.label(text::UNLOCK_CONFIRM.get(l));
             if ui.button(text::YES.get(l)).clicked() {
                 overlay.confirm_unlock = false;
                 actions.push(UiAction::UnlockConfig);
@@ -725,7 +725,7 @@ fn locked_banner(
                 overlay.confirm_unlock = false;
             }
         });
-    } else if ui.button(text::UNLOCK).clicked() {
+    } else if ui.button(text::UNLOCK.get(l)).clicked() {
         overlay.confirm_unlock = true;
     }
     ui.separator();

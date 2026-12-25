@@ -1,4 +1,4 @@
-//! Window-less core management commands (ADR 0013): progress on stderr, results on stdout, French messages.
+//! Window-less core management commands (ADR 0013): progress on stderr, results on stdout, English messages.
 //! Exit code 0 on success, 1 on failure (the caller maps `Err`).
 
 use std::collections::BTreeSet;
@@ -15,7 +15,8 @@ use emu_ui::assets::cores::{
     FirmwareVariant, KnownFirmware, Origin, check_core_firmware,
 };
 use emu_ui::assets::http::{CancelToken, Progress};
-use emu_ui::lang::Lang;
+use emu_ui::lang::Message;
+use emu_ui::native_text;
 use emu_ui::{BiosIdentified, ROM_KEY_NAME};
 use emu_ui::{Config, DataDirs};
 
@@ -24,14 +25,13 @@ use crate::cli::CoresAction;
 /// A catalog older than this is refreshed before an install.
 const CATALOG_MAX_AGE_SECS: u64 = 3600;
 
-pub fn open_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreManager>, String> {
-    emu_ui::open_core_manager(dirs, config).map_err(|e| e.shown(Lang::Fr).to_owned())
+fn open_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreManager>, String> {
+    emu_ui::open_core_manager(dirs, config).map_err(|e| e.log().to_owned())
 }
 
 /// Ids are lower case (`CoreId::new` refuses capitals): `Gambatte` is accepted as `gambatte`.
 fn core_id(text: &str) -> Result<CoreId, String> {
-    CoreId::new(&text.to_ascii_lowercase())
-        .ok_or_else(|| format!("identifiant de core invalide : {text}"))
+    CoreId::new(&text.to_ascii_lowercase()).ok_or_else(|| format!("invalid core id: {text}"))
 }
 
 /// Single-line progress on stderr.
@@ -45,11 +45,11 @@ fn progress_printer(label: String) -> impl FnMut(Progress) {
                     return;
                 }
                 last_percent = Some(percent);
-                format!("{percent} %")
+                format!("{percent}%")
             }
-            _ => format!("{} Kio", p.done / 1024),
+            _ => format!("{} KiB", p.done / 1024),
         };
-        eprint!("\r{label} : {text}   ");
+        eprint!("\r{label}: {text}   ");
         let _ = std::io::stderr().flush();
     }
 }
@@ -65,12 +65,12 @@ fn now_unix() -> u64 {
 }
 
 fn refresh(manager: &CoreManager) -> Result<(), String> {
-    let mut progress = progress_printer("Vérification du catalogue".into());
+    let mut progress = progress_printer("Checking the catalog".into());
     let result = manager.refresh(&mut progress, &CancelToken::new());
     end_progress();
     let catalog = result.map_err(|e| e.to_string())?;
     println!(
-        "Catalogue à jour : {} cores disponibles pour cette plate-forme.",
+        "Catalog up to date: {} cores available for this platform.",
         catalog.cores.len()
     );
     Ok(())
@@ -84,37 +84,37 @@ fn refresh_if_stale(manager: &CoreManager) -> Result<(), String> {
 }
 
 fn install_one(manager: &CoreManager, id: &CoreId) -> Result<(), String> {
-    let mut progress = progress_printer(format!("Téléchargement de {id}"));
+    let mut progress = progress_printer(format!("Downloading {id}"));
     let result = manager.install(id, &mut progress, &CancelToken::new());
     end_progress();
     result.map_err(|e| e.to_string())?;
-    println!("{id} : installé.");
+    println!("{id}: installed.");
     Ok(())
 }
 
 fn list(manager: &CoreManager) {
     let installed = manager.installed();
     if installed.is_empty() {
-        println!("Aucun core installé. Essayer : emu-rust --install-core recommended");
+        println!("No core installed. Try: emu-rust --install-core recommended");
         return;
     }
     let updates = manager.updates();
     for core in &installed {
         let version = match &core.origin {
             Origin::Buildbot { date, pinned, .. } => {
-                format!("{date}{}", if *pinned { " (épinglé)" } else { "" })
+                format!("{date}{}", if *pinned { " (pinned)" } else { "" })
             }
-            Origin::Manual => "manuel".to_owned(),
+            Origin::Manual => "manual".to_owned(),
         };
         let update = updates
             .iter()
             .find(|u| u.id == core.id)
-            .map(|u| format!(" - mise à jour disponible : {}", u.available))
+            .map(|u| format!(" - update available: {}", u.available))
             .unwrap_or_default();
         println!("{}  {version}{update}", core.id);
     }
     if manager.catalog().is_none() {
-        println!("(catalogue non vérifié : --refresh-cores pour connaître les mises à jour)");
+        println!("(catalog not checked: use --refresh-cores to check for updates)");
     }
 }
 
@@ -132,26 +132,26 @@ fn recommended() -> Vec<CoreId> {
 
 fn describe(status: &FirmwareStatus) -> String {
     let kind = if status.spec.optional {
-        "optionnel"
+        "optional"
     } else {
-        "requis"
+        "required"
     };
     let state = match &status.state {
-        FirmwareState::Ok => "présent".to_owned(),
-        FirmwareState::Missing => "absent".to_owned(),
-        FirmwareState::WrongHash { .. } => "empreinte inattendue".to_owned(),
-        FirmwareState::Unverified => "présent (non vérifiable)".to_owned(),
-        FirmwareState::Free { label } => format!("BIOS libre : {}", label.fr),
-        FirmwareState::Unreadable(e) => format!("illisible : {e}"),
-        FirmwareState::CoreFallback { label } => fallback_text(&label.fr),
-        FirmwareState::Builtin { label } => format!("intégré au core : {}", label.fr),
+        FirmwareState::Ok => "present".to_owned(),
+        FirmwareState::Missing => "missing".to_owned(),
+        FirmwareState::WrongHash { .. } => "wrong hash".to_owned(),
+        FirmwareState::Unverified => "present (cannot be verified)".to_owned(),
+        FirmwareState::Free { label } => format!("free BIOS: {}", label.en),
+        FirmwareState::Unreadable(e) => format!("unreadable: {e}"),
+        FirmwareState::CoreFallback { label } => fallback_text(&label.en),
+        FirmwareState::Builtin { label } => format!("built into the core: {}", label.en),
     };
-    format!("  {} ({kind}) : {state}", status.spec.path)
+    format!("  {} ({kind}): {state}", status.spec.path)
 }
 
 fn fallback_text(label: &str) -> String {
     format!(
-        "absent : {label} utilisé à la place (compatibilité limitée, original recommandé ; non bloquant)"
+        "missing: {label} used instead (limited compatibility, original recommended; games can still be launched)"
     )
 }
 
@@ -210,7 +210,7 @@ fn required_checks(dirs: &DataDirs, prefs: &CorePreferences, id: &CoreId) -> Vec
                 all_regions,
             }),
             Some(Err(e)) => {
-                eprintln!("{id} : {e}");
+                eprintln!("{id}: {e}");
                 return Vec::new();
             }
             None => return Vec::new(),
@@ -219,7 +219,7 @@ fn required_checks(dirs: &DataDirs, prefs: &CorePreferences, id: &CoreId) -> Vec
     out
 }
 
-/// Europe, USA, Japon, then the rest (same order as the library dialog).
+/// Europe, USA, Japan, then the rest (same order as the library dialog).
 fn region_order(key: &str) -> usize {
     ["europe", "usa", "japan"]
         .iter()
@@ -231,7 +231,7 @@ fn region_label(key: &str) -> &str {
     match key {
         "europe" => "Europe",
         "usa" => "USA",
-        "japan" => "Japon",
+        "japan" => "Japan",
         other => other,
     }
 }
@@ -240,21 +240,21 @@ fn describe_required(line: &RequiredLine) -> String {
     let check = &line.check;
     let wanted = check.wanted.as_deref().unwrap_or("-");
     let state = match &check.state {
-        FirmwareState::Ok => "présent".to_owned(),
-        FirmwareState::Missing => "absent".to_owned(),
-        FirmwareState::WrongHash { .. } => "empreinte inattendue".to_owned(),
-        FirmwareState::Unverified => "présent (non vérifiable)".to_owned(),
-        FirmwareState::Free { label } => format!("BIOS libre : {}", label.fr),
-        FirmwareState::Unreadable(e) => format!("illisible : {e}"),
-        FirmwareState::CoreFallback { label } => fallback_text(&label.fr),
+        FirmwareState::Ok => "present".to_owned(),
+        FirmwareState::Missing => "missing".to_owned(),
+        FirmwareState::WrongHash { .. } => "wrong hash".to_owned(),
+        FirmwareState::Unverified => "present (cannot be verified)".to_owned(),
+        FirmwareState::Free { label } => format!("free BIOS: {}", label.en),
+        FirmwareState::Unreadable(e) => format!("unreadable: {e}"),
+        FirmwareState::CoreFallback { label } => fallback_text(&label.en),
         FirmwareState::Builtin { label } => {
-            return format!("  ROM intégrée au core : {}", label.fr);
+            return format!("  ROM built into the core: {}", label.en);
         }
     };
     match &line.region {
-        Some(_) if line.all_regions => format!("  toutes régions : {wanted} : {state}"),
-        Some(region) => format!("  région {} : {wanted} : {state}", region_label(region)),
-        None => format!("  modèle par défaut : {wanted} : {state}"),
+        Some(_) if line.all_regions => format!("  all regions: {wanted}: {state}"),
+        Some(region) => format!("  {} region: {wanted}: {state}", region_label(region)),
+        None => format!("  default model: {wanted}: {state}"),
     }
 }
 
@@ -280,7 +280,7 @@ fn check_bios(manager: &CoreManager, dirs: &DataDirs, id: Option<&str>) -> Resul
         Some(text) => vec![core_id(text)?],
         None => manager.installed().into_iter().map(|c| c.id).collect(),
     };
-    println!("Dossier des BIOS : {}", dirs.system.display());
+    println!("BIOS folder: {}", dirs.system.display());
     let prefs = CorePreferences::builtin();
     let mut required_problem = false;
     for id in ids {
@@ -288,10 +288,10 @@ fn check_bios(manager: &CoreManager, dirs: &DataDirs, id: Option<&str>) -> Resul
         // A core with a 3.0 table is judged by it (design v3.0 §3.5.5); its `.info` list is informative.
         let required = required_checks(dirs, &prefs, &id);
         if statuses.is_empty() && required.is_empty() {
-            println!("{id} : aucun BIOS déclaré.");
+            println!("{id}: no BIOS declared.");
             continue;
         }
-        println!("{id} :");
+        println!("{id}:");
         for line in &required {
             println!("{}", describe_required(line));
         }
@@ -335,7 +335,7 @@ fn check_bios(manager: &CoreManager, dirs: &DataDirs, id: Option<&str>) -> Resul
                     .join(", ")
             };
             println!(
-                "  (BIOS requis pour les seuls jeux {} ; {} jouables sans)",
+                "  (BIOS required only for {} games; {} playable without it)",
                 names(&with_table),
                 names(&without_table)
             );
@@ -356,36 +356,36 @@ fn check_bios(manager: &CoreManager, dirs: &DataDirs, id: Option<&str>) -> Resul
 }
 
 fn list_bios(dirs: &DataDirs) -> Result<(), String> {
-    let manager = emu_ui::open_free_bios_manager(dirs).map_err(|e| e.shown(Lang::Fr).to_owned())?;
-    println!("Dossier des BIOS : {}", dirs.system.display());
+    let manager = emu_ui::open_free_bios_manager(dirs).map_err(|e| e.log().to_owned())?;
+    println!("BIOS folder: {}", dirs.system.display());
     for bios in builtin_free_bios() {
         let state = match manager.state(&bios) {
-            FreeBiosState::Missing => "non installé".to_owned(),
-            FreeBiosState::Installed { variant } => format!("installé ({variant})"),
+            FreeBiosState::Missing => "not installed".to_owned(),
+            FreeBiosState::Installed { variant } => format!("installed ({variant})"),
             FreeBiosState::UserFile { .. } => {
-                format!("{} fourni par l'utilisateur (conservé)", bios.install_as)
+                format!("{} provided by the user (kept)", bios.install_as)
             }
             FreeBiosState::Modified => format!(
-                "{} modifié ou remplacé par l'utilisateur (conservé)",
+                "{} modified or replaced by the user (kept)",
                 bios.install_as
             ),
-            FreeBiosState::Unreadable(e) => format!("illisible : {e}"),
+            FreeBiosState::Unreadable(e) => format!("unreadable: {e}"),
         };
         let kind = match bios.kind {
             emu_ui::assets::bios::FreeBiosKind::SoundFont => "SoundFont",
             _ => "BIOS",
         };
         println!(
-            "{} : {kind} {} {} ({}) pour {}, fichier {} : {state}",
+            "{}: {kind} {} {} ({}) for {}, file {}: {state}",
             bios.id, bios.name, bios.version, bios.license, bios.system, bios.install_as
         );
         for v in &bios.variants {
             let mark = if v.id == bios.default_variant {
-                " (défaut)"
+                " (default)"
             } else {
                 ""
             };
-            println!("  {}{mark} : {}", v.id, v.label.fr);
+            println!("  {}{mark}: {}", v.id, v.label.en);
         }
     }
     list_required(dirs);
@@ -419,27 +419,27 @@ fn list_required(dirs: &DataDirs) {
                 .map(CoreId::as_str)
                 .collect();
             let per = if req.variant == FirmwareVariant::Region {
-                "région"
+                "region"
             } else {
-                "modèle"
+                "model"
             };
             println!(
-                "{system} ({}) : fichiers attendus par {per}",
+                "{system} ({}): files expected for each {per}",
                 cores_list.join(", ")
             );
             for (file, models) in by_file {
                 let present = if dirs.system.join(file).is_file() {
-                    "présent"
+                    "present"
                 } else {
-                    "absent"
+                    "missing"
                 };
-                println!("  {file} : {} — {present}", models.join(", "));
+                println!("  {file}: {} - {present}", models.join(", "));
             }
             if let Some(b) = prefs
                 .builtin_firmware(core)
                 .filter(|_| req.fallback.is_some())
             {
-                println!("  sans fichier : {} (compatibilité limitée)", b.label.fr);
+                println!("  without a file: {} (limited compatibility)", b.label.en);
             }
         }
     }
@@ -464,7 +464,7 @@ fn import_bios_file(
     let catalogue = emu_ui::firmware_catalogue(manager.as_deref());
     let identified =
         emu_ui::identify_bios(&dirs.system, file, &catalogue).map_err(|e| e.log().to_owned())?;
-    println!("Dossier des BIOS : {}", dirs.system.display());
+    println!("BIOS folder: {}", dirs.system.display());
     let policy = if replace {
         ImportPolicy::BackupAndReplace
     } else {
@@ -481,7 +481,7 @@ fn import_bios_file(
                         .collect();
                     if t.is_empty() {
                         return Err(format!(
-                            "fichier reconnu, mais pas sous le nom {n} ; noms attendus : {}",
+                            "file recognized, but not under the name {n}; expected names: {}",
                             targets
                                 .iter()
                                 .map(|(t, _)| t.name.as_str())
@@ -493,16 +493,16 @@ fn import_bios_file(
                 }
                 None => targets.clone(),
             };
-            println!("Fichier reconnu (md5 {}).", hex(md5));
+            println!("File recognized (md5 {}).", hex(md5));
             let mut kept = false;
             for (t, state) in &targets {
                 match state {
-                    Ok(TargetState::Same) => println!("{} : déjà installé", t.name),
+                    Ok(TargetState::Same) => println!("{}: already installed", t.name),
                     Ok(TargetState::Other { .. }) if !replace => {
                         kept = true;
                         println!(
-                            "{} : un autre fichier existe déjà sous ce nom : conservé \
-                             (--replace-user-bios pour le remplacer ; il sera renommé, jamais effacé)",
+                            "{}: another file already exists under this name: kept \
+                             (--replace-user-bios to replace it; it will be renamed, never deleted)",
                             t.name
                         );
                     }
@@ -519,8 +519,8 @@ fn import_bios_file(
         BiosIdentified::Encrypted { suggested, .. } => {
             if !unverified {
                 return Err(
-                    "ROM chiffrée d'Amiga Forever : relancer avec --unverified [--bios-name <nom>] \
-                     (et importer aussi rom.key)"
+                    "encrypted Amiga Forever ROM: run again with --unverified [--bios-name <name>] \
+                     (and import rom.key too)"
                         .into(),
                 );
             }
@@ -528,26 +528,26 @@ fn import_bios_file(
                 .map(str::to_owned)
                 .or_else(|| suggested.clone())
                 .ok_or(
-                    "ROM chiffrée : --bios-name <nom> obligatoire (noms attendus : --list-bios)",
+                    "encrypted ROM: --bios-name <name> is required (expected names: --list-bios)",
                 )?;
             let mut item = emu_ui::unverified_item(&identified, &chosen)
-                .ok_or_else(|| format!("nom non attendu par les cores : {chosen}"))?;
+                .ok_or_else(|| format!("name not expected by the cores: {chosen}"))?;
             item.policy = policy;
-            println!("ROM chiffrée d'Amiga Forever : importez aussi le fichier rom.key.");
+            println!("Encrypted Amiga Forever ROM: import the rom.key file too.");
             (vec![item], None)
         }
         BiosIdentified::Unknown { md5, rom_key, .. } => {
             let chosen = name.or(rom_key.then_some(ROM_KEY_NAME));
             let (true, Some(chosen)) = (unverified, chosen) else {
                 return Err(format!(
-                    "fichier inconnu (md5 {}) : il ne correspond à aucun BIOS connu et n'est pas importé.\n\
-                     Pour l'importer quand même : --bios-name <nom attendu> --unverified (noms : --list-bios, \
+                    "unknown file (md5 {}): it matches no known BIOS and is not imported.\n\
+                     To import it anyway: --bios-name <expected name> --unverified (names: --list-bios, \
                      --check-bios)",
                     hex(md5)
                 ));
             };
             let mut item = emu_ui::unverified_item(&identified, chosen)
-                .ok_or_else(|| format!("nom non attendu par les cores : {chosen}"))?;
+                .ok_or_else(|| format!("name not expected by the cores: {chosen}"))?;
             item.policy = policy;
             (vec![item], None)
         }
@@ -579,22 +579,22 @@ fn install_bios(
     let variant = match variant.or(configured) {
         Some(v) => bios
             .variant(v)
-            .ok_or_else(|| format!("variante inconnue : {v} (voir --list-bios)"))?,
+            .ok_or_else(|| format!("unknown variant: {v} (see --list-bios)"))?,
         // Same logic as the UI; a system variant absent from the catalogue falls back to the default (192fr).
         None => emu_ui::emutos_variant_or_system()
             .filter(|_| id == "emutos")
             .and_then(|v| bios.variant(&v))
             .or_else(|| bios.preferred_variant(None))
-            .ok_or("catalogue de BIOS vide")?,
+            .ok_or("the BIOS catalog is empty")?,
     };
-    let manager = emu_ui::open_free_bios_manager(dirs).map_err(|e| e.shown(Lang::Fr).to_owned())?;
+    let manager = emu_ui::open_free_bios_manager(dirs).map_err(|e| e.log().to_owned())?;
     let policy = if replace {
         ReplacePolicy::BackupAndReplace
     } else {
         ReplacePolicy::Refuse
     };
-    println!("{} ({}) : {}", bios.name, bios.license, variant.label.fr);
-    let mut progress = progress_printer(format!("Téléchargement de {}", bios.name));
+    println!("{} ({}): {}", bios.name, bios.license, variant.label.en);
+    let mut progress = progress_printer(format!("Downloading {}", bios.name));
     let result = manager.install(
         &bios,
         &variant.id,
@@ -605,13 +605,13 @@ fn install_bios(
     end_progress();
     match result {
         Ok(path) => {
-            println!("Installé : {}", path.display());
+            println!("Installed: {}", path.display());
             emu_ui::invalidate_core_caches(&dirs.system);
             Ok(())
         }
         Err(BiosError::UserFileExists(path)) => Err(format!(
-            "{} existe déjà et n'a pas été installé par emu-rust, ou a été modifié (TOS d'origine ?) : conservé.\n\
-             Pour le remplacer (il sera renommé, jamais effacé) : --replace-user-bios",
+            "{} already exists and was not installed by emu-rust, or was modified (original TOS?): kept.\n\
+             To replace it (it will be renamed, never deleted): --replace-user-bios",
             path.display()
         )),
         Err(e) => Err(e.to_string()),
@@ -625,12 +625,12 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
         CoresAction::ClearDosCache => {
             let cleared = emu_ui::clear_dos_cache(dirs, config)?;
             println!(
-                "Cache DOS vidé : {} Kio libérés (sauvegardes conservées).",
+                "DOS cache cleared: {} KiB freed (saves are kept).",
                 cleared.freed / 1024
             );
             if cleared.in_use > 0 {
                 println!(
-                    "Copies gardées car utilisées par une autre fenêtre : {}.",
+                    "Copies kept because another window uses them: {}.",
                     cleared.in_use
                 );
             }
@@ -668,7 +668,7 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
             let mut failed = false;
             for id in ids {
                 if let Err(e) = install_one(&manager, &id) {
-                    eprintln!("erreur : {id} : {e}");
+                    eprintln!("error: {id}: {e}");
                     failed = true;
                 }
             }
@@ -682,12 +682,12 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
                 .filter(|u| !u.pinned)
                 .collect();
             if updates.is_empty() {
-                println!("Tous les cores sont à jour.");
+                println!("All cores are up to date.");
             }
             let mut failed = false;
             for update in updates {
                 if let Err(e) = install_one(&manager, &update.id) {
-                    eprintln!("erreur : {} : {e}", update.id);
+                    eprintln!("error: {}: {e}", update.id);
                     failed = true;
                 }
             }
@@ -696,7 +696,7 @@ pub fn run(action: &CoresAction, dirs: &DataDirs, config: &Config) -> Result<boo
         CoresAction::Remove(text) => {
             let id = core_id(text)?;
             manager.remove(&id).map_err(|e| e.to_string())?;
-            println!("{id} : supprimé (sauvegardes conservées).");
+            println!("{id}: removed (saves are kept).");
         }
         CoresAction::CheckBios(id) => return check_bios(&manager, dirs, id.as_deref()),
         CoresAction::ListBios
@@ -712,12 +712,12 @@ pub fn managed_core_path(
     id: &str,
     dirs: &DataDirs,
     config: &Config,
-) -> Result<std::path::PathBuf, String> {
-    let manager = open_manager(dirs, config)?;
-    let id = core_id(id)?;
+) -> Result<std::path::PathBuf, Message> {
+    let manager = emu_ui::open_core_manager(dirs, config)?;
+    let id = CoreId::new(&id.to_ascii_lowercase()).ok_or(native_text::INVALID_CORE_ID)?;
     manager
         .verified_path(&id)
-        .map_err(|e| format!("{e}\nInstaller le core : emu-rust --install-core {id}"))
+        .map_err(|e| native_text::core_not_ready(&e, id.as_str()))
 }
 
 #[cfg(test)]
@@ -751,7 +751,7 @@ mod tests {
         );
         assert_eq!(
             describe_required(&lines[0]),
-            "  région Europe : bios_CD_E.bin : absent"
+            "  Europe region: bios_CD_E.bin: missing"
         );
         assert!(required_is_problem(&lines));
         // One region present is enough (a game of an unknown region launches with it).
@@ -783,7 +783,7 @@ mod tests {
             );
             assert!(
                 describe_required(&lines[0])
-                    .starts_with("  région Europe : scph5502.bin : absent : ")
+                    .starts_with("  Europe region: scph5502.bin: missing: ")
             );
             assert!(!required_is_problem(&lines), "{core}");
         }
@@ -791,7 +791,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         let line = describe_required(&lines[0]);
         assert!(
-            line.starts_with("  toutes régions : panafz10.bin : absent : Opera Boot"),
+            line.starts_with("  all regions: panafz10.bin: missing: Opera Boot"),
             "{line}"
         );
         assert!(!required_is_problem(&lines));
@@ -804,7 +804,7 @@ mod tests {
         let lines = required_checks(&dirs, &prefs, &CoreId::new("puae").unwrap());
         assert_eq!(lines.len(), 1);
         assert!(lines[0].region.is_none());
-        assert!(describe_required(&lines[0]).starts_with("  modèle par défaut : kick"));
+        assert!(describe_required(&lines[0]).starts_with("  default model: kick"));
         // AROS fallback: not a problem.
         assert!(!required_is_problem(&lines));
         assert!(required_checks(&dirs, &prefs, &CoreId::new("gambatte").unwrap()).is_empty());

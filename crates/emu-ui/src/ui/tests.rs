@@ -804,21 +804,67 @@ fn computer_fixture() -> Fixture {
     f
 }
 
+/// Every screen of the game follows the language, except what the core says: its options stay as they are.
+#[test]
+fn the_screens_of_a_game_follow_the_language_and_leave_the_words_of_the_core() {
+    let mut f = computer_fixture();
+    for slot in &mut f.disks.as_mut().unwrap().slots {
+        slot.label = format!("Disk {}", slot.index + 1);
+    }
+    let french =
+        |text: &str| text.contains(" :") || text.chars().any(|c| "àâçéèêëîïôùûœÀÉÈÊ«»".contains(c));
+    for screen in [
+        Screen::Menu,
+        Screen::Keys,
+        Screen::CoreOptions,
+        Screen::Disks,
+        Screen::Computer,
+    ] {
+        let [fr, en] = Lang::ALL.map(|lang| {
+            f.config.ui.language = Some(lang);
+            let mut o = opened(screen, &f);
+            let painted = f.painted(&mut o);
+            painted.into_iter().map(|p| p.text).collect::<Vec<_>>()
+        });
+        assert!(fr.iter().any(|t| french(t)), "{screen:?}: {fr:?}");
+        let left: Vec<_> = en.iter().filter(|t| french(t)).collect();
+        assert!(left.is_empty(), "{screen:?}: {left:?}");
+        let said = |texts: &[String], what: &str| texts.iter().any(|t| t.contains(what));
+        if screen == Screen::CoreOptions {
+            for word in ["mock_color", "RED"] {
+                assert!(said(&fr, word) && said(&en, word), "{word}: {fr:?} {en:?}");
+            }
+        }
+        if screen == Screen::Disks {
+            assert!(said(&fr, "Disque 1") && said(&en, "Disk 1"), "{en:?}");
+        }
+    }
+}
+
 #[test]
 fn disc_systems_say_cd() {
-    assert_eq!(text::disks_menu(true), "CD…");
+    assert_eq!(text::disks_menu(true).get(Lang::Fr), "CD…");
     assert_eq!(text::disks_menu(false), text::DISKS);
-    assert_eq!(text::disks_title(true), "CD");
-    assert_eq!(text::disks_none(true), "Aucun CD dans la liste.");
+    assert_eq!(text::disks_title(true).get(Lang::Fr), "CD");
     assert_eq!(
-        text::media_inserted(true, 1, 2, "Disc 2"),
-        "CD 2/2 : Disc 2"
+        text::disks_none(true).get(Lang::Fr),
+        "Aucun CD dans la liste."
     );
-    assert_eq!(
-        text::media_inserted(false, 0, 1, "A"),
-        text::disk_inserted(0, 1, "A")
-    );
-    assert!(!text::disks_hint(true).contains("disquette"));
+    let slot = |index, label: &str| DiskSlot {
+        index,
+        label: label.to_owned(),
+        path: None,
+    };
+    let (cd, disk) = (slot(1, "Disc 2"), slot(0, "A"));
+    for (l, two, one) in [
+        (Lang::Fr, "CD 2/2 : Disc 2", "Disquette 1/1 : A"),
+        (Lang::En, "CD 2/2: Disc 2", "Disk 1/1: A"),
+    ] {
+        assert_eq!(text::media_inserted(l, true, &cd, 2), two);
+        assert_eq!(text::media_inserted(l, false, &disk, 1), one);
+    }
+    assert!(!text::disks_hint(true).get(Lang::Fr).contains("disquette"));
+    assert!(!text::disks_hint(true).get(Lang::En).contains("disk"));
 }
 
 #[test]
@@ -987,15 +1033,18 @@ fn state_confirmation_defaults_to_no() {
 #[test]
 fn a_state_confirmation_says_every_risk_at_once() {
     let said = |other_content, other_disks| {
-        text::state_confirm(&ConfirmLoad {
-            slot: 2,
-            from_menu: true,
-            has_disks: true,
-            doubts: StateDoubts {
-                other_content,
-                other_disks,
+        text::state_confirm(
+            Lang::Fr,
+            &ConfirmLoad {
+                slot: 2,
+                from_menu: true,
+                has_disks: true,
+                doubts: StateDoubts {
+                    other_content,
+                    other_disks,
+                },
             },
-        })
+        )
     };
     let (name, disks) = (
         "autre fichier du même nom",
@@ -1009,7 +1058,11 @@ fn a_state_confirmation_says_every_risk_at_once() {
 
 #[test]
 fn starting_over_says_what_becomes_of_the_states() {
-    assert!(text::DISKS_RESET_CONFIRM.contains("sauvegardes d'état faites avant"));
+    assert!(
+        text::DISKS_RESET_CONFIRM
+            .get(Lang::Fr)
+            .contains("sauvegardes d'état faites avant")
+    );
 }
 
 #[test]

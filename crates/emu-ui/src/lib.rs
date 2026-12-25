@@ -34,6 +34,7 @@ mod launch_prepare;
 mod library;
 /// Log capture for the « Journal » page and `logs/emu-rust.log` (ADR 0023 §3).
 pub mod log;
+pub mod native_text;
 mod pad_mode;
 mod platform;
 mod ps1_bios;
@@ -120,8 +121,8 @@ pub fn publish_catalog(dirs: &DataDirs) -> library_db::CatalogLoad {
     let load = library_db::Catalog::load(&dirs.custom_systems);
     for problem in &load.problems {
         tracing::warn!(
-            "système personnalisé {} ignoré : {}",
-            problem.file.display(),
+            "custom system {} ignored: {}",
+            ui::text::shown_file_name(&problem.file),
             problem.error
         );
     }
@@ -182,10 +183,7 @@ pub fn finish_pending_identities(dirs: &DataDirs) {
     if let Some(done) = &out.switched {
         // The end of a switch changed the definitions and the settings file: the catalog is published again, and the
         // caller reads the settings after this call.
-        tracing::info!(
-            "bascule vers {} terminée au démarrage",
-            done.switch.official_id
-        );
+        tracing::info!("switch to {} finished at startup", done.switch.official_id);
         publish_catalog(dirs);
     }
 }
@@ -378,14 +376,14 @@ pub fn user_message(
     dirs: &DataDirs,
     config: &config::Config,
     content: &GameContent,
-    message: &str,
-) -> String {
+    message: &lang::Message,
+) -> lang::Message {
     let files = match content {
         GameContent::Files(files) => files.as_slice(),
         _ => &[],
     };
     let hidden = ui::text::HiddenFolders::for_files(dirs, config, files);
-    ui::text::display_message(message, &hidden)
+    message.map(|m| ui::text::display_message(m, &hidden))
 }
 
 /// Message, ready to show, for an error about the file taken out of an archive; `None` for the other errors.

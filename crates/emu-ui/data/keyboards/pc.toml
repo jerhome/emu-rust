@@ -1,6 +1,7 @@
 # PC (102-key, ISO) keyboard for the frontend's virtual keyboard (same format as atari_st.toml; design v4.0 §7).
 # `key` = libretro key name, positional (US place of the key); the core's `dosbox_pure_keyboard_layout` (fr for a
-# French system) gives the character. `label` = US legend; `fr` / `de` = legends of the AZERTY / QWERTZ layouts.
+# French system) gives the character. `label` = US legend, or `{ fr, en }` for a key that carries a
+# word (language of the interface); `fr` / `de` = legends of the AZERTY / QWERTZ layouts.
 # The ISO key left of Z is RETROK_OEM_102 (dosbox_pure reads it, not RETROK_LESS). The numeric keypad is here
 # because a 60 % host keyboard has none. AltGr = `ralt`.
 id = "pc"
@@ -15,7 +16,8 @@ keys = [
   { key = "f8", label = "F8" },
   { key = "f9", label = "F9", gap = 0.5 }, { key = "f10", label = "F10" }, { key = "f11", label = "F11" },
   { key = "f12", label = "F12" },
-  { key = "print", label = "Impr", gap = 0.5 }, { key = "scrollock", label = "Arr. défil." },
+  { key = "print", label = { fr = "Impr", en = "PrtSc" }, gap = 0.5 },
+  { key = "scrollock", label = { fr = "Arr. défil.", en = "ScrLk" } },
   { key = "pause", label = "Pause" },
 ]
 
@@ -27,10 +29,11 @@ keys = [
   { key = "7", label = "7", fr = "è" }, { key = "8", label = "8", fr = "_" }, { key = "9", label = "9", fr = "ç" },
   { key = "0", label = "0", fr = "à" }, { key = "minus", label = "-", fr = ")", de = "ß" },
   { key = "equals", label = "=", fr = "=", de = "´" },
-  { key = "backspace", label = "Retour", width = 2.0 },
-  { key = "insert", label = "Inser", gap = 0.5 }, { key = "home", label = "Début" },
+  { key = "backspace", label = { fr = "Retour", en = "Bksp" }, width = 2.0 },
+  { key = "insert", label = { fr = "Inser", en = "Ins" }, gap = 0.5 },
+  { key = "home", label = { fr = "Début", en = "Home" } },
   { key = "pageup", label = "Pg↑" },
-  { key = "numlock", label = "Verr num", gap = 0.5 }, { key = "kp_divide", label = "/" },
+  { key = "numlock", label = { fr = "Verr num", en = "NumLk" }, gap = 0.5 }, { key = "kp_divide", label = "/" },
   { key = "kp_multiply", label = "*" }, { key = "kp_minus", label = "-" },
 ]
 
@@ -41,15 +44,17 @@ keys = [
   { key = "r", label = "R" }, { key = "t", label = "T" }, { key = "y", label = "Y", de = "Z" },
   { key = "u", label = "U" }, { key = "i", label = "I" }, { key = "o", label = "O" }, { key = "p", label = "P" },
   { key = "leftbracket", label = "[", fr = "^", de = "Ü" }, { key = "rightbracket", label = "]", fr = "$", de = "+" },
-  { key = "return", label = "Entrée", width = 1.5 },
-  { key = "delete", label = "Suppr", gap = 0.5 }, { key = "end", label = "Fin" }, { key = "pagedown", label = "Pg↓" },
+  { key = "return", label = { fr = "Entrée", en = "Enter" }, width = 1.5 },
+  { key = "delete", label = { fr = "Suppr", en = "Del" }, gap = 0.5 },
+  { key = "end", label = { fr = "Fin", en = "End" } },
+  { key = "pagedown", label = "Pg↓" },
   { key = "kp7", label = "7", gap = 0.5 }, { key = "kp8", label = "8" }, { key = "kp9", label = "9" },
   { key = "kp_plus", label = "+" },
 ]
 
 [[row]]
 keys = [
-  { key = "capslock", label = "Verr maj", width = 2.0 },
+  { key = "capslock", label = { fr = "Verr maj", en = "Caps" }, width = 2.0 },
   { key = "a", label = "A", fr = "Q" }, { key = "s", label = "S" }, { key = "d", label = "D" },
   { key = "f", label = "F" }, { key = "g", label = "G" }, { key = "h", label = "H" }, { key = "j", label = "J" },
   { key = "k", label = "K" }, { key = "l", label = "L" }, { key = "semicolon", label = ";", fr = "M", de = "Ö" },
@@ -60,15 +65,15 @@ keys = [
 
 [[row]]
 keys = [
-  { key = "lshift", label = "Maj", width = 1.25, sticky = true }, { key = "oem_102", label = "<" },
+  { key = "lshift", label = { fr = "Maj", en = "Shift" }, width = 1.25, sticky = true }, { key = "oem_102", label = "<" },
   { key = "z", label = "Z", fr = "W", de = "Y" }, { key = "x", label = "X" }, { key = "c", label = "C" },
   { key = "v", label = "V" }, { key = "b", label = "B" }, { key = "n", label = "N" },
   { key = "m", label = "M", fr = "," }, { key = "comma", label = ",", fr = ";" },
   { key = "period", label = ".", fr = ":" }, { key = "slash", label = "/", fr = "!", de = "-" },
-  { key = "rshift", label = "Maj", width = 2.75, sticky = true },
+  { key = "rshift", label = { fr = "Maj", en = "Shift" }, width = 2.75, sticky = true },
   { key = "up", label = "^", gap = 1.5 },
   { key = "kp1", label = "1", gap = 1.5 }, { key = "kp2", label = "2" }, { key = "kp3", label = "3" },
-  { key = "kp_enter", label = "Entrée" },
+  { key = "kp_enter", label = { fr = "Entrée", en = "Enter" } },
 ]
 
 [[row]]

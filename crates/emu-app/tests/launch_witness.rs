@@ -160,7 +160,7 @@ fn a_crash_leaves_a_marker_that_the_next_start_reports_once() {
     let (ok, log) = wait_exit(child, Duration::from_secs(20));
     assert!(ok, "second run failed:\n{log}");
     assert!(
-        log.contains("la session précédente s'est arrêtée pendant game.bin"),
+        log.contains("the previous session stopped during game.bin"),
         "the stop was not reported:\n{log}"
     );
     assert!(markers(&data).is_empty(), "markers: {:?}", markers(&data));

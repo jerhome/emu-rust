@@ -28,13 +28,21 @@ struct Row {
 #[serde(deny_unknown_fields)]
 struct Key {
     key: String,
-    label: String,
+    label: Label,
     fr: Option<String>,
     de: Option<String>,
     width: Option<f32>,
     gap: Option<f32>,
     #[serde(default)]
     sticky: bool,
+}
+
+/// A string, or the words of each language.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Label {
+    Same(String),
+    Words { fr: String, en: String },
 }
 
 const FILES: &[(&str, &str)] = &[
@@ -54,7 +62,15 @@ fn check(id: &str, text: &str) -> Layout {
     assert!(layout.row.len() >= 5, "{id} : trop peu de rangées");
     for key in layout.row.iter().flat_map(|r| &r.keys) {
         assert!(known(&key.key), "{id} : touche inconnue {}", key.key);
-        let _ = (&key.label, &key.fr, &key.de, key.sticky);
+        let _ = (&key.fr, &key.de, key.sticky);
+        match &key.label {
+            Label::Same(text) => {
+                assert!(!text.is_empty() || key.key == "space", "{id}: {}", key.key)
+            }
+            Label::Words { fr, en } => {
+                assert!(!fr.is_empty() && !en.is_empty(), "{id}: {}", key.key)
+            }
+        }
         let width = key.width.unwrap_or(1.0);
         let gap = key.gap.unwrap_or(0.0);
         assert!(

@@ -15,7 +15,8 @@ pub(super) fn show(
     data: &UiData<'_>,
     actions: &mut Vec<UiAction>,
 ) {
-    screen_window(ctx, text::COMPUTER_TITLE, |ui, _| {
+    let l = lang::of(ctx);
+    screen_window(ctx, text::COMPUTER_TITLE.get(l), |ui, _| {
         let w = ui.available_width();
         let Some(view) = data.computer else {
             return;
@@ -31,7 +32,8 @@ pub(super) fn show(
             KeyboardMode::Keyboard => text::MODE_KEYBOARD,
             KeyboardMode::Joystick => text::MODE_JOYSTICK,
         };
-        if value_row(ui, text::KEYBOARD_MODE, mode, &mut overlay.focus_first) != 0 {
+        let title = text::KEYBOARD_MODE.get(l);
+        if value_row(ui, title, mode.get(l), &mut overlay.focus_first) != 0 {
             actions.push(UiAction::ToggleKeyboardMode);
         }
         let capture = if view.auto_capture {
@@ -39,12 +41,12 @@ pub(super) fn show(
         } else {
             text::OFF
         };
-        if value_row(ui, text::AUTO_CAPTURE, capture, &mut false) != 0 {
+        if value_row(ui, text::AUTO_CAPTURE.get(l), capture.get(l), &mut false) != 0 {
             actions.push(UiAction::SetAutoCapture(!view.auto_capture));
         }
         let delta = value_row(
             ui,
-            text::SENSITIVITY,
+            text::SENSITIVITY.get(l),
             &text::sensitivity_value(view.sensitivity),
             &mut false,
         );
@@ -52,22 +54,25 @@ pub(super) fn show(
             actions.push(UiAction::StepSensitivity(delta));
         }
         ui.separator();
-        let resp = ui.add(Button::new(text::VKBD).min_size([w, ROW_HEIGHT].into()));
+        let resp = ui.add(Button::new(text::VKBD.get(l)).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut false);
         if resp.clicked() {
             actions.push(UiAction::ToggleVirtualKeyboard);
         }
-        let resp =
-            ui.add(Button::new(text::BACK.get(lang::of(ctx))).min_size([w, ROW_HEIGHT].into()));
+        let resp = ui.add(Button::new(text::BACK.get(l)).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut false);
         if resp.clicked() {
             actions.push(UiAction::Back);
         }
         ui.label(
-            RichText::new(text::host_key_line(view.host_key))
+            RichText::new(text::host_key_line(l, view.host_key))
                 .small()
                 .weak(),
         );
-        ui.label(RichText::new(text::host_hint(view.host_key)).small().weak());
+        ui.label(
+            RichText::new(text::host_hint(l, view.host_key))
+                .small()
+                .weak(),
+        );
     });
 }

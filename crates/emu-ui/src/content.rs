@@ -252,11 +252,11 @@ impl LaunchRefusal {
         match self {
             LaunchRefusal::ArchivedDisc => Tr::new(
                 "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.",
-                "CDs cannot be read inside an archive: unpack it or convert the CD to CHD.",
+                "CDs cannot be read from an archive: extract it or convert the CD to CHD.",
             ),
             LaunchRefusal::ForeignDisc => Tr::new(
                 "Ce disque appartient à un autre système que celui du jeu : rangez-le dans le bon dossier de roms.",
-                "This disc belongs to another system than the game: move it to the right ROM folder.",
+                "This disc belongs to a different system than the game: move it to the right ROM folder.",
             ),
         }
     }
@@ -432,12 +432,12 @@ pub(crate) fn adopt_memory_card(
     match emu_runtime::adopt_family_save(saves_dir, core.as_str(), &cores, &save_rel) {
         Ok(source) => {
             if let Some(source) = &source {
-                tracing::info!("carte mémoire de {save_name} reprise de {source}");
+                tracing::info!("memory card of {save_name} taken from {source}");
             }
             source
         }
         Err(e) => {
-            tracing::warn!("carte mémoire non reprise : {e}");
+            tracing::warn!("memory card not carried over: {e}");
             None
         }
     }

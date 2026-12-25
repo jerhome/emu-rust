@@ -355,6 +355,7 @@ fn an_unprotected_copy_is_played_on_a_temporary_one() {
         break_the_lock(&saves);
 
         let refused = prepare_game(&normal, &mut |_, _| {}).unwrap_err();
+        let refused = refused.shown(Lang::Fr);
         assert!(
             refused.contains(crate::ui::text::LAUNCH_UNPROTECTED.get(Lang::Fr)),
             "{refused}"
@@ -629,6 +630,7 @@ fn a_dos_list_of_7z_is_refused_from_every_side() {
 
         let options = options(&bench.dirs, &bench.core, &list);
         let error = prepare_game(&options, &mut |_, _| {}).unwrap_err();
+        let error = error.shown(Lang::Fr);
         assert!(error.contains(why), "{error}");
         let mut h = dos_library(&bench, Preparer::default());
         launch_dos(&mut h, &bench, &list);
@@ -735,6 +737,7 @@ fn a_replaced_archive_says_to_rename_it() {
 
         let cli = prepare_game(&options(&bench.dirs, &bench.core, &file), &mut |_, _| {});
         let error = cli.unwrap_err();
+        let error = error.shown(Lang::Fr);
         assert!(error.starts_with("Game.7z : "), "{error}");
         assert!(error.ends_with(advice), "{error}");
 
@@ -845,7 +848,7 @@ fn a_dos_archive_that_cannot_be_converted_is_explained_in_the_library() {
             // The command line.
             let options = options(&bench.dirs, &bench.core, &file);
             let error = prepare_game(&options, &mut |_, _| {}).unwrap_err();
-            assert_eq!(error, expected);
+            assert_eq!(error.shown(Lang::Fr), expected);
         }
     }
 }
