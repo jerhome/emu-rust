@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::mapping::PadButton;
 use super::source::{PadEventKind, RawInput};
+use crate::lang::Tr;
 
 /// One physical input bound to a button: a button, or one direction of an axis (hat / D-pad on axes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,19 +57,25 @@ pub enum PadLayout {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LearnStep {
     pub button: PadButton,
-    /// French prompt, e.g. « A (bouton de droite) ».
-    pub label: &'static str,
+    /// Prompt, e.g. « A (bouton de droite) ».
+    pub label: Tr,
 }
 
-const fn step(button: PadButton, label: &'static str) -> LearnStep {
+const fn step(button: PadButton, label: Tr) -> LearnStep {
     LearnStep { button, label }
 }
 
 const DPAD: [LearnStep; 4] = [
-    step(PadButton::DPadUp, "Croix : haut"),
-    step(PadButton::DPadDown, "Croix : bas"),
-    step(PadButton::DPadLeft, "Croix : gauche"),
-    step(PadButton::DPadRight, "Croix : droite"),
+    step(PadButton::DPadUp, Tr::new("Croix : haut", "D-pad: up")),
+    step(PadButton::DPadDown, Tr::new("Croix : bas", "D-pad: down")),
+    step(
+        PadButton::DPadLeft,
+        Tr::new("Croix : gauche", "D-pad: left"),
+    ),
+    step(
+        PadButton::DPadRight,
+        Tr::new("Croix : droite", "D-pad: right"),
+    ),
 ];
 
 static SNES_STEPS: [LearnStep; 12] = [
@@ -76,14 +83,32 @@ static SNES_STEPS: [LearnStep; 12] = [
     DPAD[1],
     DPAD[2],
     DPAD[3],
-    step(PadButton::South, "B (bouton du bas)"),
-    step(PadButton::East, "A (bouton de droite)"),
-    step(PadButton::West, "Y (bouton de gauche)"),
-    step(PadButton::North, "X (bouton du haut)"),
-    step(PadButton::L1, "L (gâchette gauche)"),
-    step(PadButton::R1, "R (gâchette droite)"),
-    step(PadButton::Select, "Select"),
-    step(PadButton::Start, "Start"),
+    step(
+        PadButton::South,
+        Tr::new("B (bouton du bas)", "B (bottom button)"),
+    ),
+    step(
+        PadButton::East,
+        Tr::new("A (bouton de droite)", "A (right button)"),
+    ),
+    step(
+        PadButton::West,
+        Tr::new("Y (bouton de gauche)", "Y (left button)"),
+    ),
+    step(
+        PadButton::North,
+        Tr::new("X (bouton du haut)", "X (top button)"),
+    ),
+    step(
+        PadButton::L1,
+        Tr::new("L (gâchette gauche)", "L (left shoulder button)"),
+    ),
+    step(
+        PadButton::R1,
+        Tr::new("R (gâchette droite)", "R (right shoulder button)"),
+    ),
+    step(PadButton::Select, Tr::same("Select")),
+    step(PadButton::Start, Tr::same("Start")),
 ];
 
 static NES_STEPS: [LearnStep; 8] = [
@@ -91,10 +116,16 @@ static NES_STEPS: [LearnStep; 8] = [
     DPAD[1],
     DPAD[2],
     DPAD[3],
-    step(PadButton::South, "B (bouton de gauche)"),
-    step(PadButton::East, "A (bouton de droite)"),
-    step(PadButton::Select, "Select"),
-    step(PadButton::Start, "Start"),
+    step(
+        PadButton::South,
+        Tr::new("B (bouton de gauche)", "B (left button)"),
+    ),
+    step(
+        PadButton::East,
+        Tr::new("A (bouton de droite)", "A (right button)"),
+    ),
+    step(PadButton::Select, Tr::same("Select")),
+    step(PadButton::Start, Tr::same("Start")),
 ];
 
 static MD3_STEPS: [LearnStep; 8] = [
@@ -102,10 +133,19 @@ static MD3_STEPS: [LearnStep; 8] = [
     DPAD[1],
     DPAD[2],
     DPAD[3],
-    step(PadButton::West, "A (bouton de gauche)"),
-    step(PadButton::South, "B (bouton du milieu)"),
-    step(PadButton::East, "C (bouton de droite)"),
-    step(PadButton::Start, "Start"),
+    step(
+        PadButton::West,
+        Tr::new("A (bouton de gauche)", "A (left button)"),
+    ),
+    step(
+        PadButton::South,
+        Tr::new("B (bouton du milieu)", "B (middle button)"),
+    ),
+    step(
+        PadButton::East,
+        Tr::new("C (bouton de droite)", "C (right button)"),
+    ),
+    step(PadButton::Start, Tr::same("Start")),
 ];
 
 static MD6_STEPS: [LearnStep; 12] = [
@@ -113,14 +153,29 @@ static MD6_STEPS: [LearnStep; 12] = [
     DPAD[1],
     DPAD[2],
     DPAD[3],
-    step(PadButton::West, "A (bas, à gauche)"),
-    step(PadButton::South, "B (bas, au milieu)"),
-    step(PadButton::East, "C (bas, à droite)"),
-    step(PadButton::L1, "X (haut, à gauche)"),
-    step(PadButton::North, "Y (haut, au milieu)"),
-    step(PadButton::R1, "Z (haut, à droite)"),
-    step(PadButton::Select, "Mode"),
-    step(PadButton::Start, "Start"),
+    step(
+        PadButton::West,
+        Tr::new("A (bas, à gauche)", "A (bottom left)"),
+    ),
+    step(
+        PadButton::South,
+        Tr::new("B (bas, au milieu)", "B (bottom middle)"),
+    ),
+    step(
+        PadButton::East,
+        Tr::new("C (bas, à droite)", "C (bottom right)"),
+    ),
+    step(PadButton::L1, Tr::new("X (haut, à gauche)", "X (top left)")),
+    step(
+        PadButton::North,
+        Tr::new("Y (haut, au milieu)", "Y (top middle)"),
+    ),
+    step(
+        PadButton::R1,
+        Tr::new("Z (haut, à droite)", "Z (top right)"),
+    ),
+    step(PadButton::Select, Tr::same("Mode")),
+    step(PadButton::Start, Tr::same("Start")),
 ];
 
 impl PadLayout {
@@ -167,7 +222,7 @@ impl LearnedMap {
                 PadButton::from_config_name(key),
                 RawBinding::from_token(value),
             ) else {
-                tracing::warn!("entrée de manette apprise ignorée : {key}");
+                tracing::warn!("learned controller input ignored: {key}");
                 continue;
             };
             if bindings.iter().any(|(b, _)| *b == button) {
@@ -421,6 +476,7 @@ impl LearnSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang;
 
     fn press(s: &mut LearnSession, input: RawInput) -> LearnProgress {
         let p = s.feed(input, 1.0);
@@ -529,7 +585,7 @@ mod tests {
             let b = buttons(l);
             let unique: HashSet<_> = b.iter().collect();
             assert_eq!(unique.len(), b.len());
-            assert!(l.steps().iter().all(|s| !s.label.is_empty()));
+            assert!(l.steps().iter().all(|s| !s.label.get(Lang::Fr).is_empty()));
         }
         assert_eq!(PadLayout::from_config_name("n64"), None);
     }

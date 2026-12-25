@@ -11,7 +11,10 @@ use emu_assets::cores::{PS1_BIOS, Ps1Region, ps1_region_for_name, ps1_wrong_regi
 use crate::lang::{Lang, Tr, tr};
 
 /// Cores that look the canonical `scph550x.bin` names up (the targets of an alias).
-pub const PS1_CORES: &str = "swanstation, beetle_psx et pcsx_rearmed";
+pub const PS1_CORES: Tr = Tr::new(
+    "swanstation, beetle_psx et pcsx_rearmed",
+    "swanstation, beetle_psx and pcsx_rearmed",
+);
 
 /// What is known of one PS1 BIOS file present in the system folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,24 +75,27 @@ pub fn scan(system_dir: &Path) -> BTreeMap<String, Ps1Seen> {
 }
 
 /// Suffix of a present file: « , USA, copie de SCPH-7001 ». Empty when nothing is known.
-pub fn present_suffix(seen: &Ps1Seen) -> String {
+pub fn present_suffix(l: Lang, seen: &Ps1Seen) -> String {
     let mut s = String::new();
     if let Some(r) = seen.region {
-        s.push_str(&format!(", {}", region_label(r).get(Lang::Fr)));
+        s.push_str(&format!(", {}", region_label(r).get(l)));
     }
     if let Some(model) = &seen.copy_of {
-        s.push_str(&format!(", copie de {model}"));
+        s.push_str(&tr!(l, ", copie de {model}", ", copy of {model}"));
     }
     s
 }
 
 /// « SCPH-7001 (USA) — copie sous scph5501.bin, utilisée par swanstation, beetle_psx et pcsx_rearmed ».
-pub fn alias_line(alias: &FirmwareAlias) -> String {
-    format!(
-        "{} ({}) — copie sous {}, utilisée par {PS1_CORES}",
+pub fn alias_line(l: Lang, alias: &FirmwareAlias) -> String {
+    tr!(
+        l,
+        "{} ({}) — copie sous {}, utilisée par {}",
+        "{} ({}) — copied as {}, used by {}",
         alias.revision,
-        region_label(alias.region).get(Lang::Fr),
-        alias.name
+        region_label(alias.region).get(l),
+        alias.name,
+        PS1_CORES.get(l)
     )
 }
 
@@ -126,12 +132,12 @@ mod tests {
         let own = recognise("scph5501.bin", &md5_of("scph5501.bin"));
         assert_eq!(own.region, Some(Ps1Region::Usa));
         assert_eq!(own.copy_of, None);
-        assert_eq!(present_suffix(&own), ", USA");
+        assert_eq!(present_suffix(Lang::Fr, &own), ", USA");
 
         let copy = recognise("scph5501.bin", &md5_of("scph7001.bin"));
         assert_eq!(copy.region, Some(Ps1Region::Usa));
         assert_eq!(copy.copy_of.as_deref(), Some("SCPH-7001"));
-        assert_eq!(present_suffix(&copy), ", USA, copie de SCPH-7001");
+        assert_eq!(present_suffix(Lang::Fr, &copy), ", USA, copie de SCPH-7001");
 
         // A non canonical name is never « a copy ».
         assert_eq!(
@@ -144,9 +150,9 @@ mod tests {
     fn unknown_hash_falls_back_to_the_name() {
         let seen = recognise("scph7000.bin", &[0; 16]);
         assert_eq!(seen.region, Some(Ps1Region::Japan));
-        assert_eq!(present_suffix(&seen), ", Japon");
+        assert_eq!(present_suffix(Lang::Fr, &seen), ", Japon");
         let none = recognise("autre.bin", &[0; 16]);
-        assert_eq!(present_suffix(&none), "");
+        assert_eq!(present_suffix(Lang::Fr, &none), "");
     }
 
     #[test]
@@ -158,7 +164,7 @@ mod tests {
             region: Ps1Region::Usa,
         };
         assert_eq!(
-            alias_line(&alias),
+            alias_line(Lang::Fr, &alias),
             "SCPH-7001 (USA) — copie sous scph5501.bin, utilisée par swanstation, beetle_psx et pcsx_rearmed"
         );
     }

@@ -463,7 +463,7 @@ fn status_lines() {
     }))
     .unwrap();
     covers.poll(&ctx);
-    assert_eq!(covers.status(), Some(text::COVERS_OFFLINE.into()));
+    assert_eq!(covers.status(), Some(Message::new(text::covers_offline)));
     tx.send(Reply::Status(WorkerStatus {
         queued: 3,
         ..WorkerStatus::default()
@@ -572,8 +572,8 @@ fn summary_status_when_the_queue_is_empty() {
     .unwrap();
     covers.poll(&ctx);
     assert_eq!(
-        covers.status().map(|m| m.shown(Lang::Fr).to_owned()),
-        Some("Jaquettes : 12 trouvées, 3 introuvables".to_owned())
+        covers.status().as_ref().map(|m| m.shown(Lang::Fr)),
+        Some("Jaquettes : 12 trouvées, 3 introuvables")
     );
     tx.send(Reply::Status(WorkerStatus {
         missing: 3,
@@ -583,8 +583,8 @@ fn summary_status_when_the_queue_is_empty() {
     .unwrap();
     covers.poll(&ctx);
     assert_eq!(
-        covers.status().map(|m| m.shown(Lang::Fr).to_owned()),
-        Some("Jaquettes : 0 trouvées, 3 introuvables, source injoignable".to_owned())
+        covers.status().as_ref().map(|m| m.shown(Lang::Fr)),
+        Some("Jaquettes : 0 trouvées, 3 introuvables, source injoignable")
     );
     tx.send(Reply::Status(WorkerStatus {
         queued: 4,

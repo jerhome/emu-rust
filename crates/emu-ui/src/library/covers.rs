@@ -977,16 +977,19 @@ impl CoverProvider for Covers {
             return Some(text::COVERS_UNAVAILABLE.into());
         }
         if self.status.offline {
-            Some(text::COVERS_OFFLINE.into())
+            Some(Message::new(text::covers_offline))
         } else if self.status.no_source {
             Some(text::COVERS_NO_SOURCE.into())
         } else if self.status.queued > 0 {
-            let queued = self.status.queued;
-            Some(Message::new(|l| text::covers_queued(l, queued)))
+            Some(Message::new(|l| text::covers_queued(l, self.status.queued)))
         } else if self.status.found + self.status.missing > 0 || self.status.source_broken {
-            let s = &self.status;
             Some(Message::new(|l| {
-                text::covers_summary(l, s.found, s.missing, s.source_broken)
+                text::covers_summary(
+                    l,
+                    self.status.found,
+                    self.status.missing,
+                    self.status.source_broken,
+                )
             }))
         } else {
             None

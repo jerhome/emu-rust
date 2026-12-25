@@ -42,7 +42,7 @@ pub(crate) fn open_backend(
     config: &GamepadConfig,
 ) -> Result<Option<PadBackend>, GamepadError> {
     if !allowed || !config.enabled {
-        tracing::info!("manette désactivée");
+        tracing::info!("controllers turned off");
         return Ok(None);
     }
     let mut pad = open_platform(config)?;
@@ -75,6 +75,6 @@ fn open_platform(config: &GamepadConfig) -> Result<Option<PadBackend>, GamepadEr
 
 #[cfg(not(feature = "gamepad"))]
 fn open_platform(_config: &GamepadConfig) -> Result<Option<PadBackend>, GamepadError> {
-    tracing::info!("manette non prise en charge par cette compilation (feature « gamepad »)");
+    tracing::info!("this build has no controller support (feature \"gamepad\")");
     Ok(None)
 }

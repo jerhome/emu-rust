@@ -77,6 +77,17 @@ fn fake(end: fn() -> Result<(), RuntimeError>) -> Preparer {
     }
 }
 
+/// `<file>: <cause>`: the file named once, without its folder, then the cause as the other crate says it, in English
+/// whatever the language. The space before the colon is the only thing the language decides.
+#[track_caller]
+fn names_the_file_and_the_cause(error: &str, folder: &Path, file: &str, cause: &str) {
+    let between = error
+        .strip_prefix(file)
+        .and_then(|rest| rest.strip_suffix(cause));
+    assert_eq!(between.map(str::trim), Some(":"), "{error}");
+    assert!(!error.contains(folder.to_str().unwrap()), "{error}");
+}
+
 fn extraction(source: ArchiveError) -> RuntimeError {
     RuntimeError::Extraction {
         archive: "Zelda.7z".to_owned(),
@@ -100,7 +111,7 @@ fn the_command_line_extracts_reports_and_explains() {
     assert_eq!(steps, [(0, 10), (10, 10)]);
 
     let error = run(|| Err(extraction(ArchiveError::Corrupt)), &mut steps).unwrap_err();
-    assert_eq!(error, "Zelda.7z : archive abîmée");
+    names_the_file_and_the_cause(&error, dir.path(), "Zelda.7z", "damaged archive");
     let cancelled = run(|| Err(extraction(ArchiveError::Cancelled)), &mut steps).unwrap();
     assert!(matches!(cancelled, GamePreparation::Cancelled));
 }
@@ -154,9 +165,10 @@ fn the_errors_after_the_extraction_are_in_french_and_clean() {
     assert!(shown.contains("a b .sfc"), "{shown}");
     // A load without preparation while the scan decodes: the user can only try again.
     let busy = UiError::Runtime(extraction(ArchiveError::Busy));
-    let expected = "Zelda.7z : analyse d'une autre archive en cours, réessayez dans un instant";
+    let cause = "another archive is being read, try again in a moment";
     let shown = text::launch_error(&busy);
-    assert_eq!(shown.shown(Lang::Fr), expected);
+    assert_eq!(shown.shown(Lang::Fr), format!("Zelda.7z : {cause}"));
+    assert_eq!(shown.shown(Lang::En), format!("Zelda.7z: {cause}"));
     assert_eq!(crate::extraction_error(&busy), Some(shown));
     let full = RuntimeError::DiskFull {
         path: PathBuf::from("private").join("copy.st"),
@@ -217,7 +229,7 @@ fn a_cartridge_is_really_extracted_and_a_damaged_one_explained() {
     std::fs::write(&damaged, bytes).unwrap();
     options.content = GameContent::Files(vec![damaged]);
     let error = run(&options, &cancel).unwrap_err();
-    assert_eq!(error, "Damaged.7z : archive abîmée");
+    names_the_file_and_the_cause(&error, dir.path(), "Damaged.7z", "damaged archive");
     assert!(steps > 0, "progress reported");
 }
 
@@ -659,11 +671,11 @@ mod archived_disc {
             let error = run(&DiscPreparer::default(), &mut o, false)
                 .result
                 .unwrap_err();
-            assert_eq!(
-                error,
-                format!(
-                    "Two.{format} : Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD."
-                )
+            names_the_file_and_the_cause(
+                &error,
+                dir.path(),
+                &format!("Two.{format}"),
+                "several CDs in the archive: extract it, or convert each CD to CHD",
             );
             // The name is not said twice when the reason already has it.
             let sheet: &[u8] = b"FILE \"gone.bin\" BINARY\r\n";

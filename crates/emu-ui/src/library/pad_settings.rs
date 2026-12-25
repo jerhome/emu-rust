@@ -8,11 +8,13 @@ use std::collections::BTreeMap;
 
 use super::{Level, LibraryUi, text, weak};
 use crate::config_gamepad::{GamepadConfig, HotkeyButton};
+use crate::cores_ui::text::labeled;
 use crate::gamepad::{
     LearnProgress, LearnSession, LearnedMap, PadButton, PadId, PadLayout, PadMap, RawInput,
     UnrecognizedPad, learned_maps, set_binding,
 };
 use crate::keyboard::PadStyle;
+use crate::lang::{self, Message};
 use crate::pad_mode::PadMode;
 use crate::theme;
 
@@ -97,7 +99,7 @@ pub(super) struct LearnScreen {
     pad: Target,
     layout: PadLayout,
     stage: Stage,
-    notice: Option<String>,
+    notice: Option<Message>,
 }
 
 struct Target {
@@ -156,8 +158,9 @@ impl LearnScreen {
                     .steps()
                     .iter()
                     .find(|s| s.button == button)
-                    .map_or("", |s| s.label);
-                self.notice = Some(text::learn_used(label));
+                    .map(|s| s.label);
+                self.notice =
+                    label.map(|label| Message::new(|l| text::learn_used(l, label.get(l))));
             }
             LearnProgress::Recorded | LearnProgress::Done => self.notice = None,
             LearnProgress::Waiting => {}
@@ -314,19 +317,15 @@ impl LibraryUi {
             return;
         };
         if physical == PadButton::Mode {
-            self.set_status(text::PAD_REMAP_MODE.to_owned(), Level::Warn);
+            self.set_status(text::PAD_REMAP_MODE, Level::Warn);
             return;
         }
         let (_, core_id, style, system_id) = SYSTEMS[self.pad.system.min(SYSTEMS.len() - 1)];
         let profile = profile_of(system_id, style, core_id);
-        remap(
-            &mut self.config.input.gamepad,
-            style,
-            &profile,
-            target,
-            physical,
-        );
-        self.settings.dirty = true;
+        // The player may have pressed the button while a switch rewrites `config.toml`.
+        self.change_config(move |c| {
+            remap(&mut c.input.gamepad, style, &profile, target, physical);
+        });
     }
 
     /// `true` once after a setting that the live backend must re-read was edited.
@@ -349,14 +348,14 @@ impl LibraryUi {
             .is_some_and(|l| !self.pad.learnable.iter().any(|p| p.id == l.pad.id));
         if gone {
             self.pad.learn = None;
-            self.set_status(text::LEARN_DISCONNECTED.to_owned(), Level::Warn);
+            self.set_status(text::LEARN_DISCONNECTED, Level::Warn);
         }
     }
 
     /// Host -> page: unrecognized pads just plugged in (`GamepadInput::take_unrecognized`).
     pub(crate) fn pad_unrecognized(&mut self, pads: Vec<UnrecognizedPad>) {
         for p in pads {
-            tracing::info!("manette non reconnue : {} ({})", p.name, p.guid);
+            tracing::info!("controller not recognized: {} ({})", p.name, p.guid);
             if !self.pad.unrecognized.iter().any(|u| u.id == p.id) {
                 self.pad.unrecognized.push(LearnPad {
                     id: p.id,
@@ -391,19 +390,20 @@ impl LibraryUi {
     /// Notice line of the status bars (home and settings): « Manette non reconnue : <nom> », « Configurer »,
     /// « Ignorer ». Plain buttons: reachable with Tab and with the pad's navigation.
     pub(super) fn pad_notice_line(&mut self, ui: &mut Ui, enabled: bool) {
+        let l = lang::of(ui.ctx());
         let Some(pad) = self.pad_notice().cloned() else {
             return;
         };
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(super::WARNING, text::pad_unrecognized(&pad.name));
+            ui.colored_label(super::WARNING, text::pad_unrecognized(l, &pad.name));
             let enabled = enabled && self.pad.learn.is_none();
             if ui
-                .add_enabled(enabled, egui::Button::new(text::LEARN_CONFIGURE))
+                .add_enabled(enabled, egui::Button::new(text::LEARN_CONFIGURE.get(l)))
                 .clicked()
             {
                 self.open_pad_learning(pad.id);
             }
-            if ui.button(text::PAD_NOTICE_DISMISS).clicked() {
+            if ui.button(text::PAD_NOTICE_DISMISS.get(l)).clicked() {
                 self.pad.unrecognized.retain(|u| u.id != pad.id);
             }
         });
@@ -453,20 +453,21 @@ impl LibraryUi {
             store_learned(&mut self.config.input.gamepad, &pad, layout, &map);
             self.settings.dirty = true;
             self.pad.learned_changed = true;
-            self.set_status(text::LEARN_SAVED.to_owned(), Level::Info);
+            self.set_status(text::LEARN_SAVED, Level::Info);
         }
     }
 
     /// « Configurer une manette »: list of pads, then the step-by-step screen.
     fn learn_section(&mut self, ui: &mut Ui) {
+        let l = lang::of(ui.ctx());
         ui.label(
-            RichText::new(text::LEARN_TITLE)
+            RichText::new(text::LEARN_TITLE.get(l))
                 .size(theme::FONT_SECTION)
                 .color(theme::TEXT),
         );
         if self.pad.learn.is_none() {
             self.pad.shown_stage = None;
-            weak(ui, text::LEARN_NOTE);
+            weak(ui, text::LEARN_NOTE.get(l));
             let pads = self.pad.learnable.clone();
             for pad in pads {
                 let learned = self
@@ -479,17 +480,17 @@ impl LibraryUi {
                 ui.horizontal(|ui| {
                     let mut line = text::pad_name(&pad.name);
                     if learned {
-                        line = format!("{line} ({})", text::LEARN_LEARNED);
+                        line = format!("{line} ({})", text::LEARN_LEARNED.get(l));
                     }
                     ui.label(line);
-                    if ui.button(text::LEARN_CONFIGURE).clicked() {
+                    if ui.button(text::LEARN_CONFIGURE.get(l)).clicked() {
                         self.pad.learn = Some(LearnScreen::new(&pad));
                     }
-                    if learned && ui.button(text::LEARN_FORGET).clicked() {
+                    if learned && ui.button(text::LEARN_FORGET.get(l)).clicked() {
                         forget_learned(&mut self.config.input.gamepad, &pad.guid);
                         self.settings.dirty = true;
                         self.pad.learned_changed = true;
-                        self.set_status(text::LEARN_FORGOTTEN.to_owned(), Level::Info);
+                        self.set_status(text::LEARN_FORGOTTEN, Level::Info);
                     }
                 });
             }
@@ -497,10 +498,10 @@ impl LibraryUi {
         }
         let mut save = false;
         let mut cancel = false;
-        if let Some(l) = &mut self.pad.learn {
-            let stage = match l.session() {
+        if let Some(screen) = &mut self.pad.learn {
+            let stage = match screen.session() {
                 None => 0,
-                Some(_) if l.is_review() => 2,
+                Some(_) if screen.is_review() => 2,
                 Some(_) => 1,
             };
             let refocus = self.pad.shown_stage != Some(stage);
@@ -518,14 +519,14 @@ impl LibraryUi {
                 .inner_margin(theme::SP_M);
             card.show(ui, |ui| {
                 ui.label(
-                    RichText::new(text::learn_title_for(&l.pad.name))
+                    RichText::new(text::learn_title_for(l, &screen.pad.name))
                         .size(theme::FONT_BODY)
                         .color(theme::TEXT_WEAK),
                 );
-                match l.session() {
+                match screen.session() {
                     None => {
                         ui.horizontal(|ui| {
-                            ui.label(text::LEARN_SHAPE);
+                            ui.label(text::LEARN_SHAPE.get(l));
                             for layout in [
                                 PadLayout::Snes,
                                 PadLayout::Nes,
@@ -533,27 +534,27 @@ impl LibraryUi {
                                 PadLayout::MegaDrive6,
                             ] {
                                 ui.selectable_value(
-                                    &mut l.layout,
+                                    &mut screen.layout,
                                     layout,
-                                    text::learn_layout_label(layout),
+                                    text::learn_layout_label(layout).get(l),
                                 );
                             }
                         });
                         ui.horizontal(|ui| {
-                            let start = ui.button(text::LEARN_START);
+                            let start = ui.button(text::LEARN_START.get(l));
                             focus(&start);
                             if start.clicked() {
-                                l.begin();
+                                screen.begin();
                             }
-                            cancel = ui.button(text::LEARN_CANCEL).clicked();
+                            cancel = ui.button(text::LEARN_CANCEL.get(l)).clicked();
                         });
                     }
                     Some(session) => {
-                        let steps = l.layout.steps();
-                        let pos = l.position();
+                        let steps = screen.layout.steps();
+                        let pos = screen.position();
                         if let Some(step) = session.current() {
                             ui.label(
-                                RichText::new(text::learn_prompt(step.label))
+                                RichText::new(text::learn_prompt(l, step.label.get(l)))
                                     .size(theme::FONT_TITLE)
                                     .color(theme::ACCENT),
                             );
@@ -562,18 +563,18 @@ impl LibraryUi {
                                     .fill(theme::ACCENT)
                                     .desired_height(theme::SP_S),
                             );
-                            weak(ui, text::learn_progress(pos, steps.len()));
+                            weak(ui, text::learn_progress(l, pos, steps.len()));
                         } else {
-                            ui.label(text::LEARN_DONE);
+                            ui.label(text::LEARN_DONE.get(l));
                         }
-                        if let Some(n) = &l.notice {
-                            ui.colored_label(theme::WARN, n);
+                        if let Some(n) = &screen.notice {
+                            ui.colored_label(theme::WARN, n.shown(l));
                         }
                         let review = session.current().is_none();
                         for (i, (step, rec)) in steps.iter().zip(session.recorded()).enumerate() {
                             if i < pos || review {
                                 let shown = rec.map_or_else(
-                                    || text::LEARN_NOT_SET.to_owned(),
+                                    || text::LEARN_NOT_SET.get(l).to_owned(),
                                     |r| r.to_token(),
                                 );
                                 let color = if rec.is_some() {
@@ -582,36 +583,37 @@ impl LibraryUi {
                                     theme::TEXT_WEAK
                                 };
                                 ui.label(
-                                    RichText::new(format!("{} : {shown}", step.label)).color(color),
+                                    RichText::new(labeled(l, step.label.get(l), &shown))
+                                        .color(color),
                                 );
                             }
                         }
                     }
                 }
-                if l.session().is_some() {
-                    let review = l.is_review();
-                    let empty = l
+                if screen.session().is_some() {
+                    let review = screen.is_review();
+                    let empty = screen
                         .session()
                         .is_none_or(|s| s.recorded().iter().all(Option::is_none));
                     ui.horizontal(|ui| {
                         if !review {
-                            let skip = ui.button(text::LEARN_SKIP);
+                            let skip = ui.button(text::LEARN_SKIP.get(l));
                             focus(&skip);
                             if skip.clicked() {
-                                l.skip();
+                                screen.skip();
                             }
                         }
-                        let back = ui.button(text::LEARN_BACK);
+                        let back = ui.button(text::LEARN_BACK.get(l));
                         if review && empty {
                             focus(&back);
                         }
                         if back.clicked() {
-                            l.back();
+                            screen.back();
                         }
-                        cancel = ui.button(text::LEARN_CANCEL).clicked();
+                        cancel = ui.button(text::LEARN_CANCEL.get(l)).clicked();
                         if review {
                             let save_button =
-                                ui.add_enabled(!empty, egui::Button::new(text::LEARN_SAVE));
+                                ui.add_enabled(!empty, egui::Button::new(text::LEARN_SAVE.get(l)));
                             if !empty {
                                 focus(&save_button);
                             }
@@ -619,7 +621,7 @@ impl LibraryUi {
                                 save = true;
                             }
                             if empty {
-                                weak(ui, text::LEARN_EMPTY);
+                                weak(ui, text::LEARN_EMPTY.get(l));
                             }
                         }
                     });
@@ -634,45 +636,55 @@ impl LibraryUi {
     }
 
     pub(super) fn gamepad_section(&mut self, ui: &mut Ui) {
-        self.section_title(ui, text::PAD_TITLE, super::settings::help_anchor::PADS);
+        let l = lang::of(ui.ctx());
+        self.section_title(
+            ui,
+            text::PAD_TITLE.get(l),
+            super::settings::help_anchor::PADS,
+        );
         let mut changed = false;
         let g = &mut self.config.input.gamepad;
-        changed |= ui.checkbox(&mut g.enabled, text::PAD_ENABLED).changed();
+        changed |= ui
+            .checkbox(&mut g.enabled, text::PAD_ENABLED.get(l))
+            .changed();
         if !g.enabled {
-            weak(ui, text::PAD_DISABLED_NOTE);
+            weak(ui, text::PAD_DISABLED_NOTE.get(l));
         } else if !self.pad.available {
-            weak(ui, text::PAD_UNAVAILABLE);
+            weak(ui, text::PAD_UNAVAILABLE.get(l));
         } else if self.pad.pads.is_empty() {
-            weak(ui, text::PAD_NONE);
+            weak(ui, text::PAD_NONE.get(l));
         }
         for (port, name) in &self.pad.pads {
-            ui.label(text::pad_line(*port, name));
+            ui.label(text::pad_line(l, *port, name));
         }
         changed |= ui
-            .add(Slider::new(&mut g.deadzone, 0.05..=0.60).text(text::PAD_DEADZONE))
+            .add(Slider::new(&mut g.deadzone, 0.05..=0.60).text(text::PAD_DEADZONE.get(l)))
             .changed();
         changed |= ui
-            .add(Slider::new(&mut g.trigger_threshold, 0.10..=0.95).text(text::PAD_TRIGGER))
+            .add(Slider::new(&mut g.trigger_threshold, 0.10..=0.95).text(text::PAD_TRIGGER.get(l)))
             .changed();
         ui.horizontal(|ui| {
-            ui.label(text::PAD_HOTKEY);
+            ui.label(text::PAD_HOTKEY.get(l));
             changed |= ui
                 .selectable_value(
                     &mut g.hotkey_button,
                     HotkeyButton::Mode,
-                    text::PAD_HOTKEY_MODE,
+                    text::PAD_HOTKEY_MODE.get(l),
                 )
                 .changed();
             changed |= ui
                 .selectable_value(
                     &mut g.hotkey_button,
                     HotkeyButton::Select,
-                    text::PAD_HOTKEY_SELECT,
+                    text::PAD_HOTKEY_SELECT.get(l),
                 )
                 .changed();
         });
         changed |= ui
-            .checkbox(&mut g.pause_on_disconnect, text::PAD_PAUSE_ON_DISCONNECT)
+            .checkbox(
+                &mut g.pause_on_disconnect,
+                text::PAD_PAUSE_ON_DISCONNECT.get(l),
+            )
             .changed();
         if changed {
             self.settings.dirty = true;
@@ -686,6 +698,7 @@ impl LibraryUi {
     /// « Manette PlayStation » (design v7.0 §2.4): `[input.pad_device]` of every core that has a DualShock mode.
     /// A game's own choice (menu in game) still wins.
     fn pad_mode_section(&mut self, ui: &mut Ui) {
+        let l = lang::of(ui.ctx());
         // `cores.toml` is embedded: parsed once, not on every frame of the page.
         static CORES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
         let cores =
@@ -699,11 +712,11 @@ impl LibraryUi {
             .all(|c| map.get(c).map(String::as_str) == Some(PadMode::DualShock.key()));
         let mut dualshock = before;
         ui.horizontal(|ui| {
-            ui.label(text::PAD_PS_MODE);
-            ui.selectable_value(&mut dualshock, false, text::PAD_PS_DIGITAL);
-            ui.selectable_value(&mut dualshock, true, text::PAD_PS_DUALSHOCK);
+            ui.label(text::PAD_PS_MODE.get(l));
+            ui.selectable_value(&mut dualshock, false, text::PAD_PS_DIGITAL.get(l));
+            ui.selectable_value(&mut dualshock, true, text::PAD_PS_DUALSHOCK.get(l));
         });
-        weak(ui, text::PAD_PS_MODE_NOTE);
+        weak(ui, text::PAD_PS_MODE_NOTE.get(l));
         if dualshock != before {
             set_dualshock_default(map, cores, dualshock);
             self.settings.dirty = true;
@@ -711,74 +724,82 @@ impl LibraryUi {
     }
 
     fn remap_section(&mut self, ui: &mut Ui) {
-        egui::CollapsingHeader::new(text::PAD_REMAP_TITLE).show(ui, |ui| {
-            weak(ui, text::PAD_REMAP_NOTE);
-            ui.horizontal(|ui| {
-                ui.label(text::PAD_REMAP_SYSTEM);
-                let before = self.pad.system;
-                ComboBox::from_id_salt("pad-remap-system")
-                    .selected_text(SYSTEMS[self.pad.system.min(SYSTEMS.len() - 1)].0)
-                    .show_ui(ui, |ui| {
-                        for (i, (label, ..)) in SYSTEMS.iter().enumerate() {
-                            ui.selectable_value(&mut self.pad.system, i, *label);
-                        }
-                    });
-                if before != self.pad.system {
-                    self.pad.learning = None;
-                }
-            });
-            let (_, core_id, style, system_id) = SYSTEMS[self.pad.system.min(SYSTEMS.len() - 1)];
-            let profile = profile_of(system_id, style, core_id);
-            let map = PadMap::from_config(style, &profile, &self.config.input.gamepad);
-            let can_learn = self.pad.available && !self.pad.pads.is_empty();
-            if !can_learn {
-                weak(ui, text::PAD_REMAP_NO_PAD);
-            }
-            for target in remappable_targets(style) {
+        let l = lang::of(ui.ctx());
+        egui::CollapsingHeader::new(text::PAD_REMAP_TITLE.get(l))
+            .id_salt("pad-remap")
+            .show(ui, |ui| {
+                weak(ui, text::PAD_REMAP_NOTE.get(l));
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(style.button_name(target)).strong());
-                    let owners: Vec<&str> = map
-                        .bindings()
-                        .iter()
-                        .filter(|(_, t)| *t == target)
-                        .map(|(b, _)| text::pad_button_label(*b))
-                        .collect();
-                    ui.label(if owners.is_empty() {
-                        text::PAD_REMAP_NONE.to_owned()
-                    } else {
-                        owners.join(", ")
-                    });
-                    if self.pad.learning == Some(target) {
-                        ui.label(text::PAD_REMAP_WAIT);
-                        if ui.button(text::PAD_REMAP_CANCEL).clicked() {
-                            self.pad.learning = None;
-                        }
-                    } else if ui
-                        .add_enabled(can_learn, egui::Button::new(text::PAD_REMAP_CHANGE))
-                        .clicked()
-                    {
-                        self.pad.learning = Some(target);
+                    ui.label(text::PAD_REMAP_SYSTEM.get(l));
+                    let before = self.pad.system;
+                    ComboBox::from_id_salt("pad-remap-system")
+                        .selected_text(SYSTEMS[self.pad.system.min(SYSTEMS.len() - 1)].0)
+                        .show_ui(ui, |ui| {
+                            for (i, (label, ..)) in SYSTEMS.iter().enumerate() {
+                                ui.selectable_value(&mut self.pad.system, i, *label);
+                            }
+                        });
+                    if before != self.pad.system {
+                        self.pad.learning = None;
                     }
                 });
-            }
-            if ui.button(text::PAD_REMAP_RESET).clicked()
-                && self
-                    .config
-                    .input
-                    .gamepad
-                    .bindings
-                    .remove(&profile)
-                    .is_some()
-            {
-                self.settings.dirty = true;
-            }
-        });
+                let (_, core_id, style, system_id) =
+                    SYSTEMS[self.pad.system.min(SYSTEMS.len() - 1)];
+                let profile = profile_of(system_id, style, core_id);
+                let map = PadMap::from_config(style, &profile, &self.config.input.gamepad);
+                let can_learn = self.pad.available && !self.pad.pads.is_empty();
+                if !can_learn {
+                    weak(ui, text::PAD_REMAP_NO_PAD.get(l));
+                }
+                for target in remappable_targets(style) {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(style.button_name(l, target)).strong());
+                        let owners: Vec<&str> = map
+                            .bindings()
+                            .iter()
+                            .filter(|(_, t)| *t == target)
+                            .map(|(b, _)| text::pad_button_label(*b).get(l))
+                            .collect();
+                        ui.label(if owners.is_empty() {
+                            text::PAD_REMAP_NONE.get(l).to_owned()
+                        } else {
+                            owners.join(", ")
+                        });
+                        if self.pad.learning == Some(target) {
+                            ui.label(text::PAD_REMAP_WAIT.get(l));
+                            if ui.button(text::PAD_REMAP_CANCEL.get(l)).clicked() {
+                                self.pad.learning = None;
+                            }
+                        } else if ui
+                            .add_enabled(
+                                can_learn,
+                                egui::Button::new(text::PAD_REMAP_CHANGE.get(l)),
+                            )
+                            .clicked()
+                        {
+                            self.pad.learning = Some(target);
+                        }
+                    });
+                }
+                if ui.button(text::PAD_REMAP_RESET.get(l)).clicked()
+                    && self
+                        .config
+                        .input
+                        .gamepad
+                        .bindings
+                        .remove(&profile)
+                        .is_some()
+                {
+                    self.settings.dirty = true;
+                }
+            });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang;
 
     #[test]
     fn remap_gives_the_target_a_single_owner() {
@@ -893,8 +914,8 @@ mod tests {
         assert_eq!(l.position(), 1);
         assert!(
             l.notice
-                .as_deref()
-                .is_some_and(|n| n.contains("déjà utilisée"))
+                .as_ref()
+                .is_some_and(|n| n.shown(Lang::Fr).contains("déjà utilisée"))
         );
         press(&mut l, RawInput::Button(2));
         assert_eq!(l.position(), 2);

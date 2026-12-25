@@ -27,26 +27,37 @@ pub const NAV_HINT: Tr = Tr::new(
     "Arrow keys / Tab: move · Enter: select · Esc: back",
 );
 
-pub const KEYS_PROFILE: &str = "Profil";
-pub const PROFILE_CORE: &str = "ce core";
-pub const PROFILE_DEFAULT: &str = "défaut (tous les cores)";
-pub const KEYS_PLAYER: &str = "Manette";
-pub const KEYS_UNBOUND: &str = "—";
-pub const KEYS_RESTORE: &str = "Rétablir la disposition intégrée";
+pub const KEYS_PROFILE: Tr = Tr::new("Profil", "Profile");
+pub const PROFILE_CORE: Tr = Tr::new("ce core", "this core");
+pub const PROFILE_DEFAULT: Tr = Tr::new("défaut (tous les cores)", "default (all cores)");
+pub const KEYS_PLAYER: Tr = Tr::new("Manette", "Controller");
+pub const KEYS_UNBOUND: Tr = Tr::same("—");
+pub const KEYS_RESTORE: Tr = Tr::new(
+    "Rétablir la disposition intégrée",
+    "Restore the built-in layout",
+);
 pub const KEYS_HINT: Tr = Tr::new(
     "Entrée sur un bouton puis appuyer sur la touche voulue.",
     "Press Enter on a button, then press the key you want.",
 );
-pub const KEYS_CLEARED: &str = "Liaison effacée.";
-pub const KEYS_CANCELLED: &str = "Réassignation annulée.";
-pub const KEYS_RESTORED: &str = "Disposition intégrée rétablie.";
+pub const KEYS_CLEARED: Tr = Tr::new("Liaison effacée.", "Key removed.");
+pub const KEYS_CANCELLED: Tr = Tr::new("Réassignation annulée.", "Reassignment canceled.");
+pub const KEYS_RESTORED: Tr = Tr::new(
+    "Disposition intégrée rétablie.",
+    "Built-in layout restored.",
+);
 
-pub const OPTIONS_NONE: &str = "Ce core n'a pas d'options.";
-pub const OPTIONS_MAIN: &str = "Principales";
-pub const OPTIONS_GENERAL: &str = "Général";
-pub const OPTIONS_DEFAULTS: &str = "Rétablir les valeurs par défaut";
-pub const OPTIONS_HINT: &str =
-    "Gauche / Droite ou Entrée : changer la valeur (appliquée tout de suite).";
+pub const OPTIONS_NONE: Tr = Tr::new("Ce core n'a pas d'options.", "This core has no options.");
+pub const OPTIONS_MAIN: Tr = Tr::new("Principales", "Main");
+pub const OPTIONS_GENERAL: Tr = Tr::new("Général", "General");
+pub const OPTIONS_DEFAULTS: Tr = Tr::new(
+    "Rétablir les valeurs par défaut",
+    "Restore the default values",
+);
+pub const OPTIONS_HINT: Tr = Tr::new(
+    "Gauche / Droite ou Entrée : changer la valeur (appliquée tout de suite).",
+    "Left / Right or Enter: change the value (used at once).",
+);
 
 pub const CONFIG_LOCKED: Tr = Tr::new(
     "config.toml est invalide : les changements valent pour cette session mais ne seront pas enregistrés (le fichier \
@@ -70,8 +81,8 @@ pub fn menu_hint(key: KeyCode) -> String {
     format!("{} : menu", key_label(Lang::Fr, key))
 }
 
-pub fn port_label(port: usize) -> String {
-    format!("Joueur {}", port + 1)
+pub fn port_label(l: Lang, port: usize) -> String {
+    tr!(l, "Joueur {}", "Player {}", port + 1)
 }
 
 pub fn slot_value(slot: u8) -> String {
@@ -113,52 +124,68 @@ pub fn config_save_failed(l: Lang, e: &dyn std::fmt::Display) -> String {
     )
 }
 
-pub fn option_failed(e: &dyn std::fmt::Display) -> String {
-    format!("Option refusée : {e}")
+pub fn option_failed(l: Lang, e: &dyn std::fmt::Display) -> String {
+    tr!(l, "Option refusée : {e}", "Option refused: {e}")
 }
 
-pub fn keys_capture(style: PadStyle, port: usize, button: JoypadButton) -> String {
-    format!(
+pub fn keys_capture(l: Lang, style: PadStyle, port: usize, button: JoypadButton) -> String {
+    tr!(
+        l,
         "Appuyez sur une touche pour « {} {} »… (Échap : annuler, Retour arrière : effacer)",
-        port_label(port),
-        style.button_name(button)
+        "Press a key for \"{} {}\"… (Esc: cancel, Backspace: clear)",
+        port_label(l, port),
+        style.button_name(l, button)
     )
 }
 
-pub fn keys_bound(style: PadStyle, key: KeyCode, port: usize, button: JoypadButton) -> String {
+pub fn keys_bound(
+    l: Lang,
+    style: PadStyle,
+    key: KeyCode,
+    port: usize,
+    button: JoypadButton,
+) -> String {
     format!(
         "{} = {} {}.",
-        key_label(Lang::Fr, key),
-        port_label(port),
-        style.button_name(button)
+        key_label(l, key),
+        port_label(l, port),
+        style.button_name(l, button)
     )
 }
 
 pub fn keys_moved(
+    l: Lang,
     style: PadStyle,
     key: KeyCode,
     from: (usize, JoypadButton),
     to: (usize, JoypadButton),
 ) -> String {
-    format!(
+    tr!(
+        l,
         "Conflit : {} était liée à {} {} ; elle passe à {} {}.",
-        key_label(Lang::Fr, key),
-        port_label(from.0),
-        style.button_name(from.1),
-        port_label(to.0),
-        style.button_name(to.1)
+        "Conflict: {} was assigned to {} {}; it is now assigned to {} {}.",
+        key_label(l, key),
+        port_label(l, from.0),
+        style.button_name(l, from.1),
+        port_label(l, to.0),
+        style.button_name(l, to.1)
     )
 }
 
-pub fn keys_refused(key: KeyCode, action: HotkeyAction) -> String {
-    format!(
+pub fn keys_refused(l: Lang, key: KeyCode, action: HotkeyAction) -> String {
+    tr!(
+        l,
         "{} est réservée au raccourci « {} » : choisir une autre touche.",
-        key_label(Lang::Fr, key),
-        hotkey_label(action)
+        "{} is reserved for the shortcut \"{}\": choose another key.",
+        key_label(l, key),
+        hotkey_label(action).get(l)
     )
 }
 
-pub const KEYS_REFUSED_MODIFIER: &str = "Ctrl, Alt et Maj/Super gauche-droite sont réservées aux raccourcis : choisir une autre touche.";
+pub const KEYS_REFUSED_MODIFIER: Tr = Tr::new(
+    "Ctrl, Alt et Maj/Super gauche-droite sont réservées aux raccourcis : choisir une autre touche.",
+    "Ctrl, Alt and left/right Shift/Super are reserved for shortcuts: choose another key.",
+);
 
 pub fn stats_audio_status(status: AudioStatus, recoveries: u64) -> String {
     let label = match status {
@@ -189,23 +216,23 @@ pub fn stats_frame(frame: u64) -> String {
     format!("Image n° {frame}")
 }
 
-pub fn hotkey_label(action: HotkeyAction) -> &'static str {
+pub fn hotkey_label(action: HotkeyAction) -> Tr {
     use HotkeyAction as A;
     match action {
-        A::Menu => "menu",
-        A::TogglePause => "pause",
-        A::Reset => "réinitialiser",
-        A::SaveState => "sauvegarder l'état",
-        A::LoadState => "charger l'état",
-        A::PrevSlot => "emplacement précédent",
-        A::NextSlot => "emplacement suivant",
-        A::FastForward => "avance rapide",
-        A::ToggleFullscreen => "plein écran",
-        A::ToggleStats => "statistiques",
-        A::ToggleVirtualKeyboard => "clavier virtuel",
-        A::ToggleMouseCapture => "capture de la souris",
-        A::ToggleKeyboardMode => "clavier / joystick",
-        A::NextDisk => "disquette suivante",
+        A::Menu => Tr::same("menu"),
+        A::TogglePause => Tr::same("pause"),
+        A::Reset => Tr::new("réinitialiser", "reset"),
+        A::SaveState => Tr::new("sauvegarder l'état", "save state"),
+        A::LoadState => Tr::new("charger l'état", "load state"),
+        A::PrevSlot => Tr::new("emplacement précédent", "previous slot"),
+        A::NextSlot => Tr::new("emplacement suivant", "next slot"),
+        A::FastForward => Tr::new("avance rapide", "fast-forward"),
+        A::ToggleFullscreen => Tr::new("plein écran", "full screen"),
+        A::ToggleStats => Tr::new("statistiques", "statistics"),
+        A::ToggleVirtualKeyboard => Tr::new("clavier virtuel", "virtual keyboard"),
+        A::ToggleMouseCapture => Tr::new("capture de la souris", "mouse capture"),
+        A::ToggleKeyboardMode => Tr::new("clavier / joystick", "keyboard / joystick"),
+        A::NextDisk => Tr::new("disquette suivante", "next disk"),
     }
 }
 
@@ -437,12 +464,15 @@ pub const DOS_RESET_CONFIRM: &str = "Les sauvegardes de ce jeu, ses réglages (S
                                      choisi et les correspondances de la manette seront effacés. Vos fichiers \
                                      d'origine ne sont pas touchés. Le jeu redémarre.";
 pub const DOS_RESET_YES: &str = "Oui, tout réinitialiser";
-pub const DOS_SOUNDFONT_HINT: &str = "Musique MIDI : installez le SoundFont libre GeneralUser GS (32 Mo) depuis \
-                                      l'écran Cores de la bibliothèque, ou importez des ROM MT-32, puis redémarrez \
-                                      le jeu.";
+pub const DOS_SOUNDFONT_HINT: Tr = Tr::new(
+    "Musique MIDI : installez le SoundFont libre GeneralUser GS (32 Mo) depuis l'écran Cores de la bibliothèque, \
+     ou importez des ROM MT-32, puis redémarrez le jeu.",
+    "MIDI music: install the free SoundFont GeneralUser GS (32 MB) from the Cores screen of the library, or import \
+     MT-32 ROMs, then restart the game.",
+);
 
 /// Title of the options `featured_options` puts first (« Réglages DOS »).
-pub fn featured_title(system: &str) -> String {
+pub fn featured_title(l: Lang, system: &str) -> String {
     let short = match system {
         "Amstrad - CPC" => "CPC",
         "Commodore - 64" => "C64",
@@ -451,7 +481,7 @@ pub fn featured_title(system: &str) -> String {
         "Sega - 32X" => "32X",
         other => other,
     };
-    format!("Réglages {short}")
+    tr!(l, "Réglages {short}", "{short} settings")
 }
 
 pub const DOS_CONF_REFUSED: &str =
@@ -533,11 +563,14 @@ pub const AUTO_CAPTURE: &str = "Capturer la souris au clic (ce jeu)";
 pub const ON: &str = "oui";
 pub const OFF: &str = "non";
 pub const SENSITIVITY: &str = "Sensibilité de la souris (tous les jeux)";
-pub const OPTIONS_SCOPE: &str = "Portée des changements";
-pub const SCOPE_GAME: &str = "ce jeu";
-pub const SCOPE_ALL: &str = "tous les jeux";
-pub const OPTION_GAME_MARK: &str = "(ce jeu)";
-pub const RESTART_GAME: &str = "Redémarrer le jeu (options « Requires restarting »)";
+pub const OPTIONS_SCOPE: Tr = Tr::new("Portée des changements", "Changes apply to");
+pub const SCOPE_GAME: Tr = Tr::new("ce jeu", "this game");
+pub const SCOPE_ALL: Tr = Tr::new("tous les jeux", "all games");
+pub const OPTION_GAME_MARK: Tr = Tr::new("(ce jeu)", "(this game)");
+pub const RESTART_GAME: Tr = Tr::new(
+    "Redémarrer le jeu (options « Requires restarting »)",
+    "Restart the game (\"Requires restarting\" options)",
+);
 pub const MODE_SWITCHED_KEYBOARD: &str = "Mode clavier : toutes les touches vont à la machine.";
 pub const MODE_SWITCHED_JOYSTICK: &str =
     "Mode joystick : ZQSD / flèches et J, K pilotent le joystick.";
@@ -601,15 +634,25 @@ pub fn memory_card_adopted(source: &str) -> String {
     format!("Carte mémoire reprise de {}", sanitize_core_text(source))
 }
 
-pub const LAUNCH_COMMAND: &str = "Commande de démarrage…";
-pub const LAUNCH_PROGRAM: &str = "Programme à lancer…";
-pub const LAUNCH_COMMAND_HINT: &str = "Commande tapée au démarrage, par exemple RUN\"DISC (vide : démarrage \
-                                       automatique du core).";
-pub const LAUNCH_PROGRAM_HINT: &str = "Nom du programme de la disquette à lancer, par exemple INTRO (vide : \
-                                       premier programme).";
-pub const LAUNCH_SAVE: &str = "Enregistrer";
-pub const LAUNCH_SAVED: &str = "Enregistré pour ce jeu : pris en compte au prochain lancement.";
-pub const LAUNCH_CLEARED: &str = "Commande de démarrage retirée pour ce jeu (prochain lancement).";
+pub const LAUNCH_COMMAND: Tr = Tr::new("Commande de démarrage…", "Startup command…");
+pub const LAUNCH_PROGRAM: Tr = Tr::new("Programme à lancer…", "Program to launch…");
+pub const LAUNCH_COMMAND_HINT: Tr = Tr::new(
+    "Commande tapée au démarrage, par exemple RUN\"DISC (vide : démarrage automatique du core).",
+    "Command typed at startup, for example RUN\"DISC (empty: automatic start by the core).",
+);
+pub const LAUNCH_PROGRAM_HINT: Tr = Tr::new(
+    "Nom du programme de la disquette à lancer, par exemple INTRO (vide : premier programme).",
+    "Name of the program on the floppy disk to launch, for example INTRO (empty: first program).",
+);
+pub const LAUNCH_SAVE: Tr = Tr::new("Enregistrer", "Save");
+pub const LAUNCH_SAVED: Tr = Tr::new(
+    "Enregistré pour ce jeu : pris en compte au prochain lancement.",
+    "Saved for this game: used at the next launch.",
+);
+pub const LAUNCH_CLEARED: Tr = Tr::new(
+    "Commande de démarrage retirée pour ce jeu (prochain lancement).",
+    "Startup command removed for this game (next launch).",
+);
 
 pub fn launch_row(label: &str, current: Option<&str>) -> String {
     match current {
@@ -769,7 +812,7 @@ pub fn firmware_launch_notice(d: &crate::launch_firmware::FirmwareDecision) -> O
             l,
             "Importez votre BIOS depuis l'écran « {} » (« {} »).",
             "Import your BIOS from the \"{}\" screen (\"{}\").",
-            crate::cores_ui::text::TITLE,
+            crate::cores_ui::text::TITLE.get(l),
             crate::cores_ui::text::IMPORT_BUTTON.get(l)
         )
     };
@@ -1952,9 +1995,9 @@ pub const KEYS_UNUSED_BY_CORE: Tr = Tr::new("Non utilisés par le core", "Not us
 /// when none).
 pub fn core_button_names_line(count: usize, list: &str) -> String {
     if count == 0 {
-        "noms des boutons reçus du core : aucun".to_owned()
+        "button names from the core: none".to_owned()
     } else {
-        format!("noms des boutons reçus du core : {count} ({list})")
+        format!("button names from the core: {count} ({list})")
     }
 }
 

@@ -88,7 +88,7 @@ impl LaunchCheck {
     pub fn blocking_message(&self) -> Option<Message> {
         match self {
             LaunchCheck::NoCore => Some(text::no_core_for_system().into()),
-            LaunchCheck::Failed(e) => Some(text::error(e).into()),
+            LaunchCheck::Failed(e) => Some(text::error(e)),
             LaunchCheck::HardwareRender { id } => {
                 Some(Message::new(|l| text::hardware_render(l, id.as_str())))
             }

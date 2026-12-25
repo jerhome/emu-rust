@@ -426,8 +426,7 @@ impl LibraryUi {
         };
         self.custom_systems.publish_due = false;
         drop(load);
-        self.cores
-            .set_preferences(cores_ui::preferences(&self.config.cores));
+        self.cores.set_preferences(&self.config.cores);
         self.forget_firmware_banner();
         if let Some(system) = self.filter.system.clone()
             && emu_library::system(&system).is_none()

@@ -458,3 +458,22 @@ fn an_open_dialog_follows_the_language() {
         ],
     );
 }
+
+/// The button asked for by the remap page may be pressed while a switch rewrites the settings.
+#[test]
+fn a_controller_button_pressed_during_a_switch_is_kept() {
+    let mut h = player(Lang::Fr);
+    h.ui.set_page(Page::Settings);
+    h.ui.set_pad_status(true, vec![(0, "Pad".to_owned())]);
+    h.use_button(text::PAD_REMAP_TITLE.get(Lang::Fr));
+    h.use_button(text::PAD_REMAP_CHANGE.get(Lang::Fr));
+    assert!(h.ui.pad_wants_learning());
+    let finish = background_run(&mut h, exec::RunKind::Switch);
+    h.ui.pad_learned(crate::gamepad::PadButton::L3);
+    let bindings = h.ui.config.input.gamepad.bindings.clone();
+    assert!(!bindings.is_empty(), "used at once");
+    finished(&h, &finish);
+    until_report(&mut h);
+    assert_eq!(on_disk(&h).input.gamepad.bindings, bindings);
+    assert_eq!(h.ui.config.input.gamepad.bindings, bindings);
+}

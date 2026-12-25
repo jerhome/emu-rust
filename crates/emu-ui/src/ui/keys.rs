@@ -3,7 +3,8 @@
 use egui::{Button, Context, Grid, RichText, ScrollArea};
 use emu_runtime::MAX_PORTS;
 
-use crate::lang;
+use crate::cores_ui::text::labeled;
+use crate::lang::{self, Message};
 
 use super::{
     Overlay, Profile, UiAction, UiData, locked_banner, nav, profile_map, screen_window, stepper,
@@ -22,12 +23,16 @@ pub(super) fn show(
         locked_banner(ui, data, overlay, actions);
         let w = ui.available_width();
         let profile_text = match overlay.profile {
-            Profile::Core => format!("{} ({})", text::PROFILE_CORE, data.core_id),
-            Profile::Default => text::PROFILE_DEFAULT.to_owned(),
+            Profile::Core => format!("{} ({})", text::PROFILE_CORE.get(l), data.core_id),
+            Profile::Default => text::PROFILE_DEFAULT.get(l).to_owned(),
         };
         let resp = ui.add(
-            Button::new(format!("{} :   <  {profile_text}  >", text::KEYS_PROFILE))
-                .min_size([w, ROW_HEIGHT].into()),
+            Button::new(labeled(
+                l,
+                text::KEYS_PROFILE.get(l),
+                &format!("  <  {profile_text}  >"),
+            ))
+            .min_size([w, ROW_HEIGHT].into()),
         );
         nav(&resp, &mut overlay.focus_first);
         if stepper(ui, &resp) != 0 && overlay.capture.is_none() {
@@ -37,10 +42,10 @@ pub(super) fn show(
             };
         }
         let resp = ui.add(
-            Button::new(format!(
-                "{} :   <  {}  >",
-                text::KEYS_PLAYER,
-                text::port_label(overlay.port)
+            Button::new(labeled(
+                l,
+                text::KEYS_PLAYER.get(l),
+                &format!("  <  {}  >", text::port_label(l, overlay.port)),
             ))
             .min_size([w, ROW_HEIGHT].into()),
         );
@@ -64,7 +69,7 @@ pub(super) fn show(
                     .spacing([16.0, 4.0])
                     .show(ui, |ui| {
                         let mut unused_header_shown = false;
-                        for row in crate::input_descriptors::key_rows(style, data.pad_names) {
+                        for row in crate::input_descriptors::key_rows(l, style, data.pad_names) {
                             let button = row.button;
                             if !row.used_by_core && !unused_header_shown {
                                 unused_header_shown = true;
@@ -81,7 +86,7 @@ pub(super) fn show(
                             } else {
                                 let keys = map.keys_for(port, button);
                                 if keys.is_empty() {
-                                    text::KEYS_UNBOUND.to_owned()
+                                    text::KEYS_UNBOUND.get(l).to_owned()
                                 } else {
                                     keys.into_iter()
                                         .map(|k| text::key_label(l, k))
@@ -94,8 +99,9 @@ pub(super) fn show(
                             nav(&resp, &mut false);
                             if resp.clicked() {
                                 overlay.capture = Some(button);
-                                overlay.notice =
-                                    Some(text::keys_capture(style, port, button).into());
+                                overlay.notice = Some(Message::new(|l| {
+                                    text::keys_capture(l, style, port, button)
+                                }));
                             }
                             ui.end_row();
                         }
@@ -107,7 +113,7 @@ pub(super) fn show(
             .as_ref()
             .map_or(text::KEYS_HINT.get(l), |n| n.shown(l));
         ui.label(RichText::new(notice).strong());
-        let resp = ui.add(Button::new(text::KEYS_RESTORE).min_size([w, ROW_HEIGHT].into()));
+        let resp = ui.add(Button::new(text::KEYS_RESTORE.get(l)).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut false);
         if resp.clicked() {
             actions.push(UiAction::RestoreKeys(overlay.profile));

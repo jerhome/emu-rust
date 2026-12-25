@@ -1,148 +1,267 @@
-//! User-facing strings of the cores screen, in one place for a future translation.
+//! User-facing strings of the cores screen.
 
 use emu_assets::cores::{CoreError, FirmwareState};
 
-use crate::lang::{Lang, Tr, tr};
+use crate::lang::{Lang, Message, Tr, tr};
 
-pub const TITLE: &str = "Cores";
-pub const BACK: &str = "Retour";
-pub const REFRESH: &str = "Vérifier les mises à jour";
-pub const REFRESHING: &str = "Vérification du catalogue…";
-pub const INSTALL_RECOMMENDED: &str = "Installer les cores recommandés";
-pub const NAV_HINT: &str =
-    "Flèches / Tab : naviguer · Entrée : valider · Échap : retour (ou fermer le détail)";
-pub const NO_MANAGER: &str = "Gestionnaire de cores indisponible";
-pub const OFFICIAL_SOURCE: &str =
-    "Source : buildbot officiel de libretro (https://buildbot.libretro.com)";
-pub const NEVER_CHECKED: &str = "Catalogue jamais vérifié : aucune mise à jour connue.";
-pub const NOTHING_TO_SHOW: &str = "Aucun core à afficher. Effacez la recherche, ou appuyez sur Actualiser pour recharger le catalogue.";
-pub const NO_CATALOG_HINT: &str = "Catalogue vide : « Vérifier les mises à jour » le télécharge.";
+pub const TITLE: Tr = Tr::same("Cores");
+pub const BACK: Tr = Tr::new("Retour", "Back");
+pub const REFRESH: Tr = Tr::new("Vérifier les mises à jour", "Check for updates");
+pub const REFRESHING: Tr = Tr::new("Vérification du catalogue…", "Checking the catalog…");
+pub const INSTALL_RECOMMENDED: Tr = Tr::new(
+    "Installer les cores recommandés",
+    "Install the recommended cores",
+);
+pub const NAV_HINT: Tr = Tr::new(
+    "Flèches / Tab : naviguer · Entrée : valider · Échap : retour (ou fermer le détail)",
+    "Arrow keys / Tab: move · Enter: select · Esc: back (or close the details)",
+);
+pub const NO_MANAGER: Tr = Tr::new(
+    "Gestionnaire de cores indisponible",
+    "The core manager is not available",
+);
+pub const OFFICIAL_SOURCE: Tr = Tr::new(
+    "Source : buildbot officiel de libretro (https://buildbot.libretro.com)",
+    "Source: official libretro buildbot (https://buildbot.libretro.com)",
+);
+pub const NEVER_CHECKED: Tr = Tr::new(
+    "Catalogue jamais vérifié : aucune mise à jour connue.",
+    "Catalog never checked: no known update.",
+);
 
-pub const SCOPE_RELEASE: &str = "Systèmes pris en charge";
-pub const SCOPE_ALL: &str = "Tous les cores du catalogue";
-pub const SEARCH: &str = "Recherche";
+pub const SCOPE_RELEASE: Tr = Tr::new("Systèmes pris en charge", "Supported systems");
+pub const SCOPE_ALL: Tr = Tr::new("Tous les cores du catalogue", "All cores in the catalog");
+pub const SEARCH: Tr = Tr::new("Recherche", "Search");
 
-pub const INSTALL: &str = "Installer";
-pub const UPDATE: &str = "Mettre à jour";
-pub const REINSTALL: &str = "Réinstaller";
-pub const REMOVE: &str = "Supprimer";
-pub const ROLLBACK: &str = "Version précédente";
-pub const PIN: &str = "Épingler";
-pub const UNPIN: &str = "Désépingler";
-pub const DETAILS: &str = "Détails";
-pub const CANCEL: &str = "Annuler";
-pub const CONFIRM_REMOVE_YES: &str = "Oui, supprimer";
-pub const CONFIRM_REMOVE_NO: &str = "Non";
-pub const IN_USE: &str = "en cours d'utilisation";
-pub const MANUAL: &str = "manuel";
-pub const OP_REMOVING: &str = "Suppression";
-pub const OP_ROLLING_BACK: &str = "Retour à la version précédente";
-pub const OP_PINNING: &str = "Mise à jour de l'épinglage";
-pub const ROLLBACK_TAMPERED: &str = "Retour impossible : le fichier du core ne correspond plus à son enregistrement (modifié ou installation interrompue). Réinstaller le core.";
-pub const RECOMMENDED: &str = "recommandé";
+pub const INSTALL: Tr = Tr::new("Installer", "Install");
+pub const UPDATE: Tr = Tr::new("Mettre à jour", "Update");
+pub const REINSTALL: Tr = Tr::new("Réinstaller", "Reinstall");
+pub const REMOVE: Tr = Tr::new("Supprimer", "Delete");
+pub const ROLLBACK: Tr = Tr::new("Version précédente", "Previous version");
+pub const PIN: Tr = Tr::new("Épingler", "Pin");
+pub const UNPIN: Tr = Tr::new("Désépingler", "Unpin");
+pub const DETAILS: Tr = Tr::new("Détails", "Details");
+pub const CANCEL: Tr = Tr::new("Annuler", "Cancel");
+pub const CONFIRM_REMOVE_YES: Tr = Tr::new("Oui, supprimer", "Yes, delete");
+pub const CONFIRM_REMOVE_NO: Tr = Tr::new("Non", "No");
+pub const IN_USE: Tr = Tr::new("en cours d'utilisation", "in use");
+pub const MANUAL: Tr = Tr::new("manuel", "manual");
+pub const OP_REMOVING: Tr = Tr::new("Suppression", "Deleting");
+pub const OP_ROLLING_BACK: Tr = Tr::new(
+    "Retour à la version précédente",
+    "Going back to the previous version",
+);
+pub const OP_PINNING: Tr = Tr::new("Mise à jour de l'épinglage", "Updating the pin");
+pub const ROLLBACK_TAMPERED: Tr = Tr::new(
+    "Retour impossible : le fichier du core ne correspond plus à son enregistrement (modifié ou installation \
+     interrompue). Réinstaller le core.",
+    "Cannot go back: the file of the core no longer matches its record (changed, or interrupted installation). \
+     Reinstall the core.",
+);
+pub const RECOMMENDED: Tr = Tr::new("recommandé", "recommended");
 
-pub const STATE_UP_TO_DATE: &str = "à jour";
-pub const STATE_UPDATE: &str = "mise à jour disponible";
-pub const STATE_MANUAL: &str = "manuel";
-pub const STATE_TAMPERED: &str = "altéré : réinstaller";
-pub const STATE_NOT_INSTALLED: &str = "non installé";
-pub const STATE_PINNED: &str = "épinglé";
+pub const STATE_UP_TO_DATE: Tr = Tr::new("à jour", "up to date");
+pub const STATE_UPDATE: Tr = Tr::new("mise à jour disponible", "update available");
+pub const STATE_MANUAL: Tr = Tr::new("manuel", "manual");
+pub const STATE_TAMPERED: Tr = Tr::new("altéré : réinstaller", "altered: reinstall");
+pub const STATE_NOT_INSTALLED: Tr = Tr::new("non installé", "not installed");
+pub const STATE_PINNED: Tr = Tr::new("épinglé", "pinned");
 
-pub const DETAIL_EXTENSIONS: &str = "Extensions";
-pub const DETAIL_FIRMWARE: &str = "BIOS";
-pub const DETAIL_NO_FIRMWARE: &str = "Aucun BIOS déclaré par ce core.";
-pub const DETAIL_SYSTEM_DIR: &str = "Dossier des BIOS";
-pub const DETAIL_FIRMWARE_NOTE: &str =
-    "Les BIOS ne sont jamais téléchargés : à copier dans le dossier ci-dessus.";
-pub const FIRMWARE_OPTIONAL: &str = "optionnel";
-pub const FIRMWARE_REQUIRED: &str = "requis";
-pub const DETAIL_CLOSE: &str = "Fermer le détail";
+pub const DETAIL_EXTENSIONS: Tr = Tr::same("Extensions");
+pub const DETAIL_FIRMWARE: Tr = Tr::same("BIOS");
+pub const DETAIL_NO_FIRMWARE: Tr = Tr::new(
+    "Aucun BIOS déclaré par ce core.",
+    "This core declares no BIOS.",
+);
+pub const DETAIL_SYSTEM_DIR: Tr = Tr::new("Dossier des BIOS", "BIOS folder");
+pub const DETAIL_FIRMWARE_NOTE: Tr = Tr::new(
+    "Les BIOS ne sont jamais téléchargés : à copier dans le dossier ci-dessus.",
+    "BIOS files are never downloaded: copy yours to the folder above.",
+);
+pub const FIRMWARE_OPTIONAL: Tr = Tr::new("optionnel", "optional");
+pub const FIRMWARE_REQUIRED: Tr = Tr::new("requis", "required");
+pub const DETAIL_CLOSE: Tr = Tr::new("Fermer le détail", "Close the details");
 
-pub fn source_custom(url: &str) -> String {
-    format!("Source NON officielle (config.toml) : {url}")
+pub fn nothing_to_show(l: Lang) -> String {
+    tr!(
+        l,
+        "Aucun core à afficher. Effacez la recherche, ou utilisez « {} » pour recharger le catalogue.",
+        "No core to show. Clear the search, or use \"{}\" to reload the catalog.",
+        REFRESH.get(l)
+    )
 }
 
-pub fn checked_ago(secs: u64) -> String {
+pub fn no_catalog_hint(l: Lang) -> String {
+    tr!(
+        l,
+        "Catalogue vide : « {} » le télécharge.",
+        "Empty catalog: \"{}\" downloads it.",
+        REFRESH.get(l)
+    )
+}
+
+/// Label in front of a field: « Utilisateur : ».
+pub fn field_label(l: Lang, label: &str) -> String {
+    tr!(l, "{label} :", "{label}:")
+}
+
+pub const NO_MANAGER_HERE: Tr = Tr::new(
+    "gestionnaire de cores indisponible sur cette plate-forme (cores manuels uniquement)",
+    "core manager not available on this platform (cores added by hand only)",
+);
+
+pub fn invalid_buildbot_url(l: Lang, e: &dyn std::fmt::Display) -> String {
+    tr!(
+        l,
+        "[cores] buildbot_url invalide : {e}",
+        "[cores] invalid buildbot_url: {e}"
+    )
+}
+
+pub fn http_client_failed(l: Lang, e: &dyn std::fmt::Display) -> String {
+    tr!(l, "client HTTP : {e}", "HTTP client: {e}")
+}
+
+pub fn core_manager_failed(l: Lang, e: &dyn std::fmt::Display) -> String {
+    tr!(l, "gestionnaire de cores : {e}", "core manager: {e}")
+}
+
+pub fn free_bios_failed(l: Lang, e: &dyn std::fmt::Display) -> String {
+    tr!(l, "BIOS libres : {e}", "free BIOS files: {e}")
+}
+
+/// « label : value ».
+pub fn labeled(l: Lang, label: &str, value: &str) -> String {
+    tr!(l, "{label} : {value}", "{label}: {value}")
+}
+
+pub fn source_custom(l: Lang, url: &str) -> String {
+    tr!(
+        l,
+        "Source NON officielle (config.toml) : {url}",
+        "UNOFFICIAL source (config.toml): {url}"
+    )
+}
+
+pub fn checked_ago(l: Lang, secs: u64) -> String {
+    const NOW: Tr = Tr::new(
+        "Catalogue vérifié à l'instant.",
+        "Catalog checked just now.",
+    );
     let (n, unit) = match secs {
-        0..=59 => return "Catalogue vérifié à l'instant.".to_owned(),
-        60..=3599 => (secs / 60, "min"),
-        3600..=86_399 => (secs / 3600, "h"),
-        _ => (secs / 86_400, "j"),
+        0..=59 => return NOW.get(l).to_owned(),
+        60..=3599 => (secs / 60, Tr::same("min")),
+        3600..=86_399 => (secs / 3600, Tr::same("h")),
+        _ => (secs / 86_400, Tr::new("j", "d")),
     };
-    format!("Catalogue vérifié il y a {n} {unit}.")
+    let unit = unit.get(l);
+    tr!(
+        l,
+        "Catalogue vérifié il y a {n} {unit}.",
+        "Catalog checked {n} {unit} ago."
+    )
 }
 
-pub fn update_all(n: usize) -> String {
-    format!("Tout mettre à jour ({n})")
+pub fn update_all(l: Lang, n: usize) -> String {
+    tr!(l, "Tout mettre à jour ({n})", "Update all ({n})")
 }
 
-pub fn available(date: impl std::fmt::Display) -> String {
-    format!("disponible : {date}")
+pub fn available(l: Lang, date: impl std::fmt::Display) -> String {
+    tr!(l, "disponible : {date}", "available: {date}")
 }
 
-pub fn installed(date: impl std::fmt::Display) -> String {
-    format!("installé : {date}")
+pub fn installed(l: Lang, date: impl std::fmt::Display) -> String {
+    tr!(l, "installé : {date}", "installed: {date}")
 }
 
-pub fn confirm_remove(name: &str) -> String {
-    format!("Supprimer {name} ? Les sauvegardes sont conservées.")
+pub fn confirm_remove(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "Supprimer {name} ? Les sauvegardes sont conservées.",
+        "Delete {name}? Your saves are kept."
+    )
 }
 
-pub fn firmware_summary(missing: usize, wrong: usize) -> String {
-    match (missing, wrong) {
-        (0, 0) => String::new(),
-        (m, 0) => format!("BIOS : {m} manquant(s)"),
-        (0, w) => format!("BIOS : {w} hash incorrect(s)"),
-        (m, w) => format!("BIOS : {m} manquant(s), {w} hash incorrect(s)"),
+pub fn firmware_summary(l: Lang, missing: usize, wrong: usize) -> String {
+    let missing = (missing > 0).then(|| tr!(l, "{missing} manquant(s)", "{missing} missing"));
+    let wrong = match wrong {
+        0 => None,
+        1 => Some(tr!(l, "1 hash incorrect(s)", "1 wrong hash")),
+        n => Some(tr!(l, "{n} hash incorrect(s)", "{n} wrong hashes")),
+    };
+    let parts: Vec<String> = missing.into_iter().chain(wrong).collect();
+    if parts.is_empty() {
+        return String::new();
     }
+    labeled(l, DETAIL_FIRMWARE.get(l), &parts.join(", "))
 }
 
 /// [`firmware_state`] of the file `path`: a wrong hash on a PlayStation region name says which region the dump is.
-pub fn firmware_state_for(path: &str, state: &FirmwareState) -> String {
+pub fn firmware_state_for(l: Lang, path: &str, state: &FirmwareState) -> String {
     if let FirmwareState::WrongHash { md5 } = state
-        && let Some(t) = crate::ps1_bios::wrong_region_text(Lang::Fr, path, md5)
+        && let Some(t) = crate::ps1_bios::wrong_region_text(l, path, md5)
     {
         return t;
     }
-    firmware_state(state)
+    firmware_state(l, state)
 }
 
-pub fn firmware_state(state: &FirmwareState) -> String {
+pub fn firmware_state(l: Lang, state: &FirmwareState) -> String {
     match state {
-        FirmwareState::Ok => "présent".to_owned(),
-        FirmwareState::Missing => "manquant".to_owned(),
+        FirmwareState::Ok => tr!(l, "présent", "present"),
+        FirmwareState::Missing => tr!(l, "manquant", "missing"),
         FirmwareState::WrongHash { md5 } => {
             let hex: String = md5.iter().map(|b| format!("{b:02x}")).collect();
-            format!("hash incorrect (md5 {hex})")
+            tr!(l, "hash incorrect (md5 {hex})", "wrong hash (md5 {hex})")
         }
-        FirmwareState::Unverified => "présent (non vérifiable)".to_owned(),
-        FirmwareState::Free { label } => {
-            format!("BIOS libre installé ({})", Lang::Fr.pick(label))
-        }
-        FirmwareState::Unreadable(e) => format!("illisible : {e}"),
-        FirmwareState::CoreFallback { label } => {
-            let label = Lang::Fr.pick(label);
-            format!("absent : {label} utilisé à la place (original recommandé)")
-        }
-        FirmwareState::Builtin { label } => format!("intégré au core ({})", Lang::Fr.pick(label)),
+        FirmwareState::Unverified => tr!(
+            l,
+            "présent (non vérifiable)",
+            "present (cannot be verified)"
+        ),
+        FirmwareState::Free { label } => tr!(
+            l,
+            "BIOS libre installé ({})",
+            "free BIOS installed ({})",
+            l.pick(label)
+        ),
+        FirmwareState::Unreadable(e) => tr!(l, "illisible : {e}", "unreadable: {e}"),
+        FirmwareState::CoreFallback { label } => tr!(
+            l,
+            "absent : {} utilisé à la place (original recommandé)",
+            "missing: {} used instead (original recommended)",
+            l.pick(label)
+        ),
+        FirmwareState::Builtin { label } => tr!(
+            l,
+            "intégré au core ({})",
+            "built into the core ({})",
+            l.pick(label)
+        ),
     }
 }
 
 /// Row of a core whose table falls back to a built-in ROM: « AROS intégré — Kickstart recommandé » (never shown as
 /// an error).
-pub fn core_fallback(label: &str, wanted: &str) -> String {
+pub fn core_fallback(l: Lang, label: &str, wanted: &str) -> String {
     let short = label.split(" (").next().unwrap_or(label);
     let kind = if wanted.to_ascii_lowercase().starts_with("kick") {
-        "Kickstart"
+        Tr::same("Kickstart")
     } else {
-        "BIOS d'origine"
+        Tr::new("BIOS d'origine", "original BIOS")
     };
-    format!("{short} intégré — {kind} recommandé ({wanted})")
+    tr!(
+        l,
+        "{short} intégré — {} recommandé ({wanted})",
+        "{short} built in — {} recommended ({wanted})",
+        kind.get(l)
+    )
 }
 
 /// [`core_fallback`] for a region table (`files`: one BIOS per region, PlayStation) and the files of the table
 /// already present (`others`, another region's BIOS: the core may use it).
 pub fn core_fallback_files(
+    l: Lang,
     label: &str,
     wanted: &str,
     files: &[String],
@@ -151,49 +270,64 @@ pub fn core_fallback_files(
     let mut text = if files.len() > 1 {
         let short = label.split(" (").next().unwrap_or(label);
         let (last, first) = files.split_last().unwrap_or((&files[0], &[]));
-        format!(
+        tr!(
+            l,
             "{short} intégré — BIOS d'origine recommandé ({} ou {last} selon la région)",
+            "{short} built in — original BIOS recommended ({} or {last} depending on the region)",
             first.join(", ")
         )
     } else {
-        core_fallback(label, wanted)
+        core_fallback(l, label, wanted)
     };
     if !others.is_empty() {
-        text.push_str(&format!(" ; présent : {}", others.join(", ")));
+        text.push_str(&tr!(
+            l,
+            " ; présent : {}",
+            "; present: {}",
+            others.join(", ")
+        ));
     }
     text
 }
 
 /// `seen`: region / alias of a PlayStation file (« BIOS présent (scph5501.bin, USA, copie de SCPH-7001) »).
-pub fn required_ok(wanted: &str, seen: Option<&crate::ps1_bios::Ps1Seen>) -> String {
+pub fn required_ok(l: Lang, wanted: &str, seen: Option<&crate::ps1_bios::Ps1Seen>) -> String {
     let extra = seen
-        .map(crate::ps1_bios::present_suffix)
+        .map(|seen| crate::ps1_bios::present_suffix(l, seen))
         .unwrap_or_default();
-    format!("BIOS présent ({wanted}{extra})")
+    tr!(
+        l,
+        "BIOS présent ({wanted}{extra})",
+        "BIOS present ({wanted}{extra})"
+    )
 }
 
-pub fn required_problem(wanted: &str, state: &FirmwareState) -> String {
-    format!("{wanted} : {}", firmware_state_for(wanted, state))
+pub fn required_problem(l: Lang, wanted: &str, state: &FirmwareState) -> String {
+    labeled(l, wanted, &firmware_state_for(l, wanted, state))
 }
 
 /// Detail view: the state of `path`, with the region of a PlayStation file when present.
 pub fn firmware_detail_state(
+    l: Lang,
     path: &str,
     state: &FirmwareState,
     seen: Option<&crate::ps1_bios::Ps1Seen>,
 ) -> String {
-    let mut s = firmware_state_for(path, state);
+    let mut s = firmware_state_for(l, path, state);
     if matches!(state, FirmwareState::Ok | FirmwareState::Unverified)
         && let Some(seen) = seen
     {
-        s.push_str(&crate::ps1_bios::present_suffix(seen));
+        s.push_str(&crate::ps1_bios::present_suffix(l, seen));
     }
     s
 }
 
 // ---- Original files (7.1, ADR 0023 §5) ------------------------------------------------------------------------
 
-pub const ENHANCED_BY: &str = "Peut être amélioré par un fichier d'origine :";
+pub const ENHANCED_BY: Tr = Tr::new(
+    "Peut être amélioré par un fichier d'origine :",
+    "Can be improved by an original file:",
+);
 pub const NEVER_DOWNLOADED: Tr = Tr::new(
     "emu-rust ne télécharge jamais ce fichier ; il doit provenir de votre propre machine.",
     "emu-rust never downloads this file; it must come from your own machine.",
@@ -202,6 +336,7 @@ pub const NEVER_DOWNLOADED: Tr = Tr::new(
 /// « gba_bios.bin (Game Boy Advance) — absent · écran de démarrage… ». `file`, `system` and `benefit` come from
 /// `cores.toml` and the catalogue (trusted, embedded).
 pub fn enhancement_line(
+    l: Lang,
     file: &str,
     system: &str,
     state: crate::firmware_hints::HintState,
@@ -209,99 +344,133 @@ pub fn enhancement_line(
 ) -> String {
     use crate::firmware_hints::HintState;
     let state = match state {
-        HintState::Present => "présent et vérifié",
-        HintState::Missing => "absent",
-        HintState::WrongHash => "présent, md5 inattendu",
-        HintState::Unverified => "présent, non vérifiable",
+        HintState::Present => Tr::new("présent et vérifié", "present and verified"),
+        HintState::Missing => Tr::new("absent", "missing"),
+        HintState::WrongHash => Tr::new("présent, md5 inattendu", "present, unexpected md5"),
+        HintState::Unverified => Tr::new("présent, non vérifiable", "present, cannot be verified"),
     };
-    format!("{file} ({system}) — {state} · {benefit}")
+    format!("{file} ({system}) — {} · {benefit}", state.get(l))
 }
 
 // ---- « Importer un BIOS… » (design v3.0 §2.2) -------------------------------------------------------------
 
 pub const IMPORT_BUTTON: Tr = Tr::new("Importer un BIOS…", "Import a BIOS…");
 pub const IMPORT_KICKSTART: Tr = Tr::new("Importer un Kickstart…", "Import a Kickstart…");
-pub const IMPORT_ONE: &str = "Importer…";
-pub const IMPORT_TITLE: &str = "Importer un BIOS";
-pub const IMPORT_NATIVE_OPEN: &str = "Choisissez le fichier dans la fenêtre du système…";
-pub const IMPORT_WORKING: &str = "Vérification du fichier…";
-pub const IMPORT_INTERRUPTED: &str = "tâche interrompue";
-pub const IMPORT_NOTHING: &str = "Rien à importer : le fichier est déjà installé.";
-pub const IMPORT_KNOWN: &str = "Fichier reconnu. Il sera copié dans le dossier des BIOS sous :";
-pub const IMPORT_DO: &str = "Importer";
-pub const IMPORT_REPLACE: &str = "Remplacer les fichiers existants";
-pub const IMPORT_REPLACE_NOTE: &str = "Un fichier existant n'est jamais effacé : il est renommé <nom>.user-<date> \
-                                       avant le remplacement.";
-pub const IMPORT_ROM_KEY: &str = "Clé des ROM chiffrées d'Amiga Forever : elle sera copiée sous le nom rom.key \
-                                  (non vérifiée).";
-pub const IMPORT_FORCE: &str = "Importer quand même (non vérifié)…";
-pub const IMPORT_CHOOSE_NAME: &str = "Nom sous lequel le core attend ce fichier :";
-pub const IMPORT_FILTER_HINT: &str = "filtrer (ex. kick, A500)";
-pub const IMPORT_UNVERIFIED: &str = "Importer (non vérifié)";
-pub const OK: &str = "OK";
+pub const IMPORT_ONE: Tr = Tr::new("Importer…", "Import…");
+pub const IMPORT_TITLE: Tr = Tr::new("Importer un BIOS", "Import a BIOS");
+pub const IMPORT_NATIVE_OPEN: Tr = Tr::new(
+    "Choisissez le fichier dans la fenêtre du système…",
+    "Choose the file in the system window…",
+);
+pub const IMPORT_WORKING: Tr = Tr::new("Vérification du fichier…", "Checking the file…");
+pub const IMPORT_NOTHING: Tr = Tr::new(
+    "Rien à importer : le fichier est déjà installé.",
+    "Nothing to import: the file is already installed.",
+);
+pub const IMPORT_KNOWN: Tr = Tr::new(
+    "Fichier reconnu. Il sera copié dans le dossier des BIOS sous :",
+    "File recognized. It will be copied to the BIOS folder as:",
+);
+pub const IMPORT_DO: Tr = Tr::new("Importer", "Import");
+pub const IMPORT_REPLACE: Tr = Tr::new(
+    "Remplacer les fichiers existants",
+    "Replace the existing files",
+);
+pub const IMPORT_REPLACE_NOTE: Tr = Tr::new(
+    "Un fichier existant n'est jamais effacé : il est renommé <nom>.user-<date> avant le remplacement.",
+    "An existing file is never deleted: it is renamed <name>.user-<date> before the replacement.",
+);
+pub const IMPORT_ROM_KEY: Tr = Tr::new(
+    "Clé des ROM chiffrées d'Amiga Forever : elle sera copiée sous le nom rom.key (non vérifiée).",
+    "Key of the encrypted ROMs of Amiga Forever: it will be copied under the name rom.key (not verified).",
+);
+pub const IMPORT_FORCE: Tr = Tr::new(
+    "Importer quand même (non vérifié)…",
+    "Import anyway (not verified)…",
+);
+pub const IMPORT_CHOOSE_NAME: Tr = Tr::new(
+    "Nom sous lequel le core attend ce fichier :",
+    "Name the core expects for this file:",
+);
+pub const IMPORT_FILTER_HINT: Tr = Tr::new("filtrer (ex. kick, A500)", "filter (e.g. kick, A500)");
+pub const IMPORT_UNVERIFIED: Tr = Tr::new("Importer (non vérifié)", "Import (not verified)");
+pub const OK: Tr = Tr::same("OK");
 
-pub fn import_wanted(name: &str) -> String {
-    format!("Fichier attendu : {name}")
+pub fn import_wanted(l: Lang, name: &str) -> String {
+    tr!(l, "Fichier attendu : {name}", "Expected file: {name}")
 }
 
-pub fn import_failed(e: &str) -> String {
-    format!("Import impossible : {e}")
+pub fn import_failed(l: Lang, e: &str) -> String {
+    tr!(l, "Import impossible : {e}", "Cannot import: {e}")
 }
 
-pub fn target_new(name: &str, label: &str) -> String {
+pub fn target_new(l: Lang, name: &str, label: &str) -> String {
     if label == name {
-        format!("{name} : nouveau")
+        tr!(l, "{name} : nouveau", "{name}: new")
     } else {
-        format!("{name} ({label}) : nouveau")
+        tr!(l, "{name} ({label}) : nouveau", "{name} ({label}): new")
     }
 }
 
-pub fn target_free(name: &str) -> String {
-    format!("{name} : remplace le BIOS libre installé par emu-rust")
-}
-
-pub fn target_same(name: &str) -> String {
-    format!("{name} : déjà installé")
-}
-
-pub fn target_other(name: &str) -> String {
-    format!(
-        "{name} : un autre fichier existe déjà sous ce nom (conservé sauf si vous choisissez « Remplacer »)"
+pub fn target_free(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "{name} : remplace le BIOS libre installé par emu-rust",
+        "{name}: replaces the free BIOS installed by emu-rust"
     )
 }
 
-pub fn import_unknown(md5: &[u8; 16], size: u64) -> String {
+pub fn target_same(l: Lang, name: &str) -> String {
+    tr!(l, "{name} : déjà installé", "{name}: already installed")
+}
+
+pub fn target_other(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "{name} : un autre fichier existe déjà sous ce nom (conservé sauf si vous choisissez « {} »)",
+        "{name}: another file already has this name (kept unless you choose \"{}\")",
+        IMPORT_REPLACE.get(l)
+    )
+}
+
+pub fn import_unknown(l: Lang, md5: &[u8; 16], size: u64) -> String {
     let hex: String = md5.iter().map(|b| format!("{b:02x}")).collect();
-    format!(
+    tr!(
+        l,
         "Fichier inconnu (md5 {hex}, {} Kio) : il ne correspond à aucun BIOS connu et n'est pas importé.",
+        "Unknown file (md5 {hex}, {} KiB): it matches no known BIOS and is not imported.",
         size / 1024
     )
 }
 
-pub fn import_unverified_as(name: &str) -> String {
-    format!("Importer sous {name} (non vérifié)")
+pub fn import_unverified_as(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "Importer sous {name} (non vérifié)",
+        "Import as {name} (not verified)"
+    )
 }
 
 // ---- « Core utilisé » (design v3.0 §3.3) -------------------------------------------------------------------
 
-pub const CORE_CHOICE_TITLE: &str = "Core utilisé par système";
-pub const CORE_NOT_INSTALLED: &str = "non installé";
+pub const CORE_CHOICE_TITLE: Tr = Tr::new("Core utilisé par système", "Core used by system");
+pub const CORE_NOT_INSTALLED: Tr = Tr::new("non installé", "not installed");
 
 /// What sets apart the cores of one system in « Core utilisé » (design v7.0 §3.5).
-pub fn core_choice_hint(core: &str) -> Option<&'static str> {
+pub fn core_choice_hint(core: &str) -> Option<Tr> {
     match core {
-        "pcsx_rearmed" => Some("rapide, défaut"),
-        "swanstation" => Some("rendu logiciel"),
-        "mednafen_psx" => Some("précis, plus lent"),
+        "pcsx_rearmed" => Some(Tr::new("rapide, défaut", "fast, default")),
+        "swanstation" => Some(Tr::new("rendu logiciel", "software rendering")),
+        "mednafen_psx" => Some(Tr::new("précis, plus lent", "accurate, slower")),
         _ => None,
     }
 }
 
-pub fn install_chosen(core: &str) -> String {
-    format!("Installer {core}")
+pub fn install_chosen(l: Lang, core: &str) -> String {
+    tr!(l, "Installer {core}", "Install {core}")
 }
 
-pub fn recommended_on(platforms: &[emu_assets::cores::Platform]) -> Option<String> {
+pub fn recommended_on(l: Lang, platforms: &[emu_assets::cores::Platform]) -> Option<String> {
     use emu_assets::cores::Platform;
     let names: Vec<&str> = platforms
         .iter()
@@ -311,7 +480,14 @@ pub fn recommended_on(platforms: &[emu_assets::cores::Platform]) -> Option<Strin
             Platform::LinuxX86_64 => "Linux",
         })
         .collect();
-    (!names.is_empty()).then(|| format!("recommandé sur {}", names.join(", ")))
+    (!names.is_empty()).then(|| {
+        tr!(
+            l,
+            "recommandé sur {}",
+            "recommended on {}",
+            names.join(", ")
+        )
+    })
 }
 
 pub fn progress(l: Lang, done: u64, total: Option<u64>) -> String {
@@ -325,38 +501,91 @@ pub fn progress(l: Lang, done: u64, total: Option<u64>) -> String {
     }
 }
 
-/// French, actionable message for a failed operation.
-pub fn error(e: &CoreError) -> String {
+/// Actionable message for a failed operation. What emu-ui does not reword is the English cause of emu-assets.
+pub fn error(e: &CoreError) -> Message {
     match e {
-        CoreError::Tampered { .. } => {
-            "Le core a été modifié depuis son installation : il ne sera pas chargé. Réinstaller."
-                .to_owned()
-        }
-        CoreError::InUse(_) => {
-            "Core en cours d'utilisation : quitter la partie d'abord.".to_owned()
-        }
-        CoreError::Busy(_) => "Une opération est déjà en cours sur ce core.".to_owned(),
-        CoreError::NoCatalog => {
-            "Pas encore de catalogue : utiliser « Vérifier les mises à jour ».".to_owned()
-        }
-        CoreError::UnsupportedPlatform => {
-            "Plate-forme non prise en charge par le buildbot : placer le core à la main.".to_owned()
-        }
-        other => other.to_string(),
+        CoreError::Tampered { .. } => Tr::new(
+            "Le core a été modifié depuis son installation : il ne sera pas chargé. Réinstaller.",
+            "The core was changed since it was installed: it will not be loaded. Reinstall it.",
+        )
+        .into(),
+        CoreError::InUse(_) => Tr::new(
+            "Core en cours d'utilisation : quitter la partie d'abord.",
+            "This core is in use: quit the game first.",
+        )
+        .into(),
+        CoreError::Busy(_) => Tr::new(
+            "Une opération est déjà en cours sur ce core.",
+            "An operation is already running on this core.",
+        )
+        .into(),
+        CoreError::NoCatalog => Message::new(|l| {
+            tr!(
+                l,
+                "Pas encore de catalogue : utiliser « {} ».",
+                "No catalog yet: use \"{}\".",
+                REFRESH.get(l)
+            )
+        }),
+        CoreError::UnsupportedPlatform => Tr::new(
+            "Plate-forme non prise en charge par le buildbot : placer le core à la main.",
+            "The buildbot does not support this platform: add the core by hand.",
+        )
+        .into(),
+        other => cause(other),
     }
 }
 
-pub fn op_running(what: &str) -> String {
-    format!("{what} en cours…")
+/// A cause from another crate: the same English in both languages.
+pub fn cause(e: &dyn std::fmt::Display) -> Message {
+    Message::new(|_| e.to_string())
 }
 
-pub fn queued_waiting(n: usize) -> String {
-    format!("{n} installation(s) en attente du catalogue")
+/// `[cores.preferred]` of `config.toml`: a line that has no effect.
+pub fn preferred_unknown_system(l: Lang, system: &str) -> String {
+    tr!(
+        l,
+        "config.toml, [cores.preferred] : système inconnu « {} », ligne ignorée.",
+        "config.toml, [cores.preferred]: unknown system \"{}\", line ignored.",
+        crate::ui::text::sanitize_core_line(system)
+    )
+}
+
+pub fn preferred_invalid_core(l: Lang, system: &str, core: &str) -> String {
+    tr!(
+        l,
+        "config.toml, [cores.preferred] : nom de core invalide « {} » pour « {} », ligne ignorée.",
+        "config.toml, [cores.preferred]: invalid core name \"{}\" for \"{}\", line ignored.",
+        crate::ui::text::sanitize_core_line(core),
+        crate::ui::text::sanitize_core_line(system)
+    )
+}
+
+pub fn op_running(l: Lang, what: Tr) -> String {
+    tr!(l, "{} en cours…", "{}…", what.get(l))
+}
+
+pub fn queued_waiting(l: Lang, n: usize) -> String {
+    match n {
+        1 => tr!(
+            l,
+            "1 installation(s) en attente du catalogue",
+            "1 installation waiting for the catalog"
+        ),
+        n => tr!(
+            l,
+            "{n} installation(s) en attente du catalogue",
+            "{n} installations waiting for the catalog"
+        ),
+    }
 }
 
 /// Launch-time messages (library → core).
-pub fn no_core_for_system() -> &'static str {
-    "Aucun core connu pour ce système."
+pub fn no_core_for_system() -> Tr {
+    Tr::new(
+        "Aucun core connu pour ce système.",
+        "No known core for this system.",
+    )
 }
 
 /// A custom system whose core wants hardware rendering (planned for 9.0).
@@ -372,23 +601,36 @@ pub fn hardware_render(l: Lang, core: &str) -> String {
 
 // ---- free BIOS (ADR 0015 §2) -------------------------------------------------------------------------------
 
-pub const BIOS_SECTION: &str = "BIOS et SoundFont libres";
+pub const BIOS_SECTION: Tr = Tr::new("BIOS et SoundFont libres", "Free BIOS files and SoundFont");
 pub const BIOS_VARIANT: Tr = Tr::new("Variante", "Variant");
-pub const BIOS_INSTALL: &str = "Installer";
-pub const BIOS_REINSTALL: &str = "Installer cette variante";
-pub const BIOS_REMOVE: &str = "Supprimer";
-pub const BIOS_REPLACE: &str = "Remplacer le fichier existant…";
-pub const BIOS_REPLACE_CONFIRM: &str = "Remplacer votre TOS (fichier non installé par emu-rust, ou modifié depuis) ? \
-                                        Votre fichier sera renommé en « .user-<date> », jamais effacé. Confirmer ?";
-pub const BIOS_REPLACE_YES: &str = "Oui, remplacer";
-pub const BIOS_MISSING: &str = "non installé";
-pub fn bios_modified(file: &str) -> String {
-    format!("{file} modifié ou remplacé par vous")
+pub const BIOS_INSTALL: Tr = Tr::new("Installer", "Install");
+pub const BIOS_REINSTALL: Tr = Tr::new("Installer cette variante", "Install this variant");
+pub const BIOS_REMOVE: Tr = Tr::new("Supprimer", "Delete");
+pub const BIOS_REPLACE: Tr = Tr::new(
+    "Remplacer le fichier existant…",
+    "Replace the existing file…",
+);
+pub const BIOS_REPLACE_CONFIRM: Tr = Tr::new(
+    "Remplacer votre TOS (fichier non installé par emu-rust, ou modifié depuis) ? Votre fichier sera renommé en « \
+     .user-<date> », jamais effacé. Confirmer ?",
+    "Replace your TOS (a file emu-rust did not install, or changed since)? Your file will be renamed \
+     \".user-<date>\", never deleted. Confirm?",
+);
+pub const BIOS_REPLACE_YES: Tr = Tr::new("Oui, remplacer", "Yes, replace");
+pub const BIOS_MISSING: Tr = Tr::new("non installé", "not installed");
+pub fn bios_modified(l: Lang, file: &str) -> String {
+    tr!(
+        l,
+        "{file} modifié ou remplacé par vous",
+        "{file} changed or replaced by you"
+    )
 }
-pub const BIOS_INSTALLED_OK: &str = "BIOS libre installé.";
-pub const BIOS_REMOVED: &str = "BIOS libre supprimé.";
-pub const BIOS_NOT_REMOVED: &str =
-    "Rien à supprimer : le fichier n'a pas été installé par emu-rust ou a été modifié.";
+pub const BIOS_INSTALLED_OK: Tr = Tr::new("BIOS libre installé.", "Free BIOS installed.");
+pub const BIOS_REMOVED: Tr = Tr::new("BIOS libre supprimé.", "Free BIOS deleted.");
+pub const BIOS_NOT_REMOVED: Tr = Tr::new(
+    "Rien à supprimer : le fichier n'a pas été installé par emu-rust ou a été modifié.",
+    "Nothing to delete: emu-rust did not install this file, or it was changed.",
+);
 pub const BIOS_INSTALLING: Tr = Tr::new(
     "Téléchargement du BIOS libre…",
     "Downloading the free BIOS…",
@@ -406,47 +648,84 @@ pub fn bios_note(l: Lang) -> String {
     )
 }
 
-pub const SOUNDFONT_REPLACE_CONFIRM: &str = "Remplacer le SoundFont existant (fichier non installé par emu-rust, ou \
-                                             modifié depuis) ? Votre fichier sera renommé en « .user-<date> », \
-                                             jamais effacé. Confirmer ?";
-pub const SOUNDFONT_INSTALLING: &str = "Téléchargement du SoundFont (32 Mo)…";
-pub const SOUNDFONT_INSTALLED_OK: &str = "SoundFont installé : choisissez-le dans « Réglages DOS > MIDI » d'un jeu, \
-                                          ou pour tous les jeux DOS ci-dessous.";
-pub const JIFFYDOS_USE_FOR_ALL: &str = "Activer JiffyDOS pour tous les jeux C64";
-pub const JIFFYDOS_USED_FOR_ALL: &str =
-    "JiffyDOS activé pour tous les jeux C64 (un réglage par jeu reste prioritaire).";
-pub const SOUNDFONT_USE_FOR_ALL: &str = "Utiliser pour tous les jeux DOS";
-pub const SOUNDFONT_USED_FOR_ALL: &str = "MIDI réglé sur GeneralUser GS pour tous les jeux DOS (un réglage par jeu \
-                                          reste prioritaire).";
+pub const SOUNDFONT_REPLACE_CONFIRM: Tr = Tr::new(
+    "Remplacer le SoundFont existant (fichier non installé par emu-rust, ou modifié depuis) ? Votre fichier sera \
+     renommé en « .user-<date> », jamais effacé. Confirmer ?",
+    "Replace the existing SoundFont (a file emu-rust did not install, or changed since)? Your file will be renamed \
+     \".user-<date>\", never deleted. Confirm?",
+);
+pub const SOUNDFONT_INSTALLING: Tr = Tr::new(
+    "Téléchargement du SoundFont (32 Mo)…",
+    "Downloading the SoundFont (32 MB)…",
+);
+pub const SOUNDFONT_INSTALLED_OK: Tr = Tr::new(
+    "SoundFont installé : choisissez-le dans « Réglages DOS > MIDI » d'un jeu, ou pour tous les jeux DOS ci-dessous.",
+    "SoundFont installed: choose it in \"DOS settings > MIDI\" of a game, or for all DOS games below.",
+);
+pub const JIFFYDOS_USE_FOR_ALL: Tr = Tr::new(
+    "Activer JiffyDOS pour tous les jeux C64",
+    "Turn on JiffyDOS for all C64 games",
+);
+pub const JIFFYDOS_USED_FOR_ALL: Tr = Tr::new(
+    "JiffyDOS activé pour tous les jeux C64 (un réglage par jeu reste prioritaire).",
+    "JiffyDOS turned on for all C64 games (a setting of a game still wins).",
+);
+pub const SOUNDFONT_USE_FOR_ALL: Tr =
+    Tr::new("Utiliser pour tous les jeux DOS", "Use for all DOS games");
+pub const SOUNDFONT_USED_FOR_ALL: Tr = Tr::new(
+    "MIDI réglé sur GeneralUser GS pour tous les jeux DOS (un réglage par jeu reste prioritaire).",
+    "MIDI set to GeneralUser GS for all DOS games (a setting of a game still wins).",
+);
 
-pub fn soundfont_header(name: &str, version: &str, license: &str, file: &str) -> String {
-    format!(
-        "SoundFont {name} {version} ({license}) — musique MIDI des jeux DOS, installé sous {file}"
+pub fn soundfont_header(l: Lang, name: &str, version: &str, license: &str, file: &str) -> String {
+    tr!(
+        l,
+        "SoundFont {name} {version} ({license}) — musique MIDI des jeux DOS, installé sous {file}",
+        "SoundFont {name} {version} ({license}) — MIDI music of DOS games, installed as {file}"
     )
 }
 
-pub fn bios_installed(label: &str) -> String {
-    format!("installé : {label}")
+pub fn bios_installed(l: Lang, label: &str) -> String {
+    tr!(l, "installé : {label}", "installed: {label}")
 }
 
-pub fn bios_user_file(file: &str) -> String {
-    format!("{file} fourni par vous (conservé)")
+pub fn bios_user_file(l: Lang, file: &str) -> String {
+    tr!(
+        l,
+        "{file} fourni par vous (conservé)",
+        "{file} provided by you (kept)"
+    )
 }
 
-pub fn bios_user_copy(label: &str) -> String {
-    format!("{label} (copié hors d'emu-rust, conservé)")
+pub fn bios_user_copy(l: Lang, label: &str) -> String {
+    tr!(
+        l,
+        "{label} (copié hors d'emu-rust, conservé)",
+        "{label} (copied outside emu-rust, kept)"
+    )
 }
 
-pub fn bios_unreadable(e: &str) -> String {
-    format!("illisible : {e}")
+pub fn bios_unreadable(l: Lang, e: &str) -> String {
+    tr!(l, "illisible : {e}", "unreadable: {e}")
 }
 
-pub fn bios_header(name: &str, version: &str, license: &str, system: &str, file: &str) -> String {
-    format!("{name} {version} ({license}) — {system}, installé sous {file}")
+pub fn bios_header(
+    l: Lang,
+    name: &str,
+    version: &str,
+    license: &str,
+    system: &str,
+    file: &str,
+) -> String {
+    tr!(
+        l,
+        "{name} {version} ({license}) — {system}, installé sous {file}",
+        "{name} {version} ({license}) — {system}, installed as {file}"
+    )
 }
 
-pub fn bios_error(e: &emu_assets::bios::BiosError) -> String {
-    format!("Échec : {e}")
+pub fn bios_error(l: Lang, e: &emu_assets::bios::BiosError) -> String {
+    tr!(l, "Échec : {e}", "Failed: {e}")
 }
 
 pub fn bios_offer(l: Lang, name: &str, license: &str, game: &str) -> String {
@@ -460,86 +739,154 @@ pub fn bios_offer(l: Lang, name: &str, license: &str, game: &str) -> String {
 }
 
 /// Licence notice of the ROMs built into a core (design v3.0 §3.5.7, v5.0 §4): text of `cores.toml`, shown as is.
-pub fn builtin_notice(notice: &str) -> String {
-    format!("Licence : {notice}")
+pub fn builtin_notice(l: Lang, notice: &str) -> String {
+    tr!(l, "Licence : {notice}", "License: {notice}")
 }
 
 /// Log line: the user's preferred core of the Mega CD cannot run a 32X disc.
 pub fn not_32x_capable(core: &str) -> String {
     format!(
-        "CD 32X : le core préféré « {core} » n'émule pas la 32X, picodrive est utilisé à sa place"
+        "CD 32X: the preferred core \"{core}\" does not emulate the 32X, picodrive is used instead"
     )
 }
 
 // ---- Ajouter un système non testé (ADR 0025 §9) -------------------------------------------------------------
 
-pub const ADD_BUTTON: &str = "Ajouter un système non testé…";
-pub const ADD_TITLE: &str = "Ajouter un système non testé";
-pub const ADD_INTRO: &str = "Cores que libretro propose pour des machines qu'emu-rust n'a pas testées. Rien n'est \
-     garanti : un avertissement s'affiche au premier lancement de chaque jeu.";
-pub const ADD_SHOW_ALL: &str = "Tout afficher (moteurs de jeu, cores expérimentaux)";
-pub const ADD_NO_INFO: &str =
-    "Liste vide : « Vérifier les mises à jour » télécharge le catalogue et les fiches des cores.";
-pub const ADD_NO_MATCH: &str = "Aucun core ne correspond.";
-pub const ADD_CHOOSE: &str = "Choisir";
-pub const ADD_BACK: &str = "Retour à la liste";
-pub const ADD_CLOSE: &str = "Fermer";
-pub const ADD_CONFIRM: &str = "Ajouter";
-pub const ADD_CANCEL: &str = "Annuler";
-pub const ADD_MACHINES: &str = "Machines à ajouter";
-pub const ADD_FIRMWARE: &str = "Fichiers système annoncés par le core";
-pub const ADD_FIRMWARE_NOTE: &str = "Jamais téléchargés : « Importer un BIOS… » range les vôtres. Leur absence n'empêche pas le lancement.";
-pub const ADD_REQUIRED: &str = "requis";
-pub const ADD_OPTIONAL: &str = "facultatif";
-pub const ADD_LICENSE: &str = "Licence";
-pub const ADD_NO_CACHE: &str = "pas de dossier de cache";
-pub const ADD_TASK_INTERRUPTED: &str = "tâche interrompue.";
-pub const ADD_NO_SHEET: &str = "fiche du core introuvable.";
-pub const ADD_PROBING: &str = "Lecture des réglages du core…";
-pub const ADD_INSTALLING: &str = "Installation du core…";
-pub const ADD_WAITING_CATALOG: &str = "En attente du catalogue…";
+pub const ADD_BUTTON: Tr = Tr::new("Ajouter un système non testé…", "Add a custom system…");
+pub const ADD_TITLE: Tr = Tr::new("Ajouter un système non testé", "Add a custom system");
+pub const ADD_INTRO: Tr = Tr::new(
+    "Cores que libretro propose pour des machines qu'emu-rust n'a pas testées. Rien n'est garanti : un \
+     avertissement s'affiche au premier lancement de chaque jeu.",
+    "Cores that libretro offers for machines emu-rust has not tested. Nothing is guaranteed: a warning is shown \
+     the first time each game is launched.",
+);
+pub const ADD_SHOW_ALL: Tr = Tr::new(
+    "Tout afficher (moteurs de jeu, cores expérimentaux)",
+    "Show all (game engines, experimental cores)",
+);
+pub const ADD_NO_MATCH: Tr = Tr::new("Aucun core ne correspond.", "No matching core.");
+pub const ADD_CHOOSE: Tr = Tr::new("Choisir", "Choose");
+pub const ADD_BACK: Tr = Tr::new("Retour à la liste", "Back to the list");
+pub const ADD_CLOSE: Tr = Tr::new("Fermer", "Close");
+pub const ADD_CONFIRM: Tr = Tr::new("Ajouter", "Add");
+pub const ADD_CANCEL: Tr = Tr::new("Annuler", "Cancel");
+pub const ADD_MACHINES: Tr = Tr::new("Machines à ajouter", "Machines to add");
+pub const ADD_FIRMWARE: Tr = Tr::new(
+    "Fichiers système annoncés par le core",
+    "System files declared by the core",
+);
+pub const ADD_REQUIRED: Tr = Tr::new("requis", "required");
+pub const ADD_OPTIONAL: Tr = Tr::new("facultatif", "optional");
+pub const ADD_LICENSE: Tr = Tr::new("Licence", "License");
+pub const ADD_PROBING: Tr = Tr::new(
+    "Lecture des réglages du core…",
+    "Reading the settings of the core…",
+);
+pub const ADD_INSTALLING: Tr = Tr::new("Installation du core…", "Installing the core…");
+pub const ADD_WAITING_CATALOG: Tr = Tr::new("En attente du catalogue…", "Waiting for the catalog…");
 
-pub fn add_row_line(license: Option<&str>) -> String {
+pub fn add_row_line(l: Lang, license: Option<&str>) -> String {
     match license {
-        Some(l) => format!("licence {}", crate::ui::text::sanitize_core_line(l)),
+        Some(license) => tr!(
+            l,
+            "licence {}",
+            "license {}",
+            crate::ui::text::sanitize_core_line(license)
+        ),
         None => String::new(),
     }
 }
 
-pub const ADD_HARDWARE: &str = "Rendu matériel : prévu en 9.0";
-pub const ADD_DISC_ONLY: &str = "Disques seulement : prévu en 8.4";
-pub const ADD_ARCADE: &str = "Arcade : prévu en 8.6";
-pub const MACHINE_SUPPORTED: &str = "déjà pris en charge";
-pub const MACHINE_ADDED: &str = "déjà ajouté";
-pub const MACHINE_DISC: &str = "disques : prévu en 8.4";
-pub const MACHINE_ARCADE: &str = "arcade : prévu en 8.6";
+pub fn add_no_info(l: Lang) -> String {
+    tr!(
+        l,
+        "Liste vide : « {} » télécharge le catalogue et les fiches des cores.",
+        "Empty list: \"{}\" downloads the catalog and the information of the cores.",
+        REFRESH.get(l)
+    )
+}
 
-pub const WARN_EXPERIMENTAL: &str = "Core expérimental.";
-pub const WARN_KEYBOARD: &str = "Ce core veut le clavier complet et la souris : prévus en 8.5, la manette seule peut ne pas suffire.";
-pub const WARN_NO_SAVESTATES: &str = "Ce core ne gère pas les états sauvegardés.";
-pub const WARN_UNVERIFIED: &str = "Contenu non vérifié : emu-rust n'a pas examiné ce core.";
+pub fn add_firmware_note(l: Lang) -> String {
+    tr!(
+        l,
+        "Jamais téléchargés : « {} » range les vôtres. Leur absence n'empêche pas le lancement.",
+        "Never downloaded: \"{}\" puts yours in place. Games can still be launched without them.",
+        IMPORT_BUTTON.get(l)
+    )
+}
 
-pub const ACCEPT_TITLE: &str = "Contenu non vérifié";
-pub const ACCEPT_YES: &str = "Accepter et continuer";
+pub const ADD_HARDWARE: Tr = Tr::new(
+    "Rendu matériel : prévu en 9.0",
+    "Hardware rendering: planned for 9.0",
+);
+pub const ADD_DISC_ONLY: Tr = Tr::new(
+    "Disques seulement : prévu en 8.4",
+    "Discs only: planned for 8.4",
+);
+pub const ADD_ARCADE: Tr = Tr::new("Arcade : prévu en 8.5", "Arcade: planned for 8.5");
+pub const MACHINE_SUPPORTED: Tr = Tr::new("déjà pris en charge", "already supported");
+pub const MACHINE_ADDED: Tr = Tr::new("déjà ajouté", "already added");
+pub const MACHINE_DISC: Tr = Tr::new("disques : prévu en 8.4", "discs: planned for 8.4");
+pub const MACHINE_ARCADE: Tr = Tr::new("arcade : prévu en 8.5", "arcade: planned for 8.5");
 
-pub fn accept_body(core: &str) -> String {
-    format!(
+pub const WARN_EXPERIMENTAL: Tr = Tr::new("Core expérimental.", "Experimental core.");
+pub const WARN_KEYBOARD: Tr = Tr::new(
+    "Ce core veut le clavier complet et la souris : prévus en 8.6, la manette seule peut ne pas suffire.",
+    "This core needs the full keyboard and the mouse: planned for 8.6, the controller alone may not be enough.",
+);
+pub const WARN_NO_SAVESTATES: Tr = Tr::new(
+    "Ce core ne gère pas les états sauvegardés.",
+    "This core does not support save states.",
+);
+pub const WARN_UNVERIFIED: Tr = Tr::new(
+    "Contenu non vérifié : emu-rust n'a pas examiné ce core.",
+    "Unverified content: emu-rust has not examined this core.",
+);
+
+pub const ACCEPT_TITLE: Tr = Tr::new("Contenu non vérifié", "Unverified content");
+pub const ACCEPT_YES: Tr = Tr::new("Accepter et continuer", "Accept and continue");
+
+pub fn accept_body(l: Lang, core: &str) -> String {
+    tr!(
+        l,
         "Le core « {} » n'a pas été examiné par emu-rust ; il peut contenir des fichiers système d'origine dont \
          le statut n'est pas vérifié. Usage personnel uniquement.",
+        "emu-rust has not examined the core \"{}\"; it may contain original system files whose status is not \
+         verified. Personal use only.",
         crate::ui::text::sanitize_core_line(core)
     )
 }
 
-pub fn add_failed_probe(why: &str) -> String {
-    format!(
+/// Ends [`add_failed_probe`], like a cause.
+pub const ADD_NO_SHEET: Tr = Tr::new(
+    "fiche du core introuvable.",
+    "information of the core not found.",
+);
+
+pub fn add_failed_probe(l: Lang, why: &str) -> String {
+    tr!(
+        l,
         "Le core n'a pas pu être lu : {} Le système n'est pas ajouté.",
-        crate::ui::text::sanitize_core_line(why)
+        "The core could not be read: {} The system is not added.",
+        sentence(why)
     )
 }
 
-pub fn add_install_failed(why: &str) -> String {
-    format!(
+pub fn add_install_failed(l: Lang, why: &str) -> String {
+    tr!(
+        l,
         "L'installation du core a échoué : {} Réessayez ou vérifiez la connexion.",
-        crate::ui::text::sanitize_core_line(why)
+        "The core could not be installed: {} Try again or check your connection.",
+        sentence(why)
     )
+}
+
+/// A cause inside a longer text: with a final period, which the causes of the other crates do not have.
+fn sentence(why: &str) -> String {
+    let why = crate::ui::text::sanitize_core_line(why);
+    if why.ends_with(['.', '!', '?', '…']) {
+        why
+    } else {
+        format!("{why}.")
+    }
 }

@@ -28,33 +28,55 @@ pub const SORT_TITLE: Tr = Tr::new("Tri : titre", "Sort: title");
 pub const SORT_LAST_PLAYED: Tr = Tr::new("Tri : dernière partie", "Sort: last played");
 
 pub const FIRMWARE_IMPORT: Tr = Tr::new("Importer…", "Import…");
-pub const FIRMWARE_STATE_MISSING: &str = "absent";
-pub const FIRMWARE_STATE_WRONG: &str = "présent, md5 inattendu (autre version)";
-pub const FIRMWARE_STATE_UNVERIFIED: &str = "présent, non vérifié (md5 inconnu)";
-pub const FIRMWARE_STATE_UNREADABLE: &str = "illisible";
-pub const FIRMWARE_STATE_OK: &str = "présent";
+pub const FIRMWARE_STATE_MISSING: Tr = Tr::new("absent", "missing");
+pub const FIRMWARE_STATE_WRONG: Tr = Tr::new(
+    "présent, md5 inattendu (autre version)",
+    "present, unexpected md5 (another version)",
+);
+pub const FIRMWARE_STATE_UNVERIFIED: Tr = Tr::new(
+    "présent, non vérifié (md5 inconnu)",
+    "present, not verified (unknown md5)",
+);
+pub const FIRMWARE_STATE_UNREADABLE: Tr = Tr::new("illisible", "unreadable");
+pub const FIRMWARE_STATE_OK: Tr = Tr::new("présent", "present");
 
 /// One file of the banner: « gba_bios.bin : absent. Écran de démarrage… ». `benefit` comes from `cores.toml`.
-pub fn firmware_advice_line(file: &str, state: &str, benefit: &str) -> String {
-    format!("{} : {state}. {}", clean(file), clean(benefit))
+pub fn firmware_advice_line(l: Lang, file: &str, state: Tr, benefit: &str) -> String {
+    let state = state.get(l);
+    tr!(
+        l,
+        "{} : {state}. {}",
+        "{}: {state}. {}",
+        clean(file),
+        clean(benefit)
+    )
 }
 
 /// Banner of the selected game (design v7.1 point 5): `names` are the missing files (alternatives when several),
 /// `required`: the core cannot run the game without one of them.
-pub fn firmware_advice(names: &[String], required: bool) -> String {
+pub fn firmware_advice(l: Lang, names: &[String], required: bool) -> String {
     let verb = if required {
-        "exige"
+        Tr::new("exige", "needs")
     } else {
-        "fonctionne mieux avec"
+        Tr::new("fonctionne mieux avec", "works better with")
     };
     let files = if names.len() > 1 {
-        format!("l'un de ces fichiers : {}", clean_list(names))
+        tr!(
+            l,
+            "l'un de ces fichiers : {}",
+            "one of these files: {}",
+            clean_list(names)
+        )
     } else {
         clean_list(names)
     };
-    format!(
+    tr!(
+        l,
         "Ce core {verb} un fichier d'origine que vous devez fournir vous-même ({files}). \
-         emu-rust ne le télécharge pas : copiez-le depuis votre propre matériel."
+         emu-rust ne le télécharge pas : copiez-le depuis votre propre matériel.",
+        "This core {verb} an original file that you must provide yourself ({files}). \
+         emu-rust does not download it: copy it from your own hardware.",
+        verb = verb.get(l)
     )
 }
 
@@ -129,31 +151,64 @@ pub const DB_UNAVAILABLE: Tr = Tr::new(
     "Library unavailable: the games cannot be listed. Restart the application; if this persists, see \
          the Log (Settings).",
 );
-pub const COVERS_DISABLED: &str =
-    "Jaquettes : téléchargement désactivé (seules les jaquettes déjà en cache s'affichent).";
-pub const COVERS_ENABLE: &str = "Activer le téléchargement des jaquettes";
-pub const COVERS_OFFLINE: &str =
-    "Jaquettes : hors ligne (cache seulement). Réglages › Rechercher à nouveau pour réessayer.";
-pub const COVERS_NO_SOURCE: &str =
-    "Jaquettes : aucune source utilisable (sources désactivées ou identifiants refusés).";
-pub const COVERS_UNAVAILABLE: &str = "Jaquettes : indisponibles (file de téléchargement arrêtée).";
-pub const COVERS_RETRY: &str = "Rechercher à nouveau les jaquettes absentes";
-pub const COVERS_RETRY_DONE: &str = "Les jaquettes absentes vont être recherchées à nouveau.";
-pub const COVER_RESET: &str = "Réinitialiser la jaquette";
-pub const COVER_RESET_DONE: &str = "Jaquette réinitialisée : nouvelle recherche en cours.";
-pub const COVERS_RESET_ALL: &str = "Réinitialiser toutes les jaquettes";
-pub const COVERS_RESET_ALL_ASK: &str =
-    "Oublier toutes les jaquettes (fichiers en cache compris) et les rechercher à nouveau ?";
-pub const COVERS_RESET_ALL_YES: &str = "Oui, tout réinitialiser";
-pub const COVERS_RESET_ALL_NO: &str = "Annuler";
-pub const COVERS_RESET_ALL_DONE: &str =
-    "Toutes les jaquettes ont été réinitialisées : nouvelle recherche en cours.";
-pub const DAT_OFFER_TITLE: &str = "Base de jeux";
-pub const DAT_OFFER: &str = "Aucune base d'identification (DAT No-Intro) n'est installée : les jeux portent \
-                             le nom de leur fichier et les jaquettes sont plus rarement trouvées. Télécharger les \
-                             DAT depuis libretro-database (quelques Mio, une fois) ?";
-pub const DAT_OFFER_YES: &str = "Télécharger";
-pub const DAT_OFFER_LATER: &str = "Plus tard";
+pub const COVERS_DISABLED: Tr = Tr::new(
+    "Jaquettes : téléchargement désactivé (seules les jaquettes déjà en cache s'affichent).",
+    "Covers: download turned off (only the covers already in the cache are shown).",
+);
+pub const COVERS_ENABLE: Tr = Tr::new(
+    "Activer le téléchargement des jaquettes",
+    "Turn on the download of covers",
+);
+pub fn covers_offline(l: Lang) -> String {
+    tr!(
+        l,
+        "Jaquettes : hors ligne (cache seulement). Pour réessayer : Réglages › « {} ».",
+        "Covers: offline (cache only). To retry: Settings › \"{}\".",
+        COVERS_RETRY.get(l)
+    )
+}
+pub const COVERS_NO_SOURCE: Tr = Tr::new(
+    "Jaquettes : aucune source utilisable (sources désactivées ou identifiants refusés).",
+    "Covers: no usable source (sources turned off or credentials refused).",
+);
+pub const COVERS_UNAVAILABLE: Tr = Tr::new(
+    "Jaquettes : indisponibles (file de téléchargement arrêtée).",
+    "Covers: not available (the download queue has stopped).",
+);
+pub const COVERS_RETRY: Tr = Tr::new(
+    "Rechercher à nouveau les jaquettes absentes",
+    "Search again for missing covers",
+);
+pub const COVERS_RETRY_DONE: Tr = Tr::new(
+    "Les jaquettes absentes vont être recherchées à nouveau.",
+    "The missing covers will be searched for again.",
+);
+pub const COVER_RESET: Tr = Tr::new("Réinitialiser la jaquette", "Reset cover");
+pub const COVER_RESET_DONE: Tr = Tr::new(
+    "Jaquette réinitialisée : nouvelle recherche en cours.",
+    "Cover reset: searching again.",
+);
+pub const COVERS_RESET_ALL: Tr = Tr::new("Réinitialiser toutes les jaquettes", "Reset all covers");
+pub const COVERS_RESET_ALL_ASK: Tr = Tr::new(
+    "Oublier toutes les jaquettes (fichiers en cache compris) et les rechercher à nouveau ?",
+    "Forget all covers (files in the cache included) and search for them again?",
+);
+pub const COVERS_RESET_ALL_YES: Tr = Tr::new("Oui, tout réinitialiser", "Yes, reset all");
+pub const COVERS_RESET_ALL_NO: Tr = Tr::new("Annuler", "Cancel");
+pub const COVERS_RESET_ALL_DONE: Tr = Tr::new(
+    "Toutes les jaquettes ont été réinitialisées : nouvelle recherche en cours.",
+    "All covers were reset: searching again.",
+);
+pub const DAT_OFFER_TITLE: Tr = Tr::new("Base de jeux", "Game database");
+pub const DAT_OFFER: Tr = Tr::new(
+    "Aucune base d'identification (DAT No-Intro) n'est installée : les jeux portent le nom de leur fichier et les \
+     jaquettes sont plus rarement trouvées. Télécharger les DAT depuis libretro-database (quelques Mio, une fois) \
+     ?",
+    "No identification database (No-Intro DAT) is installed: games keep the name of their file, and covers are \
+     found less often. Download the DATs from libretro-database (a few MiB, once)?",
+);
+pub const DAT_OFFER_YES: Tr = Tr::new("Télécharger", "Download");
+pub const DAT_OFFER_LATER: Tr = Tr::new("Plus tard", "Later");
 
 pub const LAUNCH_INSTALL_TITLE: Tr = Tr::new("Core manquant", "Missing core");
 pub const LAUNCH_INSTALL: Tr = Tr::new("Installer", "Install");
@@ -172,52 +227,73 @@ pub const FIRMWARE_NOTE: Tr = Tr::new(
     "BIOS files are never downloaded: copy them into the BIOS folder.",
 );
 
-pub const SETTINGS_TITLE: &str = "Réglages de la bibliothèque";
-pub const SAVE: &str = "Enregistrer";
+pub const SETTINGS_TITLE: Tr = Tr::new("Réglages de la bibliothèque", "Library settings");
+pub const SAVE: Tr = Tr::new("Enregistrer", "Save");
 pub const SAVED: Tr = Tr::new("Réglages enregistrés.", "Settings saved.");
 pub const LOCKED: Tr = Tr::new(
     "config.toml est invalide : les réglages valent pour cette session mais ne sont pas enregistrés.",
     "config.toml is invalid: settings apply to this session but are not saved.",
 );
-pub const ROOTS: &str = "Dossiers de ROMs";
-pub const ROOT_FIXED: &str = "(toujours scanné)";
-pub const ROOT_ADD: &str = "Ajouter";
-pub const ROOT_REMOVE: &str = "Retirer";
-pub const ROOT_HINT: &str = "Chemin d'un dossier à scanner";
-pub const ROOT_MISSING: &str = "introuvable";
-pub const SCAN_ON_START: &str = "Scanner à l'ouverture de la bibliothèque";
-pub const SCAN_NOW: &str = "Scanner maintenant";
-pub const DAT_TITLE: &str = "Bases d'identification (DAT No-Intro)";
-pub const DAT_NONE: &str = "aucun DAT";
-pub const DAT_PATH_HINT: &str = "Chemin d'un fichier .dat (clrmamepro)";
-pub const DAT_IMPORT: &str = "Importer le DAT";
-pub const DAT_SYSTEM: &str = "Système";
-pub const DAT_AUTO: &str = "détection automatique";
+pub const ROOTS: Tr = Tr::new("Dossiers de ROMs", "ROM folders");
+pub const ROOT_FIXED: Tr = Tr::new("(toujours scanné)", "(always scanned)");
+pub const ROOT_ADD: Tr = Tr::new("Ajouter", "Add");
+pub const ROOT_REMOVE: Tr = Tr::new("Retirer", "Remove");
+pub const ROOT_HINT: Tr = Tr::new("Chemin d'un dossier à scanner", "Path of a folder to scan");
+pub const ROOT_MISSING: Tr = Tr::new("introuvable", "not found");
+pub const SCAN_ON_START: Tr = Tr::new(
+    "Scanner à l'ouverture de la bibliothèque",
+    "Scan when the library opens",
+);
+pub const SCAN_NOW: Tr = Tr::new("Scanner maintenant", "Scan now");
+pub const DAT_TITLE: Tr = Tr::new(
+    "Bases d'identification (DAT No-Intro)",
+    "Identification databases (No-Intro DAT)",
+);
+pub const DAT_NONE: Tr = Tr::new("aucun DAT", "no DAT");
+pub const DAT_PATH_HINT: Tr = Tr::new(
+    "Chemin d'un fichier .dat (clrmamepro)",
+    "Path of a .dat file (clrmamepro)",
+);
+pub const DAT_IMPORT: Tr = Tr::new("Importer le DAT", "Import the DAT");
+pub const DAT_SYSTEM: Tr = Tr::new("Système", "System");
+pub const DAT_AUTO: Tr = Tr::new("détection automatique", "automatic detection");
 pub const DAT_DOWNLOAD: Tr = Tr::new("Mettre à jour la base (DAT)", "Update the database (DAT)");
-pub const DAT_DOWNLOAD_NOTE: &str =
-    "Télécharge les DAT No-Intro de libretro-database (seulement s'ils ont changé).";
-pub const COVERS_TITLE: &str = "Jaquettes";
-pub const COVERS_DOWNLOAD: &str = "Télécharger les jaquettes";
-pub const SOURCE_UP: &str = "Monter";
-pub const SOURCE_DOWN: &str = "Descendre";
-pub const CREDENTIALS_TITLE: &str = "Identifiants";
-pub const CREDENTIALS_NOTE: &str = "Les mots de passe ne sont jamais affichés ; ils sont enregistrés dans \
-                                    config.toml (lisible par vous seul).";
+pub const DAT_DOWNLOAD_NOTE: Tr = Tr::new(
+    "Télécharge les DAT No-Intro de libretro-database (seulement s'ils ont changé).",
+    "Downloads the No-Intro DATs of libretro-database (only if they changed).",
+);
+pub const COVERS_TITLE: Tr = Tr::new("Jaquettes", "Covers");
+pub const COVERS_DOWNLOAD: Tr = Tr::new("Télécharger les jaquettes", "Download covers");
+pub const SOURCE_UP: Tr = Tr::new("Monter", "Move up");
+pub const SOURCE_DOWN: Tr = Tr::new("Descendre", "Move down");
+pub const CREDENTIALS_TITLE: Tr = Tr::new("Identifiants", "Credentials");
+pub const CREDENTIALS_NOTE: Tr = Tr::new(
+    "Les mots de passe ne sont jamais affichés ; ils sont enregistrés dans config.toml (lisible par vous seul).",
+    "Passwords are never shown; they are saved in config.toml (only you can read it).",
+);
 pub const SECRET_SET: Tr = Tr::new("défini", "set");
 pub const SECRET_UNSET: Tr = Tr::new("non défini", "not set");
-pub const SECRET_EDIT: &str = "Modifier";
-pub const SECRET_CLEAR: &str = "Effacer";
-pub const SECRET_OK: &str = "Valider";
-pub const SECRET_CANCEL: &str = "Annuler";
-pub const SS_DEV_ID: &str = "ScreenScraper : identifiant développeur";
-pub const SS_DEV_PASSWORD: &str = "ScreenScraper : mot de passe développeur";
-pub const SS_USER: &str = "ScreenScraper : utilisateur";
-pub const SS_PASSWORD: &str = "ScreenScraper : mot de passe";
-pub const IGDB_CLIENT_ID: &str = "IGDB : client id";
-pub const IGDB_SECRET: &str = "IGDB : client secret";
-pub const CORES_LINK: &str = "Gestion des cores…";
-pub const SETTINGS_HINT: &str =
-    "Tab / flèches : naviguer · Entrée ou Espace : valider · Échap : retour";
+pub const SECRET_EDIT: Tr = Tr::new("Modifier", "Edit");
+pub const SECRET_CLEAR: Tr = Tr::new("Effacer", "Clear");
+pub const SECRET_OK: Tr = Tr::new("Valider", "Confirm");
+pub const SECRET_CANCEL: Tr = Tr::new("Annuler", "Cancel");
+pub const SS_DEV_ID: Tr = Tr::new(
+    "ScreenScraper : identifiant développeur",
+    "ScreenScraper: developer ID",
+);
+pub const SS_DEV_PASSWORD: Tr = Tr::new(
+    "ScreenScraper : mot de passe développeur",
+    "ScreenScraper: developer password",
+);
+pub const SS_USER: Tr = Tr::new("ScreenScraper : utilisateur", "ScreenScraper: user name");
+pub const SS_PASSWORD: Tr = Tr::new("ScreenScraper : mot de passe", "ScreenScraper: password");
+pub const IGDB_CLIENT_ID: Tr = Tr::new("IGDB : client id", "IGDB: client id");
+pub const IGDB_SECRET: Tr = Tr::new("IGDB : client secret", "IGDB: client secret");
+pub const CORES_LINK: Tr = Tr::new("Gestion des cores…", "Manage cores…");
+pub const SETTINGS_HINT: Tr = Tr::new(
+    "Tab / flèches : naviguer · Entrée ou Espace : valider · Échap : retour",
+    "Tab / arrow keys: move · Enter or Space: select · Esc: back",
+);
 
 pub fn source_name(kind: &str) -> &str {
     match kind {
@@ -351,10 +427,8 @@ pub fn dat_failed(l: Lang, e: &str) -> String {
     let e = clean(e);
     tr!(
         l,
-        "Import du DAT impossible : {e}. Vérifiez le fichier ou votre connexion, puis réessayez \
-         (Réglages › Bases d'identification).",
-        "Cannot import the DAT: {e}. Check the file or your connection, then try again (Settings › \
-         Identification databases)."
+        "Import du DAT impossible : {e}. Vérifiez le fichier ou votre connexion, puis réessayez (Réglages › Bases d'identification).",
+        "Cannot import the DAT: {e}. Check the file or your connection, then try again (Settings › Identification databases)."
     )
 }
 
@@ -367,8 +441,12 @@ pub fn dat_unknown_system(l: Lang, name: &str) -> String {
     )
 }
 
-pub fn dat_info(entries: u64, date: &str) -> String {
-    format!("{entries} entrées, importé le {date}")
+pub fn dat_info(l: Lang, entries: u64, date: &str) -> String {
+    tr!(
+        l,
+        "{entries} entrées, importé le {date}",
+        "{entries} entries, imported on {date}"
+    )
 }
 
 pub fn install_question(l: Lang, core: &str, game: &str) -> String {
@@ -432,8 +510,12 @@ pub fn launch_failed(l: Lang, game: &str, e: &str) -> String {
     format!("{} {}", game_failed(l, game, e), LAUNCH_FIX.get(l))
 }
 
-pub fn root_duplicate(path: &str) -> String {
-    format!("{path} est déjà dans la liste.")
+pub fn root_duplicate(l: Lang, path: &str) -> String {
+    tr!(
+        l,
+        "{path} est déjà dans la liste.",
+        "{path} is already in the list."
+    )
 }
 
 pub fn save_failed(l: Lang, e: &str) -> String {
@@ -461,14 +543,9 @@ pub fn covers_queued(l: Lang, n: usize) -> String {
     )
 }
 
-const SOURCE_BROKEN: Tr = Tr::new(", source injoignable", ", source unreachable");
-
 pub fn covers_summary(l: Lang, found: u32, missing: u32, source_broken: bool) -> String {
-    let broken = if source_broken {
-        SOURCE_BROKEN.get(l)
-    } else {
-        ""
-    };
+    const BROKEN: Tr = Tr::new(", source injoignable", ", source unreachable");
+    let broken = if source_broken { BROKEN.get(l) } else { "" };
     tr!(
         l,
         "Jaquettes : {found} trouvées, {missing} introuvables{broken}",
@@ -486,11 +563,6 @@ pub fn dat_downloading(l: Lang, system: &str, done: usize, total: usize) -> Stri
     )
 }
 
-const DAT_OFFLINE: Tr = Tr::new(
-    " · réseau indisponible, téléchargement interrompu",
-    " · network unavailable, download interrupted",
-);
-
 pub fn dat_download_done(
     l: Lang,
     updated: usize,
@@ -501,22 +573,21 @@ pub fn dat_download_done(
     let mut s = tr!(
         l,
         "Base de jeux : {updated} DAT mis à jour, {unchanged} inchangés",
-        "Game database: {updated} DATs updated, {unchanged} unchanged"
+        "Game database: {updated} DAT updated, {unchanged} unchanged"
     );
     if !failed.is_empty() {
         let names: Vec<String> = failed
             .iter()
             .map(|(n, e)| format!("{} ({})", clean(n), clean(e)))
             .collect();
-        s.push_str(&tr!(
-            l,
-            " · échecs : {}",
-            " · failures: {}",
-            names.join(", ")
-        ));
+        s.push_str(&tr!(l, " · échecs : {}", " · failed: {}", names.join(", ")));
     }
     if offline {
-        s.push_str(DAT_OFFLINE.get(l));
+        s.push_str(&tr!(
+            l,
+            " · réseau indisponible, téléchargement interrompu",
+            " · no network, download interrupted"
+        ));
     }
     s
 }
@@ -529,17 +600,25 @@ pub fn game_title(title: &str) -> String {
 pub const BIOS_INSTALL_AND_LAUNCH: Tr = Tr::new("Installer et lancer", "Install and launch");
 pub const DESKTOP_BUTTON: Tr = Tr::new("Bureau Atari ST", "Atari ST desktop");
 pub const AMIGA_DESKTOP_BUTTON: Tr = Tr::same("Workbench / AROS");
-pub const COMPUTERS_TITLE: &str = "Ordinateurs";
-pub const DEFAULT_INPUT_MODE: &str = "Mode par défaut :";
-pub const INPUT_MODE_AUTO: &str = "Automatique (selon le système)";
-pub const INPUT_MODE_KEYBOARD: &str = "Clavier";
-pub const INPUT_MODE_JOYSTICK: &str = "Joystick";
-pub const DEFAULT_INPUT_MODE_NOTE: &str = "Automatique : joystick pour l'Amstrad CPC et le Commodore 64, clavier \
-                                           pour les autres. Le mode choisi en jeu (touche hôte + J) est retenu \
-                                           pour ce jeu.";
-pub const AUTO_FAST_LOAD: &str = "Chargement accéléré automatique";
-pub const AUTO_FAST_LOAD_NOTE: &str = "Le core accélère l'émulation pendant les chargements de cassette ou de \
-                                       disquette (son coupé pendant ce temps).";
+pub const COMPUTERS_TITLE: Tr = Tr::new("Ordinateurs", "Computers");
+pub const DEFAULT_INPUT_MODE: Tr = Tr::new("Mode par défaut :", "Default mode:");
+pub const INPUT_MODE_AUTO: Tr = Tr::new(
+    "Automatique (selon le système)",
+    "Automatic (depends on the system)",
+);
+pub const INPUT_MODE_KEYBOARD: Tr = Tr::new("Clavier", "Keyboard");
+pub const INPUT_MODE_JOYSTICK: Tr = Tr::same("Joystick");
+pub const DEFAULT_INPUT_MODE_NOTE: Tr = Tr::new(
+    "Automatique : joystick pour l'Amstrad CPC et le Commodore 64, clavier pour les autres. Le mode choisi en jeu \
+     (touche hôte + J) est retenu pour ce jeu.",
+    "Automatic: joystick for the Amstrad CPC and the Commodore 64, keyboard for the others. The mode chosen in a \
+     game (host key + J) is remembered for that game.",
+);
+pub const AUTO_FAST_LOAD: Tr = Tr::new("Chargement accéléré automatique", "Automatic fast loading");
+pub const AUTO_FAST_LOAD_NOTE: Tr = Tr::new(
+    "Le core accélère l'émulation pendant les chargements de cassette ou de disquette (son coupé pendant ce temps).",
+    "The core speeds up the emulation while a tape or a floppy disk is loading (no sound during that time).",
+);
 pub const CPC_BASIC_BUTTON: Tr = Tr::same("Amstrad CPC (BASIC)");
 pub const C64_BASIC_BUTTON: Tr = Tr::same("Commodore 64 (BASIC)");
 pub const OPEN_ROM_FOLDER: Tr = Tr::new("Ouvrir le dossier des ROMs", "Open the ROM folder");
@@ -901,113 +980,173 @@ pub fn system_dir_text(dir: &Path) -> String {
     clean(&dir.display().to_string())
 }
 
-pub const PAD_TITLE: &str = "Manette";
-pub const PAD_ENABLED: &str = "Activer les manettes";
-pub const PAD_DISABLED_NOTE: &str = "Manettes désactivées.";
-pub const PAD_UNAVAILABLE: &str = "Manettes indisponibles (option --no-gamepad, compilation sans manette ou service système absent).";
-pub const PAD_NONE: &str = "Aucune manette branchée.";
-pub const PAD_DEADZONE: &str = "Zone morte du stick";
-pub const PAD_TRIGGER: &str = "Seuil des gâchettes (L2 / R2)";
-pub const PAD_HOTKEY: &str = "Bouton des raccourcis :";
-pub const PAD_HOTKEY_MODE: &str = "PS";
-pub const PAD_HOTKEY_SELECT: &str = "Share / Select";
-pub const PAD_PAUSE_ON_DISCONNECT: &str = "Mettre le jeu en pause si la manette est débranchée";
-pub const PAD_REMAP_TITLE: &str = "Remappage des boutons";
-pub const PAD_PS_MODE: &str = "Manette PlayStation par défaut :";
-pub const PAD_PS_DIGITAL: &str = "Numérique";
-pub const PAD_PS_DUALSHOCK: &str = "DualShock (analogique)";
-pub const PAD_PS_MODE_NOTE: &str = "Numérique : le stick gauche fait la croix (jeux d'origine). DualShock : sticks \
-                                    analogiques, L3 / R3. Chaque jeu peut changer depuis son menu (« Manette »).";
-pub const PAD_REMAP_NOTE: &str = "Choisir un bouton du jeu, puis appuyer sur le bouton de la manette à lui associer \
-                                  (Échap : annuler). Pris en compte au prochain lancement d'un jeu.";
-pub const PAD_REMAP_SYSTEM: &str = "Système :";
-pub const PAD_REMAP_CHANGE: &str = "Changer";
-pub const PAD_REMAP_CANCEL: &str = "Annuler";
-pub const PAD_REMAP_RESET: &str = "Rétablir les boutons par défaut de ce système";
-pub const PAD_REMAP_WAIT: &str = "Appuyez sur un bouton de la manette…";
-pub const PAD_REMAP_NONE: &str = "—";
-pub const PAD_REMAP_NO_PAD: &str = "Branchez une manette pour changer un bouton.";
-pub const PAD_REMAP_MODE: &str = "Le bouton PS sert aux raccourcis : choisissez-en un autre.";
+pub const PAD_TITLE: Tr = Tr::new("Manette", "Controller");
+pub const PAD_ENABLED: Tr = Tr::new("Activer les manettes", "Turn on controllers");
+pub const PAD_DISABLED_NOTE: Tr = Tr::new("Manettes désactivées.", "Controllers turned off.");
+pub const PAD_UNAVAILABLE: Tr = Tr::new(
+    "Manettes indisponibles (option --no-gamepad, compilation sans manette ou service système absent).",
+    "Controllers not available (--no-gamepad option, build without controller support, or missing system service).",
+);
+pub const PAD_NONE: Tr = Tr::new("Aucune manette branchée.", "No controller connected.");
+pub const PAD_DEADZONE: Tr = Tr::new("Zone morte du stick", "Stick dead zone");
+pub const PAD_TRIGGER: Tr = Tr::new(
+    "Seuil des gâchettes (L2 / R2)",
+    "Trigger threshold (L2 / R2)",
+);
+pub const PAD_HOTKEY: Tr = Tr::new("Bouton des raccourcis :", "Shortcut button:");
+pub const PAD_HOTKEY_MODE: Tr = Tr::same("PS");
+pub const PAD_HOTKEY_SELECT: Tr = Tr::same("Share / Select");
+pub const PAD_PAUSE_ON_DISCONNECT: Tr = Tr::new(
+    "Mettre le jeu en pause si la manette est débranchée",
+    "Pause the game if the controller is disconnected",
+);
+pub const PAD_REMAP_TITLE: Tr = Tr::new("Remappage des boutons", "Button remapping");
+pub const PAD_PS_MODE: Tr = Tr::new(
+    "Manette PlayStation par défaut :",
+    "Default PlayStation controller:",
+);
+pub const PAD_PS_DIGITAL: Tr = Tr::new("Numérique", "Digital");
+pub const PAD_PS_DUALSHOCK: Tr = Tr::new("DualShock (analogique)", "DualShock (analog)");
+pub const PAD_PS_MODE_NOTE: Tr = Tr::new(
+    "Numérique : le stick gauche fait la croix (jeux d'origine). DualShock : sticks analogiques, L3 / R3. Chaque \
+     jeu peut changer depuis son menu (« Manette »).",
+    "Digital: the left stick acts as the D-pad (original games). DualShock: analog sticks, L3 / R3. Each game can \
+     change this from its menu (\"Controller\").",
+);
+pub const PAD_REMAP_NOTE: Tr = Tr::new(
+    "Choisir un bouton du jeu, puis appuyer sur le bouton de la manette à lui associer (Échap : annuler). Pris en \
+     compte au prochain lancement d'un jeu.",
+    "Choose a button of the game, then press the controller button to assign to it (Esc: cancel). Used the next \
+     time a game is launched.",
+);
+pub const PAD_REMAP_SYSTEM: Tr = Tr::new("Système :", "System:");
+pub const PAD_REMAP_CHANGE: Tr = Tr::new("Changer", "Change");
+pub const PAD_REMAP_CANCEL: Tr = Tr::new("Annuler", "Cancel");
+pub const PAD_REMAP_RESET: Tr = Tr::new(
+    "Rétablir les boutons par défaut de ce système",
+    "Restore the default buttons of this system",
+);
+pub const PAD_REMAP_WAIT: Tr = Tr::new(
+    "Appuyez sur un bouton de la manette…",
+    "Press a button on the controller…",
+);
+pub const PAD_REMAP_NONE: Tr = Tr::same("—");
+pub const PAD_REMAP_NO_PAD: Tr = Tr::new(
+    "Branchez une manette pour changer un bouton.",
+    "Connect a controller to change a button.",
+);
+pub const PAD_REMAP_MODE: Tr = Tr::new(
+    "Le bouton PS sert aux raccourcis : choisissez-en un autre.",
+    "The PS button is used for shortcuts: choose another one.",
+);
 
-pub const LEARN_TITLE: &str = "Configurer une manette";
-pub const LEARN_NOTE: &str =
-    "Pour une manette non reconnue ou mal configurée : on vous demande un bouton à la fois.";
-pub const LEARN_CONFIGURE: &str = "Configurer";
-pub const LEARN_FORGET: &str = "Oublier";
-pub const LEARN_LEARNED: &str = "apprise";
-pub const LEARN_SHAPE: &str = "Forme de la manette :";
-pub const LEARN_START: &str = "Commencer";
-pub const LEARN_SKIP: &str = "Passer";
-pub const LEARN_BACK: &str = "Revenir";
-pub const LEARN_CANCEL: &str = "Annuler";
-pub const LEARN_SAVE: &str = "Enregistrer";
-pub const LEARN_DONE: &str = "Terminé. Vérifiez la liste, puis enregistrez.";
-pub const LEARN_NOT_SET: &str = "non défini";
-pub const LEARN_EMPTY: &str = "Aucun bouton appris : rien à enregistrer.";
-pub const LEARN_DISCONNECTED: &str = "Manette débranchée : configuration annulée.";
-pub const LEARN_SAVED: &str = "Manette enregistrée.";
-pub const LEARN_FORGOTTEN: &str = "Configuration de la manette oubliée.";
+pub const LEARN_TITLE: Tr = Tr::new("Configurer une manette", "Set up a controller");
+pub const LEARN_NOTE: Tr = Tr::new(
+    "Pour une manette non reconnue ou mal configurée : on vous demande un bouton à la fois.",
+    "For a controller that is not recognized, or set up wrong: you are asked for one button at a time.",
+);
+pub const LEARN_CONFIGURE: Tr = Tr::new("Configurer", "Set up");
+pub const LEARN_FORGET: Tr = Tr::new("Oublier", "Forget");
+pub const LEARN_LEARNED: Tr = Tr::new("apprise", "learned");
+pub const LEARN_SHAPE: Tr = Tr::new("Forme de la manette :", "Shape of the controller:");
+pub const LEARN_START: Tr = Tr::new("Commencer", "Start");
+pub const LEARN_SKIP: Tr = Tr::new("Passer", "Skip");
+pub const LEARN_BACK: Tr = Tr::new("Revenir", "Back");
+pub const LEARN_CANCEL: Tr = Tr::new("Annuler", "Cancel");
+pub const LEARN_SAVE: Tr = Tr::new("Enregistrer", "Save");
+pub const LEARN_DONE: Tr = Tr::new(
+    "Terminé. Vérifiez la liste, puis enregistrez.",
+    "Done. Check the list, then save.",
+);
+pub const LEARN_NOT_SET: Tr = Tr::new("non défini", "not set");
+pub const LEARN_EMPTY: Tr = Tr::new(
+    "Aucun bouton appris : rien à enregistrer.",
+    "No button learned: nothing to save.",
+);
+pub const LEARN_DISCONNECTED: Tr = Tr::new(
+    "Manette débranchée : configuration annulée.",
+    "Controller disconnected: setup canceled.",
+);
+pub const LEARN_SAVED: Tr = Tr::new("Manette enregistrée.", "Controller saved.");
+pub const LEARN_FORGOTTEN: Tr = Tr::new(
+    "Configuration de la manette oubliée.",
+    "Controller setup forgotten.",
+);
 
-pub fn learn_layout_label(layout: crate::gamepad::PadLayout) -> &'static str {
+pub fn learn_layout_label(layout: crate::gamepad::PadLayout) -> Tr {
     use crate::gamepad::PadLayout as L;
     match layout {
-        L::Snes => "Super Nintendo",
-        L::Nes => "NES",
-        L::MegaDrive3 => "Mega Drive (3 boutons)",
-        L::MegaDrive6 => "Mega Drive (6 boutons)",
+        L::Snes => Tr::same("Super Nintendo"),
+        L::Nes => Tr::same("NES"),
+        L::MegaDrive3 => Tr::new("Mega Drive (3 boutons)", "Mega Drive (3 buttons)"),
+        L::MegaDrive6 => Tr::new("Mega Drive (6 boutons)", "Mega Drive (6 buttons)"),
     }
 }
 
-pub fn learn_prompt(label: &str) -> String {
-    format!("Appuyez sur : {label}")
+pub fn learn_prompt(l: Lang, label: &str) -> String {
+    tr!(l, "Appuyez sur : {label}", "Press: {label}")
 }
 
-pub fn learn_progress(done: usize, total: usize) -> String {
-    format!("Étape {} sur {total}", (done + 1).min(total))
+pub fn learn_progress(l: Lang, done: usize, total: usize) -> String {
+    tr!(
+        l,
+        "Étape {} sur {total}",
+        "Step {} of {total}",
+        (done + 1).min(total)
+    )
 }
 
-pub fn learn_used(label: &str) -> String {
-    format!("Cette entrée est déjà utilisée pour « {label} ». Choisissez-en une autre.")
+pub fn learn_used(l: Lang, label: &str) -> String {
+    tr!(
+        l,
+        "Cette entrée est déjà utilisée pour « {label} ». Choisissez-en une autre.",
+        "This input is already used for \"{label}\". Choose another one."
+    )
 }
 
-pub const PAD_NOTICE_DISMISS: &str = "Ignorer";
+pub const PAD_NOTICE_DISMISS: Tr = Tr::new("Ignorer", "Ignore");
 
-pub fn pad_unrecognized(name: &str) -> String {
-    format!("Manette non reconnue : {}", clean(name))
+pub fn pad_unrecognized(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "Manette non reconnue : {}",
+        "Controller not recognized: {}",
+        clean(name)
+    )
 }
 
-pub fn learn_title_for(name: &str) -> String {
-    format!("Manette : {}", clean(name))
+pub fn learn_title_for(l: Lang, name: &str) -> String {
+    tr!(l, "Manette : {}", "Controller: {}", clean(name))
 }
 
 pub fn pad_name(name: &str) -> String {
     clean(name)
 }
 
-pub fn pad_line(port: usize, name: &str) -> String {
-    format!("Port {} : {}", port + 1, clean(name))
+pub fn pad_line(l: Lang, port: usize, name: &str) -> String {
+    tr!(l, "Port {} : {}", "Port {}: {}", port + 1, clean(name))
 }
 
-pub fn pad_button_label(button: crate::gamepad::PadButton) -> &'static str {
+pub fn pad_button_label(button: crate::gamepad::PadButton) -> Tr {
     use crate::gamepad::PadButton as P;
     match button {
-        P::South => "Croix",
-        P::East => "Rond",
-        P::West => "Carré",
-        P::North => "Triangle",
-        P::L1 => "L1",
-        P::R1 => "R1",
-        P::L2 => "L2",
-        P::R2 => "R2",
-        P::Select => "Share",
-        P::Start => "Options",
-        P::Mode => "PS",
-        P::L3 => "L3",
-        P::R3 => "R3",
-        P::DPadUp => "Croix directionnelle haut",
-        P::DPadDown => "Croix directionnelle bas",
-        P::DPadLeft => "Croix directionnelle gauche",
-        P::DPadRight => "Croix directionnelle droite",
+        P::South => Tr::new("Croix", "Cross"),
+        P::East => Tr::new("Rond", "Circle"),
+        P::West => Tr::new("Carré", "Square"),
+        P::North => Tr::same("Triangle"),
+        P::L1 => Tr::same("L1"),
+        P::R1 => Tr::same("R1"),
+        P::L2 => Tr::same("L2"),
+        P::R2 => Tr::same("R2"),
+        P::Select => Tr::same("Share"),
+        P::Start => Tr::same("Options"),
+        P::Mode => Tr::same("PS"),
+        P::L3 => Tr::same("L3"),
+        P::R3 => Tr::same("R3"),
+        P::DPadUp => Tr::new("Croix directionnelle haut", "D-pad up"),
+        P::DPadDown => Tr::new("Croix directionnelle bas", "D-pad down"),
+        P::DPadLeft => Tr::new("Croix directionnelle gauche", "D-pad left"),
+        P::DPadRight => Tr::new("Croix directionnelle droite", "D-pad right"),
     }
 }
 
@@ -1241,8 +1380,7 @@ fn disc_space(l: Lang, bytes: u64) -> String {
 
 /// Rounded up, in the unit of the setting of the cache.
 fn megabytes(l: Lang, bytes: u64) -> String {
-    let mb = bytes.div_ceil(1_000_000);
-    tr!(l, "{mb} Mo", "{mb} MB")
+    archive_cache_size(l, bytes.div_ceil(1_000_000))
 }
 
 // ---- PC-DOS (design v4.0) ---------------------------------------------------------------------------------
@@ -1291,20 +1429,28 @@ pub const DOS_DEFAULT_CLEARED: Tr = Tr::new(
     "Programme par défaut retiré : le menu DOS choisira.",
     "Default program removed: the DOS menu will choose.",
 );
-pub const ARCHIVE_CACHE_SECTION: &str = "Archives";
-pub const ARCHIVE_CACHE_LABEL: &str = "Cache d'extraction (place maximale des copies de disquettes et des jeux DOS \
-                                       tirés d'un .7z, et des CD extraits) :";
-pub fn archive_cache_note(min_mb: u64) -> String {
-    format!(
+pub const ARCHIVE_CACHE_SECTION: Tr = Tr::same("Archives");
+pub const ARCHIVE_CACHE_LABEL: Tr = Tr::new(
+    "Cache d'extraction (place maximale des copies de disquettes et des jeux DOS tirés d'un .7z, et des CD \
+     extraits) :",
+    "Extraction cache (maximum space for the copies of floppy disks and DOS games taken from a .7z, and for \
+     extracted CDs):",
+);
+pub fn archive_cache_note(l: Lang, min_mb: u64) -> String {
+    tr!(
+        l,
         "Au-delà, des copies sont supprimées, les moins récemment utilisées d'abord, puis refaites au besoin : les CD \
          extraits, sauf pendant leur partie ou si leur dossier contient un fichier ajouté à la main, et les copies non \
          modifiées tirées d'un .7z. Les copies qui portent une progression ne sont jamais supprimées. Minimum : {}.",
-        archive_cache_size(min_mb)
+        "Beyond that, copies are deleted, the least recently used first, then made again when needed: extracted CDs, \
+         except while their game is running or if you added a file to their folder, and unchanged copies taken from a \
+         .7z. Copies that hold your progress are never deleted. Minimum: {}.",
+        archive_cache_size(l, min_mb)
     )
 }
 
-pub fn archive_cache_size(mb: u64) -> String {
-    format!("{mb} Mo")
+pub fn archive_cache_size(l: Lang, mb: u64) -> String {
+    tr!(l, "{mb} Mo", "{mb} MB")
 }
 
 pub const DOS_CACHE_SECTION: Tr = Tr::new("Jeux DOS", "DOS games");
@@ -1375,9 +1521,9 @@ pub const SHOW_TERMINAL: Tr = Tr::new(
     "Afficher le terminal (après redémarrage)",
     "Show the terminal (after restart)",
 );
-pub const JOURNAL_LINK: &str = "Ouvrir le journal";
+pub const JOURNAL_LINK: Tr = Tr::new("Ouvrir le journal", "Open the log");
 
-pub const HELP_MARK: &str = "?";
+pub const HELP_MARK: Tr = Tr::same("?");
 pub const HELP_HINT: Tr = Tr::new(
     "Ouvrir l'aide de cette section",
     "Open the help for this section",
@@ -1475,17 +1621,16 @@ pub const CUSTOM_UNTESTED_TITLE: Tr = Tr::new("Système non testé", "Custom sys
 pub const CUSTOM_TRY_AND_LAUNCH: Tr = Tr::new("Essayer puis lancer", "Try, then launch");
 pub const CUSTOM_LAUNCH: Tr = Tr::new("Lancer", "Launch");
 pub const CUSTOM_WORKS_FOR_ME: Tr = Tr::new("Ça marche chez moi", "Works for me");
-pub const CUSTOM_TRY_TITLE: Tr = Tr::new("Essai du jeu", "Trying the game");
+pub const CUSTOM_TRY_TITLE: Tr = Tr::new("Essai du jeu", "Game test");
 pub const CUSTOM_TRY_NOTE: Tr = Tr::new(
     "L'essai vérifie le démarrage seulement. Vos fichiers ne sont pas touchés.",
-    "The try only checks that the game starts. Your files are not touched.",
+    "The test only checks that the game starts. Your files are not touched.",
 );
 pub const CUSTOM_TRY_CANCELLED: Tr = Tr::new(
     "Essai annulé : le jeu n'est pas lancé.",
-    "Try cancelled: the game is not launched.",
+    "Test cancelled: the game is not launched.",
 );
-pub const CUSTOM_FAILED_TITLE: Tr =
-    Tr::new("L'essai du jeu a échoué", "The try of the game failed");
+pub const CUSTOM_FAILED_TITLE: Tr = Tr::new("L'essai du jeu a échoué", "The game test failed");
 pub const CUSTOM_CHANGE_CORE: Tr = Tr::new("Changer de core", "Change core");
 pub const CUSTOM_CHANGE_CORE_HINT: Tr = Tr::new(
     "Choisissez un autre core pour ce système dans « Core utilisé », puis relancez le jeu.",
@@ -1494,7 +1639,7 @@ pub const CUSTOM_CHANGE_CORE_HINT: Tr = Tr::new(
 pub const CRASH_NOTICE_TITLE: Tr = Tr::new("Arrêt inattendu", "Unexpected stop");
 pub const CUSTOM_BUSY: Tr = Tr::new(
     "Un essai de jeu est déjà en cours.",
-    "A game is already being tried.",
+    "A game test is already running.",
 );
 
 pub fn custom_accept_body(l: Lang, core: &str) -> String {
@@ -1524,14 +1669,14 @@ pub fn custom_try_body(l: Lang, game: &str) -> String {
     tr!(
         l,
         "Essai de « {} » en cours (30 secondes au plus)…",
-        "Trying \"{}\" (30 seconds at most)…",
+        "Testing \"{}\" (30 seconds at most)…",
         clean(game)
     )
 }
 
 /// Why no dry run was made: the launch goes on after the warning only.
 pub fn custom_not_tried(l: Lang, why: Tr) -> String {
-    tr!(l, "Pas d'essai : {}.", "Not tried: {}.", why.get(l))
+    tr!(l, "Pas d'essai : {}.", "Not tested: {}.", why.get(l))
 }
 
 pub const NOT_TRIED_ARCHIVE: Tr =
@@ -1546,7 +1691,7 @@ pub const NOT_TRIED_TOO_BIG: Tr = Tr::new(
 );
 pub const NOT_TRIED_FAILED: Tr = Tr::new(
     "l'essai n'a pas pu être préparé",
-    "the try could not be prepared",
+    "the test could not be prepared",
 );
 
 pub fn custom_failed_crashed(l: Lang, code: Option<i32>) -> String {
@@ -1554,19 +1699,19 @@ pub fn custom_failed_crashed(l: Lang, code: Option<i32>) -> String {
         Some(code) => tr!(
             l,
             "Le core s'est arrêté pendant l'essai (code {code}).",
-            "The core stopped during the try (code {code})."
+            "The core stopped during the test (code {code})."
         ),
         None => tr!(
             l,
             "Le core s'est arrêté brutalement pendant l'essai.",
-            "The core stopped abruptly during the try."
+            "The core stopped abruptly during the test."
         ),
     }
 }
 
 pub const CUSTOM_FAILED_TIMEOUT: Tr = Tr::new(
     "Le core n'a pas fini l'essai en 30 secondes.",
-    "The core did not finish the try within 30 seconds.",
+    "The core did not finish the test within 30 seconds.",
 );
 
 pub fn custom_failed_load(l: Lang, message: &str) -> String {

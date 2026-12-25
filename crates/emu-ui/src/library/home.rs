@@ -218,8 +218,8 @@ impl LibraryUi {
             }
             if !self.config.covers.download && !self.capture {
                 ui.horizontal(|ui| {
-                    super::weak(ui, text::COVERS_DISABLED);
-                    if ui.small_button(text::COVERS_ENABLE).clicked() {
+                    super::weak(ui, text::COVERS_DISABLED.get(l));
+                    if ui.small_button(text::COVERS_ENABLE.get(l)).clicked() {
                         self.enable_cover_downloads();
                     }
                 });
@@ -545,7 +545,7 @@ impl LibraryUi {
                     let toggle = cd32x::can_toggle(game, manual)
                         .then(|| cd32x::cd32x_mark(game, manual) == Cd32xMark::Manual);
                     resp.context_menu(|ui| {
-                        if ui.button(text::COVER_RESET).clicked() {
+                        if ui.button(text::COVER_RESET.get(l)).clicked() {
                             reset_pos = Some(pos);
                             ui.close();
                         }

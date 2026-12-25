@@ -20,7 +20,7 @@ use crate::custom::{
     probe_core, probe_outcome,
 };
 use crate::dry_run::DryRunCommand;
-use crate::lang::{self, Lang};
+use crate::lang::{self, Message};
 use crate::ui::text::sanitize_core_text;
 
 /// What the add flow asks of its host.
@@ -62,7 +62,7 @@ pub(super) struct AddUi {
     show_all: bool,
     search: String,
     focus: bool,
-    error: Option<String>,
+    error: Option<Message>,
     /// `content_accepted` of the configuration, kept in step by the host.
     accepted: BTreeSet<String>,
     events: Vec<AddEvent>,
@@ -214,7 +214,7 @@ impl CoresUi {
         };
     }
 
-    fn back_to_list(&mut self, error: Option<String>) -> Stage {
+    fn back_to_list(&mut self, error: Option<Message>) -> Stage {
         self.add.error = error;
         self.add.focus = true;
         Stage::List
@@ -228,9 +228,9 @@ impl CoresUi {
     ) -> Stage {
         match self.install_state(&core) {
             InstallState::Queued | InstallState::Running(_) => Stage::Installing { core, machines },
-            InstallState::Failed(why) => {
-                self.back_to_list(Some(text::add_install_failed(why.shown(Lang::Fr))))
-            }
+            InstallState::Failed(why) => self.back_to_list(Some(Message::new(|l| {
+                text::add_install_failed(l, why.shown(l))
+            }))),
             InstallState::Idle if self.core_installed(&core) => {
                 self.start_probe(core, machines, ctx)
             }
@@ -253,14 +253,14 @@ impl CoresUi {
             move |_, cancel| {
                 let path = manager
                     .verified_path(&target)
-                    .map_err(|e| ProbeFailure::Failed(text::error(&e).into()))?;
+                    .map_err(|e| ProbeFailure::Failed(text::error(&e)))?;
                 let Some(cache) = cache else {
-                    return Err(ProbeFailure::NotRun(text::ADD_NO_CACHE.into()));
+                    return Err(ProbeFailure::NotRun(text::cause(&"no cache folder")));
                 };
                 let command = match command {
                     Some(command) => command,
                     None => DryRunCommand::current_exe()
-                        .map_err(|e| ProbeFailure::NotRun(e.to_string().into()))?,
+                        .map_err(|e| ProbeFailure::NotRun(text::cause(&e)))?,
                 };
                 probe_outcome(probe_core(&command, &cache, &system_dir, &path, &|| {
                     cancel.is_cancelled()
@@ -283,7 +283,7 @@ impl CoresUi {
             }
         }
         if result.is_none() && job.is_finished() {
-            result = Some(Err(ProbeFailure::Failed(text::ADD_TASK_INTERRUPTED.into())));
+            result = Some(Err(ProbeFailure::Failed(text::cause(&"task interrupted"))));
         }
         let Some(result) = result else {
             return Stage::Probing {
@@ -296,19 +296,25 @@ impl CoresUi {
             Ok(report) => Some(report),
             // The child could not even start: the `.info` alone is used, the core is not at fault.
             Err(ProbeFailure::NotRun(why)) => {
-                tracing::warn!("sonde du core {core} non lancée : {}", why.log());
+                tracing::warn!("probe of the core {core} not started: {}", why.log());
                 None
             }
             Err(ProbeFailure::HardwareRender) => {
-                return self.back_to_list(Some(text::hardware_render(Lang::Fr, core.as_str())));
+                return self.back_to_list(Some(Message::new(|l| {
+                    text::hardware_render(l, core.as_str())
+                })));
             }
             Err(ProbeFailure::Failed(why)) => {
-                return self.back_to_list(Some(text::add_failed_probe(why.shown(Lang::Fr))));
+                return self.back_to_list(Some(Message::new(|l| {
+                    text::add_failed_probe(l, why.shown(l))
+                })));
             }
             Err(ProbeFailure::Cancelled) => return self.back_to_list(None),
         };
         let Some(info) = self.manager.as_ref().and_then(|m| m.info(&core)) else {
-            return self.back_to_list(Some(text::add_failed_probe(text::ADD_NO_SHEET)));
+            return self.back_to_list(Some(Message::new(|l| {
+                text::add_failed_probe(l, text::ADD_NO_SHEET.get(l))
+            })));
         };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -344,30 +350,31 @@ impl CoresUi {
     }
 
     fn add_list(&mut self, ui: &mut Ui, escape: bool) -> Stage {
-        ui.heading(text::ADD_TITLE);
-        ui.label(RichText::new(text::ADD_INTRO).small().weak());
+        let l = lang::of(ui.ctx());
+        ui.heading(text::ADD_TITLE.get(l));
+        ui.label(RichText::new(text::ADD_INTRO.get(l)).small().weak());
         if let Some(error) = &self.add.error {
-            crate::copyable::message(ui, super::ERROR, error);
+            crate::copyable::message(ui, super::ERROR, error.shown(l));
         }
         let mut next = None;
         ui.horizontal_wrapped(|ui| {
-            let close = ui.button(text::ADD_CLOSE);
+            let close = ui.button(text::ADD_CLOSE.get(l));
             if std::mem::take(&mut self.add.focus) {
                 close.request_focus();
             }
             if close.clicked() {
                 next = Some(Stage::Closed);
             }
-            ui.checkbox(&mut self.add.show_all, text::ADD_SHOW_ALL);
-            ui.label(text::SEARCH);
+            ui.checkbox(&mut self.add.show_all, text::ADD_SHOW_ALL.get(l));
+            ui.label(text::SEARCH.get(l));
             ui.add(TextEdit::singleline(&mut self.add.search).desired_width(220.0));
         });
         ui.separator();
         let rows = self.add_rows_now(false);
         if self.snapshot.as_ref().is_none_or(|s| s.infos.is_empty()) {
-            ui.label(text::ADD_NO_INFO);
+            ui.label(text::add_no_info(l));
         } else if rows.is_empty() {
-            ui.label(text::ADD_NO_MATCH);
+            ui.label(text::ADD_NO_MATCH.get(l));
         }
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -385,7 +392,7 @@ impl CoresUi {
                                     .weak(),
                             );
                             ui.label(
-                                RichText::new(text::add_row_line(row.license.as_deref()))
+                                RichText::new(text::add_row_line(l, row.license.as_deref()))
                                     .small()
                                     .weak(),
                             );
@@ -393,9 +400,11 @@ impl CoresUi {
                         ui.horizontal_wrapped(|ui| {
                             let (label, ok) = match &row.verdict {
                                 Addability::Ok { .. } => (None, true),
-                                Addability::HardwareRender => (Some(text::ADD_HARDWARE), false),
-                                Addability::DiscOnly => (Some(text::ADD_DISC_ONLY), false),
-                                Addability::Arcade => (Some(text::ADD_ARCADE), false),
+                                Addability::HardwareRender => {
+                                    (Some(text::ADD_HARDWARE.get(l)), false)
+                                }
+                                Addability::DiscOnly => (Some(text::ADD_DISC_ONLY.get(l)), false),
+                                Addability::Arcade => (Some(text::ADD_ARCADE.get(l)), false),
                                 _ => (None, false),
                             };
                             if let Some(label) = label {
@@ -406,7 +415,7 @@ impl CoresUi {
                                 .iter()
                                 .any(|m| m.state == MachineState::Available);
                             if ui
-                                .add_enabled(ok && any, Button::new(text::ADD_CHOOSE))
+                                .add_enabled(ok && any, Button::new(text::ADD_CHOOSE.get(l)))
                                 .clicked()
                             {
                                 next = Some(Stage::Sheet {
@@ -440,16 +449,17 @@ impl CoresUi {
         mut checked: Vec<bool>,
         ctx: &egui::Context,
     ) -> Stage {
+        let l = lang::of(ui.ctx());
         let Some(row) = self.add_rows_now(true).into_iter().find(|r| r.core == core) else {
             return Stage::List;
         };
         let info: Option<CoreInfo> = self.manager.as_ref().and_then(|m| m.info(&core));
         ui.heading(sanitize_core_text(&row.name));
         if let Some(license) = &row.license {
-            ui.label(format!(
-                "{} : {}",
-                text::ADD_LICENSE,
-                sanitize_core_text(license)
+            ui.label(text::labeled(
+                l,
+                text::ADD_LICENSE.get(l),
+                &sanitize_core_text(license),
             ));
         }
         if let Addability::Ok { warnings } = &row.verdict {
@@ -457,23 +467,23 @@ impl CoresUi {
                 ui.colored_label(
                     super::WARNING,
                     match warning {
-                        AddWarning::Experimental => text::WARN_EXPERIMENTAL,
-                        AddWarning::KeyboardNeeded => text::WARN_KEYBOARD,
-                        AddWarning::NoSavestates => text::WARN_NO_SAVESTATES,
-                        AddWarning::UnverifiedContent => text::WARN_UNVERIFIED,
+                        AddWarning::Experimental => text::WARN_EXPERIMENTAL.get(l),
+                        AddWarning::KeyboardNeeded => text::WARN_KEYBOARD.get(l),
+                        AddWarning::NoSavestates => text::WARN_NO_SAVESTATES.get(l),
+                        AddWarning::UnverifiedContent => text::WARN_UNVERIFIED.get(l),
                     },
                 );
             }
         }
-        ui.label(RichText::new(text::ADD_MACHINES).strong());
+        ui.label(RichText::new(text::ADD_MACHINES.get(l)).strong());
         let mut next = None;
         for (i, machine) in row.machines.iter().enumerate() {
             let note = match machine.state {
                 MachineState::Available => None,
-                MachineState::AlreadySupported => Some(text::MACHINE_SUPPORTED),
-                MachineState::AlreadyAdded => Some(text::MACHINE_ADDED),
-                MachineState::DiscPlanned => Some(text::MACHINE_DISC),
-                MachineState::ArcadePlanned => Some(text::MACHINE_ARCADE),
+                MachineState::AlreadySupported => Some(text::MACHINE_SUPPORTED.get(l)),
+                MachineState::AlreadyAdded => Some(text::MACHINE_ADDED.get(l)),
+                MachineState::DiscPlanned => Some(text::MACHINE_DISC.get(l)),
+                MachineState::ArcadePlanned => Some(text::MACHINE_ARCADE.get(l)),
             };
             ui.horizontal_wrapped(|ui| {
                 let enabled = machine.state == MachineState::Available;
@@ -496,24 +506,24 @@ impl CoresUi {
         if let Some(info) = &info
             && !info.firmware.is_empty()
         {
-            ui.label(RichText::new(text::ADD_FIRMWARE).strong());
+            ui.label(RichText::new(text::ADD_FIRMWARE.get(l)).strong());
             for file in &info.firmware {
                 let kind = if file.optional {
-                    text::ADD_OPTIONAL
+                    text::ADD_OPTIONAL.get(l)
                 } else {
-                    text::ADD_REQUIRED
+                    text::ADD_REQUIRED.get(l)
                 };
                 ui.label(format!("{} ({kind})", sanitize_core_text(&file.path)));
             }
-            ui.label(RichText::new(text::ADD_FIRMWARE_NOTE).small().weak());
+            ui.label(RichText::new(text::add_firmware_note(l)).small().weak());
         }
         let picked = chosen(&row.machines, &checked);
         ui.horizontal(|ui| {
-            if ui.button(text::ADD_BACK).clicked() {
+            if ui.button(text::ADD_BACK.get(l)).clicked() {
                 next = Some(Stage::List);
             }
             if ui
-                .add_enabled(!picked.is_empty(), Button::new(text::ADD_CONFIRM))
+                .add_enabled(!picked.is_empty(), Button::new(text::ADD_CONFIRM.get(l)))
                 .clicked()
             {
                 next = Some(if needs_accept(&self.prefs, &self.add.accepted, &core) {
@@ -564,19 +574,20 @@ impl CoresUi {
         machines: Vec<Machine>,
         ctx: &egui::Context,
     ) -> Stage {
-        ui.heading(text::ACCEPT_TITLE);
-        ui.label(text::accept_body(core.as_str()));
+        let l = lang::of(ui.ctx());
+        ui.heading(text::ACCEPT_TITLE.get(l));
+        ui.label(text::accept_body(l, core.as_str()));
         let mut next = None;
         ui.horizontal(|ui| {
             // The safe choice first.
-            let cancel = ui.button(text::ADD_CANCEL);
+            let cancel = ui.button(text::ADD_CANCEL.get(l));
             if std::mem::take(&mut self.add.focus) {
                 cancel.request_focus();
             }
             if cancel.clicked() {
                 next = Some(false);
             }
-            if ui.button(text::ACCEPT_YES).clicked() {
+            if ui.button(text::ACCEPT_YES.get(l)).clicked() {
                 next = Some(true);
             }
         });
@@ -603,24 +614,25 @@ impl CoresUi {
         core: CoreId,
         machines: Vec<Machine>,
     ) -> Stage {
-        ui.heading(text::ADD_TITLE);
+        let l = lang::of(ui.ctx());
+        ui.heading(text::ADD_TITLE.get(l));
         ui.horizontal(|ui| {
             match self.install_state(&core) {
                 InstallState::Queued => {
                     ui.spinner();
-                    ui.label(text::ADD_WAITING_CATALOG);
+                    ui.label(text::ADD_WAITING_CATALOG.get(l));
                 }
                 InstallState::Running(Some((done, total))) => {
-                    ui.label(text::ADD_INSTALLING);
-                    ui.label(text::progress(lang::of(ui.ctx()), done, total));
+                    ui.label(text::ADD_INSTALLING.get(l));
+                    ui.label(text::progress(l, done, total));
                 }
                 _ => {
                     ui.spinner();
-                    ui.label(text::ADD_INSTALLING);
+                    ui.label(text::ADD_INSTALLING.get(l));
                 }
             };
         });
-        let cancel = ui.button(text::ADD_CANCEL);
+        let cancel = ui.button(text::ADD_CANCEL.get(l));
         if std::mem::take(&mut self.add.focus) {
             cancel.request_focus();
         }
@@ -641,12 +653,13 @@ impl CoresUi {
         machines: Vec<Machine>,
         job: ProbeJob,
     ) -> Stage {
-        ui.heading(text::ADD_TITLE);
+        let l = lang::of(ui.ctx());
+        ui.heading(text::ADD_TITLE.get(l));
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(text::ADD_PROBING);
+            ui.label(text::ADD_PROBING.get(l));
         });
-        let cancel = ui.button(text::ADD_CANCEL);
+        let cancel = ui.button(text::ADD_CANCEL.get(l));
         if std::mem::take(&mut self.add.focus) {
             cancel.request_focus();
         }
@@ -855,7 +868,7 @@ mod tests {
             };
             assert!(events.is_empty(), "{events:?}");
             assert!(matches!(ui.add.stage, Stage::List));
-            assert!(ui.add.error.as_deref().unwrap().contains("9.0"));
+            assert!(ui.add.error.as_ref().unwrap().log().contains("9.0"));
         }
 
         /// The view draws in every stage, with the keyboard focus set once and Échap stepping back.

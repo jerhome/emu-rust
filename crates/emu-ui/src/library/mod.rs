@@ -775,7 +775,7 @@ impl LibraryUi {
                         Level::Error,
                     ),
                     None => self.set_status(
-                        Message::new(|l| text::dat_failed(l, text::TASK_INTERRUPTED.get(l))),
+                        Message::new(|l| text::dat_failed(l, "task interrupted")),
                         Level::Error,
                     ),
                 }
@@ -818,7 +818,7 @@ impl LibraryUi {
                         self.set_status(Message::new(|l| text::dat_failed(l, &e)), Level::Error)
                     }
                     None => self.set_status(
-                        Message::new(|l| text::dat_failed(l, text::TASK_INTERRUPTED.get(l))),
+                        Message::new(|l| text::dat_failed(l, "task interrupted")),
                         Level::Error,
                     ),
                 }
@@ -1390,8 +1390,7 @@ impl LibraryUi {
         }
         self.save_config();
         self.forget_firmware_banner();
-        self.cores
-            .set_preferences(cores_ui::preferences(&self.config.cores));
+        self.cores.set_preferences(&self.config.cores);
     }
 
     /// An install requested by a launch dialog finished: relaunch that game (success) or forget it.
@@ -1844,7 +1843,10 @@ impl LibraryUi {
                 | Dialog::FolderPath { .. }
                 | Dialog::Unclassified(_)
                 | Dialog::ScanErrors(_) => (text::LAUNCH_FAILED_TITLE.get(l), String::new()),
-                Dialog::OfferDat => (text::DAT_OFFER_TITLE, text::DAT_OFFER.to_owned()),
+                Dialog::OfferDat => (
+                    text::DAT_OFFER_TITLE.get(l),
+                    text::DAT_OFFER.get(l).to_owned(),
+                ),
             };
             ui.heading(title);
             // Selectable: an error can be copied into a report (ADR 0023 §1).
@@ -1867,7 +1869,7 @@ impl LibraryUi {
                         Some(r)
                     }
                     Dialog::OfferDat => {
-                        let r = ui.button(text::DAT_OFFER_YES);
+                        let r = ui.button(text::DAT_OFFER_YES.get(l));
                         if r.clicked() {
                             choice = Some(Choice::DownloadDat);
                         }
@@ -1888,7 +1890,7 @@ impl LibraryUi {
                 // Safe default first: « Annuler » / « OK » gets the focus, never the launch.
                 let cancel_label = match dialog {
                     Dialog::Message(_) | Dialog::Notice(_) => text::OK.get(l),
-                    Dialog::OfferDat => text::DAT_OFFER_LATER,
+                    Dialog::OfferDat => text::DAT_OFFER_LATER.get(l),
                     _ => text::LAUNCH_CANCEL.get(l),
                 };
                 let cancel = ui.button(cancel_label);
