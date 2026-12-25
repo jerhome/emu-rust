@@ -4,7 +4,37 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage :
 
 ## [8.1.1] - Non publié
 
+CD de console archivés (#22). Guide d'essai : `docs/guide-essai-8.1.1.md`. La base de la bibliothèque reste au schéma v8
+(aucune migration) ; un scan fait ensuite par une 8.1.0 ou plus ancienne retire les CD archivés de la bibliothèque, sans
+toucher aux fichiers ni aux sauvegardes.
+
+### Ajouté
+
+- **CD Mega CD, PlayStation et 3DO dans un `.zip` ou un `.7z`** (`.cue` et ses pistes, `.iso`, `.chd`, `.pbp` pour la
+  PlayStation) : reconnus au scan sans être extraits, par leur dossier ou par leur première piste. Un seul CD par
+  archive, 2 Gio au plus. Les archives déjà présentes apparaissent au premier scan.
+- **Extraction proposée au lancement**, avec la taille exacte, une barre de progression et « Annuler ». Le CD extrait est
+  réutilisé la fois suivante. Il va dans le cache d'extraction, jamais dans `roms/`. En ligne de commande : extraction
+  directe.
+- **CD 32X et région** lus sur le CD extrait : picodrive et le bon BIOS sont choisis dès la première partie.
+- **Réglages > Archives > « Supprimer les CD extraits »**, avec la place occupée et une confirmation. Le CD d'une partie
+  en cours est gardé, comme un CD dont le dossier contient un fichier ajouté à la main.
+
+### Modifié
+
+- **Cache d'extraction** : il compte aussi les CD extraits. Les moins récemment utilisés sont supprimés au besoin, même
+  si le jeu a une sauvegarde d'état : elle se recharge une fois le CD réextrait. Les disquettes gardent leur protection.
+- **Rangement** : une archive à plusieurs CD, ou des pistes sans leur `.cue`, reste en place, car elle n'est pas jouable.
+
+### Limites connues
+
+- Pas de changement de disque en jeu pour des CD archivés : un jeu en plusieurs CD donne un jeu par archive.
+- La marque 32X n'est pas cherchée dans un `.chd` : la mettre à la main (clic droit).
+- Des pistes aux noms japonais, archivées sur un Mac, peuvent être déclarées absentes.
+
 ### Corrigé
+
+- « Annuler » répond de nouveau à Entrée et à la manette pendant la préparation d'un `.7z`.
 
 - **Bandeau « Fichiers d'origine » de la bibliothèque** : il ne demande plus que le fichier utile au jeu sélectionné,
   au lieu de tous ceux que le core connaît. Pour l'Amiga, c'est le Kickstart du modèle avec lequel le jeu sera lancé
