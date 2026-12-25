@@ -1224,7 +1224,9 @@ fn a_date_of_use_that_cannot_be_written_does_not_stop_the_launch() {
 #[test]
 fn a_folder_deleted_between_the_two_locks_is_made_again() {
     for kind in KINDS {
-        let bench = Bench::new();
+        let mut bench = Bench::new();
+        // The second round must not depend on how long the first one took.
+        bench.wait = Duration::from_secs(30);
         let game = bench.archive(kind, "game", GAME);
         let (saves, folder) = (bench.saves(), bench.folder("Game.disks"));
         BETWEEN_LOCKS.set(Some(Box::new(move || {
