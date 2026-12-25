@@ -1448,7 +1448,14 @@ fn a_cd_that_cannot_go_does_not_stop_the_others() {
     // Something nobody of us put there.
     fs::create_dir(stuck.join("folder")).unwrap();
     let gone = other();
-    clear_extracted_discs(cache).unwrap_err();
+    let freed = size_of(gone.clone());
+    let expected = DiscsCleared {
+        removed: 1,
+        freed,
+        in_use: 0,
+        kept: 1,
+    };
+    assert_eq!(clear_extracted_discs(cache).unwrap(), expected);
     assert!(!gone.exists());
     assert_eq!(names(&stuck).len(), 5);
     fs::remove_dir(stuck.join("folder")).unwrap();
@@ -1483,8 +1490,13 @@ fn a_cd_with_a_file_of_the_user_is_not_cleared() {
         let made = bench.extract(&bench.put_cd(Kind::Zip, OTHER), OTHER);
         let other = folder(&made.unwrap());
         let before = names(&held);
-        let error = clear_extracted_discs(cache).unwrap_err().to_string();
-        assert!(error.contains("autre chose que le CD"), "{error}");
+        let expected = DiscsCleared {
+            removed: 1,
+            freed: size_of(other.clone()),
+            in_use: 0,
+            kept: 1,
+        };
+        assert_eq!(clear_extracted_discs(cache).unwrap(), expected, "{added}");
         assert!(!other.exists(), "{added}");
         assert_eq!(names(&held), before, "{added}");
         let expected = DiscsUsage {
@@ -1494,7 +1506,8 @@ fn a_cd_with_a_file_of_the_user_is_not_cleared() {
         assert_eq!(extracted_discs(cache), expected);
         // Taken back by the user.
         fs::remove_file(held.join(added)).unwrap();
-        assert_eq!(clear_extracted_discs(cache).unwrap().removed, 1);
+        let cleared = clear_extracted_discs(cache).unwrap();
+        assert_eq!((cleared.removed, cleared.kept), (1, 0));
         assert_eq!(visible(&bench.dir()), [""; 0]);
     }
 }
@@ -1525,6 +1538,15 @@ fn nothing_goes_through_a_link() {
     let cache = &bench.options.cache_dir;
     let dir = folder(&bench.extract(&bench.put_cd(Kind::Zip, CD), CD).unwrap());
     let mine = bench.root.path().join("mine");
+    // In the folder of a CD.
+    symlink(&mine, dir.join("link")).unwrap();
+    let expected = DiscsCleared {
+        kept: 1,
+        ..DiscsCleared::default()
+    };
+    assert_eq!(clear_extracted_discs(cache).unwrap(), expected);
+    fs::remove_file(dir.join("link")).unwrap();
+    // In place of it.
     fs::rename(&dir, &mine).unwrap();
     symlink(&mine, &dir).unwrap();
     let cleared = clear_extracted_discs(cache).unwrap();

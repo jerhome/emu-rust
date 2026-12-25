@@ -193,15 +193,17 @@ pub struct DiscsCleared {
     pub freed: u64,
     /// Kept: played or being extracted, here or in another window, or a file is open in another program (Windows).
     pub in_use: u32,
+    /// Kept: something that would not come back with the CD is in its folder, such as a file the user added.
+    pub kept: u32,
 }
 
 /// Deletes the CDs of the cache, each one under its lock; those in use are kept and counted. They come back at the same
 /// path when they are extracted again. Blocks: not for the interface thread.
 ///
-/// A CD whose folder holds something else, such as a file the user added, is kept: it would not come back.
+/// A CD whose folder holds something else, such as a file the user added, is kept and counted: it would not come back.
 ///
-/// An error about one CD (that one; no lock possible: it may be in use) does not stop the others; the first one is
-/// returned at the end.
+/// An error about one CD (no lock possible: it may be in use; a folder that cannot be read) does not stop the others; the
+/// first one is returned at the end.
 pub fn clear_extracted_discs(cache_dir: &Path) -> io::Result<DiscsCleared> {
     let dir = cache_dir.join(FOLDER);
     let keys: BTreeSet<String> = our_folders(&dir)?
@@ -216,9 +218,10 @@ pub fn clear_extracted_discs(cache_dir: &Path) -> io::Result<DiscsCleared> {
         match GameLocks::try_acquire_files([lock_file(&dir, &key)], Mode::Exclusive) {
             Attempt::Held(_lock) => {
                 sweep(&dir, |name| hidden_key(name) == Some(&key));
-                match check_content(&folder) {
-                    Ok(()) if delete(&dir, &key).is_ok() => cleared.removed += 1,
-                    Ok(()) => cleared.in_use += 1,
+                match is_only_a_cd(&folder) {
+                    Ok(false) => cleared.kept += 1,
+                    Ok(true) if delete(&dir, &key).is_ok() => cleared.removed += 1,
+                    Ok(true) => cleared.in_use += 1,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => {
                         failure.get_or_insert(e);
@@ -959,14 +962,9 @@ fn occupied(dir: &Path, key: &str) -> u64 {
 
 /// Whether the folder holds only what comes back with the CD. Without a readable manifest, the extensions tell: a CD
 /// that nothing could delete would hold its place for good, and a file such as an `.sbi` is still seen.
-fn check_content(folder: &Path) -> io::Result<()> {
+fn is_only_a_cd(folder: &Path) -> io::Result<bool> {
     let is_of_a_cd = |name: &str| DISC_EXTENSIONS.iter().any(|e| has_ext(Path::new(name), e));
-    if added(folder, is_of_a_cd)?.is_empty() {
-        return Ok(());
-    }
-    Err(io::Error::other(
-        "le dossier d'un CD extrait contient autre chose que le CD",
-    ))
+    Ok(added(folder, is_of_a_cd)?.is_empty())
 }
 
 /// What is in the folder of a CD and that neither we nor the system put there. `is_ours`: when no manifest tells which
@@ -1004,7 +1002,7 @@ fn is_temporary(name: &str) -> bool {
         .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Under the exclusive lock, once [`check_content`] has accepted the folder. An error means that it is untouched; what
+/// Under the exclusive lock, once [`is_only_a_cd`] has accepted the folder. An error means that it is untouched; what
 /// cannot be deleted after that waits, hidden, for the next sweep.
 fn delete(dir: &Path, key: &str) -> io::Result<()> {
     set_aside(dir, key)?;
@@ -1035,7 +1033,8 @@ impl OldDisc {
 
     /// Under the exclusive lock: nobody played it, nor made it again, since it was listed.
     pub fn is_unused_since(&self) -> bool {
-        last_used(&self.folder) == Some(self.last_used) && check_content(&self.folder).is_ok()
+        last_used(&self.folder) == Some(self.last_used)
+            && is_only_a_cd(&self.folder).unwrap_or(false)
     }
 
     /// Now.
