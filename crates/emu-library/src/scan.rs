@@ -15,7 +15,9 @@ use crate::archive::{
     ArchiveReader, CancelRead, Fault, Format, Listed, MAX_ARCHIVE_FILE_BYTES,
     MAX_DISC_ARCHIVE_BYTES, format_of, is_archive_ext, open_regular,
 };
-use crate::archived_disc::{ArchivedDisc, ArchivedDiscRefusal, archived_disc, main_track};
+use crate::archived_disc::{
+    ArchivedDisc, ArchivedDiscRefusal, archived_disc, is_mac_junk, main_track,
+};
 use crate::catalog::{Catalog, catalog};
 use crate::db::{
     DiscIndex, Identified, NameIndex, RedumpSet, SEGA_32X, dat_match, db_error, extension_of,
@@ -1087,14 +1089,7 @@ fn analyze_archive(
     // Past the usual bound, only an archive of a CD is taken.
     let oversized = found.file_size > usual_max;
     let max_file = usual_max.max(MAX_DISC_ARCHIVE_BYTES);
-    let mut archive = ArchiveReader::open_bounded(&found.path, format, max_file, max_file, cancel)
-        .map_err(|fault| {
-            if oversized {
-                Fault::FileTooLarge
-            } else {
-                fault
-            }
-        })?;
+    let mut archive = ArchiveReader::open_bounded(&found.path, format, max_file, max_file, cancel)?;
     // First file entry with a catalog extension, as emu-runtime picks the first accepted entry.
     let mut chosen = None;
     let mut saw_empty = false;
@@ -1131,7 +1126,7 @@ fn analyze_archive(
             continue;
         };
         saw_program |= EXECUTABLE_EXTENSIONS.contains(&ext.as_str());
-        saw_disc |= is_disc_image(&ext);
+        saw_disc |= is_disc_image(&ext) && !is_mac_junk(&entry.name);
         let candidates = cat.for_extension(&ext);
         if archive.is_7z()
             && denied.is_none()
@@ -1278,6 +1273,28 @@ fn analyze_archive(
         Decode::Never(_) => (!archive.is_7z(), None),
     };
     let mut bare_bin = is_bin;
+    // `._x.bin` of macOS may be listed before `x.bin`: the track check reads the real file too.
+    let junk = |i: usize| {
+        let entry = archive.entries.get(i);
+        entry.is_some_and(|e| is_mac_junk(&e.info.name))
+    };
+    let behind_junk = (is_bin && junk(index))
+        .then(|| useful.iter().find(|u| u.3 == "bin" && !junk(u.0)))
+        .flatten()
+        .map(|u| u.0);
+    if may_decode && let Some(real) = behind_junk {
+        let kind = archive.read_entry(real, gate, |entry| {
+            let mut head = Vec::new();
+            entry.take(BIN_PROBE_LEN as u64).read_to_end(&mut head)?;
+            Ok(bin_kind(&head))
+        })?;
+        if matches!(
+            kind,
+            BinKind::SegaCdTrack | BinKind::PsxTrack | BinKind::OperaTrack
+        ) {
+            return Err(Failure::ArchivedDisc(ArchivedDiscRefusal::TrackWithoutCue));
+        }
+    }
     if may_decode && (is_bin || to_hash) {
         let (kind, sega_header, read) = archive.read_entry(index, gate, |entry| {
             let mut head = Vec::new();
@@ -1369,8 +1386,14 @@ fn bare_tracks_listed(
     entries: &[Listed],
     discs: &DiscIndex,
 ) -> bool {
-    useful.iter().all(|(_, _, _, ext)| ext == "bin")
-        && useful.iter().any(|&(index, _, size, _)| {
+    let real = || {
+        useful.iter().filter(|u| {
+            let entry = entries.get(u.0);
+            !entry.is_some_and(|e| is_mac_junk(&e.info.name))
+        })
+    };
+    real().all(|(_, _, _, ext)| ext == "bin")
+        && real().any(|&(index, _, size, _)| {
             let crc = entries.get(index).and_then(|e| e.info.crc32);
             crc.is_some_and(|crc| {
                 cat.systems()

@@ -31,6 +31,8 @@ const TRACKS: &[&str] = &[
 /// A CD by themselves, without a `.cue`.
 const IMAGES: &[&str] = &["iso", "chd", "pbp"];
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+/// `FILE` lines of a `.cue` of an archive: two for each of the 99 tracks of a CD (a gap kept in another file).
+const MAX_CUE_FILE_LINES: usize = 2 * MAX_CUE_REFERENCES;
 
 /// One file of an archive, as its listing names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +59,8 @@ pub enum ArchivedDiscRefusal {
     SeveralDiscs,
     /// Tracks without a `.cue`.
     TrackWithoutCue,
+    /// A `.cue` without any file that may be its track.
+    NoTrack,
     /// Two files that would have the same name once extracted (case ignored).
     SameName,
     /// Larger than [`MAX_DISC_BYTES`] once extracted.
@@ -73,6 +77,10 @@ impl ArchivedDiscRefusal {
             Self::TrackWithoutCue => {
                 "Piste de CD sans fichier .cue dans l'archive : ajoutez le .cue, ou décompressez-la."
             }
+            Self::NoTrack => {
+                "Fichier .cue sans piste lisible dans l'archive (pistes .ecm, par exemple) : remettez les pistes en \
+                 .bin, ou convertissez le CD en CHD."
+            }
             Self::SameName => {
                 "Deux fichiers du CD auraient le même nom une fois extraits : décompressez l'archive et \
                  renommez-les."
@@ -82,6 +90,14 @@ impl ArchivedDiscRefusal {
     }
 }
 
+/// What macOS adds to an archive, never a file of a CD: the `__MACOSX` folder, the AppleDouble `._` files and
+/// `.DS_Store`. `entry`: raw name, folders included.
+pub(crate) fn is_mac_junk(entry: &str) -> bool {
+    let mut parts = entry.rsplit(['/', '\\']);
+    let file = parts.next().unwrap_or_default();
+    file.starts_with("._") || file == ".DS_Store" || parts.any(|folder| folder == "__MACOSX")
+}
+
 /// `None`: no console CD here (cartridge, floppies, DOS game). Header only; nothing is decoded.
 pub fn archived_disc(
     entries: &[ArchiveEntryInfo],
@@ -89,7 +105,7 @@ pub fn archived_disc(
     // (entry, file name in lower case, extension)
     let files: Vec<(&ArchiveEntryInfo, String, String)> = entries
         .iter()
-        .filter(|e| e.is_file && e.size > 0)
+        .filter(|e| e.is_file && e.size > 0 && !is_mac_junk(&e.name))
         .filter_map(|e| {
             let name = entry_file_name(e.name.as_bytes())?;
             let ext = lower_ext(Path::new(&name))?;
@@ -115,7 +131,10 @@ pub fn archived_disc(
             [one] => (*one, Vec::new()),
             _ => return Some(Err(ArchivedDiscRefusal::SeveralDiscs)),
         },
-        [cue] if of(&["chd", "pbp"]).is_empty() => (*cue, of(TRACKS)),
+        [cue] if of(&["chd", "pbp"]).is_empty() => match of(TRACKS) {
+            tracks if tracks.is_empty() => return Some(Err(ArchivedDiscRefusal::NoTrack)),
+            tracks => (*cue, tracks),
+        },
         _ => return Some(Err(ArchivedDiscRefusal::SeveralDiscs)),
     };
     let mut names: Vec<&str> = std::iter::once(main)
@@ -247,6 +266,7 @@ pub fn rewrite_cue(cue: &[u8], files: &[(String, String)]) -> Result<RewrittenCu
         }
     };
     let mut cited: Vec<usize> = Vec::new();
+    let mut file_lines = 0;
     // (bytes of the line with its end, new text of the line when it changes)
     let mut lines: Vec<(&[u8], Option<String>)> = Vec::new();
     for raw in body.split_inclusive(|&b| b == b'\n' || b == b'\r') {
@@ -259,6 +279,13 @@ pub fn rewrite_cue(cue: &[u8], files: &[(String, String)]) -> Result<RewrittenCu
             lines.push((raw, None));
             continue;
         };
+        // Each line searches all the files of the archive, with nothing to cancel it.
+        file_lines += 1;
+        if file_lines > MAX_CUE_FILE_LINES {
+            return Err(format!(
+                "le fichier .cue a plus de {MAX_CUE_FILE_LINES} lignes FILE"
+            ));
+        }
         let index = cited_file(name, files)?;
         if !cited.contains(&index) {
             if cited.len() == MAX_CUE_REFERENCES {
@@ -536,7 +563,10 @@ struct Contents {
 impl Contents {
     fn of(cat: &Catalog, entries: &[Listed]) -> Self {
         let mut c = Contents::default();
-        for entry in entries.iter().filter(|e| e.info.is_file) {
+        let files = entries
+            .iter()
+            .filter(|e| e.info.is_file && !is_mac_junk(&e.info.name));
+        for entry in files {
             // A name the scan would skip still counts here: it may be one more track.
             let name = entry.file_name.as_ref().unwrap_or(&entry.info.name);
             let Some(ext) = lower_ext(Path::new(name)) else {

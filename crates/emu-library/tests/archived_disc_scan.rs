@@ -1227,3 +1227,241 @@ fn the_probe_of_the_scan_still_removes_the_mark_of_a_cd_outside_an_archive() {
         assert!(!the_game(&fx).needs_32x, "playlist {playlist}");
     }
 }
+
+// ---- what macOS adds to an archive ----
+
+/// Archive of the Finder: the files, then what macOS writes beside each of them.
+fn with_mac_files<'a>(
+    files: &[(&'a str, &'a [u8])],
+    junk: &'a [String],
+) -> Vec<(&'a str, &'a [u8])> {
+    let resource: &[u8] = b"\x00\x05\x16\x07Mac OS X";
+    let mut all = files.to_vec();
+    all.extend(junk.iter().map(|n| (n.as_str(), resource)));
+    all
+}
+
+fn mac_names(files: &[(&str, &[u8])]) -> Vec<String> {
+    let mut names = vec![".DS_Store".to_owned(), "__MACOSX/._.DS_Store".to_owned()];
+    for (name, _) in files {
+        let (folder, base) = name.split_at(name.rfind('/').map_or(0, |at| at + 1));
+        names.push(format!("__MACOSX/{folder}._{base}"));
+        names.push(format!("{folder}._{base}"));
+    }
+    names
+}
+
+#[test]
+fn the_files_macos_adds_are_no_part_of_a_cd() {
+    for files in [
+        &["d/x.cue", "d/x.bin"][..],
+        &["x.iso"],
+        &["x.chd"],
+        &["d/x.pbp"],
+    ] {
+        let plain = disc_of(files).unwrap().unwrap();
+        let listed: Vec<(&str, &[u8])> = files.iter().map(|n| (*n, &b""[..])).collect();
+        let junk = mac_names(&listed);
+        let mut names = files.to_vec();
+        names.extend(junk.iter().map(String::as_str));
+        // Elsewhere in the archive too: the order of the entries does not matter.
+        names.reverse();
+        let disc = disc_of(&names).unwrap().unwrap();
+        assert_eq!(disc.main.entry, plain.main.entry, "{files:?}");
+        assert_eq!(disc.tracks.len(), plain.tracks.len(), "{files:?}");
+    }
+    assert_eq!(disc_of(&["__MACOSX/x.cue", "d/._x.iso", ".DS_Store"]), None);
+}
+
+/// The status, console and choices of the only unit of a plan.
+fn planned(plan: &TidyPlan) -> Vec<(TidyStatus, Option<String>, Vec<String>)> {
+    plan.units
+        .iter()
+        .map(|u| (u.status.clone(), u.system.clone(), u.candidates.clone()))
+        .collect()
+}
+
+/// Path under `roms/` without extension and files of the CD.
+type Zipped<'a> = (&'a str, Vec<(&'a str, &'a [u8])>);
+
+#[test]
+fn a_cd_zipped_by_macos_is_scanned_and_tidied_like_the_cd_alone() {
+    let (data, audio) = (noise(4704, 1), noise(2352, 2));
+    let cases: [Zipped<'_>; 6] = [
+        ("sheet", disc_files(&data, &audio).to_vec()),
+        ("image", vec![("x.iso", &data)]),
+        ("psx/compressed", vec![("x.chd", &audio)]),
+        ("psx/eboot", vec![("x.pbp", &audio)]),
+        ("compressed", vec![("x.chd", &audio)]),
+        ("psx/sheet", vec![("d/x.cue", CUE), ("d/x.bin", &data)]),
+    ];
+    for format in BOTH {
+        for (rel, files) in &cases {
+            let junk = mac_names(files);
+            let mac = with_mac_files(files, &junk);
+            let answer = |content: &[(&str, &[u8])]| {
+                let mut fx = Base::in_memory();
+                fx.lib
+                    .import_dat("psx", &redump("Foo (Europe)", &data), None)
+                    .unwrap();
+                put(&fx, format, rel, content);
+                let plan = tidy_plan(&fx);
+                let report = fx.scan();
+                let games: Vec<_> = fx
+                    .lib
+                    .games()
+                    .unwrap()
+                    .into_iter()
+                    .map(|g| (g.system, g.entry, g.size, g.crc32))
+                    .collect();
+                let errors: Vec<String> = report.errors.into_iter().map(|e| e.1).collect();
+                (planned(&plan), games, errors, report.unclassified)
+            };
+            let expected = answer(files);
+            assert!(expected.2.is_empty(), "{format:?} {rel}: {expected:?}");
+            assert_eq!(answer(&mac), expected, "{format:?} {rel}");
+        }
+    }
+}
+
+#[test]
+fn tracks_without_a_cue_are_seen_beside_the_files_of_macos() {
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let data = noise(4704, 1);
+        let mut sega = SEGA_TRACK.to_vec();
+        sega.resize(4704, 0);
+        fx.lib
+            .import_dat("psx", &redump("Foo (Europe)", &data), None)
+            .unwrap();
+        // A `._` file may be listed before the file it goes with.
+        let resource: &[u8] = b"\x00\x05\x16\x07Mac OS X";
+        put(
+            &fx,
+            format,
+            "listed",
+            &[
+                ("._a.bin", resource),
+                ("a.bin", &data),
+                ("._n.md", resource),
+            ],
+        );
+        put(
+            &fx,
+            format,
+            "header",
+            &[("._a.bin", resource), ("a.bin", &sega)],
+        );
+        let report = fx.scan();
+        assert!(fx.lib.games().unwrap().is_empty(), "{format:?}: {report:?}");
+        for stem in ["listed", "header"] {
+            assert_eq!(
+                error_of(&report, stem),
+                Some(ArchivedDiscRefusal::TrackWithoutCue.message()),
+                "{format:?} {stem}: {report:?}"
+            );
+        }
+    }
+}
+
+// ---- a .cue without any track ----
+
+#[test]
+fn a_cue_without_a_track_is_refused() {
+    for names in [&["x.cue"][..], &["x.cue", "x.bin.ecm", "readme.txt"]] {
+        assert_eq!(
+            disc_of(names),
+            Some(Err(ArchivedDiscRefusal::NoTrack)),
+            "{names:?}"
+        );
+    }
+    let message = ArchivedDiscRefusal::NoTrack.message();
+    assert!(
+        message.contains(".cue") && !message.contains('/'),
+        "{message}"
+    );
+    for format in BOTH {
+        let mut fx = Base::in_memory();
+        let data = noise(4704, 1);
+        for rel in ["loose", "psx/filed", "megacd/filed"] {
+            put(
+                &fx,
+                format,
+                rel,
+                &[("Jeu.cue", CUE), ("Jeu.bin.ecm", &data)],
+            );
+        }
+        let plan = tidy_plan(&fx);
+        let report = fx.scan();
+        assert!(fx.lib.games().unwrap().is_empty(), "{format:?}: {report:?}");
+        assert_eq!(report.errors.len(), 3, "{report:?}");
+        for (_, error) in &report.errors {
+            assert_eq!(error, message, "{format:?}");
+        }
+        assert_eq!(planned(&plan), [(TidyStatus::Unknown, None, vec![])]);
+    }
+}
+
+// ---- an archive past the usual bound that cannot be read ----
+
+#[test]
+fn a_big_archive_that_cannot_be_read_says_why() {
+    let data = noise(4704, 1);
+    let half = |mut bytes: Vec<u8>| {
+        bytes.truncate(bytes.len() / 2);
+        bytes
+    };
+    let cases = [
+        ("locked.7z", sevenz::encrypted_header("a.md", &data).build()),
+        ("cut.7z", half(Format::SevenZ.pack(&[("a.md", &data)]))),
+        ("cut.zip", half(Format::Zip.pack(&[("a.md", &data)]))),
+    ];
+    for (name, bytes) in cases {
+        let mut fx = Base::in_memory();
+        let path = fx.roms.join("megacd").join(name);
+        write(&path, &bytes);
+        // Sparse.
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_len(MAX_ARCHIVE_FILE_BYTES + 1).unwrap();
+        let report = fx.scan();
+        assert_eq!(report.errors.len(), 1, "{name}: {report:?}");
+        let error = &report.errors[0].1;
+        assert!(!error.contains("trop grosse"), "{name}: {error}");
+        if name == "locked.7z" {
+            assert!(error.starts_with("archive chiffrée"), "{error}");
+        }
+    }
+}
+
+// ---- a .cue that repeats itself ----
+
+#[test]
+fn a_cue_with_too_many_file_lines_is_refused() {
+    let files = pairs(&[("t.bin", "t.bin")]);
+    let cue = |lines: usize| "FILE \"t.bin\" BINARY\r\n".repeat(lines).into_bytes();
+    let error = rewrite_cue(&cue(199), &files).unwrap_err();
+    assert!(error.contains("FILE") && !error.contains('/'), "{error}");
+    assert_eq!(rewrite_cue(&cue(198), &files).unwrap().cited, [0]);
+}
+
+/// 99 tracks in as many files, with several indexes each.
+#[test]
+fn a_cue_of_99_tracks_is_rewritten() {
+    let names: Vec<String> = (1..=99).map(|i| format!("t{i:02}.bin")).collect();
+    let files: Vec<(String, String)> = names.iter().map(|n| (n.clone(), n.clone())).collect();
+    let cue: String = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            format!(
+                "FILE \"{n}\" BINARY\r\n  TRACK {:02} AUDIO\r\n    INDEX 00 00:00:00\r\n    INDEX 01 00:02:00\r\n",
+                i + 1
+            )
+        })
+        .collect();
+    let rewritten = rewrite_cue(cue.as_bytes(), &files).unwrap();
+    assert_eq!(
+        (rewritten.cited.len(), rewritten.text),
+        (99, cue.into_bytes())
+    );
+}

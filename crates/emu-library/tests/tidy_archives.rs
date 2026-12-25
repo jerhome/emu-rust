@@ -262,7 +262,6 @@ fn any_doubt_about_a_cd_leaves_the_choice_to_the_user() {
     let one: File<'_> = ("1.bin", &t1);
     let with_md = ["megadrive", "megacd", "dos", "psx", "3do"];
     let cases: Vec<Doubt<'_>> = vec![
-        ("no track", vec![sheet], &DISC_SYSTEMS),
         ("unknown", vec![sheet, ("a.bin", &rom)], &DISC_SYSTEMS),
         (
             "another image",
@@ -296,6 +295,7 @@ fn any_doubt_about_a_cd_leaves_the_choice_to_the_user() {
         // Several CDs, or listed tracks without their `.cue`: nothing to choose.
         for (what, files) in [
             ("two discs", &[sheet, one, second, ("b.bin", &other)][..]),
+            ("no track", &[sheet]),
             ("one disc of two", &[sheet, one, second, ("b.bin", &rom)]),
             ("chd beside", &[sheet, one, ("b.chd", &rom)]),
             (
@@ -308,7 +308,7 @@ fn any_doubt_about_a_cd_leaves_the_choice_to_the_user() {
         }
         // The user's choice then moves it like any other file.
         let name = format!("Choice.{format}");
-        case.put(&name, &pack(format, &[sheet]));
+        case.put(&name, &pack(format, &[sheet, ("a.bin", &rom)]));
         let mut plan = case.plan();
         plan.choose_system(plan.units[0].id, "megacd").unwrap();
         assert_eq!(
@@ -417,9 +417,9 @@ fn the_exact_name_alone_is_only_suggested() {
             let unit = planned(&case, format, EUROPE, files);
             assert_ambiguous(&unit, &DISC_SYSTEMS, format);
         }
+        // A `.cue` without a track is refused, whatever lies beside it.
         let unit = planned(&case, format, EUROPE, &[sheet, ("a.md", &rom)]);
-        let with_md = ["megadrive", "megacd", "dos", "psx", "3do"];
-        assert_ambiguous(&unit, &with_md, format);
+        assert_refused(&unit, format);
 
         // The game of another console, named like the PlayStation one.
         let doom = "Doom (USA)";
