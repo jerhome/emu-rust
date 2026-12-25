@@ -2,7 +2,7 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.1.0] - Non publié
+## [8.1.0] - 2026-12-25
 
 Archives `.7z` comme les `.zip` (#14). Guide d'essai : `docs/guide-essai-8.1.md`. La base de la bibliothèque reste au
 schéma v8 (aucune migration), mais un scan fait ensuite par une 8.0 retire les jeux en `.7z` de la bibliothèque, avec
@@ -75,6 +75,9 @@ leurs favoris, leur historique de jeu et leurs jaquettes ; les fichiers et les s
 - Ajouter une disquette en `.7z` en cours de partie fige la fenêtre le temps de l'extraction.
 - Une cartouche Amstrad CPC `.cpr` dans une archive est lancée sans le modèle 6128+.
 - L'archive est extraite à chaque lancement pour une cartouche ; pas d'essai à blanc pour un système non testé.
+- Jeu à plusieurs disquettes (comportement antérieur à la 8.1) : la dernière disquette insérée est remise au lancement
+  suivant. Si le jeu ne démarre pas (« FILE NOT FOUND » sur C64), remettez la première depuis le menu « Disquettes… »,
+  quittez et relancez.
 
 ## [8.0.2] - 2026-12-21
 

@@ -4,6 +4,21 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-25 — essai réel de la 8.1.0 fait, livraison
+
+- **Essai réel fait sur le Mac** (fiche <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc>, bilan dans le #19) : aucun
+  défaut lié au `.7z`. **Accord de l'utilisateur** le 2026-12-25 pour la fusion dans `main` et le tag `v8.1.0`.
+- **Pas essayé à la main** : écriture sur une disquette puis relance, sauvegarde dans un jeu DOS, annulation du
+  rangement, Windows.
+- **À voir en 8.1.1** (en plus des CD archivés) :
+  - `media.last_disk` (`emu-ui/src/app.rs`) remet la dernière disquette insérée au lancement : après un changement de
+    face, Maniac Mansion C64 redémarre sur la face 2 et affiche « FILE NOT FOUND ». Comportement de la 2.0, sans lien
+    avec le `.7z`. Solution à décider avec l'utilisateur ;
+  - avertissement Kickstart qui persiste après l'import, selon l'utilisateur : à reproduire (nom sous lequel le
+    fichier a été importé, modèle d'Amiga attendu pour le jeu).
+- Maniac Mansion Amiga ne démarre pas sur le Mac, en `.7z` comme décompressé : pas un défaut du `.7z`.
+- **Suite** : cadrer la 8.1.1. `~/7z-essai-81` sur OVH n'est plus utile à la livraison.
+
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 
 - **Tout le #19 est fait sauf l'essai réel**, prévu le 2026-12-25 par l'utilisateur : fiche
