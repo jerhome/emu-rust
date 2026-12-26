@@ -27,11 +27,12 @@ pub use crate::catalog::{
     Catalog, CatalogLoad, DefinitionProblem, SwitchKind, SwitchProposal, catalog, install_catalog,
 };
 pub use crate::custom::{
-    ARCHIVE_EXTENSIONS, CUSTOM_FORMAT, CustomSystem, CustomSystemDraft, DISC_EXTENSIONS_8_0,
-    DefinitionError, DefinitionOrigin, MAX_DEFINITION_FILES, MAX_DEFINITION_SIZE, MachineTier,
-    PLAYLIST_EXTENSIONS, RetiredSystem, Retirement, cartridge_extensions, custom_games_on_disk,
-    dat_file_stem, is_reserved_id, is_safe_relative_path, known_id, known_tier, normalize_name,
-    proposed_id, restore_custom, retire_custom, retired_customs, retired_file_name,
+    ARCHIVE_EXTENSIONS, CUSTOM_DISC_EXTENSIONS, CUSTOM_DISC_FORMAT, CUSTOM_FORMAT, CustomSystem,
+    CustomSystemDraft, DISC_EXTENSIONS_8_0, DefinitionError, DefinitionOrigin,
+    MAX_DEFINITION_FILES, MAX_DEFINITION_SIZE, MachineTier, PLAYLIST_EXTENSIONS, RetiredSystem,
+    Retirement, cartridge_extensions, custom_games_on_disk, custom_text, dat_file_stem,
+    disc_extensions, is_reserved_id, is_safe_relative_path, known_id, known_tier, normalize_name,
+    parse_custom, proposed_id, restore_custom, retire_custom, retired_customs, retired_file_name,
     validate_custom, write_custom,
 };
 pub use crate::dat::{Dat, DatEntry, MAX_DAT_SIZE, load_dat_file, parse_clrmamepro};

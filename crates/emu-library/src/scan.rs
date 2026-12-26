@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,9 @@ use crate::db::{
     DiscIndex, Identified, NameIndex, RedumpSet, SEGA_32X, dat_match, db_error, extension_of,
     identification_text, identify, identify_dos, load_media, sha1_from, to_i64,
 };
-use crate::disc::{BIN_PROBE_LEN, bin_kind, disc_header, first_track, serial_keys};
+use crate::disc::{
+    BIN_PROBE_LEN, DataTrack, bin_kind, data_track, disc_header, first_track, serial_keys,
+};
 use crate::dos::DosFile;
 use crate::media::{MAX_MEDIA_IMAGES, parse_m3u, strip_group_member_name, strip_media_marker};
 #[cfg(test)]
@@ -100,6 +102,9 @@ pub struct ScanReport {
     pub unclassified: u64,
     /// At most `MAX_UNCLASSIFIED_PATHS` of them, in scan order.
     pub unclassified_paths: Vec<PathBuf>,
+    /// In the folder of a machine with CDs added by the user: images in a format emu-rust does not read (`.ccd`,
+    /// `.toc`, `.nrg`, `.mds`), unless the same CD is beside in one that it reads. At most `MAX_UNCLASSIFIED_PATHS`.
+    pub unsupported_discs: Vec<PathBuf>,
     /// Roots that did not exist: their games are kept (unmounted drive), not removed.
     pub missing_roots: Vec<PathBuf>,
     /// Unreadable files and archives (path + English message), the scan goes on.
@@ -426,6 +431,23 @@ fn entries_have_executable(entries: &[fs::DirEntry]) -> bool {
     })
 }
 
+/// CD images that no core reads through emu-rust ([`ScanReport::unsupported_discs`]).
+const UNSUPPORTED_DISCS: &[&str] = &["ccd", "toc", "nrg", "mds"];
+
+fn is_unsupported_disc(path: &Path) -> bool {
+    lower_ext(path).is_some_and(|e| UNSUPPORTED_DISCS.contains(&e.as_str()))
+}
+
+/// Names, without extension and in lower case, of the `.cue`, `.chd` and `.iso` of a folder.
+fn readable_discs(entries: &[fs::DirEntry]) -> HashSet<String> {
+    entries
+        .iter()
+        .map(fs::DirEntry::path)
+        .filter(|p| lower_ext(p).is_some_and(|e| DISC_EXTENSIONS.contains(&e.as_str())))
+        .map(|p| stem_of(&p).to_lowercase())
+        .collect()
+}
+
 struct Walk<'a> {
     cat: &'static Catalog,
     report: &'a mut ScanReport,
@@ -535,6 +557,9 @@ impl Walk<'_> {
                     .iter()
                     .any(|s| s.folder_games && s.id == *last)
             });
+            // Of the CDs in a format that is read (any case), in the folder of a machine with CDs only.
+            let readable: Option<HashSet<String>> =
+                cd_machine(cat, &dir_folders).map(|_| readable_discs(&entries));
             let mut subdirs = Vec::new();
             for entry in entries {
                 let path = entry.path();
@@ -545,6 +570,18 @@ impl Walk<'_> {
                 let meta = if kind.is_dir() {
                     if depth < max_depth {
                         subdirs.push(path);
+                    }
+                    continue;
+                } else if let Some(readable) = &readable
+                    && is_unsupported_disc(&path)
+                {
+                    let list = &mut self.report.unsupported_discs;
+                    if list.len() < MAX_UNCLASSIFIED_PATHS
+                        && !readable.contains(&stem_of(&path).to_lowercase())
+                        && fs::metadata(&path).is_ok_and(|m| m.is_file())
+                        && !list.contains(&path)
+                    {
+                        list.push(path);
                     }
                     continue;
                 } else if !is_candidate(cat, &path) {
@@ -705,6 +742,7 @@ fn resolve_media(
         .iter()
         .enumerate()
         .filter(|(_, f)| !hidden.contains(&f.key))
+        .filter(|(_, f)| lower_ext(&f.path).is_some_and(|e| !is_stray(cat, &e, &f.folders)))
         .filter(|(_, f)| {
             lower_ext(&f.path).is_some_and(|e| {
                 let systems = cat.for_extension(&e);
@@ -738,6 +776,96 @@ fn resolve_media(
     found.retain(|f| !hidden.contains(&f.key));
 }
 
+/// The machine with CDs added by the user whose folder holds a file: the innermost folder named after a system decides.
+fn cd_machine(cat: &'static Catalog, folders: &[String]) -> Option<&'static SystemInfo> {
+    folders
+        .iter()
+        .rev()
+        .find_map(|f| cat.system(f))
+        .filter(|s| s.is_custom() && s.disc)
+}
+
+fn takes(system: &SystemInfo, ext: &str) -> bool {
+    system.extensions.iter().any(|e| e == ext)
+}
+
+/// A new file in the folder of a [`cd_machine`] that does not take its extension (a track without its `.cue`): never
+/// the game of another system, unless the folder of an official one around takes it (`amiga/cd32/Game.adf`). A
+/// playlist goes with its entries.
+fn is_stray(cat: &'static Catalog, ext: &str, folders: &[String]) -> bool {
+    !is_m3u(ext)
+        && cd_machine(cat, folders).is_some_and(|s| !takes(s, ext))
+        && !in_official_folder(cat, ext, folders)
+}
+
+/// The folder of an official system gives it this file (a PlayStation / 3DO track included).
+fn in_official_folder(cat: &'static Catalog, ext: &str, folders: &[String]) -> bool {
+    let track = || track_folder(folders).filter(|_| ext == "bin");
+    matches!(attribute_in(cat, ext, folders), Attribution::Folder(s) if !s.is_custom())
+        || track()
+            .and_then(|id| cat.system(id))
+            .is_some_and(|s| !s.is_custom())
+}
+
+/// `mtime_unix` of the rows that an import of a DAT sends to a new analysis; their files did not change.
+const REANALYSE: i64 = -1;
+
+impl Existing {
+    fn same_file(&self, found: &Found) -> bool {
+        self.file_size == to_i64(found.file_size)
+            && (self.mtime == found.mtime || self.mtime == REANALYSE)
+    }
+}
+
+/// Adding a machine with CDs takes no game from another system (favourite, history, covers): while a file is the one
+/// stored under another system and is no CD of the machine, the folder of the machine does not count for it.
+fn keep_other_systems(
+    cat: &'static Catalog,
+    existing: &HashMap<String, Existing>,
+    found: &mut [Found],
+) {
+    let mut kept: HashSet<&str> = HashSet::new();
+    for f in found.iter().filter(|f| !f.is_dir) {
+        let (Some(machine), Some((key, old))) =
+            (cd_machine(cat, &f.folders), existing.get_key_value(&f.key))
+        else {
+            continue;
+        };
+        if old.system == machine.id || !old.same_file(f) {
+            continue;
+        }
+        let taken = |name: &str| lower_ext(Path::new(name)).is_some_and(|e| takes(machine, &e));
+        let playlist = lower_ext(&f.path).is_some_and(|e| is_m3u(&e));
+        let is_cd = match &old.entry {
+            Some(entry) => taken(entry),
+            None if playlist => old.media.iter().any(|m| taken(m)),
+            // An archive without a launched entry is a DOS game, never a CD.
+            None => taken(&f.key),
+        };
+        if !is_cd {
+            kept.insert(key);
+            if !playlist {
+                kept.extend(old.media.iter().map(String::as_str));
+            }
+        }
+    }
+    for f in found.iter_mut().filter(|f| kept.contains(f.key.as_str())) {
+        leave_cd_machines(cat, &mut f.folders);
+    }
+}
+
+fn leave_cd_machines(cat: &'static Catalog, folders: &mut Vec<String>) {
+    while let Some(machine) = cd_machine(cat, folders) {
+        folders.retain(|name| *name != machine.id);
+    }
+}
+
+/// The system that takes the discs of `format` outside its folder: never a machine added by the user.
+fn header_system(cat: &'static Catalog, format: DiscFormat) -> Option<&'static SystemInfo> {
+    cat.system(format.system_id())
+        .filter(|s| !(s.is_custom() && s.disc))
+}
+
 /// A disc image that the analysis will give to a `disc` system grouping its discs (a folder named after it, a
 /// disc header outside any system folder, a `.pbp`, a PlayStation track without `.cue`): its `(Disc N)` files are
 /// grouped like disks (design v6.0 §3.4). DOS discs, and the discs of a system with `group_discs = false` (3DO),
@@ -753,14 +881,14 @@ pub(crate) fn is_console_disc(cat: &'static Catalog, found: &Found) -> bool {
         probe_cached(&found.path)
             .map(|p| p.kind)
             .and_then(track_format)
-            .and_then(|f| cat.system(f.system_id()))
+            .and_then(|f| header_system(cat, f))
     } else if is_disc_image(&ext) {
         match attribute_in(cat, &ext, &found.folders) {
             Attribution::Folder(s) => Some(s),
             Attribution::Unclassified if ext != "chd" => disc_info(&found.path)
                 .ok()
                 .flatten()
-                .and_then(|i| cat.system(i.format.system_id())),
+                .and_then(|i| header_system(cat, i.format)),
             Attribution::Candidates(c) if c.len() == 1 => Some(c[0]),
             _ => None,
         }
@@ -914,14 +1042,28 @@ fn entry_folders(found: &Found, entry: &Path) -> Vec<String> {
 
 /// Attribution of a playlist entry; a disc image outside any system folder is attributed by its disc header
 /// (same probe as a lone disc, design v6.0 §3.4: the system of a `.m3u` is the one of its entries).
-fn entry_attribution(cat: &'static Catalog, found: &Found, entry: &Path) -> Option<Attribution> {
+/// `stored`: the system of the row of an unchanged playlist, kept as in [`keep_other_systems`].
+fn entry_attribution(
+    cat: &'static Catalog,
+    found: &Found,
+    entry: &Path,
+    stored: Option<&str>,
+) -> Option<Attribution> {
     let ext = lower_ext(entry)?;
-    let attribution = attribute_in(cat, &ext, &entry_folders(found, entry));
+    let mut folders = entry_folders(found, entry);
+    if is_stray(cat, &ext, &folders) {
+        let machine = cd_machine(cat, &folders).map(|m| m.id.as_str());
+        if stored.is_none() || stored == machine {
+            return Some(Attribution::Unclassified);
+        }
+        leave_cd_machines(cat, &mut folders);
+    }
+    let attribution = attribute_in(cat, &ext, &folders);
     if matches!(attribution, Attribution::Unclassified)
         && ext != "chd"
         && DISC_EXTENSIONS.contains(&ext.as_str())
         && let Ok(Some(info)) = disc_info(entry)
-        && let Some(s) = cat.system(info.format.system_id())
+        && let Some(s) = header_system(cat, info.format)
     {
         return Some(Attribution::Candidates(vec![s]));
     }
@@ -1028,7 +1170,7 @@ fn playlist_agrees(cat: &'static Catalog, old: &Existing, found: &Found) -> bool
     let mut systems: Vec<&str> = Vec::new();
     for entry in &found.media {
         let path = Path::new(entry);
-        let Some(attribution) = entry_attribution(cat, found, path) else {
+        let Some(attribution) = entry_attribution(cat, found, path, Some(&old.system)) else {
             continue;
         };
         if needs_hashes(&attribution) {
@@ -1063,8 +1205,11 @@ pub(crate) const SEGA_TRACK_ALONE: &str = "CD track without a .cue file: ignored
 /// `Name (Track 02).bin` without its `.cue`: not a game by itself.
 pub(crate) const AUDIO_TRACK_ALONE: &str = "audio track of a disc: ignored";
 
-/// CD of a custom system, never read in an archive (design v8.1 §9.3.1).
+/// CD in the folder of a machine with cartridges added by the user (design v8.1 §9.3.1).
 const ZIPPED_DISC: &str = "CDs cannot be read from an archive: extract it or convert the CD to CHD";
+
+/// An archive without anything to launch.
+const NO_GAME: &str = "no game recognized in the archive";
 
 /// A CD archive past [`MAX_DISC_ARCHIVE_BYTES`].
 const CD_ARCHIVE_TOO_BIG: &str =
@@ -1096,7 +1241,7 @@ fn analyze_archive(
     let cd_folder = cat
         .systems()
         .iter()
-        .any(|s| s.disc && !s.is_custom() && found.folders.contains(&s.id));
+        .any(|s| s.disc && found.folders.contains(&s.id));
     let mut archive = ArchiveReader::open_bounded(&found.path, format, max_file, max_file, cancel)
         .map_err(|fault| match fault {
             Fault::FileTooLarge if cd_folder => Failure::from(CD_ARCHIVE_TOO_BIG.to_owned()),
@@ -1166,9 +1311,19 @@ fn analyze_archive(
             chosen = Some((index, name, entry.size, candidates));
         }
     }
-    let dos = folder_dos.or_else(|| (dosz || saw_program).then(|| dos_system(cat)).flatten());
-    // The CDs of the custom systems are not read in archives (design v8.1 §9.3.1).
-    let custom = cat.customs().any(|s| found.folders.contains(&s.id));
+    let machine = cd_machine(cat, &found.folders).filter(|_| {
+        !useful
+            .iter()
+            .any(|(_, _, _, ext)| in_official_folder(cat, ext, &found.folders))
+    });
+    let program = machine.is_none() && (dosz || saw_program);
+    let dos = folder_dos.or_else(|| program.then(|| dos_system(cat)).flatten());
+    // No CD in an archive for a machine with cartridges (design v8.1 §9.3.1).
+    let custom = machine.is_none()
+        && cat
+            .customs()
+            .filter(|c| cat.system(&c.id).is_some_and(|s| !s.disc))
+            .any(|c| found.folders.contains(&c.id));
     let console_cd = (dos.is_none() && !custom)
         .then(|| {
             let entries: Vec<_> = archive.entries.iter().map(|e| e.info.clone()).collect();
@@ -1187,7 +1342,7 @@ fn analyze_archive(
             return Err(if saw_empty {
                 Failure::Empty
             } else {
-                "no game recognized in the archive".to_owned().into()
+                NO_GAME.to_owned().into()
             });
         }
         return Ok(Analysis {
@@ -1204,6 +1359,14 @@ fn analyze_archive(
             zip_disks: false,
             needs_32x: false,
             bare_bin: false,
+        });
+    }
+    // In the folder of a machine with CDs, an archive is a CD or nothing: never the game of another system.
+    if machine.is_some() && console_cd.is_none() {
+        return Err(if saw_empty && !saw_content {
+            Failure::Empty
+        } else {
+            NO_GAME.to_owned().into()
         });
     }
     if computers.len() > 1 {
@@ -1229,7 +1392,8 @@ fn analyze_archive(
         };
         return Ok(archived_disc_analysis(found, system, pinned, disc, discs));
     }
-    // What is left with a disc image is the CD of a custom system (the tidy still says where it could go).
+    // What is left with a disc image is in the folder of a machine with cartridges (the tidy still says where it could
+    // go).
     if saw_disc {
         return Err(match decode {
             Decode::Never(_) => Failure::UnknownDisc,
@@ -1253,7 +1417,7 @@ fn analyze_archive(
         return Err(if saw_empty {
             Failure::Empty
         } else {
-            "no game recognized in the archive".to_owned().into()
+            NO_GAME.to_owned().into()
         });
     };
     let Some(ext) = lower_ext(Path::new(&name)) else {
@@ -1379,11 +1543,14 @@ fn archived_disc_system(
     {
         return Some((s, true));
     }
+    if cd_machine(cat, &found.folders).is_some() {
+        return None;
+    }
     let mut listed = cat.systems().iter().filter(|s| {
         s.disc
             && !s.is_custom()
             && s.extensions.contains(&ext)
-            && main_track(disc, discs.get(&s.id)).1.is_some()
+            && main_track(disc, discs.get(&s.id), false).1.is_some()
     });
     match (listed.next(), listed.next()) {
         (Some(s), None) => Some((s, false)),
@@ -1431,7 +1598,7 @@ fn archived_disc_analysis(
 ) -> Analysis {
     let stem = stem_of(&found.path);
     let set = discs.get(&system.id);
-    let (track, line) = main_track(&disc, set);
+    let (track, line) = main_track(&disc, set, system.is_custom());
     let hashes = track.and_then(|t| {
         Some(RomHashes {
             full: Hashes {
@@ -1559,13 +1726,19 @@ fn hash_file(
 
 /// The entries of a playlist are hashed only when their attribution needs the DATs; an unreadable entry is
 /// left unattributed (the playlist then follows its folder).
-fn playlist_rule(cat: &'static Catalog, found: &Found, max: u64, cancel: &AtomicBool) -> Rule {
+fn playlist_rule(
+    cat: &'static Catalog,
+    found: &Found,
+    max: u64,
+    cancel: &AtomicBool,
+    stored: Option<&str>,
+) -> Rule {
     let entries = found
         .media
         .iter()
         .filter_map(|entry| {
             let path = Path::new(entry);
-            let attribution = entry_attribution(cat, found, path)?;
+            let attribution = entry_attribution(cat, found, path, stored)?;
             let hashes = if needs_hashes(&attribution) {
                 let size = fs::metadata(path).map(|m| m.len()).ok()?;
                 let header = match &attribution {
@@ -1602,7 +1775,20 @@ pub(crate) fn analyze_in(
     discs: &DiscIndex,
     decode: Decode<'_>,
 ) -> Result<Analysis, Failure> {
-    let result = analyze_file(cat, found, max, cancel, discs, decode);
+    analyze_stored(cat, found, max, cancel, discs, decode, None)
+}
+
+/// [`analyze_in`] of a file whose row, of the system `stored`, is still the one of its content.
+fn analyze_stored(
+    cat: &'static Catalog,
+    found: &Found,
+    max: u64,
+    cancel: &AtomicBool,
+    discs: &DiscIndex,
+    decode: Decode<'_>,
+    stored: Option<&str>,
+) -> Result<Analysis, Failure> {
+    let result = analyze_file(cat, found, max, cancel, discs, decode, stored);
     // A read failed by `CancelRead` surfaces as an I/O or archive error: the flag tells them apart.
     if result.is_err() && is_cancelled(cancel) {
         return Err(Failure::Cancelled);
@@ -1617,6 +1803,7 @@ fn analyze_file(
     cancel: &AtomicBool,
     discs: &DiscIndex,
     decode: Decode<'_>,
+    stored: Option<&str>,
 ) -> Result<Analysis, Failure> {
     if found.is_dir {
         return analyze_dir(cat, found, max, cancel);
@@ -1627,13 +1814,16 @@ fn analyze_file(
     if let Some(format) = format_of(&found.path) {
         return analyze_archive(cat, found, format, max, cancel, discs, decode);
     }
+    if is_stray(cat, &ext, &found.folders) {
+        return Err(Failure::Unclassified);
+    }
     // Disc images first (never hashed, probed only), before the generic attribution of design v3.0 §3.5.2.
     if is_disc_image(&ext) {
         return analyze_disc(cat, found, &ext, max, cancel, discs);
     }
     let playlist = is_playlist(found);
     let mut rule = if playlist {
-        playlist_rule(cat, found, max, cancel)
+        playlist_rule(cat, found, max, cancel, stored)
     } else {
         rule_of(attribute_in(cat, &ext, &found.folders))?
     };
@@ -1645,6 +1835,9 @@ fn analyze_file(
             .and_then(track_format)
             .and_then(|f| cat.system(f.system_id()))
         {
+            if system.is_custom() && system.disc {
+                return Err(Failure::Unclassified);
+            }
             let pinned = found.folders.contains(&system.id);
             return disc_analysis(found, &ext, system, pinned, max, cancel, discs);
         }
@@ -1838,7 +2031,7 @@ fn analyze_disc(
                 disc_info(&found.path)
                     .ok()
                     .flatten()
-                    .and_then(|i| cat.system(i.format.system_id()))
+                    .and_then(|i| header_system(cat, i.format))
             };
             // A title shared by several machines (« Road Rash (USA) ») attributes nothing.
             let by_name = || {
@@ -1847,6 +2040,7 @@ fn analyze_disc(
                 }
                 let mut hits = cat.systems().iter().filter(|s| {
                     s.disc
+                        && !s.is_custom()
                         && s.extensions.iter().any(|e| e == ext)
                         && discs
                             .get(&s.id)
@@ -1897,14 +2091,13 @@ fn disc_analysis(
             None,
         ));
     }
-    let (matched, region) = disc_facts(
-        &found.path,
-        ext,
-        &stem,
-        discs.get(&system.id),
-        crc_limit(system, max),
-        cancel,
-    )?;
+    let set = discs.get(&system.id);
+    let (matched, region) = if system.is_custom() {
+        custom_disc_facts(&found.path, ext, &stem, set, max, cancel)?
+    } else {
+        let limit = crc_limit(system, max);
+        disc_facts(&found.path, ext, &stem, set, limit, cancel)?
+    };
     let mut analysis = analysis(
         Rule::Disc {
             system,
@@ -1962,12 +2155,25 @@ fn redump_track(path: &Path, ext: &str) -> Option<PathBuf> {
 
 /// CRC32 of a file of `size` bytes, read once (cancellable); an error if its size changed meanwhile.
 fn crc_file(path: &Path, size: u64, cancel: &AtomicBool) -> Result<u32, String> {
-    let file = open_regular(path).map_err(|e| e.to_string())?;
+    let crc = crc_range(path, 0, size, cancel)?;
+    if fs::metadata(path).map_err(|e| e.to_string())?.len() != size {
+        return Err(MODIFIED.to_owned());
+    }
+    Ok(crc)
+}
+
+const MODIFIED: &str = "file modified while it was being read";
+
+/// CRC32 of the `len` bytes at `offset`, read once (cancellable); an error if the file ends before.
+fn crc_range(path: &Path, offset: u64, len: u64, cancel: &AtomicBool) -> Result<u32, String> {
+    let mut file = open_regular(path).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| e.to_string())?;
     let mut reader = CancelRead {
         inner: file,
         cancel,
     }
-    .take(size.saturating_add(1));
+    .take(len);
     let mut hasher = crc32fast::Hasher::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
@@ -1979,10 +2185,53 @@ fn crc_file(path: &Path, size: u64, cancel: &AtomicBool) -> Result<u32, String> 
         hasher.update(&buf[..n]);
         total += n as u64;
     }
-    if total != size {
-        return Err("file modified while it was being read".to_owned());
+    if total != len {
+        return Err(MODIFIED.to_owned());
     }
     Ok(hasher.finalize())
+}
+
+/// [`disc_facts`] of a machine added by the user (design v8.4 §3): size + CRC32 of the first data track, wherever it is
+/// on the disc, else the name. No header is read: the serial of these machines is not known.
+fn custom_disc_facts(
+    path: &Path,
+    ext: &str,
+    stem: &str,
+    set: Option<&RedumpSet>,
+    max: u64,
+    cancel: &AtomicBool,
+) -> Result<DiscFacts, Failure> {
+    let track = match ext {
+        "cue" => data_track(path).ok().flatten(),
+        "iso" => fs::metadata(path).ok().map(|m| DataTrack {
+            path: path.to_path_buf(),
+            offset: 0,
+            len: m.len(),
+        }),
+        _ => None,
+    };
+    let mut matched = None;
+    if let (Some(set), Some(track)) = (set, track)
+        && track.len <= max.min(MAX_HASH_SIZE)
+        && set.has_size(track.len)
+    {
+        match crc_range(&track.path, track.offset, track.len, cancel) {
+            Ok(crc) => {
+                matched = set
+                    .by_crc(track.len, crc)
+                    .map(|e| (e, Identification::Crc32Size));
+            }
+            Err(_) if is_cancelled(cancel) => return Err(Failure::Cancelled),
+            Err(message) => {
+                tracing::warn!("cannot read disc track {}: {message}", track.path.display());
+            }
+        }
+    }
+    let matched = matched.or_else(|| Some((set?.by_name(stem)?, Identification::Name)));
+    let region = matched
+        .and_then(|(e, _)| e.region)
+        .or_else(|| region_from_name(stem));
+    Ok((matched.map(|(e, how)| (e.game.clone(), how)), region))
 }
 
 /// Redump identification and region of a disc image (design v6.0 §2.2, §3.4, v7.0 §3.4). Identification: size +
@@ -2046,10 +2295,15 @@ fn disc_facts(
 
 /// Region of a game whose row the scan leaves unchanged (a v5 row of a disc system: `region` NULL). Reads at most
 /// 64 KiB of cue and 0x220 bytes of track (no CRC): header, else the Redump line found by serial or by the stored
-/// title, else the name tag.
-fn region_of_row(path: &Path, title: &str, set: Option<&RedumpSet>) -> Option<DiscRegion> {
+/// title, else the name tag. `custom`: a machine added by the user, whose header is not read ([`custom_disc_facts`]).
+fn region_of_row(
+    path: &Path,
+    title: &str,
+    set: Option<&RedumpSet>,
+    custom: bool,
+) -> Option<DiscRegion> {
     let ext = lower_ext(path)?;
-    let header = if ext == "chd" || ext == PBP {
+    let header = if custom || ext == "chd" || ext == PBP {
         None
     } else {
         disc_header(path).ok().flatten()
@@ -2089,7 +2343,7 @@ fn playlist_region(cat: &'static Catalog, found: &Found, discs: &DiscIndex) -> O
         .or_else(|| {
             cat.systems()
                 .iter()
-                .filter(|s| s.disc)
+                .filter(|s| s.disc && (!s.is_custom() || found.folders.contains(&s.id)))
                 .filter_map(|s| discs.get(&s.id)?.by_name(&stem))
                 .find_map(|e| e.region)
         })
@@ -2253,7 +2507,7 @@ pub(crate) fn resolve(
 enum Stored {
     Identified,
     Unknown,
-    /// Not stored; a row of an earlier scan is removed.
+    /// Not stored; a row of an earlier scan is removed, unless a machine with CDs is the cause.
     Unclassified,
 }
 
@@ -2272,8 +2526,13 @@ fn store(
     existing: Option<&Existing>,
 ) -> Result<Stored, LibraryError> {
     let Some((id, pinned)) = resolve(conn, names, analysis)? else {
-        conn.execute("DELETE FROM game WHERE path = ?1", [&found.key])
-            .map_err(db_error)?;
+        // The folder of a machine with CDs never costs a stored game, even through the images of a playlist.
+        let in_machine =
+            |image: &String| cd_machine(cat, &entry_folders(found, Path::new(image))).is_some();
+        if !(is_playlist(found) && found.media.iter().any(in_machine)) {
+            conn.execute("DELETE FROM game WHERE path = ?1", [&found.key])
+                .map_err(db_error)?;
+        }
         return Ok(Stored::Unclassified);
     };
     let zip_media = analysis.zip_disks && found.media.is_empty();
@@ -2833,7 +3092,14 @@ pub(crate) fn row_is_frozen(
     let Some(system) = cat.system(system) else {
         return true;
     };
-    cat.is_conflicted(&system.id) && !accepts_row(system, path, entry, is_dir)
+    // A machine with CDs takes nothing outside its folder: such a row is the other half's, whatever its extension.
+    let outside = || {
+        let folders = Path::new(path).parent().map(Path::components);
+        !folders.is_some_and(|mut f| f.any(|c| c.as_os_str() == system.id.as_str()))
+    };
+    cat.is_conflicted(&system.id)
+        && (!accepts_row(system, path, entry, is_dir)
+            || (system.is_custom() && system.disc && outside()))
 }
 
 /// Whether `system` would have attributed the stored row (path, recorded zip entry, game folder) to itself, read
@@ -2920,8 +3186,9 @@ fn run_scan(
         }
     }
 
-    resolve_media(cat, &mut found, &mut seen, &mut report);
     let mut existing = load_existing(conn)?;
+    keep_other_systems(cat, &existing, &mut found);
+    resolve_media(cat, &mut found, &mut seen, &mut report);
     // Rows of a system absent from the snapshot (definition retired, in error or unreadable, official masked) are
     // neither modified nor purged, whatever the files say (ADR 0025 §13): they are out of this scan altogether.
     // Same for the rows of an id in conflict that the active system does not accept (see `is_frozen`).
@@ -2981,7 +3248,9 @@ fn run_scan(
                 && let Some(system) = cat.system(&o.system).filter(|s| s.disc)
             {
                 let probe = f.media.first().map_or(f.path.as_path(), Path::new);
-                if let Some(region) = region_of_row(probe, &o.title, discs.get(&system.id)) {
+                if let Some(region) =
+                    region_of_row(probe, &o.title, discs.get(&system.id), system.is_custom())
+                {
                     regions.push((o.id, region.key()));
                 }
             }
@@ -3001,7 +3270,9 @@ fn run_scan(
             }
         } else {
             // No transaction is open here: a slow read never holds the write lock.
-            match analyze_in(cat, f, options.max_file_size, cancel, &discs, decode) {
+            let stored = old.filter(|o| o.same_file(f)).map(|o| o.system.as_str());
+            let max = options.max_file_size;
+            match analyze_stored(cat, f, max, cancel, &discs, decode, stored) {
                 Ok(analysis) => {
                     if analysis.hashes.is_some() {
                         state.hashed += 1;
@@ -3014,7 +3285,10 @@ fn run_scan(
                 }
                 Err(Failure::Unclassified | Failure::UnknownDisc) => {
                     unclassified.push((index, f.path.clone()));
-                    seen.remove(&f.key);
+                    // The folder of a machine with CDs never costs a stored game.
+                    if old.is_none() || cd_machine(cat, &f.folders).is_none() {
+                        seen.remove(&f.key);
+                    }
                 }
                 Err(Failure::MixedArchive) => {
                     report.ignored_mixed_archives += 1;
@@ -3141,15 +3415,29 @@ fn run_scan(
     for heir in &heirs {
         orphan_covers.extend(give_data(&tx, heir.old, heir.new)?);
     }
+    // Discs that were games of their own before a machine with CDs grouped them: disc => first disc.
+    let grouped: HashMap<&String, &String> = found
+        .iter()
+        .filter(|f| !is_playlist(f) && cd_machine(cat, &f.folders).is_some())
+        .flat_map(|f| f.media.iter().skip(1).map(move |disc| (disc, &f.key)))
+        .collect();
     for (path, old) in existing.iter().filter(|_| !prudent) {
         if seen.contains(path) || kept_rows(path) || moved.contains_key(&old.id) {
             continue;
+        }
+        let mut given = merged.contains(&old.id);
+        if !given && let Some(first) = grouped.get(path) {
+            let first = load_twins(&tx, std::slice::from_ref(*first))?;
+            if let Some(first) = first.first() {
+                orphan_covers.extend(give_data(&tx, old.id, first.id)?);
+                given = true;
+            }
         }
         let deleted = tx
             .execute("DELETE FROM game WHERE id = ?1", [old.id])
             .map_err(db_error)? as u64;
         // A row whose data went to its twin is a move, not a removal.
-        if merged.contains(&old.id) {
+        if given {
             report.moved += deleted;
         } else {
             report.removed += deleted;
@@ -4028,6 +4316,33 @@ mod tests {
                 )
                 .is_ok()
             );
+        }
+
+        #[test]
+        fn the_track_of_a_machine_with_cds_can_be_cancelled_while_it_is_read() {
+            let tmp = tempfile::tempdir().unwrap();
+            let data = vec![7u8; 3 * 2352];
+            write(&tmp.path().join("t.bin"), &data);
+            let text = b"FILE \"t.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n\
+                         TRACK 02 MODE1/2352\nINDEX 01 00:00:01\n";
+            let cue = tmp.path().join("G.cue");
+            write(&cue, text);
+            let mut lib = Library::open_in_memory().unwrap();
+            let slice = &data[2352..];
+            let crc = crc32fast::hash(slice);
+            let listed = entry("Real (Japan)", slice.len() as u64, crc, None);
+            // The set of any system will do.
+            import(&mut lib, "megacd", vec![listed]);
+            let index = DiscIndex::load(&lib.conn).unwrap();
+            let facts = |cancel: bool| {
+                let cancel = AtomicBool::new(cancel);
+                let set = index.get("megacd");
+                custom_disc_facts(&cue, "cue", "G", set, MAX_HASH_SIZE, &cancel)
+            };
+            let (matched, _) = facts(false).ok().unwrap();
+            let real = ("Real (Japan)".to_owned(), Identification::Crc32Size);
+            assert_eq!(matched, Some(real));
+            assert!(matches!(facts(true), Err(Failure::Cancelled)));
         }
 
         #[test]
