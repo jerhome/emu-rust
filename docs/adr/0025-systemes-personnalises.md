@@ -4,7 +4,7 @@ Statut : **accepté, amendé pour la fusion le 2026-11-25**, puis **le 2026-11-2
 base, journal version 2 : « Amendement du 2026-11-26 » ci-dessous) et **le 2026-11-27** (textes de PD1, fusion des
 données au scan, essai à blanc : « Amendement du 2026-11-27 »), puis **le 2026-11-27, lot PC1** (table des ids :
 « Amendement du 2026-11-27 (PC1) ») et **lot PU2** (lancement : « Amendement du 2026-11-27 (PU2) ») et **le 2026-12-25** (8.5 et 8.6 échangées : « Amendement du 2026-12-25 ») ; les
-amendements **priment**. Historique :
+amendements **priment**. Amendement du **2026-12-26** (8.4, machines à CD) : **accepté**. Historique :
 accepté le 2026-11-25 par l'utilisateur, sur la ligne PC (`wip-7.1`), après la revue indépendante et quatre relectures courtes ;
 réponses aux questions 8.0 et R1-R3 dans `docs/questions-ouvertes.md`).
 Périmètre : `docs/specs/v7.1-v8.0-utilisateur.md` §8.0 et feuille de route (ligne 8.0) ; étude
@@ -21,6 +21,27 @@ manuels, `.info`, BIOS), 0014 (catalogue, DAT, jaquettes), 0022 (pas de processu
 `emu-ui`, qui a déjà `toml`). Les systèmes personnalisés n'ajoutent aucune migration de `library.sqlite` ; la 8.0
 passe pourtant en v8 pour la marque de scan (amendement du 2026-11-26).** `unsafe` nouveau : `emu-libretro` (copie
 de deux structures C) et `emu-runtime` (`SetErrorMode` sous Windows, §5). Aucun hôte réseau nouveau.
+
+## Amendement du 2026-12-26 (8.4) — machines à CD, export et import
+
+Statut : **accepté le 2026-12-26 par l'utilisateur**. Décisions : `docs/specs/v8.4-cd-grill.md` (Q1 à Q19). Contrat et découpage :
+`docs/design/v8.4-cd.md`. Prime sur les §2, §5, §6, §9 et §12.
+
+- **Format 2** (§2) : une définition de machine à CD, extensions prises dans `cue`, `chd`, `iso`, `dat` = `redump` ou
+  vide. Les cartouches gardent le format 1, mêmes octets. Une définition n'est jamais des deux sortes ; un core mixte en
+  donne deux. Une 8.3 refuse le format 2 par son message existant. Aucune migration de la base.
+- **Reconnaissance** : seulement sous `roms/<id>/`, par taille et CRC32 de la première **piste de données** du `.cue`,
+  puis par le nom ; `.chd` et `.iso` par le nom. Pas de numéro de série. Les systèmes officiels gardent leur règle.
+- **Essai à blanc** (§5) : un CD est lu **en place**, sans copie, comme au vrai lancement. Les autres jeux sont toujours
+  copiés. Un CD archivé est d'abord extrait.
+- **BIOS** (§6) : pour une machine à CD, avertissement si **aucun** des fichiers annoncés n'est présent, même
+  facultatifs ; pour le CD32 et le CDTV, seuls leurs propres Kickstarts comptent.
+- **Modèle CD32 ou CDTV** imposé au lancement sous `puae` et `puae2021`, au-dessus du réglage du core, en dessous de
+  celui du jeu ; jamais écrit.
+- **Ajout** (§9) : le palier `disc` n'est plus un refus ; les machines déjà prises en charge ne sont plus montrées.
+- **Export et import** (Q15 de la 8.0) : un fichier par machine (définition, touches, options du core), traité comme une
+  donnée non fiable ; rien n'est écrit avant la dernière réponse. Dernier lot, retirable.
+- **Effet sur les systèmes livrés** (§14) : aucun. Graphe des crates, dépendances et hôtes réseau inchangés.
 
 ## Amendement du 2026-12-25 — 8.5 et 8.6 échangées
 
