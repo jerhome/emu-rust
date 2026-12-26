@@ -1,6 +1,7 @@
 //! Arcade games (design v8.5): the cores whose list emu-rust reads, and these lists.
 
 pub(crate) mod check;
+pub(crate) mod files;
 mod list;
 
 pub use list::ArcadeList;

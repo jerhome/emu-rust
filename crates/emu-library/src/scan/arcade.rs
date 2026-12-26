@@ -6,22 +6,9 @@ use std::rc::Rc;
 use super::*;
 use crate::ArcadeCheck;
 use crate::arcade::check::{Content, check};
-use crate::arcade::{ARCADE_SOURCES, ArcadeList, ArcadeSource};
-use crate::archive::EntryAccess;
+use crate::arcade::files::{Lists, in_folder, load_lists, read_header};
+use crate::arcade::{ArcadeList, ArcadeSource};
 use crate::db::load_arcade_checks;
-
-/// Whether the folders of a file give it to the arcade machine: the first folder below the root named after a system
-/// decides, then the root itself. Under a root named after another system, never.
-fn in_folder(cat: &Catalog, folders: &[String]) -> bool {
-    let Some((root, below)) = folders.split_first() else {
-        return false;
-    };
-    let is_system = |name: &String| cat.system(name).is_some();
-    if root != ARCADE_ID && is_system(root) {
-        return false;
-    }
-    below.iter().find(|name| is_system(name)).unwrap_or(root) == ARCADE_ID
-}
 
 /// The archives of the arcade folder.
 #[derive(Default)]
@@ -69,31 +56,6 @@ fn known_by_content(old: &Existing, found: &Found) -> bool {
             "sha1" | "crc32_size" | "serial"
         )
         && old.file_size == to_i64(found.file_size)
-}
-
-type Lists = Vec<(&'static ArcadeSource, ArcadeList)>;
-
-/// A missing list is not an error; a list that cannot be used is one, and the scan goes on without it.
-fn load_lists(dir: Option<&Path>, report: &mut ScanReport) -> Lists {
-    let mut lists = Vec::new();
-    for source in ARCADE_SOURCES {
-        let Some(path) = dir.map(|d| d.join(format!("{}.xml", source.core))) else {
-            break;
-        };
-        match ArcadeList::load(&path) {
-            Ok(list) => lists.push((source, list)),
-            Err(LibraryError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => {
-                let message = match e {
-                    LibraryError::ArcadeList { message, .. } => message,
-                    other => hash_error_message(&other),
-                };
-                tracing::warn!("cannot use the arcade list {}: {message}", path.display());
-                report.errors.push((path, message));
-            }
-        }
-    }
-    lists
 }
 
 /// Archives by their name without extension, in lower case.
@@ -213,30 +175,6 @@ fn opens(source: &ArcadeSource, path: &Path) -> bool {
     source.reads_7z || format_of(path) != Some(Format::SevenZ)
 }
 
-/// `Err`: the message to report. Nothing is decompressed.
-fn read_header(path: &Path, cancel: &AtomicBool) -> Result<Content, String> {
-    let format = format_of(path).ok_or_else(|| NO_GAME.to_owned())?;
-    let archive =
-        ArchiveReader::open(path, format, u64::MAX, cancel).map_err(|fault| fault.message())?;
-    let mut content = Content {
-        files: HashSet::new(),
-        readable: true,
-        whole: true,
-    };
-    for file in archive.entries.iter().map(|e| &e.info) {
-        if !file.is_file || file.size == 0 {
-            continue;
-        }
-        match file.crc32 {
-            Some(crc32) if file.access == EntryAccess::Readable => {
-                content.files.insert((crc32, file.size));
-            }
-            _ => content.whole = false,
-        }
-    }
-    Ok(content)
-}
-
 struct Row<'f> {
     found: &'f Found,
     title: String,
@@ -314,7 +252,16 @@ impl Pass<'_> {
         if files.archives.is_empty() {
             return Ok(out);
         }
-        let lists = load_lists(self.options.arcade_lists.as_deref(), self.report);
+        let folder = self.options.arcade_lists.as_deref();
+        let (lists, refused) = folder.map(load_lists).unwrap_or_default();
+        for (path, e) in refused {
+            let message = match e {
+                LibraryError::ArcadeList { message, .. } => message,
+                other => hash_error_message(&other),
+            };
+            tracing::warn!("cannot use the arcade list {}: {message}", path.display());
+            self.report.errors.push((path, message));
+        }
         let mut archives = Archives::new(files, &lists, self.options, self.cancel);
         let mut pending = Vec::new();
         let mut last_emit: Option<Instant> = None;

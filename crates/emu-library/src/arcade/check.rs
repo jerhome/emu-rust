@@ -109,6 +109,18 @@ fn parents_of<'l>(
     parents
 }
 
+/// The files a game asks for that none of its parents has: those that tell its archive from any other.
+pub(crate) fn own_files(list: &ArcadeList, name: &str, entry: &Entry) -> Vec<FileKey> {
+    let parents = parents_of(list, name, entry, &mut |_| Vec::new());
+    let undescribed = parents.iter().any(|p| p.entry.is_none());
+    let files = list.files(entry).iter();
+    files
+        .filter(|f| !f.revision && !(undescribed && f.merged))
+        .map(|f| f.key)
+        .filter(|key| !parents.iter().any(|p| p.files.contains(key)))
+        .collect()
+}
+
 fn compare(
     list: &ArcadeList,
     source: &ArcadeSource,
