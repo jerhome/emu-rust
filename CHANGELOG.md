@@ -30,7 +30,7 @@ corrections ci-dessous viennent de cet essai. La base de la bibliothèque reste 
 - **Ajouter un système non testé** : la recherche trouve une machine d'après chaque mot tapé, dans n'importe quel ordre
   (« Amiga CD32 » ne donnait rien).
 - **BIOS Neo Geo CD** : reconnus et vérifiés à l'import. Ceux qui ont été importés « non vérifiés » le deviennent sans nouvel
-  import.
+  import ; un mauvais fichier importé de cette façon est maintenant signalé avec une « empreinte inattendue ».
 - **Journal** : il n'annonce plus le BIOS libre AROS pour un jeu CD32 lancé avec son vrai Kickstart.
 
 ### Limites connues

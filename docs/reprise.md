@@ -34,6 +34,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
     core préféré n'est pas dans la définition ; `.dat.new` laissé par un arrêt brutal, écrasé à la recherche suivante ;
   - Kickstart CD32 combiné (1 Mio) absent de `firmware.toml` : « empreinte inattendue » possible ;
   - mauvais BIOS Neo Geo CD : l'empreinte n'est pas affichée (`FirmwareState::WrongHash` ne porte que le md5) ;
+  - relecture finale : commentaire de `FirmwareSpec.hash` à corriger (`cores/info.rs:179`) ; la ligne de commande dit « wrong hash »,
+    l'interface « unexpected hash » (`cores_cli.rs:155`) ;
   - tests encore longs : `sevenz_scan.rs` (30 s), `two_processes.rs` (14 s), `prepare_mock.rs` (10 s).
 
 ## État au 2026-12-26 — 8.3.0 publiée (#24, #29, #30)
