@@ -11,6 +11,7 @@ use emu_runtime::{
 };
 
 use crate::lang::Tr;
+use crate::launch_firmware::is_added_disc_machine;
 
 /// What to boot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,11 +316,19 @@ pub(crate) fn plan_disc_launch(
 
 /// `spec` with the file of the game in the library instead of the discs, when these start with another one (the disc
 /// chosen at the launch): the identity, hence the saves and the options, comes from the first file of a set and has to
-/// be the same whatever the disc. `None`: `spec` already names the game.
+/// be the same whatever the disc. `None`: `spec` already names the game. Always `None` when `database` (library key) is
+/// not a machine with CDs added by the user: the games of the official systems keep their identity.
 pub(crate) fn spec_naming_the_game(
+    database: Option<&str>,
     spec: Option<&ContentSpec>,
     content: &GameContent,
 ) -> Option<ContentSpec> {
+    let system = emu_library::systems()
+        .iter()
+        .find(|s| Some(s.core_key()) == database);
+    if !system.is_some_and(is_added_disc_machine) {
+        return None;
+    }
     let (Some(ContentSpec::Media { set, rules }), Some(game)) = (spec, content.first()) else {
         return None;
     };
@@ -365,7 +374,7 @@ pub(crate) fn disc_change(
 
 /// [`plan_disc_launch`] for a machine with CDs added by the user: how the discs reach the core depends on its
 /// [`DiscChange`]. The user's `.m3u` is given as it is to a core that reads one, and replaced by its discs for the
-/// others.
+/// others; with an archive in it, it is refused to all of them.
 pub(crate) fn plan_added_disc_launch(
     game: &emu_library::Game,
     extracted: Option<&ExtractedDisc>,
@@ -376,6 +385,9 @@ pub(crate) fn plan_added_disc_launch(
     let spec = plan_disc_launch(game, extracted, core, prefs)?;
     let change = disc_change(prefs, core, info);
     let playlist = is_m3u(&game.path);
+    if playlist && game.media.iter().any(|d| has_zip_ext(d) || has_7z_ext(d)) {
+        return Err(LaunchRefusal::ArchivedDisc);
+    }
     let one_file = match &spec {
         ContentSpec::File(_) => !playlist || change == DiscChange::Playlist,
         ContentSpec::Media { .. } => false,
@@ -383,9 +395,6 @@ pub(crate) fn plan_added_disc_launch(
     };
     if one_file || game.media.is_empty() {
         return Ok(spec);
-    }
-    if playlist && game.media.iter().any(|d| has_zip_ext(d) || has_7z_ext(d)) {
-        return Err(LaunchRefusal::ArchivedDisc);
     }
     let mut rules = MediaRules::new(MediaPolicy::Direct);
     rules.media_direct = prefs.media_direct(core);
@@ -1066,9 +1075,10 @@ mod tests {
         assert_eq!(change("acme", None), DiscChange::AskAtLaunch);
     }
 
-    /// The discs a playlist lists are given in place: an archive among them would reach the core as it is.
+    /// The scan puts such a playlist in the machine as soon as it lists one CD. Its discs are given in place: the archive
+    /// would reach the core as it is.
     #[test]
-    fn a_playlist_of_archives_is_refused_to_a_core_that_reads_none() {
+    fn a_playlist_with_an_archive_is_refused_whatever_the_core() {
         let prefs = CorePreferences::builtin();
         let core = CoreId::new("acme").unwrap();
         let game = disc_game("/g/Dune.m3u", &["/g/a.zip", "/g/b.cue"], None);
@@ -1076,6 +1086,15 @@ mod tests {
             plan_added_disc_launch(&game, None, &core, &prefs, None),
             Err(LaunchRefusal::ArchivedDisc)
         );
+        let text = "display_name = \"X\"\nsupported_extensions = \"cue|m3u\"\n";
+        let info = emu_assets::cores::parse_info(core.clone(), text).unwrap();
+        for media in [["/g/a.zip", "/g/b.cue"], ["/g/a.cue", "/g/b.7z"]] {
+            let game = disc_game("/g/Dune.m3u", &media, None);
+            assert_eq!(
+                plan_added_disc_launch(&game, None, &core, &prefs, Some(&info)),
+                Err(LaunchRefusal::ArchivedDisc)
+            );
+        }
     }
 
     #[test]

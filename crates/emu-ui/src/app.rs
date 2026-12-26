@@ -619,8 +619,11 @@ impl App {
         let (prepared, resolved) = match prepared {
             Some(game) => (Some(game.launch), game.resolved),
             None => {
-                let naming =
-                    crate::content::spec_naming_the_game(options.spec.as_ref(), &options.content);
+                let naming = crate::content::spec_naming_the_game(
+                    options.game_system.as_deref(),
+                    options.spec.as_ref(),
+                    &options.content,
+                );
                 let mut resolved = resolve_launch(&ContentInput {
                     spec: naming.as_ref().or(options.spec.as_ref()),
                     ..ContentInput::from(&options)

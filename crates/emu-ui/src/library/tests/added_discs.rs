@@ -422,3 +422,115 @@ fn a_core_without_the_announced_interface_asks_for_the_disc() {
     let alone = t.choose(1);
     assert!(!t.h.ui.ask_disc_after(&alone, &error));
 }
+
+/// The texts of the window, in this language.
+fn shown(t: &mut Table, lang: Lang) -> String {
+    fn collect(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => *out += &format!("{}\n", t.galley.text()),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    t.h.ui.config.ui.language = Some(lang);
+    let mut out = String::new();
+    // The first frame of a window only measures it.
+    for _ in 0..2 {
+        let raw = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            focused: true,
+            ..RawInput::default()
+        };
+        let ui = &mut t.h.ui;
+        let mut run = t.h.ctx.run_ui(raw, |root| {
+            ui.show(root);
+        });
+        run.textures_delta.clear();
+        out.clear();
+        run.shapes.iter().for_each(|s| collect(&s.shape, &mut out));
+    }
+    out
+}
+
+/// A core that changes discs may refuse a damaged one: the window says what happened, not that it cannot. « Annuler »
+/// then ends the launch as any failure does, even when the game was being started again.
+#[test]
+fn a_disc_refused_by_the_core_is_explained_and_can_be_given_up() {
+    if !in_child(
+        "a_disc_refused_by_the_core_is_explained_and_can_be_given_up",
+        Discs::Changed,
+    ) {
+        return;
+    }
+    let mut t = table("supported_extensions = \"cue|chd|iso\"\ndisk_control = \"true\"");
+    t.cd("Game (Disc 1)");
+    t.cd("Game (Disc 2)");
+    t.scan();
+    let request = t.play().expect("launched");
+    // « Relancer »: the core is still the one of the running game.
+    t.h.ui.game_started(&request);
+    let refused = emu_runtime::LibretroError::DiskControlFailed("replace_image_index");
+    let error = crate::UiError::Runtime(refused.into());
+    assert!(t.h.ui.ask_disc_after(&request, &error));
+    for (lang, why, cannot) in [
+        (
+            Lang::Fr,
+            "Le core n'a pas accepté tous les disques du jeu. Cause : ",
+            "ne sait pas changer",
+        ),
+        (
+            Lang::En,
+            "The core did not accept all the discs of the game. Cause: ",
+            "cannot change",
+        ),
+    ] {
+        let text = shown(&mut t, lang);
+        assert!(text.contains(why), "{text}");
+        assert!(text.contains("replace_image_index"), "{text}");
+        assert!(!text.contains(cannot), "{text}");
+    }
+    t.h.key(Key::Escape);
+    assert!(t.h.ui.dialog.is_none());
+    assert!(t.h.ui.cores.in_use().is_none());
+}
+
+/// Only the machines added by the user name a game after its file: an official one keeps the identity of 8.3.0, the
+/// first image it is given.
+#[test]
+fn an_official_game_keeps_the_identity_of_its_first_image() {
+    if !in_child(
+        "an_official_game_keeps_the_identity_of_its_first_image",
+        Discs::Changed,
+    ) {
+        return;
+    }
+    let t = table("supported_extensions = \"cue\"");
+    let core = format!("genesis_plus_gx_libretro{}", std::env::consts::DLL_SUFFIX);
+    let core = t.dirs.cores.join(core);
+    std::fs::copy(mock_core::build(mock_core::Variant::NeedFullpath), &core).unwrap();
+    let first = t.cd("Game (Disc 1)");
+    let listed = t.cd("Listed");
+    let start = |content: &Path| {
+        let spec = emu_runtime::ContentSpec::Media {
+            set: emu_runtime::MediaSet {
+                name: "Game".into(),
+                images: vec![first.clone()],
+                playlist: None,
+                launch: None,
+            },
+            rules: emu_runtime::MediaRules::new(emu_runtime::MediaPolicy::Direct),
+        };
+        let options = LaunchOptions {
+            computer: false,
+            game_system: Some("Sega - Mega-CD - Sega CD".into()),
+            spec: Some(spec),
+            ..options(&t.dirs, &core, content)
+        };
+        build(options, None).emulator().game_name().to_owned()
+    };
+    assert_eq!(start(&first), "Game");
+    assert_eq!(start(&listed), "Game");
+}
