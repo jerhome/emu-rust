@@ -131,7 +131,15 @@ jobs:
           avail=$(df -Pk /dev/shm | awk 'NR == 2 { print $4 }')
           if [[ ${avail:-0} -ge 2097152 ]] && ! findmnt -no OPTIONS /dev/shm | grep -qw noexec \
               && dir=$(mktemp -d /dev/shm/emu-tests.XXXXXX); then
-            trap 'df -h /dev/shm; rm -rf "$dir"' EXIT
+            # Cleaning up never changes the result of the step; some tests leave read-only directories behind.
+            cleanup() {
+              local status=$?
+              df -h /dev/shm || true
+              chmod -R u+rwX "$dir" || true
+              rm -rf "$dir" || echo "::warning::could not remove $dir"
+              exit "$status"
+            }
+            trap cleanup EXIT
             export TMPDIR=$dir
           else
             echo "::warning::/dev/shm unusable or under 2 GiB free: temporary files stay on disk"
