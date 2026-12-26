@@ -114,3 +114,10 @@ Termes employés dans l'interface anglaise :
 | Piste de données | La piste d'un CD qui contient le programme du jeu ; les autres sont de la musique. C'est souvent la première, mais la deuxième sur PC Engine CD. Son empreinte sert à reconnaître le CD. |
 | Définition | La description d'un système personnalisé : nom, dossier, extensions, cores, sources de reconnaissance. Ni jeu, ni core, ni BIOS. |
 | Export / import | Le passage d'un système personnalisé d'un poste à l'autre, par un fichier : sa définition, les touches et les options de son core. |
+
+## Arcade (8.5)
+
+| Terme | Sens |
+| --- | --- |
+| Liste d'arcade | La liste des jeux qu'un core d'arcade connaît : pour chaque nom de `.zip`, le titre, les fichiers attendus, le jeu parent et le BIOS requis. Chaque core a la sienne. |
+| Jeu parent / variante | Le parent est la version de référence d'un jeu d'arcade ; une variante (autre région, révision, copie) peut avoir besoin des fichiers du parent pour démarrer. |
