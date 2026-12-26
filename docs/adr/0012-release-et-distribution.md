@@ -1,6 +1,14 @@
 # ADR 0012 — Release et distribution des binaires
 
-Statut : accepté (2026-11-19)
+Statut : accepté (2026-11-19), amendé le 2026-12-26 (points 4 et 6)
+
+## Amendement du 2026-12-26 (rétro de la 8.4.0-rc.1, décisions de l'utilisateur)
+
+- **Point 4** : une **préversion** est publiée dès que les trois paquets sont prêts, sans attendre l'image Docker ; une version
+  finale l'attend toujours. Une version complète déjà publiée n'est jamais remplacée (`scripts/publish-release.sh`).
+- **Point 6** : l'application finale est construite et contrôlée seulement par `release.yml` ; un essai à blanc (`dry_run`)
+  précède chaque tag. macOS et Windows ont trois jobs parallèles dans `ci.yml`. Sur `main`, les tests ne sont pas relancés si
+  l'arbre git est identique à celui d'une CI entièrement verte d'une branche `wip-*`, de moins de 7 jours.
 
 ## Contexte
 

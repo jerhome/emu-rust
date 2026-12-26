@@ -342,7 +342,8 @@ pub(crate) fn table_variant(
 }
 
 /// The pre-launch check of `core` for a game whose first file is `first_file` (`None`: no game). `None`: the core
-/// has neither a table nor a built-in ROM (the 1.0 `.info` check applies), or the table is invalid (logged).
+/// has neither a table nor a built-in ROM (the 1.0 `.info` check applies), the game is one of an added machine with
+/// CDs, or the table is invalid (logged).
 pub(crate) fn check_launch_firmware(
     system_dir: &Path,
     prefs: &CorePreferences,
@@ -353,6 +354,11 @@ pub(crate) fn check_launch_firmware(
     game: &BTreeMap<String, String>,
 ) -> Option<LaunchFirmware> {
     let system = firmware_system_for(prefs, core, facts.database)?;
+    // Its BIOS files are those of the `.info`: without a table, puae's built-in ROM would be reported (AROS) while
+    // the core loads the Kickstart of the CD32.
+    if is_added_disc_database(&system) {
+        return None;
+    }
     let kind = prefs.required_firmware(core, &system).map(|r| r.variant);
     let variant = table_variant(prefs, core, kind, first_file, facts.region, global, game);
     let variant_known = kind != Some(FirmwareVariant::Region) || variant.is_some();

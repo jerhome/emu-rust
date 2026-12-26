@@ -10,6 +10,7 @@ pub(crate) mod test_dir;
 
 mod bzip2_fuzz;
 
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use sevenz::Method;
@@ -110,7 +111,7 @@ fn entries_without_a_block_are_refused() {
     }
 }
 
-/// Runs `f` with that time to list; the slow archive needs about a second.
+/// Runs `f` with that time to list; the slow archive needs hundreds of milliseconds.
 fn with_list_time<T>(time: Duration, f: impl FnOnce() -> T) -> T {
     test_point::LIST_TIME.set(time);
     let result = f();
@@ -120,6 +121,15 @@ fn with_list_time<T>(time: Duration, f: impl FnOnce() -> T) -> T {
 
 const SHORT: Duration = Duration::from_millis(10);
 const ENDLESS: Duration = Duration::from_secs(3600);
+
+/// Built once, two tests use it. The long name is cut from 16 to 8 KiB of units: listing it still takes hundreds
+/// of milliseconds, far above [`SHORT`].
+static SLOW_BYTES: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut archive = sevenz::slow_header("a.md", b"synthetic");
+    let noise = archive.entries.last_mut().unwrap();
+    noise.name.truncate(8 * 1024);
+    archive.build()
+});
 
 struct Slow {
     _tmp: TestDir,
@@ -132,7 +142,7 @@ fn slow() -> Slow {
     let roms = tmp.path().join("roms");
     std::fs::create_dir(&roms).unwrap();
     let path = roms.join("b.7z");
-    std::fs::write(&path, sevenz::slow_header("a.md", b"synthetic").build()).unwrap();
+    std::fs::write(&path, &*SLOW_BYTES).unwrap();
     for name in ["a.md", "c.md"] {
         std::fs::write(roms.join(name), name).unwrap();
     }

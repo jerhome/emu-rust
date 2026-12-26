@@ -164,7 +164,15 @@ mod tests {
     fn the_oldest_entries_are_dropped_beyond_the_bound() {
         let dir = tempfile::tempdir().unwrap();
         let mut log = DryRunLog::load(dir.path());
-        for i in 0..=MAX_ENTRIES {
+        // Filled in memory: each `record` writes the whole file to the disk.
+        log.entries = (0..MAX_ENTRIES - 1)
+            .map(|i| Entry {
+                key: key(&format!("g{i}"), "1"),
+                unix: i as u64,
+            })
+            .collect();
+        for i in [MAX_ENTRIES - 1, MAX_ENTRIES] {
+            assert!(log.passed(&key("g0", "1")), "kept up to the bound");
             log.record(key(&format!("g{i}"), "1"), i as u64).unwrap();
         }
         assert_eq!(log.len(), MAX_ENTRIES);

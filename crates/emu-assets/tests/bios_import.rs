@@ -8,8 +8,12 @@ use emu_assets::bios::{
     BiosError, FirmwareCatalogue, Identification, MANIFEST_FILE_NAME, MAX_FIRMWARE_BYTES,
     ReplacePolicy, TargetState, identify_firmware, import_firmware, target_state,
 };
-use emu_assets::cores::{CoreId, KnownFirmware, parse_info};
+use emu_assets::cores::{
+    CoreId, CoreInfo, FirmwareState, KnownFirmware, check_firmware, firmware_advice_from_info,
+    parse_info,
+};
 use md5::Md5;
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 const KICK: &[u8] = b"fake kickstart 1.3 image";
@@ -437,4 +441,109 @@ fn parse_hex(s: &str) -> [u8; 16] {
         *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap();
     }
     out
+}
+
+// Notes giving sha1 instead of md5 (the `neocd` `.info`). Made-up contents and lines.
+
+const CD_BIOS: &[u8] = b"fake neo geo cd bios";
+
+fn sha1_of(data: &[u8]) -> String {
+    hex(&Sha1::digest(data))
+}
+
+/// `neocd/a.rom` and `neocd/b.rom` are one content; `neocd/c.rom` is another; `md5.rom` keeps an md5.
+fn sha1_info() -> CoreInfo {
+    let text = format!(
+        "firmware0_path = \"neocd/a.rom\"\nfirmware1_path = \"neocd/b.rom\"\n\
+         firmware2_path = \"neocd/c.rom\"\nfirmware3_path = \"md5.rom\"\n\
+         firmware0_opt = \"true\"\n\
+         notes = \"(!) neocd/a.rom (sha1): {0}|(!) neocd/b.rom (sha1): {1}|(!) neocd/c.rom (sha1): {2}|\
+         (!) md5.rom (md5): {3}\"\n",
+        sha1_of(CD_BIOS),
+        sha1_of(CD_BIOS).to_uppercase(),
+        sha1_of(b"another bios"),
+        hex(&md5_of(b"md5 bios")),
+    );
+    parse_info(CoreId::new("neocd").unwrap(), &text).unwrap()
+}
+
+fn sha1_catalogue() -> FirmwareCatalogue {
+    let info = sha1_info();
+    FirmwareCatalogue::build(&KnownFirmware::default(), &[(info.id.clone(), info)], &[])
+}
+
+fn states(system: &Path) -> Vec<(String, FirmwareState)> {
+    check_firmware(system, &sha1_info(), &KnownFirmware::default(), &[])
+        .into_iter()
+        .map(|s| (s.spec.path, s.state))
+        .collect()
+}
+
+#[test]
+fn a_file_known_by_sha1_is_installed_under_every_name_and_verified() {
+    let tmp = tempfile::tempdir().unwrap();
+    let system = tmp.path().join("system");
+    let src = write(tmp.path(), "neocd.bin", CD_BIOS);
+    let (targets, md5) = known(identify_firmware(&src, &sha1_catalogue()).unwrap());
+    assert_eq!(targets, ["neocd/a.rom", "neocd/b.rom"]);
+    for name in &targets {
+        import_firmware(&system, &src, name, ReplacePolicy::Refuse, true).unwrap();
+        assert_eq!(
+            target_state(&system, name, &md5).unwrap(),
+            TargetState::Same
+        );
+    }
+    let found = states(&system);
+    assert_eq!(found[0], ("neocd/a.rom".into(), FirmwareState::Ok));
+    assert_eq!(found[1], ("neocd/b.rom".into(), FirmwareState::Ok));
+    assert_eq!(found[2], ("neocd/c.rom".into(), FirmwareState::Missing));
+}
+
+#[test]
+fn a_forced_import_is_verified_without_importing_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let system = tmp.path().join("system");
+    let src = write(tmp.path(), "neocd.bin", CD_BIOS);
+    import_firmware(&system, &src, "neocd/a.rom", ReplacePolicy::Refuse, false).unwrap();
+    assert_eq!(states(&system)[0].1, FirmwareState::Ok);
+}
+
+#[test]
+fn a_content_that_does_not_match_its_sha1_is_wrong_not_unverified() {
+    let tmp = tempfile::tempdir().unwrap();
+    let system = tmp.path().join("system");
+    write(&system, "neocd/a.rom", b"something else");
+    write(&system, "md5.rom", b"md5 bios");
+    let found = states(&system);
+    let md5 = md5_of(b"something else");
+    assert_eq!(found[0].1, FirmwareState::WrongHash { md5 });
+    assert_eq!(found[3].1, FirmwareState::Ok);
+    let advice = firmware_advice_from_info(
+        &CoreId::new("neocd").unwrap(),
+        &sha1_info(),
+        &[],
+        &system,
+        &KnownFirmware::default(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(advice.files.iter().any(|f| f.name == "neocd/a.rom"));
+    let src = write(tmp.path(), "x.bin", b"something else");
+    assert!(matches!(
+        identify_firmware(&src, &sha1_catalogue()).unwrap(),
+        Identification::Unknown { .. }
+    ));
+}
+
+#[test]
+fn a_malformed_sha1_is_no_reference() {
+    let info = parse_info(
+        CoreId::new("neocd").unwrap(),
+        "firmware0_path = \"a.rom\"\nnotes = \"(!) a.rom (sha1): d3293ebaaa7f4eb2a6766b68a0fb4609\"\n",
+    )
+    .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "a.rom", b"x");
+    let found = check_firmware(tmp.path(), &info, &KnownFirmware::default(), &[]);
+    assert_eq!(found[0].state, FirmwareState::Unverified);
 }

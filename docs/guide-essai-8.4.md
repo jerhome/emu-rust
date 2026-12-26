@@ -2,7 +2,8 @@
 
 Version à essayer : **8.4.0-rc.1**, sur le Mac.
 
-Empreinte SHA-256 du fichier téléchargé (Mac Intel) : à compléter à la publication de la rc.1.
+Empreinte SHA-256 du fichier téléchargé (Mac Intel) :
+`c6a196bd917238a42a0cce6f18bbc9cbe84d11d3f3de17a50374dc2239cd565d`.
 
 **Vérifier le build** : le bas de la fenêtre affiche `emu-rust 8.4.0-rc.1+<commit>`. Dans un terminal ouvert dans le
 dossier décompressé : `./emu-rust.app/Contents/MacOS/emu-rust --version`.
@@ -16,7 +17,8 @@ l'application : si l'écran affiche autre chose, notez le texte réel.
 
 - Fermez emu-rust, puis **copiez le dossier de données** ailleurs : `~/Library/Application Support/emu-rust`, sauf si
   vous en avez choisi un autre.
-- Préparez un jeu et son BIOS pour chaque machine, et une connexion Internet :
+- Jeux choisis pour cet essai : Rondo of Blood (PC Engine CD), Akira (Amiga CD32) et Metal Slug (Neo Geo CD).
+- Préparez chaque jeu et son BIOS, et une connexion Internet :
 
 | Machine | BIOS, au nom attendu par le core |
 | --- | --- |

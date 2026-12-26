@@ -79,7 +79,7 @@ pub(crate) fn installed_enhancements(
         .collect()
 }
 
-/// What the cores screen says about the file: present and verified / absent / unexpected md5 / unverifiable.
+/// What the cores screen says about the file: present and verified / absent / unexpected hash / unverifiable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HintState {
     Present,

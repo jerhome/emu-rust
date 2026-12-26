@@ -870,7 +870,7 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
                 if refusals >= RENAME_TRIES {
                     return Err(e);
                 }
-                std::thread::sleep(RENAME_PAUSE);
+                crash::pause(RENAME_PAUSE);
             }
             done => return done,
         }

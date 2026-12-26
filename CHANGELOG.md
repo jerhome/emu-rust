@@ -2,10 +2,11 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.4.0-rc.1] - 2026-12-26
+## [8.4.0] - 2026-12-26
 
-Machines à CD ajoutées (#25) : les systèmes non testés peuvent être des machines à CD. La base de la bibliothèque reste
-au schéma v8 (aucune migration).
+Machines à CD ajoutées (#25) : les systèmes non testés peuvent être des machines à CD. Essayée sur Mac en 8.4.0-rc.1
+avec un jeu PC Engine CD, un jeu Amiga CD32 et un jeu Neo Geo CD (guide d'essai : `docs/guide-essai-8.4.md`) ; les
+corrections ci-dessous viennent de cet essai. La base de la bibliothèque reste au schéma v8 (aucune migration).
 
 ### Ajouté
 
@@ -24,9 +25,21 @@ au schéma v8 (aucune migration).
 - Les machines déjà prises en charge ne sont plus proposées à l'ajout (liste, fiche et recherche).
 - Une définition de machine à CD a un format à part : une 8.3 la signale en erreur et laisse le fichier intact.
 
+### Corrigé depuis la 8.4.0-rc.1
+
+- **Ajouter un système non testé** : la recherche trouve une machine d'après chaque mot tapé, dans n'importe quel ordre
+  (« Amiga CD32 » ne donnait rien).
+- **BIOS Neo Geo CD** : reconnus et vérifiés à l'import. Ceux qui ont été importés « non vérifiés » le deviennent sans nouvel
+  import ; un mauvais fichier importé de cette façon est maintenant signalé avec une « empreinte inattendue ».
+- **Journal** : il n'annonce plus le BIOS libre AROS pour un jeu CD32 lancé avec son vrai Kickstart.
+
 ### Limites connues
 
 - **Export et import jamais essayés en vrai** : couverts par les tests automatiques seulement.
+- **Pas essayés non plus** : un jeu en plusieurs CD, un `.chd`, et les sauvegardes faites dans les jeux des trois machines.
+- **Neo Geo CD** : le core range les sauvegardes faites dans les jeux dans un seul fichier pour tous les jeux,
+  `system/neocd/neocd.srm`, hors du dossier des sauvegardes.
+- Un `rom.db` du core BlastEm d'une autre version est signalé avec une empreinte inattendue ; le jeu se lance quand même.
 - **Saturn, PC-FX, CD-i et CDTV non essayés.**
 - Une machine dont un seul système prend à la fois cartouches et CD reste à cartouches : ses CD sont ignorés.
 - Un `.chd`, le plus souvent un `.iso`, et une piste de plus de 512 Mio ne sont reconnus que par leur nom.

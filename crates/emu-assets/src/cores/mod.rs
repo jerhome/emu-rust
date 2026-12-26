@@ -22,8 +22,8 @@ pub use id::CoreId;
 pub use index::{BuildDate, MAX_INDEX_ENTRIES, RemoteCore, parse_index_extended};
 pub(crate) use info::is_safe_relative_path;
 pub use info::{
-    CoreInfo, FirmwareSpec, HwApi, HwApiKind, InfoError, MAX_INFO_SIZE, RenderNeed, parse_info,
-    parse_required_hw_api,
+    CoreInfo, FirmwareHash, FirmwareSpec, HwApi, HwApiKind, InfoError, MAX_INFO_SIZE, RenderNeed,
+    parse_info, parse_required_hw_api,
 };
 pub use manager::{
     BuildbotSource, CATALOG_MAX_AGE, CoreDirs, CoreError, CoreManager, CoreUpdate,

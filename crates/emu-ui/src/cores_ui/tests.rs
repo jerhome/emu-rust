@@ -617,12 +617,22 @@ fn the_states_of_a_bios_have_both_languages() {
     let hex = "ab".repeat(16);
     assert_eq!(
         text::required_problem(Lang::Fr, "a.rom", &wrong),
-        format!("a.rom : hash incorrect (md5 {hex})")
+        format!("a.rom : empreinte inattendue (md5 {hex})")
     );
     assert_eq!(
         text::required_problem(Lang::En, "a.rom", &wrong),
-        format!("a.rom: wrong hash (md5 {hex})")
+        format!("a.rom: unexpected hash (md5 {hex})")
     );
+    // Checked against a sha1: the md5 of the file has nothing to be compared with.
+    for (lang, said) in [
+        (Lang::Fr, "empreinte inattendue"),
+        (Lang::En, "unexpected hash"),
+    ] {
+        let line = text::firmware_detail_state(lang, "neocd.bin", &wrong, None, true);
+        assert_eq!(line, said);
+        let line = text::firmware_detail_state(lang, "neocd.bin", &wrong, None, false);
+        assert_eq!(line, format!("{said} (md5 {hex})"));
+    }
 }
 
 /// The name of the tab as drawn: with its signal, when it has one.

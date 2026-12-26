@@ -18,8 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use egui::{Button, Color32, RichText, ScrollArea, Ui};
 use emu_assets::cores::{
     BuildbotSource, CoreDirs, CoreError, CoreId, CoreInfo, CoreManager, CorePreferences,
-    FirmwareState, FirmwareStatus, InstalledCore, KnownFirmware, Origin, Platform, RemoteCatalog,
-    check_core_firmware,
+    FirmwareHash, FirmwareState, FirmwareStatus, InstalledCore, KnownFirmware, Origin, Platform,
+    RemoteCatalog, check_core_firmware,
 };
 use emu_assets::http::{HttpClient, HttpConfig, Progress};
 use emu_assets::jobs::{Job, JobEvent, Notify};
@@ -1416,9 +1416,12 @@ impl CoresUi {
                     .snapshot
                     .as_ref()
                     .and_then(|s| s.checks.ps1.get(&f.spec.path));
+                let sha1_only = matches!(f.spec.hash, Some(FirmwareHash::Sha1(_)))
+                    && matches!(f.state, FirmwareState::WrongHash { .. })
+                    && KnownFirmware::builtin().md5_for(&f.spec.path).is_empty();
                 ui.colored_label(
                     color,
-                    text::firmware_detail_state(l, &f.spec.path, &f.state, seen),
+                    text::firmware_detail_state(l, &f.spec.path, &f.state, seen, sha1_only),
                 );
                 if !matches!(f.state, FirmwareState::Ok)
                     && ui.small_button(text::IMPORT_ONE.get(l)).clicked()

@@ -82,7 +82,7 @@ tests **ciblés** → relecture par `reviewer` → corrections, puis tests du cr
 Un agent ne modifie jamais un crate hors de son périmètre : il décrit le besoin dans son résumé final.
 Les agents communiquent via des résumés courts : fichiers modifiés, API publique ajoutée, points ouverts.
 
-**Dès qu'un développement démarre** : créer le cron de suivi, voir `docs/agents/suivi.md`.
+**À la fin de chaque lot** : donner le suivi, voir `docs/agents/suivi.md`.
 
 ## Git
 
@@ -118,6 +118,7 @@ sous `cfg` ou sautés proprement. `qa-systems` et les agents de crate appliquent
 
 ### Essais réels et livraison (rétro n° 4)
 
+- Le guide d'essai nomme les jeux que l'utilisateur a choisis à la conception (rétro du 2026-12-26).
 - Le guide d'essai d'une version inclut toujours les jeux à cas particuliers touchés par la version (jeu
   multi-disquette tiré d'une archive, CD 32X, disquettes MANIACD, sauvegardes d'état).
 - Relecture par `reviewer` **opus** pour tout code de sauvegardes, de données de l'utilisateur ou de déplacement de

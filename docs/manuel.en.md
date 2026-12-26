@@ -70,7 +70,7 @@ In the **Cores** tab:
 
 - the search field finds a core by its name **or by the system** it runs (type "3DO" or "PlayStation");
 - under an installed core, **Can be improved by an original file** lists the optional files (for example `gba_bios.bin`,
-  or the MT-32 ROMs for PC DOS): missing, present and verified, unexpected md5, or impossible to verify; the **Import**
+  or the MT-32 ROMs for PC DOS): missing, present and verified, unexpected hash, or impossible to verify; the **Import**
   button puts yours in place;
 - **PlayStation BIOS**: an imported BIOS is recognized by its checksum, with its region. If the cores look for it under
   another name (for example `scph5501.bin` for a US SCPH-7001 BIOS), the import makes a copy under that name and the
@@ -339,7 +339,7 @@ key removes the mark.
 When the core that will launch the selected game requires a file that you must provide (BIOS, Kickstart, MT-32 ROM…), or
 works better with it, a banner appears in the pane at the bottom of the library (pane collapsed: the
 **⚠ Missing BIOS** signal if a required file is missing). For each file, it says whether it is **missing**,
-present with an **unexpected md5** (another version) or **not verified**, and what it brings. The **Import…** button
+present with an **unexpected hash** (another version) or **not verified**, and what it brings. The **Import…** button
 opens the import; an unknown file can be imported anyway, as "not verified".
 
 <!-- section: footer-log -->

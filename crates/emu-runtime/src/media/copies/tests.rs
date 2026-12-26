@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::*;
 use crate::archive::ArchiveError;
 use crate::content::tests::build_zip;
-use crate::crash::{BETWEEN_LOCKS, REFUSED_RENAMES, stopped_at};
+use crate::crash::{BETWEEN_LOCKS, PATIENCE, REFUSED_RENAMES, SKIPPED_PAUSES, stopped_at};
 use crate::media::{MediaSet, prepare_media_with};
 use crate::prepare::tests::log::logged;
 use crate::prepare::tests::support::{self, Method};
@@ -98,6 +98,8 @@ impl Bench {
 
     fn means(&self) -> Means<'_> {
         Means {
+            // Only a test ever holds the gate: nothing to gain by waiting as long as the window does.
+            gate_wait: Some(self.wait),
             copies_wait: self.wait,
             unprotected: self.unprotected,
             cancel: &self.cancel,
@@ -439,6 +441,21 @@ fn a_7z_copied_whole_by_the_8_0_is_kept_beside() {
     assert_eq!((again.work_dir, again.notice), (media.work_dir, None));
 }
 
+/// The kinds have nothing in common (folders, locks, step counters): tried side by side, they wait for the disk
+/// together.
+/// The name of each thread says in every failure which kind it was.
+fn each_kind_at_once(test: impl Fn(Kind) + Sync) {
+    std::thread::scope(|scope| {
+        for kind in KINDS {
+            let test = &test;
+            std::thread::Builder::new()
+                .name(format!("{kind:?}"))
+                .spawn_scoped(scope, move || test(kind))
+                .unwrap();
+        }
+    });
+}
+
 /// Kills `action` at each of its steps in turn, in a new folder of saves each time; `check` then looks at what is left.
 fn at_every_step<S>(
     prepare: impl Fn(&Bench) -> S,
@@ -463,7 +480,7 @@ fn at_every_step<S>(
 
 #[test]
 fn a_creation_killed_at_any_step_hides_no_progress() {
-    for kind in KINDS {
+    each_kind_at_once(|kind| {
         at_every_step(
             |bench| {
                 (
@@ -491,12 +508,12 @@ fn a_creation_killed_at_any_step_hides_no_progress() {
                 );
             },
         );
-    }
+    });
 }
 
 #[test]
 fn a_missing_copy_is_made_again_whatever_step_it_is_killed_at() {
-    for kind in KINDS {
+    each_kind_at_once(|kind| {
         at_every_step(
             |bench| {
                 let second = bench.second_with_progress(kind);
@@ -525,12 +542,12 @@ fn a_missing_copy_is_made_again_whatever_step_it_is_killed_at() {
                 );
             },
         );
-    }
+    });
 }
 
 #[test]
 fn a_reset_killed_at_any_step_hides_no_progress() {
-    for kind in KINDS {
+    each_kind_at_once(|kind| {
         at_every_step(
             |bench| {
                 let second = bench.second_with_progress(kind);
@@ -552,7 +569,7 @@ fn a_reset_killed_at_any_step_hides_no_progress() {
                 );
             },
         );
-    }
+    });
 }
 
 /// Otherwise they would pass for those of the new copies, made at the same path.
@@ -684,7 +701,9 @@ fn a_refused_renaming_is_tried_again_then_leaves_nothing() {
         let second = bench.second_with_progress(kind);
         let game = bench.archive(kind, "game", GAME);
         REFUSED_RENAMES.set(RENAME_TRIES);
+        SKIPPED_PAUSES.set(Duration::ZERO);
         assert!(matches!(bench.launch(&game), Err(RuntimeError::Io { .. })));
+        assert_eq!(SKIPPED_PAUSES.get(), RENAME_PAUSE * (RENAME_TRIES - 1));
         assert_eq!(bench.listed(), ["Game (2).disks"]);
         REFUSED_RENAMES.set(2);
         bench.launch(&game).unwrap();
@@ -726,10 +745,13 @@ fn two_windows_share_complete_copies() {
         // Something to write: not under the feet of the others.
         fs::remove_file(&media.images[1]).unwrap();
         assert!(is_busy(&bench.launch(&game)));
+        // Refused for good, the lock being held by this thread: no need to wait as long as the window does.
+        PATIENCE.set(Some(Duration::from_millis(250)));
         assert!(matches!(
             reset_work_dir(&bench.saves(), &bench.folder("Game.disks")),
             Err(RuntimeError::WorkingCopiesInUse { .. })
         ));
+        PATIENCE.set(None);
         drop(first);
         assert!(is_busy(&bench.launch(&game)));
         drop(second);
@@ -811,10 +833,13 @@ fn a_folder_made_for_another_name_is_used_with_its_own_lock() {
     drop(locks);
     let owner = bench.hold("Game", Mode::Shared);
     let reset = || reset_work_dir(&bench.saves(), &bench.folder("Game (2).disks"));
+    // Refused for good, as above.
+    PATIENCE.set(Some(Duration::from_millis(250)));
     assert!(matches!(
         reset(),
         Err(RuntimeError::WorkingCopiesInUse { .. })
     ));
+    PATIENCE.set(None);
     drop(owner);
     assert!(reset().unwrap());
 }

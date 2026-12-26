@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use zip::write::SimpleFileOptions;
 
 use super::*;
-use crate::crash::{BETWEEN_LOCKS, REFUSED_RENAMES, stopped_at};
+use crate::crash::{BETWEEN_LOCKS, REFUSED_RENAMES, SKIPPED_PAUSES, stopped_at};
 use crate::prepare::UnprotectedCopy;
 use crate::prepare::tests::log::logged;
 use crate::prepare::tests::support::{self, Entry, Kind as Data, Method, RawArchive};
@@ -501,7 +501,7 @@ fn what_the_user_added_survives_a_cd_extracted_again() {
         assert_eq!(fs::read(dir.join("Track 1.bin")).unwrap(), b"first");
         assert_eq!(names(dir).len(), 4 + 2);
     };
-    for manifest in [true, false] {
+    let survives = |manifest: bool| {
         for at in 1.. {
             let bench = Bench::new();
             let (archive, dir) = damaged_with_a_file_of_the_user(&bench, manifest);
@@ -526,7 +526,17 @@ fn what_the_user_added_survives_a_cd_extracted_again() {
         refused.unwrap_err();
         assert!(has_the_files_of_the_user(&dir));
         assert_eq!(visible(&bench.dir()).len(), 1);
-    }
+    };
+    std::thread::scope(|scope| {
+        for manifest in [true, false] {
+            let survives = &survives;
+            // Its name says in every failure which variant it was.
+            std::thread::Builder::new()
+                .name(format!("manifest {manifest}"))
+                .spawn_scoped(scope, move || survives(manifest))
+                .unwrap();
+        }
+    });
 }
 
 /// The `.cue` cites one track more than when the CD was extracted: the user had put a file there.
@@ -1133,7 +1143,8 @@ fn a_full_disk_is_said_and_leaves_nothing() {
 
 #[test]
 fn a_kill_at_any_step_leaves_a_whole_cd_or_none() {
-    for (kind, damaged) in KINDS.into_iter().flat_map(|k| [(k, false), (k, true)]) {
+    // Side by side: the four have nothing in common, and wait for the disk together.
+    let kill = |kind, damaged: bool| {
         for at in 1.. {
             let bench = Bench::new();
             let archive = bench.put_cd(kind, CD);
@@ -1154,7 +1165,16 @@ fn a_kill_at_any_step_leaves_a_whole_cd_or_none() {
                 break;
             }
         }
-    }
+    };
+    std::thread::scope(|scope| {
+        for (kind, damaged) in KINDS.into_iter().flat_map(|k| [(k, false), (k, true)]) {
+            let kill = &kill;
+            std::thread::Builder::new()
+                .name(format!("{kind:?} damaged {damaged}"))
+                .spawn_scoped(scope, move || kill(kind, damaged))
+                .unwrap();
+        }
+    });
 }
 
 /// Windows refuses a rename while an antivirus reads the files.
@@ -1163,12 +1183,17 @@ fn a_refused_rename_is_tried_again() {
     let bench = Bench::new();
     let archive = bench.put_cd(Kind::Zip, CD);
     REFUSED_RENAMES.set(2);
+    SKIPPED_PAUSES.set(Duration::ZERO);
     assert_is_cd(&bench.extract(&archive, CD).unwrap());
     assert_eq!(REFUSED_RENAMES.get(), 0);
+    assert_eq!(SKIPPED_PAUSES.get(), RENAME_PAUSE * 2);
     fs::remove_dir_all(bench.dir()).unwrap();
     REFUSED_RENAMES.set(u32::MAX);
+    SKIPPED_PAUSES.set(Duration::ZERO);
     let result = bench.extract(&archive, CD);
-    REFUSED_RENAMES.set(0);
+    let tries = u32::MAX - REFUSED_RENAMES.replace(0);
+    assert_eq!(tries, RENAME_TRIES);
+    assert_eq!(SKIPPED_PAUSES.get(), RENAME_PAUSE * (RENAME_TRIES - 1));
     let error = archive_error(result.unwrap_err());
     assert!(matches!(error, ArchiveError::Io(_)), "{error}");
     assert_eq!(visible(&bench.dir()), [""; 0]);
