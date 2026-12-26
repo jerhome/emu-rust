@@ -245,7 +245,7 @@ struct Searched {
     id: String,
     name: String,
     database: String,
-    result: Result<Vec<FoundDat>, String>,
+    result: Result<Vec<FoundDat>, Message>,
 }
 
 /// What the page shows, read from the disk when it opens and after each action (not at every frame).
@@ -546,7 +546,7 @@ impl LibraryUi {
         let http = self.dat_http.clone();
         let names = machines.iter().map(|(_, name, _)| name.clone()).collect();
         let job = Job::spawn("dat-search-added", notify(ctx), move |_, cancel| {
-            let client = emu_assets::http::HttpClient::new(http).map_err(|e| e.to_string());
+            let client = emu_assets::http::HttpClient::new(http).map_err(|e| untranslated(&e));
             machines
                 .into_iter()
                 .map(|(id, name, database)| {
@@ -645,7 +645,7 @@ impl LibraryUi {
                     }
                 }
                 Err(why) => self.custom_systems.search_failures.push(Message::new(|l| {
-                    text::added_database_failed(l, &name, &why)
+                    text::added_database_failed(l, &name, why.shown(l))
                 })),
             }
         }
@@ -1120,7 +1120,6 @@ impl LibraryUi {
                 search_dats_from(&client, &base, &dest, &database, sources, &|| {
                     cancel.is_cancelled()
                 })
-                .map_err(|e| untranslated(&e))
             },
         )));
     }
@@ -1936,10 +1935,8 @@ impl LibraryUi {
         } else {
             self.read_unread_config().and_then(|()| {
                 let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
-                transfer::export(&catalog, &self.config, id).map_err(|e| {
-                    let e = e.to_string();
-                    Message::new(|l| transfer_text::cannot_export(l, &e))
-                })
+                transfer::export(&catalog, &self.config, id)
+                    .map_err(|e| Message::new(|l| transfer_text::cannot_export(l, &e)))
             })
         };
         match machine {
@@ -2069,12 +2066,7 @@ impl LibraryUi {
         draft.database = draft.database.or(mine.database);
         draft.screenscraper = draft.screenscraper.or(mine.screenscraper);
         draft.igdb = draft.igdb.or(mine.igdb);
-        let theirs = std::mem::replace(&mut draft.ignored_firmware, mine.ignored_firmware);
-        draft.ignored_firmware.extend(theirs);
-        let mut seen = BTreeSet::new();
-        draft
-            .ignored_firmware
-            .retain(|file| seen.insert(file.clone()));
+        draft.ignored_firmware = mine.ignored_firmware;
         // First and in their order: the saves are in the folder of the core, the titles come from the first database.
         let theirs = std::mem::replace(&mut draft.cores, mine.cores);
         draft.cores.extend(theirs);

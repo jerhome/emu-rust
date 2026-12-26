@@ -282,7 +282,7 @@ pub(crate) fn search_dats_from(
     database: &str,
     sources: &[DatSource],
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<FoundDat>, String> {
+) -> Result<Vec<FoundDat>, Message> {
     let mut found = Vec::new();
     for &source in sources {
         if cancelled() {
@@ -298,10 +298,10 @@ pub(crate) fn search_dats_from(
             Ok(DatDownload::Updated { etag, .. }) => {
                 let games = load_dat_file(&fresh).map(|dat| dat.entries.len());
                 let kept = if matches!(games, Ok(1..)) {
-                    std::fs::rename(&fresh, &dest).map_err(|e| e.to_string())
+                    std::fs::rename(&fresh, &dest).map_err(|e| Message::same(e.to_string()))
                 } else {
                     // Such as the sign-in page of a network.
-                    Err("the answer is not a DAT with games".to_owned())
+                    Err(text::SEARCH_NOT_A_DAT.into())
                 };
                 if let Err(why) = kept {
                     let _ = std::fs::remove_file(&fresh);
@@ -311,7 +311,7 @@ pub(crate) fn search_dats_from(
             }
             Ok(DatDownload::NotModified) => {}
             Err(emu_assets::AssetError::Http { status: 404 }) => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(Message::same(e.to_string())),
         }
     }
     Ok(found)
@@ -325,7 +325,7 @@ pub(crate) fn search_dats(
     dest_dir: &Path,
     database: &str,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<FoundDat>, String> {
+) -> Result<Vec<FoundDat>, Message> {
     let sources = search_sources(false);
     search_dats_from(client, base_url, dest_dir, database, sources, cancelled)
 }

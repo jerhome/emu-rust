@@ -969,7 +969,7 @@ fn the_command_line_ignores_the_machines_with_cds_that_were_added() {
         &emu_ui::GameContent::Files(vec![cue]),
         &m.dirs,
         &Config::default(),
-        &m.dirs.game_options.join("puae/Game.toml"),
+        &m.dirs.game_options.join("puae").join("Game.toml"),
     );
     // As without the machine: the table of the Amiga, whose Kickstart is missing.
     assert!(

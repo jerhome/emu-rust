@@ -172,8 +172,8 @@ marcher moins bien. » Importez les vôtres depuis l'écran **Cores**, choisisse
 pour tout le core, sauf réglage fait pour ce jeu. Vos jeux Amiga sur disquettes ne changent pas. Le CD32 demande ses
 deux fichiers Kickstart, `kick40060.CD32` et `kick40060.CD32.ext`, ou le fichier qui combine les deux, sous le nom
 `kick40060.CD32`. **Avec un seul des deux fichiers, emu-rust n'avertit pas**, et le jeu peut rester sur un écran noir.
-Le CDTV demande `kick34005.CDTV` ou `kick34005.A500`. Les Kickstart des autres Amiga ne comptent pas pour
-l'avertissement.
+Le CDTV demande `kick34005.CDTV` et `kick34005.A500`. **Avec le seul fichier `kick34005.CDTV`, emu-rust n'avertit pas**
+non plus. Les Kickstart des autres Amiga ne comptent pas pour l'avertissement.
 
 **Essai avant le lancement.** Il lit le CD à sa place, sans le copier. Un CD archivé est d'abord extrait. Pour un jeu en
 plusieurs disques, seul le premier, ou celui que vous avez choisi, est essayé.

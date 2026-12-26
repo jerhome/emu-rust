@@ -706,6 +706,37 @@ fn an_answer_that_holds_no_game_is_not_a_database() {
 }
 
 #[test]
+fn an_answer_that_holds_no_game_is_explained_in_both_languages() {
+    let _guard = lock();
+    let rt = mock_runtime();
+    let server = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200).set_body_string("<html>Sign in</html>"),
+    );
+    for (lang, said) in [
+        (
+            emu_ui::Lang::Fr,
+            "n'a pas pu être cherchée : la réponse reçue n'est pas un DAT avec des jeux. Réessayez",
+        ),
+        (
+            emu_ui::Lang::En,
+            "could not be searched for: the answer is not a DAT with games. Try again",
+        ),
+    ] {
+        let root = root();
+        emu_ui::publish_catalog(&root.dirs);
+        let mut config = Config::default();
+        config.ui.language = Some(lang);
+        let mut h = LibraryHarness::open(root.dirs.clone(), config);
+        h.set_dat_source(&format!("{}/", server.uri()));
+        h.add_systems(vec![disc_draft()]);
+        h.wait_dat_work(WAIT);
+        let status = h.status().unwrap();
+        assert!(status.contains(said), "{status}");
+    }
+}
+
+#[test]
 fn the_database_of_a_name_changed_during_the_search_is_not_taken() {
     let _guard = lock();
     let root = root();

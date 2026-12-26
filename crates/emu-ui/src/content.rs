@@ -363,6 +363,9 @@ pub(crate) fn disc_change(
 ) -> DiscChange {
     if prefs.multi_disc(core) == MultiDiscPref::DiskControl {
         DiscChange::DiskControl
+    } else if info.is_some_and(|i| i.disk_control == Some(false)) {
+        // Even with a playlist, the player would stay on the first disc.
+        DiscChange::AskAtLaunch
     } else if info.is_some_and(|i| i.extensions.iter().any(|e| e == "m3u")) {
         DiscChange::Playlist
     } else if info.is_some_and(|i| i.disk_control == Some(true)) {
@@ -1073,6 +1076,21 @@ mod tests {
         assert_eq!(change("acme", Some(control)), DiscChange::DiskControl);
         assert_eq!(change("acme", Some(none)), DiscChange::AskAtLaunch);
         assert_eq!(change("acme", None), DiscChange::AskAtLaunch);
+    }
+
+    #[test]
+    fn a_core_that_says_it_cannot_change_discs_gets_one_unless_cores_toml_knows_better() {
+        let prefs = CorePreferences::builtin();
+        let text =
+            "display_name = \"X\"\nsupported_extensions = \"cue|m3u\"\ndisk_control = \"false\"\n";
+        for (core, expected) in [
+            ("yabause", DiscChange::AskAtLaunch),
+            ("genesis_plus_gx", DiscChange::DiskControl),
+        ] {
+            let id = CoreId::new(core).unwrap();
+            let info = emu_assets::cores::parse_info(id.clone(), text).unwrap();
+            assert_eq!(disc_change(&prefs, &id, Some(&info)), expected, "{core}");
+        }
     }
 
     /// The scan puts such a playlist in the machine as soon as it lists one CD. Its discs are given in place: the archive

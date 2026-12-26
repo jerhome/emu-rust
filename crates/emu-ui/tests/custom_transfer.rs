@@ -199,6 +199,37 @@ fn an_export_given_up_or_refused_writes_nothing() {
     assert!(snapshot(&root.outside).is_empty());
 }
 
+#[test]
+fn a_machine_that_cannot_be_exported_says_why_in_both_languages() {
+    let _guard = lock();
+    for (lang, button, said) in [
+        (
+            emu_ui::Lang::Fr,
+            "Exporter…",
+            "ne peut pas être exportée : trop d'entrées dans options.fic_core.",
+        ),
+        (
+            emu_ui::Lang::En,
+            "Export…",
+            "cannot be exported: too many entries in options.fic_core.",
+        ),
+    ] {
+        let root = root();
+        add(&root, &fic());
+        let mut config = Config::default();
+        config.ui.language = Some(lang);
+        let options = (0..513).map(|i| (format!("o{i}"), "1".to_owned()));
+        config
+            .core_options
+            .insert("fic_core".into(), options.collect());
+        let mut h = harness(&root, config);
+        h.click(button);
+        h.frame();
+        assert!(drawn(&h).contains(said), "{said}\n{}", drawn(&h));
+        assert!(snapshot(&root.outside).is_empty());
+    }
+}
+
 // ---- import ----------------------------------------------------------------------------------------------
 
 /// A core file put there by hand; `false` where emu-rust has no cores (nothing to test then).
@@ -273,7 +304,6 @@ fn a_machine_goes_to_another_computer_with_its_keys_and_options_and_its_games_ar
     let mut mine = fic();
     mine.dats = vec![DatSource::NoIntro];
     mine.screenscraper = Some(12);
-    mine.ignored_firmware = vec!["fic.rom".into()];
     let text = exported(&mine, config_of_fic());
 
     let root = root();
@@ -415,6 +445,103 @@ fn a_damaged_or_foreign_file_is_refused_and_says_why() {
     std::fs::create_dir_all(&root.dirs.custom_systems).unwrap();
     std::fs::write(definition(&root, "zzfic"), "format = 1\nmine").unwrap();
     refused(&root, &mut h, &text, "zzfic.toml");
+}
+
+/// What emu-ui itself refuses is said in the language of the user; only what `toml` and emu-library say stays in English.
+#[test]
+fn every_refused_value_is_named_in_both_languages() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    let with = |from: &str, to: &str| {
+        assert!(text.contains(from), "{from}\n{text}");
+        text.replacen(from, to, 1).into_bytes()
+    };
+    let pad = "[gamepad.fic_core]";
+    let twice = format!("[[keyboard.fic_core]]\nkey = 'KeyX'\nport = 1\nbutton = 'b'\n{pad}");
+    let buttons: String = (0..33).map(|i| format!("b{i} = 'b'\n")).collect();
+    let mut not_text = text.clone().into_bytes();
+    not_text.extend(b"# \xff");
+    let cases = [
+        (
+            with("KeyX", "KeyNope"),
+            "touche inconnue : KeyNope",
+            "unknown key: KeyNope",
+        ),
+        (
+            with("KeyX", "ControlLeft"),
+            "touche réservée aux raccourcis : ControlLeft",
+            "key reserved for shortcuts: ControlLeft",
+        ),
+        (
+            with(pad, &twice),
+            "touche utilisée deux fois : KeyX",
+            "key bound twice: KeyX",
+        ),
+        (
+            with("port = 0", "port = 9"),
+            "port inconnu : 9",
+            "unknown port: 9",
+        ),
+        (
+            with("button = \"a\"", "button = 'turbo'"),
+            "bouton inconnu : turbo",
+            "unknown button: turbo",
+        ),
+        (
+            with("south = \"b\"", &buttons),
+            "trop d'entrées dans gamepad.fic_core",
+            "too many entries in gamepad.fic_core",
+        ),
+        (
+            with("fic_color", "'fic color'"),
+            "option refusée : fic color",
+            "option not allowed: fic color",
+        ),
+        (
+            with("[options.fic_core]", "[options.gone]"),
+            "core absent de cette machine : gone",
+            "not a core of this machine: gone",
+        ),
+        (
+            with("format = 1\n", ""),
+            "numéro de format absent ou refusé",
+            "format number missing or not allowed",
+        ),
+        (
+            not_text,
+            "le texte n'est pas en UTF-8",
+            "the text is not UTF-8",
+        ),
+        (
+            with("[definition", "[[definition"),
+            "syntaxe refusée : ",
+            "invalid syntax: ",
+        ),
+        (
+            with("id = \"zzfic\"", "id = '../zzfic'"),
+            "définition refusée : ",
+            "invalid definition: ",
+        ),
+    ];
+    for (lang, button, title) in [
+        (emu_ui::Lang::Fr, "Importer…", "Import impossible"),
+        (emu_ui::Lang::En, "Import…", "Cannot import"),
+    ] {
+        let root = root();
+        let mut config = Config::default();
+        config.ui.language = Some(lang);
+        let mut h = harness(&root, config);
+        for (bad, fr, en) in &cases {
+            std::fs::write(root.outside.join("refused.toml"), bad).unwrap();
+            h.click(button);
+            h.click("refused.toml");
+            h.wait_text(title);
+            let shown = drawn(&h);
+            let said = if lang == emu_ui::Lang::Fr { fr } else { en };
+            assert!(shown.contains(said), "{said}\n{shown}");
+            h.click("OK");
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -1459,6 +1586,41 @@ fn a_core_in_place_that_does_not_exist_here_is_not_offered() {
     }
 }
 
+/// « Ne plus avertir » is a choice made for the BIOS files of one computer.
+#[test]
+fn the_warnings_turned_off_on_a_computer_stay_there() {
+    let _guard = lock();
+    let mut theirs = fic();
+    theirs.ignored_firmware = vec!["theirs.rom".into()];
+    let text = exported(&theirs, Config::default());
+    assert!(!text.contains("theirs.rom"), "{text}");
+    assert!(text.contains("ignored_firmware = []"), "{text}");
+
+    // A file that has some all the same.
+    let text = text.replace("ignored_firmware = []", "ignored_firmware = ['theirs.rom']");
+    for (there, expected) in [(false, &[][..]), (true, &["mine.rom"][..])] {
+        let root = root();
+        if !install(&root, "fic_core") {
+            return;
+        }
+        if there {
+            let mut mine = fic();
+            mine.ignored_firmware = vec!["mine.rom".into()];
+            add(&root, &mine);
+        }
+        offer(&root, FILE, &text);
+        let mut h = harness(&root, Config::default());
+        import(&mut h, FILE);
+        if there {
+            h.click("Remplacer");
+        }
+        h.wait_text("Système ajouté");
+        let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+        let got = CustomSystemDraft::from_custom(&catalog, "zzfic").unwrap();
+        assert_eq!(got.ignored_firmware, expected, "{there}");
+    }
+}
+
 #[test]
 fn a_replaced_machine_keeps_what_the_file_does_not_say() {
     let _guard = lock();
@@ -1484,5 +1646,5 @@ fn a_replaced_machine_keeps_what_the_file_does_not_say() {
     let got = CustomSystemDraft::from_custom(&catalog, "zzfic").unwrap();
     assert_eq!(got.database.as_deref(), Some(FIC));
     assert_eq!((got.screenscraper, got.igdb), (Some(12), Some(34)));
-    assert_eq!(got.ignored_firmware, ["mine.rom", "theirs.rom"]);
+    assert_eq!(got.ignored_firmware, ["mine.rom"]);
 }
