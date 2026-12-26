@@ -38,6 +38,9 @@ migration).
 - L'avertissement « disquettes » ne s'affiche plus pour un jeu sur CD.
 - Réglages : un mot de passe des jaquettes tapé mais non validé est gardé par « Enregistrer ».
 - Écran Cores : « Oui, remplacer » un BIOS est accessible sans souris.
+- Ouvrir un dossier ouvre toujours un dossier, jamais un programme voisin qui porte le même nom (`DOOM.EXE` à côté de
+  `DOOM`). Sous macOS, un dossier qui peut être un paquet (`DOOM.app`) n'est pas lancé : son dossier parent est ouvert.
+- Bibliothèque : Entrée, Espace et Échap n'agissent qu'une fois par pression, même maintenus.
 
 ### Limites connues
 
