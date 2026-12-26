@@ -11,12 +11,17 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use egui::{Key, ProgressBar, RichText};
+use emu_assets::cores::CoreId;
 use emu_assets::jobs::{Job, JobEvent};
-use emu_library::SystemInfo;
-use emu_runtime::DryRunRequest;
+use emu_library::{Catalog, CustomSystemDraft, SystemInfo, TidyOptions, open_switch, write_custom};
+use emu_runtime::{ContentSpec, DryRunRequest};
 
-use super::{Dialog, Focus, LaunchRequest, Level, LibraryEvent, LibraryUi, notify, text};
+use super::custom_systems::switch_refusal;
+use super::{
+    Dialog, Focus, LaunchRequest, Level, LibraryEvent, LibraryUi, disc_text, notify, text,
+};
 use crate::GameContent;
+use crate::content::content_spec;
 use crate::cores_ui::{self, CustomLaunchState, CustomStep, custom_launch_steps};
 use crate::crash_guard::CrashNotice;
 use crate::dry_run::{
@@ -25,6 +30,7 @@ use crate::dry_run::{
 };
 use crate::dry_run_log::{DryRunKey, DryRunLog, core_sha256};
 use crate::lang::{self, Message, Tr};
+use crate::launch_firmware::{GameFacts, is_added_disc_machine, launch_variables};
 use crate::ui::tabs::CoresTab;
 
 /// What a dry run came to.
@@ -79,6 +85,11 @@ pub(super) enum Pick {
 
 /// A dialog of the launch of a custom system.
 pub(super) enum CustomDialog {
+    /// A machine with CDs whose core finds none of its BIOS `files`: the launch anyway, or that and no more warning.
+    NoBios {
+        request: LaunchRequest,
+        files: Vec<String>,
+    },
     /// « Contenu non vérifié » (the core is not in `cores.toml`).
     Accept { request: LaunchRequest },
     /// « Système non testé »: `tried` is the key of the dry run, or why the game cannot be tried.
@@ -103,6 +114,13 @@ fn custom_system(key: &str) -> Option<&'static SystemInfo> {
         .filter(|s| s.is_custom())
 }
 
+/// The folder of one try, removed with the value.
+fn try_folder(cache: &Path) -> Option<DryRunDir> {
+    DryRunDir::create(cache)
+        .inspect_err(|e| tracing::warn!("dry run folder not created: {e}"))
+        .ok()
+}
+
 /// The dry run of one game in a folder of its own: the game is copied there (the original is never given to the
 /// child), the core writes only there, and the folder goes away when the child is over. Runs on a job thread.
 pub(super) fn try_game(
@@ -113,12 +131,8 @@ pub(super) fn try_game(
     game: &Path,
     cancelled: &dyn Fn() -> bool,
 ) -> Tried {
-    let dir = match DryRunDir::create(cache) {
-        Ok(dir) => dir,
-        Err(e) => {
-            tracing::warn!("dry run folder not created: {e}");
-            return Tried::NotTried(text::NOT_TRIED_FAILED);
-        }
+    let Some(dir) = try_folder(cache) else {
+        return Tried::NotTried(text::NOT_TRIED_FAILED);
     };
     let copy = match dir.copy_game(game) {
         Ok(copy) => copy,
@@ -145,18 +159,56 @@ pub(super) fn try_game(
     ))
 }
 
-/// Key of the dry run of `request` (its `core_sha256` empty: the try fills it in, off the interface thread), or why the game cannot be tried (an archive may need extracting, several
-/// files or a folder are not one file to copy).
+/// A CD to try: the file the core opens and the options of its launch.
+struct DiscTry {
+    file: PathBuf,
+    options: Vec<(String, String)>,
+}
+
+/// The dry run of a CD, read where it is: a copy of the sheet would leave its tracks behind, and a CD is too large to
+/// copy. The core still writes only in the folder of the try. Runs on a job thread.
+fn try_disc(
+    command: &DryRunCommand,
+    cache: &Path,
+    system_dir: &Path,
+    core: &Path,
+    disc: DiscTry,
+    cancelled: &dyn Fn() -> bool,
+) -> Tried {
+    let Some(dir) = try_folder(cache) else {
+        return Tried::NotTried(text::NOT_TRIED_FAILED);
+    };
+    let request = DryRunRequest {
+        core: core.to_owned(),
+        content: Some(disc.file),
+        system_dir: system_dir.to_owned(),
+        scratch_dir: dir.path().to_owned(),
+        copy_dir: None,
+        options: disc.options,
+        frames: DRY_RUN_FRAMES,
+    };
+    Tried::Verdict(run_dry_run_until(
+        command,
+        &request,
+        DRY_RUN_TIMEOUT,
+        cancelled,
+    ))
+}
+
+/// Key of the dry run of `request` (its `core_sha256` empty: the try fills it in, off the interface thread), or why the
+/// game cannot be tried (an archive may need extracting, several files or a folder are not one file to copy). A CD is
+/// known by the file of the library, its archive if it has one, and several CDs by the first.
 fn try_key(request: &LaunchRequest, system: &SystemInfo) -> Result<DryRunKey, Tr> {
     let game = match &request.content {
         GameContent::Files(files) if files.len() == 1 => &files[0],
+        GameContent::Files(files) if system.disc && !files.is_empty() => &files[0],
         _ => return Err(text::NOT_TRIED_SEVERAL_FILES),
     };
     let archive = game
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("7z"));
-    if archive {
+    if archive && !system.disc {
         return Err(text::NOT_TRIED_ARCHIVE);
     }
     let game = game.to_str().ok_or(text::NOT_TRIED_FAILED)?;
@@ -185,6 +237,22 @@ impl LibraryUi {
         // A cleared launch is filtered in this very pass; one that did not reach the gate must not clear another
         // game of the same title later.
         self.custom.cleared.clear();
+    }
+
+    /// The BIOS files to announce for a game of `system`, a machine with CDs added by the user, played with `core`.
+    pub(super) fn missing_disc_bios(
+        &self,
+        core: &CoreId,
+        system: &SystemInfo,
+    ) -> Option<Vec<String>> {
+        let info = self.cores.manager()?.info(core)?;
+        // As last read from the disk: the catalog in use may wait for the end of a scan to follow.
+        let read = self.custom_systems.view.as_ref();
+        let ignored = read
+            .and_then(|view| view.load.catalog.custom(&system.id))
+            .or_else(|| emu_library::catalog().custom(&system.id))
+            .map_or(&[][..], |c| c.ignored_firmware.as_slice());
+        cores_ui::missing_disc_bios(&info, system.libretro_name(), ignored, &self.dirs.system)
     }
 
     /// `Some` when the launch can go on; `None` when a dialog or the dry run took over (or the launch ended).
@@ -272,6 +340,7 @@ impl LibraryUi {
         let core = request.core_path.clone();
         let game = std::path::PathBuf::from(&key.game);
         let command = self.custom.command.clone();
+        let disc = self.disc_try(&request);
         let job = Job::spawn("dry-run", notify(ctx), move |_, cancel| {
             let Some(sha) = core_sha256(&core) else {
                 return (Tried::NotTried(text::NOT_TRIED_FAILED), String::new());
@@ -281,9 +350,15 @@ impl LibraryUi {
                 None => DryRunCommand::current_exe(),
             };
             let tried = match command {
-                Ok(command) => try_game(&command, &cache, &system_dir, &core, &game, &|| {
-                    cancel.is_cancelled()
-                }),
+                Ok(command) => {
+                    let cancelled = || cancel.is_cancelled();
+                    match disc {
+                        Some(disc) => {
+                            try_disc(&command, &cache, &system_dir, &core, disc, &cancelled)
+                        }
+                        None => try_game(&command, &cache, &system_dir, &core, &game, &cancelled),
+                    }
+                }
                 Err(e) => Tried::Verdict(DryRunVerdict::SpawnFailed(e.to_string())),
             };
             (tried, sha)
@@ -294,6 +369,41 @@ impl LibraryUi {
             key,
             focus: true,
         });
+    }
+
+    /// What to try for a game of a machine with CDs added by the user; `None` for the others.
+    fn disc_try(&self, request: &LaunchRequest) -> Option<DiscTry> {
+        let system =
+            custom_system(request.system.as_deref()?).filter(|s| is_added_disc_machine(s))?;
+        let prefs = cores_ui::preferences(&self.config.cores);
+        let spec = request
+            .spec
+            .clone()
+            .unwrap_or_else(|| content_spec(request.core.as_str(), &request.content, &prefs));
+        let first = request.content.first()?;
+        let file = match &spec {
+            ContentSpec::ArchivedDisc { disc, .. } => disc.content(),
+            ContentSpec::Media { set, .. } => set.images.first().map_or(first, PathBuf::as_path),
+            _ => first,
+        };
+        let mut game = self.unregistered_game_options(&request.core, &spec);
+        let facts = GameFacts {
+            database: Some(system.core_key()),
+            region: request.region,
+        };
+        let launch = launch_variables(
+            request.core.as_str(),
+            Some(first),
+            facts,
+            &self.dirs,
+            &self.config,
+            &prefs,
+            &mut game,
+        );
+        Some(DiscTry {
+            file: file.to_owned(),
+            options: launch.options,
+        })
     }
 
     pub(super) fn custom_trying(&self) -> bool {
@@ -436,6 +546,15 @@ impl LibraryUi {
         egui::Modal::new(egui::Id::unique("library-custom-dialog")).show(ctx, |ui| {
             ui.set_max_width(560.0);
             let (title, body) = match dialog {
+                CustomDialog::NoBios { files, .. } => (
+                    text::LAUNCH_FIRMWARE_TITLE.get(l),
+                    format!(
+                        "{}\n{}\n{}",
+                        disc_text::NO_BIOS.get(l),
+                        disc_text::accepted_files(l, files),
+                        text::FIRMWARE_NOTE.get(l)
+                    ),
+                ),
                 CustomDialog::Accept { request } => (
                     text::CUSTOM_ACCEPT_TITLE.get(l),
                     text::custom_accept_body(l, request.core.as_str()),
@@ -477,6 +596,11 @@ impl LibraryUi {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let (primary, secondary, cancel_label) = match dialog {
+                    CustomDialog::NoBios { .. } => (
+                        Some(text::LAUNCH_ANYWAY.get(l)),
+                        Some(disc_text::STOP_WARNING.get(l)),
+                        text::LAUNCH_CANCEL.get(l),
+                    ),
                     CustomDialog::Accept { .. } => (
                         Some(text::CUSTOM_ACCEPT_YES.get(l)),
                         None,
@@ -519,7 +643,11 @@ impl LibraryUi {
                     pick = Some(Pick::Cancel);
                 }
                 if focus {
-                    first.unwrap_or(cancel).request_focus();
+                    // As in the other BIOS dialog, a launch without a BIOS is never the default.
+                    first
+                        .filter(|_| !matches!(dialog, CustomDialog::NoBios { .. }))
+                        .unwrap_or(cancel)
+                        .request_focus();
                 }
             });
         });
@@ -535,6 +663,16 @@ impl LibraryUi {
         };
         self.focus = Some(Focus::Grid);
         match (dialog, pick) {
+            (CustomDialog::NoBios { request, .. }, Pick::Primary) => {
+                self.events.push(LibraryEvent::Launch(Box::new(request)));
+            }
+            (CustomDialog::NoBios { mut request, files }, Pick::Secondary) => {
+                if let Err(why) = self.ignore_bios(request.system.as_deref(), files) {
+                    // Shown in the game: the library is about to leave the screen.
+                    request.warnings.push(self.for_user(&why));
+                }
+                self.events.push(LibraryEvent::Launch(Box::new(request)));
+            }
             (CustomDialog::Accept { request }, Pick::Primary) => {
                 self.config
                     .custom_systems
@@ -577,8 +715,36 @@ impl LibraryUi {
             (CustomDialog::Crash { .. }, _) => {}
             // « Annuler »: the launch stops, the core marked in use is released.
             (CustomDialog::Accept { .. } | CustomDialog::Untested { .. }, _)
-            | (CustomDialog::Failed { .. }, Pick::Cancel) => self.release_core(),
+            | (CustomDialog::Failed { .. } | CustomDialog::NoBios { .. }, Pick::Cancel) => {
+                self.release_core()
+            }
         }
+    }
+
+    /// « Ne plus avertir »: `files` join the ignored ones of the definition of `system`, unless a switch holds it.
+    fn ignore_bios(&mut self, system: Option<&str>, files: Vec<String>) -> Result<(), Message> {
+        let Some(system) = system.and_then(custom_system) else {
+            return Ok(());
+        };
+        let open = TidyOptions::new(&self.dirs.root, &self.dirs.tidy_journals)
+            .and_then(|options| open_switch(&options));
+        if let Some(refusal) = switch_refusal(open, &system.id) {
+            return Err(refusal);
+        }
+        let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
+        let Some(mut draft) = CustomSystemDraft::from_custom(&catalog, &system.id) else {
+            return Err(disc_text::DEFINITION_GONE.into());
+        };
+        for file in files {
+            if !draft.ignored_firmware.contains(&file) {
+                draft.ignored_firmware.push(file);
+            }
+        }
+        write_custom(&self.dirs.custom_systems, &draft, &catalog)
+            .map_err(|e| Message::new(|l| text::custom_write_failed(l, &e.to_string())))?;
+        self.request_catalog_publication(None);
+        self.forget_firmware_banner();
+        Ok(())
     }
 
     fn release_core(&mut self) {

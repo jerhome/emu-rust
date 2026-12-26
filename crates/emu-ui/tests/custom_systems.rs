@@ -403,3 +403,176 @@ fn the_database_search_imports_only_what_it_found_and_asks_three_times_at_most()
             .is_some()
     );
 }
+
+/// A libretro-database that only has the Redump DAT of the PC Engine CD: one disc, a data track of four sectors
+/// filled with 7.
+const PCECD: &str = "NEC - PC Engine CD - TurboGrafx-CD";
+const PCECD_DAT: &str = "clrmamepro (\n\tname \"PC Engine CD\"\n)\n\ngame (\n\tname \"Zz Real Name (Japan)\"\n\
+     \trom ( name \"Zz Real Name (Japan).bin\" size 9408 crc 389c2d3c )\n)\n";
+
+/// A renamed disc: only its content tells what it is.
+fn renamed_disc(root: &Root) {
+    game(root, "pcenginecd", "renamed.bin", &[7; 9408]);
+    game(
+        root,
+        "pcenginecd",
+        "renamed.cue",
+        b"FILE \"renamed.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n",
+    );
+}
+
+fn disc_draft() -> CustomSystemDraft {
+    let mut disc = draft("pcenginecd", Some(PCECD), &["cue", "chd"]);
+    disc.dats = Vec::new();
+    disc
+}
+
+/// Adds `drafts` as the cores screen does, against `server`, and draws until the library lists `expected`: the
+/// publication, the search, the import and the scans are those the application starts by itself.
+fn add_and_settle(
+    root: &Root,
+    server: &str,
+    drafts: Vec<CustomSystemDraft>,
+    expected: &[&str],
+) -> LibraryHarness {
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(root);
+    h.set_dat_source(server);
+    h.add_systems(drafts);
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        h.wait_dat_work(WAIT);
+        if h.games() == expected || std::time::Instant::now() > deadline {
+            assert_eq!(h.games(), expected);
+            return h;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn answering(
+    rt: &tokio::runtime::Runtime,
+    response: wiremock::ResponseTemplate,
+) -> wiremock::MockServer {
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(response)
+            .mount(&server),
+    );
+    server
+}
+
+fn asked(rt: &tokio::runtime::Runtime, server: &wiremock::MockServer) -> Vec<String> {
+    rt.block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|r| r.url.path().to_owned())
+        .collect()
+}
+
+#[test]
+fn adding_a_cd_machine_finds_its_database_with_one_request_and_recognizes_the_disc() {
+    let _guard = lock();
+    let root = root();
+    renamed_disc(&root);
+    let rt = mock_runtime();
+    let server = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200).set_body_string(PCECD_DAT),
+    );
+    add_and_settle(
+        &root,
+        &format!("{}/", server.uri()),
+        vec![disc_draft()],
+        &["Zz Real Name (Japan)"],
+    );
+    assert_eq!(
+        asked(&rt, &server),
+        ["/metadat/redump/NEC%20-%20PC%20Engine%20CD%20-%20TurboGrafx-CD.dat"]
+    );
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert_eq!(
+        catalog.system("pcenginecd").unwrap().dats,
+        [DatSource::Redump]
+    );
+}
+
+#[test]
+fn a_database_that_is_not_there_leaves_a_line_and_the_machine_without_one() {
+    let _guard = lock();
+    let root = root();
+    renamed_disc(&root);
+    let rt = mock_runtime();
+    let server = answering(&rt, wiremock::ResponseTemplate::new(404));
+    add_and_settle(
+        &root,
+        &format!("{}/", server.uri()),
+        vec![disc_draft()],
+        &["renamed"],
+    );
+    assert_eq!(asked(&rt, &server).len(), 1);
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert!(catalog.system("pcenginecd").unwrap().dats.is_empty());
+}
+
+#[test]
+fn offline_or_absent_the_status_line_says_so_and_names_the_settings() {
+    let _guard = lock();
+    let rt = mock_runtime();
+    let server = answering(&rt, wiremock::ResponseTemplate::new(404));
+    // Nothing listens on the discard port.
+    for (address, said) in [
+        (format!("{}/", server.uri()), "Aucune base d'identification"),
+        ("http://127.0.0.1:9/".to_owned(), "n'a pas pu être cherchée"),
+    ] {
+        let root = root();
+        emu_ui::publish_catalog(&root.dirs);
+        let mut h = harness(&root);
+        h.set_dat_source(&address);
+        h.add_systems(vec![disc_draft()]);
+        h.wait_publication(WAIT);
+        h.wait_dat_work(Duration::from_secs(60));
+        let status = h.status().unwrap();
+        assert!(status.contains(said), "{status}");
+        assert!(
+            status.contains("Réglages > Systèmes non testés"),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn adding_a_cartridge_machine_asks_for_no_database() {
+    let _guard = lock();
+    let root = root();
+    let rt = mock_runtime();
+    let server = answering(&rt, wiremock::ResponseTemplate::new(404));
+    let mut cartridge = draft("zzfic", Some("Zz - Fictional"), &["fic"]);
+    cartridge.dats = Vec::new();
+    add_and_settle(&root, &format!("{}/", server.uri()), vec![cartridge], &[]);
+    assert!(asked(&rt, &server).is_empty());
+}
+
+#[test]
+fn the_search_of_the_settings_asks_redump_alone_for_a_cd_machine() {
+    let _guard = lock();
+    let root = root();
+    write_custom(
+        &root.dirs.custom_systems,
+        &disc_draft(),
+        &Catalog::official(),
+    )
+    .unwrap();
+    emu_ui::publish_catalog(&root.dirs);
+    let rt = mock_runtime();
+    let server = answering(&rt, wiremock::ResponseTemplate::new(404));
+    let mut h = harness(&root);
+    h.set_dat_source(&format!("{}/", server.uri()));
+    h.search_database("pcenginecd");
+    h.wait_dat_work(WAIT);
+    assert_eq!(
+        asked(&rt, &server),
+        ["/metadat/redump/NEC%20-%20PC%20Engine%20CD%20-%20TurboGrafx-CD.dat"]
+    );
+}

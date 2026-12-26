@@ -8,16 +8,16 @@ use egui::{Button, CollapsingHeader, Key, RichText, TextEdit, Ui};
 use emu_assets::cores::CoreId;
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{
-    Catalog, CatalogLoad, CustomSystemDraft, DefinitionError, DefinitionProblem, ForgetDats,
-    ForgetScope, LibraryError, RetiredSystem, Retirement, SwitchKind, SwitchMove, SwitchProposal,
-    TidyOptions, custom_games_on_disk, normalize_name, open_switch, restore_custom, retire_custom,
-    retired_customs, validate_custom, write_custom,
+    CUSTOM_DISC_EXTENSIONS, Catalog, CatalogLoad, CustomSystemDraft, DatSource, DefinitionError,
+    DefinitionProblem, ForgetDats, ForgetScope, LibraryError, RetiredSystem, Retirement,
+    SwitchKind, SwitchMove, SwitchProposal, TidyOptions, custom_games_on_disk, normalize_name,
+    open_switch, restore_custom, retire_custom, retired_customs, validate_custom, write_custom,
 };
 
 use super::settings::help_anchor;
 use super::tidy::switch::{EndBlock, EndDue};
 use super::tidy::text as tidy_text;
-use super::worker::FoundDat;
+use super::worker::{FoundDat, FoundDatabase, search_dats_from, search_sources};
 use super::{Dialog, Level, LibraryUi, notify, text, weak};
 use crate::cores_ui;
 use crate::lang::{self, Message, Tr};
@@ -203,6 +203,7 @@ pub(super) fn apply_edit(
     draft.screenscraper = number(screenscraper)?;
     draft.igdb = number(igdb)?;
     draft.name = normalize_name(name);
+    let disc = draft.is_disc();
     let mut list: Vec<String> = Vec::new();
     for ext in extensions.split([',', ';', ' ']) {
         let ext = ext.trim().trim_start_matches('.').to_lowercase();
@@ -210,11 +211,35 @@ pub(super) fn apply_edit(
             list.push(ext);
         }
     }
+    let cd = |e: &String| CUSTOM_DISC_EXTENSIONS.contains(&e.as_str());
+    if disc && !list.iter().all(cd) {
+        return Err(text::EDIT_CD_EXTENSIONS_ONLY);
+    }
+    if !disc && !list.is_empty() && list.iter().all(cd) {
+        return Err(text::EDIT_CARTRIDGE_EXTENSIONS_ONLY);
+    }
     draft.extensions = list;
     if draft.cores.is_empty() {
         return Err(text::EDIT_NO_CORE);
     }
     Ok(draft)
+}
+
+/// The extensions of `reported` that suit the kind of the machine.
+fn recalculated(disc: bool, reported: &[String]) -> Vec<String> {
+    if disc {
+        emu_library::disc_extensions(reported)
+    } else {
+        emu_library::cartridge_extensions(reported)
+    }
+}
+
+/// What the search of the database of one machine just added found.
+struct Searched {
+    id: String,
+    name: String,
+    database: String,
+    result: Result<Vec<FoundDat>, String>,
 }
 
 /// What the page shows, read from the disk when it opens and after each action (not at every frame).
@@ -238,12 +263,8 @@ pub(in crate::library) enum AfterPublish {
     },
     /// A switch ended (or was undone): the library is scanned again under the new catalog.
     Rescan,
-    /// The definition now lists the DAT sources of the search: import the files it saved (no request).
-    ImportDats {
-        id: String,
-        database: String,
-        found: Vec<FoundDat>,
-    },
+    /// The definitions now list the DAT sources of the searches: import the files they saved (no request).
+    ImportDats(Vec<FoundDatabase>),
 }
 
 /// Confirmation and information dialogs of the custom systems.
@@ -303,6 +324,8 @@ pub(super) struct State {
     publish_due: bool,
     after: Vec<AfterPublish>,
     pub(super) edit: Option<Edit>,
+    /// The databases of the CD machines just added, searched without being asked.
+    search: Option<Job<Vec<Searched>>>,
 }
 
 enum Action {
@@ -439,11 +462,7 @@ impl LibraryUi {
     fn after_publication(&mut self, after: AfterPublish, ctx: &egui::Context) {
         match after {
             AfterPublish::Rescan => self.start_scan(ctx),
-            AfterPublish::ImportDats {
-                id,
-                database,
-                found,
-            } => self.start_found_dats_import(ctx, id, database, found),
+            AfterPublish::ImportDats(found) => self.start_found_dats_import(ctx, found),
             AfterPublish::Added {
                 names,
                 ids,
@@ -454,6 +473,7 @@ impl LibraryUi {
                     tracing::warn!("system folders not created: {e}");
                 }
                 self.start_scan(ctx);
+                self.start_added_search(ctx, &ids);
                 self.open_dialog(Dialog::CustomSystems(Confirm::Added {
                     names,
                     ids,
@@ -464,29 +484,165 @@ impl LibraryUi {
     }
 
     /// The files of the search are on the disk: imported at once, or by the next DAT update when one is running.
-    fn start_found_dats_import(
-        &mut self,
-        ctx: &egui::Context,
-        id: String,
-        database: String,
-        found: Vec<FoundDat>,
-    ) {
-        if self.dat_work_pending() {
+    /// A CD is read when it is scanned: its machine asks for a new scan, which waits for the end of the import.
+    fn start_found_dats_import(&mut self, ctx: &egui::Context, found: Vec<FoundDatabase>) {
+        // Only another writer of the DATs: a search in progress is not one.
+        if self.dat.is_some() || self.dat_download.is_some() {
             self.set_status(text::SEARCH_IMPORT_LATER, Level::Info);
             return;
         }
         if self.capture || self.db.is_none() {
             return;
         }
+        let disc = found
+            .iter()
+            .any(|f| emu_library::system(&f.id).is_some_and(|s| s.disc));
         self.dat_progress = None;
         self.dat_download = Some(super::worker::spawn_found_dats_import(
             self.dirs.library_db.clone(),
             self.dirs.database.clone(),
-            id,
-            database,
             found,
             notify(ctx),
         ));
+        if disc {
+            self.request_catalog_publication(Some(AfterPublish::Rescan));
+        }
+    }
+
+    /// Looks for the database of the CD machines among `ids`, one request each.
+    fn start_added_search(&mut self, ctx: &egui::Context, ids: &[String]) {
+        if self.capture {
+            return;
+        }
+        let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
+        let machines: Vec<(String, String, String)> = ids
+            .iter()
+            .filter_map(|id| {
+                let draft = CustomSystemDraft::from_custom(&catalog, id)?;
+                let database = draft.database.clone().filter(|_| draft.is_disc())?;
+                Some((draft.id, draft.name, database))
+            })
+            .collect();
+        if machines.is_empty() {
+            return;
+        }
+        let dest = self.dirs.database.clone();
+        let base = self.dat_base_url.clone();
+        let http = self.dat_http.clone();
+        self.custom_systems.search = Some(Job::spawn(
+            "dat-search-added",
+            notify(ctx),
+            move |_, cancel| {
+                let client = emu_assets::http::HttpClient::new(http).map_err(|e| e.to_string());
+                machines
+                    .into_iter()
+                    .map(|(id, name, database)| {
+                        let result = client.as_ref().map_err(Clone::clone).and_then(|client| {
+                            let sources = search_sources(true);
+                            search_dats_from(client, &base, &dest, &database, sources, &|| {
+                                cancel.is_cancelled()
+                            })
+                        });
+                        Searched {
+                            id,
+                            name,
+                            database,
+                            result,
+                        }
+                    })
+                    .collect()
+            },
+        ));
+    }
+
+    /// The result of [`Self::start_added_search`]. It waits for the end of the scan of the addition, whose summary
+    /// would cover its line.
+    fn poll_added_search(&mut self) {
+        if self.scan.is_some() {
+            return;
+        }
+        let Some(job) = &mut self.custom_systems.search else {
+            return;
+        };
+        let done = job.poll().into_iter().find_map(|e| match e {
+            JobEvent::Done(searched) => Some(searched),
+            JobEvent::Progress(_) => None,
+        });
+        if done.is_none() && !job.is_finished() {
+            return;
+        }
+        self.custom_systems.search = None;
+        let mut found = Vec::new();
+        let mut lines = Vec::new();
+        for searched in done.unwrap_or_default() {
+            let Searched {
+                id,
+                name,
+                database,
+                result,
+            } = searched;
+            match result {
+                Ok(files) if files.is_empty() => lines.push((
+                    Message::new(|l| text::added_database_not_found(l, &name)),
+                    Level::Warn,
+                )),
+                Ok(files) => {
+                    let sources: Vec<DatSource> = files.iter().map(|f| f.0).collect();
+                    if self.list_sources(&id, &sources) {
+                        lines.insert(
+                            0,
+                            (
+                                Message::new(|l| text::added_database_found(l, &name)),
+                                Level::Info,
+                            ),
+                        );
+                        found.push(FoundDatabase {
+                            id,
+                            database,
+                            found: files,
+                        });
+                    }
+                }
+                Err(why) => lines.push((
+                    Message::new(|l| text::added_database_failed(l, &name, &why)),
+                    Level::Warn,
+                )),
+            }
+        }
+        for (line, level) in lines {
+            self.set_status(line, level);
+        }
+        if !found.is_empty() {
+            self.request_catalog_publication(Some(AfterPublish::ImportDats(found)));
+        }
+    }
+
+    /// Writes `sources` in the definition of `id`, as it is on the disk now. `false`: nothing was written.
+    fn list_sources(&mut self, id: &str, sources: &[DatSource]) -> bool {
+        let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
+        // Removed since the search started.
+        let Some(mut draft) = CustomSystemDraft::from_custom(&catalog, id) else {
+            return false;
+        };
+        if !self.switch_allows(id) {
+            return false;
+        }
+        draft.dats = sources.to_vec();
+        if let Err(e) = write_custom(&self.dirs.custom_systems, &draft, &catalog) {
+            let e = e.to_string();
+            self.set_status(
+                Message::new(|l| text::custom_write_failed(l, &e)),
+                Level::Warn,
+            );
+            return false;
+        }
+        // An open form would otherwise write its old list back.
+        if let Some(edit) = &mut self.custom_systems.edit
+            && edit.draft.id == id
+        {
+            edit.draft.dats = draft.dats;
+        }
+        true
     }
 
     /// A DAT update or import is running, or the search / its publication has not ended: a test waits for it.
@@ -494,6 +650,7 @@ impl LibraryUi {
         self.dat.is_some()
             || self.dat_download.is_some()
             || self.publication_waits()
+            || self.custom_systems.search.is_some()
             || self
                 .custom_systems
                 .edit
@@ -869,6 +1026,7 @@ impl LibraryUi {
         edit.error = None;
         let cache = self.dirs.cache_dir();
         let system_dir = self.dirs.system.clone();
+        let disc = edit.draft.is_disc();
         edit.job = Some(EditJob::Recalc(Job::spawn(
             "recalc",
             notify(ctx),
@@ -881,7 +1039,7 @@ impl LibraryUi {
                         cancel.is_cancelled()
                     });
                 match crate::custom::probe_outcome(verdict) {
-                    Ok(report) => Ok(emu_library::cartridge_extensions(&report.extensions)),
+                    Ok(report) => Ok(recalculated(disc, &report.extensions)),
                     Err(crate::custom::ProbeFailure::HardwareRender) => Err(Message::new(|l| {
                         cores_ui::text::hardware_render(l, core.as_str())
                     })),
@@ -904,6 +1062,7 @@ impl LibraryUi {
             return;
         };
         edit.error = None;
+        let sources = search_sources(edit.draft.is_disc());
         let dest = self.dirs.database.clone();
         let base = self.dat_base_url.clone();
         let http = self.dat_http.clone();
@@ -913,7 +1072,7 @@ impl LibraryUi {
             move |_, cancel| {
                 let client =
                     emu_assets::http::HttpClient::new(http).map_err(|e| untranslated(&e))?;
-                super::worker::search_dats(&client, &base, &dest, &database, &|| {
+                search_dats_from(&client, &base, &dest, &database, sources, &|| {
                     cancel.is_cancelled()
                 })
                 .map_err(|e| untranslated(&e))
@@ -923,6 +1082,7 @@ impl LibraryUi {
 
     /// Once per frame: the result of a job of the edit form.
     pub(super) fn poll_custom_jobs(&mut self) {
+        self.poll_added_search();
         let Some(edit) = &mut self.custom_systems.edit else {
             return;
         };
@@ -990,11 +1150,11 @@ impl LibraryUi {
                 let message = Message::new(|l| text::search_found(l, &ids));
                 let id = edit.draft.id.clone();
                 let database = edit.draft.database.clone().unwrap_or_default();
-                self.save_edit(Some(AfterPublish::ImportDats {
+                self.save_edit(Some(AfterPublish::ImportDats(vec![FoundDatabase {
                     id,
                     database,
                     found: sources,
-                }));
+                }])));
                 // Kept open (and its error shown) when the form could not be saved.
                 if self.custom_systems.edit.is_none() {
                     self.set_status(message, Level::Info);
@@ -1591,5 +1751,55 @@ mod tests {
         );
         let known = text::added_body(Lang::Fr, &names, &ids, &ids);
         assert!(known.contains("existait déjà"), "{known}");
+    }
+
+    fn draft_of(extensions: &[&str]) -> CustomSystemDraft {
+        CustomSystemDraft {
+            id: "fic".into(),
+            name: "Fic".into(),
+            database: None,
+            extensions: extensions.iter().map(|e| (*e).to_owned()).collect(),
+            dats: Vec::new(),
+            screenscraper: None,
+            igdb: None,
+            cores: vec!["fic_core".into()],
+            ignored_firmware: Vec::new(),
+            origin: emu_library::DefinitionOrigin {
+                core: "fic_core".into(),
+                info_name: None,
+                created_by: "t".into(),
+                created_unix: 1,
+            },
+        }
+    }
+
+    #[test]
+    fn recalculating_keeps_the_extensions_of_the_kind_of_the_machine() {
+        let reported: Vec<String> = ["pce", "cue", "CHD", "m3u"].map(str::to_owned).into();
+        assert_eq!(recalculated(true, &reported), ["cue", "chd"]);
+        assert_eq!(recalculated(false, &reported), ["pce"]);
+    }
+
+    /// The extensions typed by hand never turn a machine of cartridges into one of CDs, nor the reverse.
+    #[test]
+    fn the_extensions_field_keeps_the_kind_of_the_machine() {
+        let typed = |from: &[&str], text: &str| {
+            apply_edit(draft_of(from), "Fic", text, "", "")
+                .map(|d| d.extensions)
+                .map_err(|e| e.get(Lang::En).to_owned())
+        };
+        assert_eq!(
+            typed(&["cue"], "iso, chd"),
+            Ok(vec!["iso".to_owned(), "chd".to_owned()])
+        );
+        assert_eq!(
+            typed(&["cue"], "cue, bin"),
+            Err("This machine reads CDs: only cue, chd and iso.".to_owned())
+        );
+        assert_eq!(
+            typed(&["pce"], "cue"),
+            Err("This machine reads cartridges: cue, chd and iso are for CD machines.".to_owned())
+        );
+        assert_eq!(typed(&["pce"], "sgx"), Ok(vec!["sgx".to_owned()]));
     }
 }

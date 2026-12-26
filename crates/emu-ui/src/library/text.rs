@@ -2134,6 +2134,43 @@ pub fn search_failed(l: Lang, why: &str) -> String {
     )
 }
 
+pub const EDIT_CD_EXTENSIONS_ONLY: Tr = Tr::new(
+    "Cette machine lit des CD : seulement cue, chd et iso.",
+    "This machine reads CDs: only cue, chd and iso.",
+);
+pub const EDIT_CARTRIDGE_EXTENSIONS_ONLY: Tr = Tr::new(
+    "Cette machine lit des cartouches : cue, chd et iso sont réservées aux machines à CD.",
+    "This machine reads cartridges: cue, chd and iso are for CD machines.",
+);
+
+pub fn added_database_found(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "Base d'identification trouvée pour « {} » : elle est importée, puis les jeux sont scannés à nouveau.",
+        "Identification database found for \"{}\": it is imported, then the games are scanned again.",
+        clean(name)
+    )
+}
+
+pub fn added_database_not_found(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "Aucune base d'identification trouvée pour « {} ». Relancez la recherche dans Réglages > Systèmes non testés.",
+        "No identification database found for \"{}\". Search again in Settings > Custom systems.",
+        clean(name)
+    )
+}
+
+pub fn added_database_failed(l: Lang, name: &str, why: &str) -> String {
+    tr!(
+        l,
+        "La base d'identification de « {} » n'a pas pu être cherchée : {}. Réessayez dans Réglages > Systèmes non testés.",
+        "The identification database of \"{}\" could not be searched for: {}. Try again in Settings > Custom systems.",
+        clean(name),
+        clean(why)
+    )
+}
+
 // ---- Systèmes non testés : ajout terminé ------------------------------------------------------------------
 
 pub const ADDED_TITLE: Tr = Tr::new("Système ajouté", "System added");

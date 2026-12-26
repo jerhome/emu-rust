@@ -258,25 +258,33 @@ pub(crate) fn spawn_dat_download(
     })
 }
 
-/// The sources `search_dats` asks, in this order: at most one request each (ADR 0025 §9).
-const SEARCH_SOURCES: [DatSource; 3] = [DatSource::NoIntro, DatSource::Tosec, DatSource::Libretro];
+/// The sources a search asks, in this order: at most one request each (ADR 0025 §9). A CD is only described by
+/// Redump.
+pub(crate) fn search_sources(disc: bool) -> &'static [DatSource] {
+    if disc {
+        &[DatSource::Redump]
+    } else {
+        &[DatSource::NoIntro, DatSource::Tosec, DatSource::Libretro]
+    }
+}
 
-/// A DAT found by [`search_dats`]: its source and the ETag the server gave.
+/// A DAT found by [`search_dats_from`]: its source and the ETag the server gave.
 pub(crate) type FoundDat = (DatSource, Option<String>);
 
 /// « Chercher la base d'identification » of a custom system: the DAT named after its libretro `database`, in each
-/// of [`SEARCH_SOURCES`] under `base_url`; only a 404 means « not there ». The files found are saved where the DAT
+/// of `sources` under `base_url`; only a 404 means « not there ». The files found are saved where the DAT
 /// update puts them and returned with their ETag. Any other failure (refusal, quota, size limit, disk) stops the
 /// search: nothing is concluded.
-pub(crate) fn search_dats(
+pub(crate) fn search_dats_from(
     client: &HttpClient,
     base_url: &str,
     dest_dir: &Path,
     database: &str,
+    sources: &[DatSource],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<FoundDat>, String> {
     let mut found = Vec::new();
-    for source in SEARCH_SOURCES {
+    for &source in sources {
         if cancelled() {
             break;
         }
@@ -292,7 +300,28 @@ pub(crate) fn search_dats(
     Ok(found)
 }
 
-/// Imports the files [`search_dats`] saved for the system `id` (named after `database`), and only those: no
+/// The search of a cartridge machine.
+#[cfg(test)]
+pub(crate) fn search_dats(
+    client: &HttpClient,
+    base_url: &str,
+    dest_dir: &Path,
+    database: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<FoundDat>, String> {
+    let sources = search_sources(false);
+    search_dats_from(client, base_url, dest_dir, database, sources, cancelled)
+}
+
+/// The files found for one system, to be imported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FoundDatabase {
+    pub id: String,
+    pub database: String,
+    pub found: Vec<FoundDat>,
+}
+
+/// Imports the files [`search_dats_from`] saved for the system `id` (named after `database`), and only those: no
 /// request. The catalog must already list the sources (published definition).
 pub(crate) fn import_found_dats(
     library: &mut Library,
@@ -319,20 +348,18 @@ pub(crate) fn import_found_dats(
 pub(crate) fn spawn_found_dats_import(
     db: PathBuf,
     dest_dir: PathBuf,
-    id: String,
-    database: String,
-    found: Vec<FoundDat>,
+    databases: Vec<FoundDatabase>,
     notify: Notify,
 ) -> DatDownloadTask {
     Task::spawn_pinning_catalog("dat-import", notify, move |_, _| {
         let mut library = Library::open_existing(&db).map_err(|e| e.to_string())?;
-        Ok(import_found_dats(
-            &mut library,
-            &dest_dir,
-            &id,
-            &database,
-            &found,
-        ))
+        let mut summary = DatSummary::default();
+        for d in &databases {
+            let one = import_found_dats(&mut library, &dest_dir, &d.id, &d.database, &d.found);
+            summary.updated.extend(one.updated);
+            summary.failed.extend(one.failed);
+        }
+        Ok(summary)
     })
 }
 

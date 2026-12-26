@@ -96,7 +96,7 @@ fn machine_note(l: lang::Lang, state: MachineState) -> Option<&'static str> {
     match state {
         MachineState::Available => None,
         MachineState::AlreadyAdded => Some(text::MACHINE_ADDED.get(l)),
-        MachineState::DiscPlanned => Some(text::MACHINE_DISC.get(l)),
+        MachineState::NoDiscFormat => Some(text::MACHINE_NO_DISC_FORMAT.get(l)),
         MachineState::ArcadePlanned => Some(text::MACHINE_ARCADE.get(l)),
     }
 }
@@ -338,7 +338,7 @@ impl CoresUi {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let drafts = drafts_for(
+        let drafted = drafts_for(
             &info,
             &machines,
             report.as_ref(),
@@ -346,8 +346,15 @@ impl CoresUi {
             now,
             &format!("emu-rust {}", crate::VERSION),
         );
-        self.add.events.push(AddEvent::Drafts(drafts));
-        Stage::Closed
+        if !drafted.drafts.is_empty() {
+            self.add.events.push(AddEvent::Drafts(drafted.drafts));
+        }
+        if drafted.left_out.is_empty() {
+            return Stage::Closed;
+        }
+        // The list stays, to say which machine was not added.
+        let names = drafted.left_out.join(", ");
+        self.back_to_list(Some(Message::new(|l| text::add_left_out(l, &names))))
     }
 
     /// The add view, in place of the core list. `escape`: Échap went unused by a dialog.
@@ -422,7 +429,9 @@ impl CoresUi {
                                 Addability::HardwareRender => {
                                     (Some(text::ADD_HARDWARE.get(l)), false)
                                 }
-                                Addability::DiscOnly => (Some(text::ADD_DISC_ONLY.get(l)), false),
+                                Addability::NoDiscFormat => {
+                                    (Some(text::ADD_NO_DISC_FORMAT.get(l)), false)
+                                }
                                 Addability::Arcade => (Some(text::ADD_ARCADE.get(l)), false),
                                 _ => (None, false),
                             };
@@ -753,7 +762,7 @@ mod tests {
     #[test]
     fn the_first_available_machine_is_ticked() {
         let machines = [
-            machine("Disc", MachineState::DiscPlanned),
+            machine("Disc", MachineState::NoDiscFormat),
             machine("A", MachineState::Available),
             machine("B", MachineState::Available),
         ];
@@ -797,7 +806,7 @@ mod tests {
         let id = CoreId::new("mixed").unwrap();
         let info = format!(
             "display_name = \"Mixed core\"\ncategories = \"Emulator\"\n\
-             database = \"{databases}\"\nsupported_extensions = \"sfc|cue\"\n"
+             database = \"{databases}\"\nsupported_extensions = \"sfc|ccd\"\n"
         );
         let info = emu_assets::cores::parse_info(id.clone(), &info).unwrap();
         ui.snapshot.as_mut().unwrap().infos = [(id, info)].into();
@@ -813,7 +822,7 @@ mod tests {
         let texts = drawn(&ctx, &mut ui);
         let has = |wanted: &str| texts.iter().any(|t| t == wanted);
         assert!(has("NEC - PC Engine CD - TurboGrafx-CD"), "{texts:?}");
-        assert!(has("disques : prévu en 8.4"), "{texts:?}");
+        assert!(has("Formats de CD non pris en charge"), "{texts:?}");
         assert!(
             !texts.iter().any(|t| t.contains("Super Nintendo")),
             "{texts:?}"
@@ -1002,6 +1011,21 @@ mod tests {
             out.textures_delta.clear();
             assert!(matches!(ui.add.stage, Stage::List));
             assert!(ui.take_add_events().is_empty());
+        }
+
+        #[test]
+        fn a_machine_left_without_extension_is_named_and_not_added() {
+            let child = r#"d="$(dirname "$1")"; printf 'outcome = "probed"\nextensions = ["zip", "m3u"]\n' > "$d/result.toml""#;
+            let Some((_tmp, ui, events)) = add_with(child) else {
+                return;
+            };
+            assert!(events.is_empty(), "{events:?}");
+            assert!(matches!(ui.add.stage, Stage::List));
+            let said = ui.add.error.as_ref().unwrap().log().to_owned();
+            assert!(
+                said.starts_with("Not added: Acme - Fictional Console."),
+                "{said}"
+            );
         }
 
         #[test]

@@ -1,7 +1,8 @@
 //! « Fichier d'origine » banner of the selected game (design v7.5 §8, ADR 0023 §5): the core that would run it
 //! needs, or works better with, a file the user must provide. State per file (absent, unexpected md5, not
 //! verified) and benefit come from `emu_assets::cores::firmware_advice` (`cores.toml`, md5 of `firmware.toml`) or, for a custom system,
-//! `firmware_advice_from_info` (the `.info` of the core, minus the files the user ignored).
+//! `firmware_advice_from_info` (the `.info` of the core, minus the files the user ignored). A machine with CDs added by
+//! the user follows the rule of its launch instead (`missing_disc_bios`).
 //! Advice only: nothing is downloaded (ADR 0005), the button opens the existing BIOS import. Computed once per
 //! selected game, never per frame. The only notice of the library: nothing is announced « once
 //! per core and file ».
@@ -11,15 +12,16 @@ use emu_assets::cores::{
     FirmwareAdvice, FirmwareState, FirmwareVariant, firmware_advice, firmware_advice_from_info,
 };
 use emu_library::{Game, SystemKind};
-use emu_runtime::{SaveNamePreview, identity_request_for, preview_save_name};
+use emu_runtime::{ContentSpec, SaveNamePreview, identity_request_for, preview_save_name};
 
 use std::collections::BTreeMap;
 
-use super::{LibraryUi, cd32x, grid, text};
+use super::{LibraryUi, cd32x, disc_text, grid, text};
 use crate::content::content_spec;
+use crate::cores_ui;
 use crate::game_options::{GameOptions, game_options_path};
 use crate::lang::{Message, Tr};
-use crate::{GameContent, cores_ui};
+use crate::launch_firmware::is_added_disc_machine;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Banner {
@@ -102,18 +104,16 @@ impl LibraryUi {
     }
 
     /// Options of the game under `core`, under the name a launch would give it. Nothing is written: looking at a
-    /// game must not register it in the registry of a core.
-    fn banner_game_options(
+    /// game, or trying it, must not register it in the registry of a core.
+    pub(super) fn unregistered_game_options(
         &self,
-        prefs: &CorePreferences,
         core: &CoreId,
-        content: &GameContent,
-    ) -> BTreeMap<String, String> {
-        let spec = content_spec(core.as_str(), content, prefs);
+        spec: &ContentSpec,
+    ) -> GameOptions {
         let saves = self.dirs.saves.join(core.as_str());
         let states = self.dirs.states.join(core.as_str());
         let path = |name: &str| game_options_path(&self.dirs.game_options, core.as_str(), name);
-        let file = match preview_save_name(&identity_request_for(&spec, &saves, &states)) {
+        let file = match preview_save_name(&identity_request_for(spec, &saves, &states)) {
             SaveNamePreview::Name(name) => Some(path(&name)),
             SaveNamePreview::Homonym {
                 save_name,
@@ -128,7 +128,7 @@ impl LibraryUi {
             }
             SaveNamePreview::Undecided { likely } => likely.map(|name| path(&name)),
         };
-        file.map(|f| GameOptions::load(&f).options.core_options)
+        file.map(|f| GameOptions::load(&f).options)
             .unwrap_or_default()
     }
 
@@ -175,6 +175,16 @@ impl LibraryUi {
         let (core, _) = self.chosen_core(game, manager, &prefs, &infos)?;
         let known = &self.known_firmware;
         let system = emu_library::system(&game.system)?;
+        if is_added_disc_machine(system) {
+            let files = self.missing_disc_bios(&core, system)?;
+            return Some(Banner {
+                text: disc_text::NO_BIOS.into(),
+                wanted: files.first()?.clone(),
+                lines: vec![Message::new(|l| disc_text::accepted_files(l, &files))],
+                required: false,
+                missing: false,
+            });
+        }
         let advice = if system.is_custom() {
             // A core `cores.toml` does not list: its `.info` names the files; the user may have ignored some.
             let info = infos.get(&core)?;
@@ -191,7 +201,8 @@ impl LibraryUi {
             let table = prefs.required_firmware(&core, &database);
             let kind = table.map(|r| r.variant);
             let options = if kind == Some(FirmwareVariant::Model) {
-                self.banner_game_options(&prefs, &core, &content)
+                let spec = content_spec(core.as_str(), &content, &prefs);
+                self.unregistered_game_options(&core, &spec).core_options
             } else {
                 BTreeMap::new()
             };
