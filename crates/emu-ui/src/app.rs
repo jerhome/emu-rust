@@ -60,6 +60,8 @@ const DEFAULT_SCREEN_FRAMES: u64 = 30;
 const SCREEN_CAPTURE_PASSES: u32 = 4;
 /// The initial window is grown (by whole scale steps) up to this size so the menu fits.
 const MIN_WINDOW: (u32, u32) = (640, 480);
+/// Kept free around the window a game starts in: borders, title bar, menu bar or task bar (logical pixels).
+const SCREEN_MARGIN: (u32, u32) = (16, 80);
 
 /// What a hosted game hands back to the library.
 pub(crate) struct Detached {
@@ -93,6 +95,14 @@ pub(crate) fn game_frame(
 // For the tests with the mock core, which only builds on Unix.
 #[cfg(all(test, unix))]
 impl App {
+    pub(crate) fn set_game_scope(&mut self, this_game_only: bool) {
+        self.game_scope = this_game_only;
+    }
+
+    pub(crate) fn plays_arcade(&self) -> bool {
+        self.arcade
+    }
+
     pub(crate) fn emulator(&mut self) -> &mut Emulator {
         &mut self.emulator
     }
@@ -370,6 +380,8 @@ pub(crate) struct App {
     frontend_options: Vec<(String, String)>,
     /// Options of this machine above the global overrides ([`crate::launch_firmware::imposed_options`]).
     pub(crate) imposed_options: Vec<(String, String)>,
+    /// Board settings that turn arcade free play on: above the defaults, under the settings of the user.
+    free_play: BTreeMap<String, String>,
     disks_view: Option<DisksView>,
     working_copy: bool,
     /// The files the game was launched with (disk menu: « ajouter une image du même dossier »).
@@ -406,6 +418,8 @@ pub(crate) struct App {
     eightbit: EightBitView,
     /// The core's fast-forward request forbids the user's toggle (`inhibit_toggle`).
     fast_load_inhibit: bool,
+    /// A game of the arcade machine: the keys screen and the help say how to insert a coin.
+    arcade: bool,
     /// Launch witness, removed when the game ends cleanly. Last field on purpose: it is dropped after the
     /// emulator, whose unload (saves, `retro_unload_game`) is part of the clean end.
     _launch_marker: Option<crate::crash_guard::LaunchMarker>,
@@ -457,6 +471,51 @@ fn initial_scale(base_height: u32, aspect: f32, wanted: u32) -> u32 {
         scale += 1;
     }
     scale
+}
+
+/// Logical size of the window a game starts in: [`initial_scale`], bounded so that the window stays on the screen
+/// (`screen`: its physical size and HiDPI factor, `None` when unknown). A vertical arcade game would not otherwise.
+fn start_window_size(
+    base_height: u32,
+    aspect: f32,
+    wanted: u32,
+    screen: Option<((u32, u32), f64)>,
+) -> (u32, u32) {
+    let scale = initial_scale(base_height, aspect, wanted);
+    let asked = window_size(base_height, aspect, scale);
+    let Some(((width, height), factor)) = screen else {
+        return asked;
+    };
+    if width == 0 || height == 0 || !factor.is_finite() || factor <= 0.0 {
+        return asked;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positive and saturating
+    let logical = |pixels: u32| (f64::from(pixels) / factor).round() as u32;
+    let room = (
+        logical(width).saturating_sub(SCREEN_MARGIN.0).max(1),
+        logical(height).saturating_sub(SCREEN_MARGIN.1).max(1),
+    );
+    let fits = |(w, h): (u32, u32)| w <= room.0 && h <= room.1;
+    if fits(asked) {
+        return asked;
+    }
+    // A smaller scale, counted in screen pixels: a HiDPI screen has steps between two logical scales.
+    // Bounded by MAX_SCALE × 8.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let largest = (f64::from(scale) * factor.min(8.0)).floor() as u32;
+    let smaller = (1..=largest).rev().map(|n| {
+        let (w, h) = window_size(base_height, aspect, n);
+        (logical(w), logical(h))
+    });
+    if let Some(size) = smaller.into_iter().find(|size| fits(*size)) {
+        return size;
+    }
+    // Not even one screen pixel for one: the same shape, as large as the room.
+    let (w, h) = asked;
+    let ratio = (f64::from(room.0) / f64::from(w)).min(f64::from(room.1) / f64::from(h));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // smaller than `asked`
+    let shrunk = |side: u32| ((f64::from(side) * ratio).round() as u32).max(1);
+    (shrunk(w), shrunk(h))
 }
 
 /// Whether the game opens a computer session (keyboard, mouse, virtual keyboard): asked for, or played by the core
@@ -749,6 +808,22 @@ impl App {
             Some(game) => Emulator::load_prepared(&options.core, game, identity, emulator_options)?,
             None => Emulator::load_content_as(&options.core, spec, identity, emulator_options)?,
         };
+        // Arcade free play (design v8.5 §12), before the first image and anything done to the game.
+        let free_play = typed_id.as_ref().map_or_else(BTreeMap::new, |id| {
+            let of_core = options.config.core_options.get(&core_id);
+            crate::arcade_free_play::apply(&mut emulator, id, &|key| {
+                of_core.is_some_and(|set| set.contains_key(key))
+                    || game_options.options.core_options.contains_key(key)
+            })
+        });
+        let arcade = typed_id.as_ref().is_some_and(|id| {
+            crate::arcade_free_play::plays_arcade(
+                &prefs,
+                id,
+                options.game_system.as_deref(),
+                options.content.first(),
+            )
+        });
         let dos_core = typed_id
             .as_ref()
             .is_some_and(|id| prefs.folder_policy(id).is_some());
@@ -1044,6 +1119,7 @@ impl App {
             game_scope: false,
             frontend_options,
             imposed_options,
+            free_play,
             disks_view: None,
             working_copy,
             content_files,
@@ -1069,6 +1145,7 @@ impl App {
             tape_actions,
             eightbit,
             fast_load_inhibit: false,
+            arcade,
             _launch_marker: launch_marker,
         })
     }
@@ -2043,8 +2120,8 @@ impl App {
         }
     }
 
-    /// Value an option has without this game's override: imposed, else global setting, else frontend default, else core
-    /// default.
+    /// Value an option has without this game's override: imposed, else global setting, else arcade free play, else
+    /// frontend default, else core default.
     fn value_without_game(&self, key: &str) -> Option<String> {
         self.imposed_options
             .iter()
@@ -2058,6 +2135,7 @@ impl App {
                     .and_then(|m| m.get(key))
                     .cloned()
             })
+            .or_else(|| self.free_play.get(key).cloned())
             .or_else(|| {
                 self.frontend_options
                     .iter()
@@ -2119,11 +2197,13 @@ impl App {
         if self.game_options.options.core_options.remove(key).is_some() {
             self.game_options_dirty = true;
         }
-        let default = self
-            .core_options
-            .iter()
-            .find(|o| o.key == key)
-            .map(|o| o.default.clone());
+        // Free play counts as the default: the value of the core is then a choice, to be kept.
+        let default = self.free_play.get(key).cloned().or_else(|| {
+            self.core_options
+                .iter()
+                .find(|o| o.key == key)
+                .map(|o| o.default.clone())
+        });
         let saved = self
             .options
             .config
@@ -2625,7 +2705,15 @@ impl App {
             self.overlay.vkbd_open = vkbd_open;
             let overlay = &mut self.overlay;
             let mut vkbd = self.computer.as_mut().map(|c| &mut c.vkbd);
+            let coin_keys = self.arcade.then(|| {
+                let keys = data.config.keymap_for(data.core_id, data.style);
+                crate::arcade_free_play::CoinKeys {
+                    coin: keys.keys_for(0, emu_runtime::JoypadButton::Select),
+                    start: keys.keys_for(0, emu_runtime::JoypadButton::Start),
+                }
+            });
             let delay = egui.run(window.window(), |ctx| {
+                crate::arcade_free_play::publish(ctx, coin_keys.clone());
                 actions = game_frame(ctx, overlay, &data, vkbd.as_deref_mut());
             });
             painted = true;
@@ -2759,15 +2847,20 @@ impl ApplicationHandler for App {
         let av = self.emulator.av_info();
         let base_height = av.geometry.base_height.max(1);
         let aspect = av.geometry.display_aspect();
-        let scale = initial_scale(
+        // Wayland has no primary monitor: the first one then.
+        let screen = event_loop
+            .primary_monitor()
+            .or_else(|| event_loop.available_monitors().next())
+            .map(|m| ((m.size().width, m.size().height), m.scale_factor()));
+        // Logical pixels: the window keeps the same apparent size on HiDPI screens.
+        let (width, height) = start_window_size(
             base_height,
             aspect,
             self.options
                 .scale
                 .unwrap_or(self.options.config.video.scale),
+            screen,
         );
-        // Logical pixels: the window keeps the same apparent size on HiDPI screens.
-        let (width, height) = window_size(base_height, aspect, scale);
         let size = LogicalSize::new(width, height);
         let attrs = WindowAttributes::default()
             .with_title("emu-rust")
@@ -3423,6 +3516,44 @@ mod tests {
         assert_eq!(initial_scale(48, 4.0 / 3.0, 3), 10);
         assert_eq!(initial_scale(1, 1.0, 99), MAX_SCALE);
         assert_eq!(initial_scale(u32::MAX, 1.0, 0), MIN_SCALE);
+    }
+
+    /// A screen as winit gives it: physical pixels and HiDPI factor.
+    const FULL_HD: Option<((u32, u32), f64)> = Some(((1920, 1080), 1.0));
+    const RETINA: Option<((u32, u32), f64)> = Some(((2560, 1600), 2.0));
+
+    #[test]
+    fn a_vertical_arcade_game_stays_on_the_screen() {
+        // 384x224 turned upright: 224x384 at 3:4, asked at 864x1152 by the default scale.
+        assert_eq!(start_window_size(384, 0.75, 3, FULL_HD), (576, 768));
+        // 1280x800 logical: three screen pixels for one of the game.
+        assert_eq!(start_window_size(384, 0.75, 3, RETINA), (432, 576));
+        // Unknown screen: as before.
+        assert_eq!(start_window_size(384, 0.75, 3, None), (864, 1152));
+        for unusable in [
+            ((0, 1080), 1.0),
+            ((1920, 1080), 0.0),
+            ((1920, 1080), f64::NAN),
+        ] {
+            assert_eq!(start_window_size(384, 0.75, 3, Some(unusable)), (864, 1152));
+        }
+        // Not even one pixel for one: shrunk to what is left, same shape.
+        assert_eq!(
+            start_window_size(384, 0.75, 3, Some(((200, 200), 1.0))),
+            (90, 120)
+        );
+    }
+
+    #[test]
+    fn a_game_that_already_fits_keeps_its_size() {
+        let md = 320.0 / 224.0;
+        for screen in [None, FULL_HD, RETINA] {
+            assert_eq!(start_window_size(224, md, 3, screen), (960, 672));
+            assert_eq!(start_window_size(240, 8.0 / 7.0, 3, screen), (823, 720));
+            assert_eq!(start_window_size(192, 4.0 / 3.0, 3, screen), (768, 576));
+        }
+        // A configured scale too large for the screen comes down too.
+        assert_eq!(start_window_size(224, md, 6, FULL_HD), (1280, 896));
     }
 
     #[test]

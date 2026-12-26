@@ -20,11 +20,12 @@ use emu_runtime::{
 use mock_core::Variant;
 use test_dir::TestDir;
 
-const VARS: [&str; 5] = [
+const VARS: [&str; 6] = [
     "MOCK_ROTATION",
     "MOCK_ROTATION_RUN",
     "MOCK_ROTATION_RESET",
     "MOCK_GEOMETRY",
+    "MOCK_GEOMETRY_RESET",
     "MOCK_DUPE_AT_FRAME",
 ];
 
@@ -124,6 +125,7 @@ fn vertical_screens_on_mock_core() {
     both_ways_of_announcing_give_the_same_upright_image(&lib);
     a_change_during_the_game(&lib);
     a_change_during_a_reset(&lib);
+    another_event_of_a_reset_is_reported_once(&lib);
     a_repeated_image_keeps_the_last_one(&lib);
     the_next_game_starts_unrotated(&lib);
     #[cfg(target_os = "linux")]
@@ -259,6 +261,33 @@ fn a_change_during_a_reset(lib: &Path) {
         assert_eq!(game.geometry(), geometry(240, 256, 0.75), "{with_keys}");
         assert!(game.run().av_info_changed, "{with_keys}");
         assert_eq!(game.size(), (240, 256));
+        assert!(!game.run().av_info_changed, "reported once");
+    }
+}
+
+/// An event of `retro_reset` other than a rotation (SET_GEOMETRY) reaches the next `run_frame`, once.
+fn another_event_of_a_reset_is_reported_once(lib: &Path) {
+    let vars = [
+        ("MOCK_GEOMETRY", "256x240,1.25"),
+        ("MOCK_GEOMETRY_RESET", "200x160,1.5"),
+    ];
+    let expected = GameGeometry {
+        base_width: 200,
+        base_height: 160,
+        // SET_GEOMETRY leaves the maximum as it was.
+        max_width: 256,
+        max_height: 240,
+        aspect_ratio: 1.5,
+    };
+    for images_before in [0, 1] {
+        let mut game = start(lib, &vars);
+        for _ in 0..images_before {
+            assert!(!game.run().av_info_changed);
+        }
+        game.emu.reset();
+        assert!(game.run().av_info_changed, "{images_before}");
+        assert_eq!(game.geometry(), expected, "{images_before}");
+        assert_eq!(game.size(), (200, 160), "{images_before}");
         assert!(!game.run().av_info_changed, "reported once");
     }
 }

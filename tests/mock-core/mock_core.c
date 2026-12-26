@@ -133,6 +133,14 @@
  *                   pad, the options and the content. No symmetry, every pixel unique (exact in XRGB8888 only).
  *                   The core never turns it: like a real one, it announces its rotation and sends the image as is.
  *   MOCK_DUPE_AT_FRAME=<n>  retro_run repeats the previous image, video_cb(NULL, w, h, 0), when the counter is >= n.
+ *   MOCK_GEOMETRY_RESET=<w>x<h>[,<aspect>]  (with MOCK_GEOMETRY) retro_reset sends SET_GEOMETRY (37) with it, and the
+ *                   image takes this size.
+ *   MOCK_ARCADE_DIPS=<list>  board settings of an arcade game, declared during retro_load_game like fbneo does (v2
+ *                   options, category "dipswitch"): "fbneo-dipswitch-mock-Demo_sounds" (Off | On, always),
+ *                   "...-Coinage" (1 Coin 1 Credit | Free Play) when the list has "value", "...-Free_play" (Off | On)
+ *                   when it has "named". The board only reads them at the end of retro_load_game and in retro_reset.
+ *                   `mock-dips.txt` gets "reset" at every retro_reset and, at the first retro_run, one line with what
+ *                   the board uses: "first coinage=... free_play=... demo=..." ("-" = not declared).
  *
  * Behaviour (documented in docs/design/phase2-frontend.md, "Core factice"):
  *  - 64x48 XRGB8888 image computed from a frame counter, a seed (FNV-1a of the content file), the option
@@ -193,6 +201,7 @@
 #define RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS 11
 #define RETRO_ENVIRONMENT_SET_HW_RENDER 14
 #define RETRO_ENVIRONMENT_SET_ROTATION 1
+#define RETRO_ENVIRONMENT_SET_GEOMETRY 37
 #define RETRO_ENVIRONMENT_GET_CAN_DUPE 3
 #define RETRO_ENVIRONMENT_SET_MESSAGE 6
 #define RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE 13
@@ -1298,8 +1307,7 @@ static bool send_rotations(const char *when, const char *list) {
     return go_on;
 }
 
-static void read_geometry(void) {
-    const char *v = getenv("MOCK_GEOMETRY");
+static void read_geometry(const char *v) {
     unsigned w = 0, h = 0;
     chart_on = v && sscanf(v, "%ux%u", &w, &h) == 2 && w >= 1 && w <= MAX_WIDTH && h >= 1 && h <= MAX_HEIGHT;
     img_w = chart_on ? w : WIDTH;
@@ -1308,9 +1316,80 @@ static void read_geometry(void) {
     if (chart_on && (v = strchr(v, ',')) != NULL) img_aspect = (float)strtod(v + 1, NULL);
 }
 
+static void geometry_on_reset(void) {
+    const char *v = getenv("MOCK_GEOMETRY_RESET");
+    struct retro_game_geometry g;
+    if (!chart_on || !v || !v[0]) return;
+    read_geometry(v);
+    memset(&g, 0, sizeof g);
+    g.base_width = g.max_width = img_w;
+    g.base_height = g.max_height = img_h;
+    g.aspect_ratio = img_aspect;
+    env_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
+}
+
+/* -- board settings (MOCK_ARCADE_DIPS) -- */
+#define DIP_COINAGE "fbneo-dipswitch-mock-Coinage"
+#define DIP_FREE_PLAY "fbneo-dipswitch-mock-Free_play"
+#define DIP_DEMO "fbneo-dipswitch-mock-Demo_sounds"
+static bool dips_on, dips_recorded;
+static char dip_coinage[32], dip_free_play[32], dip_demo[32];
+
+static void declare_dips(void) {
+#if !defined(MOCK_LEGACY_OPTIONS) && !defined(MOCK_OPTIONS_V1)
+    static struct retro_core_option_v2_category categories[] = {
+        { "video", "Video", "Video related options." },
+        { "dipswitch", "Dip Switches", "Board settings." },
+        { NULL, NULL, NULL },
+    };
+    static const struct retro_core_option_v2_definition demo = {
+        DIP_DEMO, "[Dipswitch] Demo sounds", "Demo sounds", NULL, NULL, "dipswitch",
+        { { "Off", NULL }, { "On", NULL } }, "Off" };
+    static const struct retro_core_option_v2_definition coinage = {
+        DIP_COINAGE, "[Dipswitch] Coinage", "Coinage", NULL, NULL, "dipswitch",
+        { { "1 Coin 1 Credit", NULL }, { "Free Play", NULL } }, "1 Coin 1 Credit" };
+    static const struct retro_core_option_v2_definition free_play = {
+        DIP_FREE_PLAY, "[Dipswitch] Free play", "Free play", NULL, NULL, "dipswitch",
+        { { "Off", NULL }, { "On", NULL } }, "Off" };
+    static struct retro_core_option_v2_definition definitions[6];
+    static struct retro_core_options_v2 options = { categories, definitions };
+    const char *list = getenv("MOCK_ARCADE_DIPS");
+    unsigned n = 0;
+    if (!dips_on) return;
+    definitions[n++] = definitions_v2[0];
+    definitions[n++] = definitions_v2[1];
+    definitions[n++] = demo;
+    if (strstr(list, "value")) definitions[n++] = coinage;
+    if (strstr(list, "named")) definitions[n++] = free_play;
+    memset(&definitions[n], 0, sizeof definitions[n]);
+    env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &options);
+#endif
+}
+
+/* The board reads its settings: at the end of the load and in retro_reset only. */
+static void apply_dips(void) {
+    if (!dips_on) return;
+    snprintf(dip_coinage, sizeof dip_coinage, "%s", get_option(DIP_COINAGE, "-"));
+    snprintf(dip_free_play, sizeof dip_free_play, "%s", get_option(DIP_FREE_PLAY, "-"));
+    snprintf(dip_demo, sizeof dip_demo, "%s", get_option(DIP_DEMO, "-"));
+}
+
+static void record_dips(bool reset) {
+    char path[1100];
+    FILE *f;
+    if (!dips_on || !save_file_path("mock-dips.txt", path, sizeof path) || !(f = fopen(path, "a"))) return;
+    if (reset) fputs("reset\n", f);
+    else fprintf(f, "first coinage=%s free_play=%s demo=%s\n", dip_coinage, dip_free_play, dip_demo);
+    fclose(f);
+}
+
 /* Returns false when the load must fail. */
 static bool v85_on_load(void) {
-    read_geometry();
+    read_geometry(getenv("MOCK_GEOMETRY"));
+    dips_on = env_flag("MOCK_ARCADE_DIPS");
+    dips_recorded = false;
+    declare_dips();
+    apply_dips();
     dupe_at = env_long("MOCK_DUPE_AT_FRAME");
     rotation_run_at = env_long("MOCK_ROTATION_RUN");
     rotation_run_pending = rotation_run_at >= 0;
@@ -1527,6 +1606,9 @@ MOCK_API void retro_reset(void) {
     counter = 0;
     reset_poll_keys();
     send_rotations("reset", getenv("MOCK_ROTATION_RESET"));
+    geometry_on_reset();
+    apply_dips();
+    record_dips(true);
 }
 
 MOCK_API void retro_run(void) {
@@ -1549,6 +1631,10 @@ MOCK_API void retro_run(void) {
     future_run_hooks();
     v8_run_hooks();
     v85_run_hooks();
+    if (!dips_recorded) {
+        dips_recorded = true;
+        record_dips(false);
+    }
     start = (mask >> RETRO_DEVICE_ID_JOYPAD_START) & 1u;
 
     if (counter == 10) {

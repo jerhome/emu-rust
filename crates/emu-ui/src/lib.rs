@@ -1,6 +1,7 @@
 //! Window, event loop and egui interface. No `unsafe` here: GL lives in emu-runtime (ADR 0008).
 
 mod app;
+mod arcade_free_play;
 mod archived_disc;
 mod bios_import;
 mod computer;

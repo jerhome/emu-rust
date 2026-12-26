@@ -1,7 +1,7 @@
 //! Key configuration screen: one row per libretro button, re-bound by pressing a key.
 
 use egui::{Button, Context, Grid, RichText, ScrollArea};
-use emu_runtime::MAX_PORTS;
+use emu_runtime::{JoypadButton, MAX_PORTS};
 
 use crate::cores_ui::text::labeled;
 use crate::lang::{self, Message};
@@ -61,8 +61,16 @@ pub(super) fn show(
         let map = profile_map(data.config, data.core_id, data.style, overlay.profile);
         let port = overlay.port;
         let style = data.style;
+        let arcade = crate::arcade_free_play::published(ctx).is_some();
+        if arcade {
+            ui.label(text::arcade_coin(
+                l,
+                &map.keys_for(port, JoypadButton::Select),
+                &map.keys_for(port, JoypadButton::Start),
+            ));
+        }
         ScrollArea::vertical()
-            .max_height((max_height - 220.0).max(80.0))
+            .max_height((max_height - if arcade { 260.0 } else { 220.0 }).max(80.0))
             .show(ui, |ui| {
                 Grid::new("keys-grid")
                     .num_columns(2)
@@ -84,15 +92,7 @@ pub(super) fn show(
                             let label = if overlay.capture == Some(button) {
                                 "…".to_owned()
                             } else {
-                                let keys = map.keys_for(port, button);
-                                if keys.is_empty() {
-                                    text::KEYS_UNBOUND.get(l).to_owned()
-                                } else {
-                                    keys.into_iter()
-                                        .map(|k| text::key_label(l, k))
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                }
+                                text::keys_list(l, &map.keys_for(port, button))
                             };
                             let resp =
                                 ui.add(Button::new(label).min_size([w * 0.6, ROW_HEIGHT].into()));
