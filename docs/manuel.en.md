@@ -84,8 +84,9 @@ for them.
 
 - **Add**: on the **Cores** screen, after **Check for updates**, click **Add a custom system…**. The list shows the
   emulators that are not experimental (**Show all** adds the game engines and the experimental cores) and can be
-  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), discs only (planned for 8.4),
-  arcade (planned for 8.5). A machine that emu-rust already supports is not offered.
+  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), unsupported CD formats,
+  arcade (planned for 8.5). A machine that emu-rust already supports is offered nowhere: not in the list, not in the
+  sheet, not by the search. CD machines are described in "CD machines".
 - **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
   downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, full keyboard planned for 8.6, no
   save states). If emu-rust has not examined a core, it first asks for your acceptance, only once per core: it may
@@ -93,13 +94,14 @@ for them.
 - **Next**, emu-rust installs the core, reads its settings in a separate process (a core that crashes does not take the
   application down with it), creates the `roms/<identifier>/` folder, scans and tells you where to put your games.
 - **First launch of each game**: an "Untested custom system" warning; **Test, then launch** runs a test of a few seconds
-  in a separate process, on a copy of the game. A game that is made of several files, is in an archive or is larger than
-  256 MiB is not tested: only the warning appears, at each launch. **Works for me** removes the warning and the test for
-  this system and this core (not the acceptance of the core).
+  in a separate process. A cartridge is tested on a copy: a game that is made of several files, is in an archive or is
+  larger than 256 MiB is not tested, and only the warning appears, at each launch. A CD is tested too (see "CD
+  machines"). **Works for me** removes the warning and the test for this system and this core (not the acceptance of the
+  core).
 - **Settings > Custom systems**: name, extensions, cores (the order matters), ScreenScraper and IGDB numbers, system
   files to stop reporting, **Recalculate from the core** (reads the extensions of the core again),
-  **Find the identification database** (three requests at most, by the libretro name of the machine; without a libretro
-  name, no database or cover is searched for) and **Delete**.
+  **Find the identification database** (three requests at most, only one for a CD machine, by the libretro name of the
+  machine; without a libretro name, no database or cover is searched for) and **Delete**.
 - **Delete** removes the definition (never erased: `systems/.retired/` folder); the files, the saves and the
   `roms/<identifier>/` folder are not touched, and the games stay in the library, hidden. **Removed systems**:
   **Restore** brings them back; **Forget its games** removes them from the library for good (never the files). A system
@@ -128,6 +130,61 @@ for them.
   definitions, the next ones are ignored: a single line says so, and the list is collapsed.
 - **Limit**: a core that asks for hardware rendering is refused ("planned for 9.0"), even if it was only an option for
   that core and the game failed to load for another reason.
+
+<!-- section: custom-cd -->
+### CD machines
+
+Among the custom systems, some machines read CDs: for example the PC Engine CD, the Amiga CD32 or the Neo Geo CD. You
+add them like the others, with **Add a custom system…**. If the same core runs a machine with cartridges and another
+with CDs (PC Engine and PC Engine CD), they are two systems, each with its own folder.
+
+**Formats.** `.cue` with its tracks, `.chd`, and `.iso` if the core accepts it. The `.ccd`, `.toc`, `.nrg` and `.mds`
+formats are not supported: convert the CD to `.chd`. They are reported in the skipped files.
+
+**Where to put the CDs.** In the folder of the machine, `roms/<identifier>/`. A CD stored elsewhere is not recognized
+for it. Keep the tracks next to their `.cue`: a track on its own is not a game.
+
+**CD in a `.zip` or a `.7z`.** It is allowed, in the folder of the machine, with the rules of "CD in an archive": only
+one CD per archive, 2 GiB at most, extracted into the cache.
+
+**Recognition.** The identification database is searched for as soon as you add the machine. If you are offline, or if
+nothing is found, start the search again in **Settings > Custom systems**. A `.cue` is recognized by the content of its
+data track, then by its name. A `.chd` is recognized by its name only, and so is a `.iso` most of the time; so is a
+track larger than 512 MiB. A CD that is not recognized can still be played, under its file name.
+
+**Several discs.** A game on several CDs (names with "(Disc 1)", "(Disc 2)"…) has only one cover, and its discs share
+the same saves. Depending on the core, you change discs during the game (**CDs…** menu), or you choose the disc at
+launch.
+
+**Missing BIOS.** If emu-rust finds none of the system files the core announces, it warns you before the launch and lists
+them, even those the core calls optional: no BIOS was found, and depending on the core the game may not start or may
+work less well. Import yours from the **Cores** screen, choose **Launch anyway**, or **Don't warn again**.
+
+**Amiga CD32 and CDTV.** The Amiga model (CD32 or CDTV) is forced at launch, even if you set another one for the whole
+core, unless you made a setting for that game. Your Amiga games on floppy disks do not change. The CD32 needs its two
+Kickstart files, `kick40060.CD32` and `kick40060.CD32.ext`, or the file that combines both, under the name
+`kick40060.CD32`. **With only one of the two files, emu-rust does not warn you**, and the game may stay on a black
+screen.
+
+**Test before the launch.** It reads the CD where it is, without copying it. A CD in an archive is extracted first. For a
+game on several discs, only the first one, or the one you chose, is tested.
+
+<!-- section: custom-transfer -->
+### Export and import a machine
+
+In **Settings > Custom systems**, you can move a machine you added from one computer to another.
+
+- **Export…**, next to a machine, writes a `<identifier>.emu-rust.toml` file into the folder you choose. It contains the
+  definition of the machine, the keys (keyboard and controller) and the options of its cores. It contains no game, core,
+  BIOS or path, no setting made for a single game and no controller you set up.
+- **Import…**, at the top of the tab, reads such a file. Nothing is written before you have answered the questions below.
+- If the machine already exists: **Replace** or **Cancel**. Games and saves are not touched.
+- If you have set its keys or the options of one of its cores differently: **Keep mine** or
+  **Use those of the file**. The options of a core also apply to the other machines that use it.
+- If a core is missing: **Install and import**, **Import without installing** or **Cancel**, with a new acceptance of
+  the "unverified content".
+- A damaged file, or one with an unknown value, is rejected as a whole. It is also rejected if emu-rust supports the
+  machine, or if it duplicates another machine you added.
 
 <!-- section: downloads -->
 ### What the application downloads, and what you provide
@@ -205,19 +262,20 @@ elsewhere, only its name is shown.
 <!-- section: archived-cd -->
 ### CD in an archive
 
-A Mega CD, PlayStation or 3DO CD can stay in its `.zip` or `.7z`. The archive contains **a single CD**: a `.cue` file
-and its tracks, or a single `.iso`, `.chd` or, for the PlayStation only, `.pbp` file. On first launch, emu-rust asks to
+A Mega CD, PlayStation or 3DO CD, or a CD of a CD machine you added, can stay in its `.zip` or `.7z`. The archive
+contains **a single CD**: a `.cue` file and its tracks, or a single `.iso`, `.chd` or, for the PlayStation only, `.pbp`
+file. On first launch, emu-rust asks to
 **extract** it into its cache and shows the space needed; this can take a long time. After that, the CD is reused
 without a question. Your archive is never modified. The saves and the states bear the name of the archive.
 
 - **Where to put the archive**: in `roms/megacd/`, `roms/psx/` or `roms/3do/`. Anywhere else, a CD missing from the
-  identification database stays in the unclassified files.
+  identification database stays in the unclassified files. For a machine you added, the archive must be in its folder
+  `roms/<identifier>/`.
 - **Changing discs**: it is not possible during the game. For a game on several CDs, extract them, or convert each one
   to `.chd`.
 - **Space**: 2 GiB at most per CD, for the archive as well as for the extracted content. A CD larger than the cache is
   refused: increase the cache (see "Extraction cache"). **Settings > Storage**, **Delete extracted CDs** frees the
   space, after confirmation; they will be extracted again when needed, and your saves are kept.
-- Custom systems do not read CDs in an archive.
 - **On the command line** (`--core` and `--rom`), the CD is extracted without a question: the space needed, then the
   progress, are displayed. Ctrl+C stops the extraction.
 
