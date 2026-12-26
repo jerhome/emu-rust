@@ -2,7 +2,7 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.4.0] - non publiée
+## [8.4.0-rc.1] - non publiée
 
 Machines à CD ajoutées (#25) : les systèmes non testés peuvent être des machines à CD. La base de la bibliothèque reste
 au schéma v8 (aucune migration).
