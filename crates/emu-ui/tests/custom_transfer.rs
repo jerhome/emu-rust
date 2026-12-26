@@ -1,0 +1,1014 @@
+//! Export and import of an added machine (design 8.4 §7), by the buttons of the settings, on data folders of their own.
+//! Each test publishes its own catalog: one at a time.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use emu_runtime::JoypadButton;
+use emu_ui::assets::cores::{CoreId, Platform};
+use emu_ui::library_db::{Catalog, CustomSystemDraft, DatSource, DefinitionOrigin, write_custom};
+use emu_ui::test_support::{DialogKind, LibraryHarness};
+use emu_ui::{Config, DataDirs, KeyMap};
+use winit::keyboard::KeyCode;
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn lock() -> MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A data folder, and beside it a folder where files are exported.
+struct Root {
+    _tmp: tempfile::TempDir,
+    dirs: DataDirs,
+    outside: PathBuf,
+}
+
+fn root() -> Root {
+    let tmp = tempfile::tempdir().unwrap();
+    // `/var` is a link on macOS: the data folder is compared with canonical paths.
+    let base = tmp.path().canonicalize().unwrap();
+    let dirs = DataDirs::under(&base.join("data"));
+    dirs.create_all().unwrap();
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    Root {
+        _tmp: tmp,
+        dirs,
+        outside,
+    }
+}
+
+const FIC: &str = "Zz - Fictional";
+const FILE: &str = "zzfic.emu-rust.toml";
+const HERE: &str = "Exporter dans ce dossier";
+
+fn draft(id: &str, database: &str, extensions: &[&str], cores: &[&str]) -> CustomSystemDraft {
+    CustomSystemDraft {
+        id: id.into(),
+        name: format!("System {id}"),
+        database: Some(database.to_owned()),
+        extensions: extensions.iter().map(|e| (*e).to_owned()).collect(),
+        dats: Vec::<DatSource>::new(),
+        screenscraper: None,
+        igdb: None,
+        cores: cores.iter().map(|c| (*c).to_owned()).collect(),
+        ignored_firmware: Vec::new(),
+        origin: DefinitionOrigin {
+            core: cores[0].into(),
+            info_name: None,
+            created_by: "8.4.0".into(),
+            created_unix: 1_764_028_800,
+        },
+    }
+}
+
+fn fic() -> CustomSystemDraft {
+    draft("zzfic", FIC, &["fic"], &["fic_core"])
+}
+
+fn add(root: &Root, draft: &CustomSystemDraft) {
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    write_custom(&root.dirs.custom_systems, draft, &catalog).unwrap();
+}
+
+fn table(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+    entries
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect()
+}
+
+/// The library on the settings of the custom systems, `config` being the one on the disk.
+fn harness(root: &Root, config: Config) -> LibraryHarness {
+    config.save(&root.dirs.config_file).unwrap();
+    opened(root, config)
+}
+
+fn opened(root: &Root, config: Config) -> LibraryHarness {
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = LibraryHarness::open(root.dirs.clone(), config);
+    h.browse_from(&root.outside);
+    h.open_custom_settings();
+    h
+}
+
+/// Every file (with its bytes) and folder under `dir`.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![dir.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.insert(path.clone(), None);
+                folders.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                found.insert(path, Some(bytes));
+            }
+        }
+    }
+    found
+}
+
+fn drawn(h: &LibraryHarness) -> String {
+    h.drawn().join("\n")
+}
+
+// ---- export ----------------------------------------------------------------------------------------------
+
+#[test]
+fn an_export_writes_one_file_in_the_folder_chosen_and_names_what_it_leaves_out() {
+    let _guard = lock();
+    let root = root();
+    add(&root, &fic());
+    let mut config = Config::default();
+    config.core_options.insert(
+        "fic_core".into(),
+        table(&[("fic_color", "on"), ("fic_dir", "/home/me/secret")]),
+    );
+    let mut h = harness(&root, config);
+    let before = snapshot(&root.dirs.root);
+    h.click("Exporter…");
+    h.click(HERE);
+    h.wait_text(FILE);
+    let shown = drawn(&h);
+    assert!(shown.contains("Machine exportée"), "{shown}");
+    assert!(shown.contains("fic_dir"), "{shown}");
+    assert!(!shown.contains("secret"), "{shown}");
+    let text = std::fs::read_to_string(root.outside.join(FILE)).unwrap();
+    assert!(text.contains("fic_color = \"on\""), "{text}");
+    assert!(text.contains("database = \"Zz - Fictional\""), "{text}");
+    assert!(
+        !text.contains("fic_dir") && !text.contains("secret"),
+        "{text}"
+    );
+    assert_eq!(snapshot(&root.outside).len(), 1, "no temporary file left");
+    assert_eq!(snapshot(&root.dirs.root), before);
+    h.click("OK");
+    assert_eq!(h.dialog(), DialogKind::None);
+}
+
+#[test]
+fn an_export_never_replaces_a_file() {
+    let _guard = lock();
+    let root = root();
+    add(&root, &fic());
+    std::fs::write(root.outside.join(FILE), "mine").unwrap();
+    std::fs::write(root.outside.join("zzfic (2).emu-rust.toml"), "mine too").unwrap();
+    let mut h = harness(&root, Config::default());
+    h.click("Exporter…");
+    h.click(HERE);
+    h.wait_text("zzfic (3).emu-rust.toml");
+    let read = |name: &str| std::fs::read_to_string(root.outside.join(name)).unwrap();
+    assert_eq!(read(FILE), "mine");
+    assert_eq!(read("zzfic (2).emu-rust.toml"), "mine too");
+    assert!(read("zzfic (3).emu-rust.toml").contains("emu-rust-machine"));
+}
+
+#[test]
+fn an_export_given_up_or_refused_writes_nothing() {
+    let _guard = lock();
+    let root = root();
+    add(&root, &fic());
+    let mut h = harness(&root, Config::default());
+    h.click("Exporter…");
+    h.wait_text(HERE);
+    h.key(egui::Key::Escape);
+    assert_eq!(h.dialog(), DialogKind::None);
+    assert!(snapshot(&root.outside).is_empty());
+
+    // The folder goes away while it is being chosen.
+    h.click("Exporter…");
+    h.wait_text(HERE);
+    std::fs::remove_dir(&root.outside).unwrap();
+    h.click(HERE);
+    h.wait_text("Export impossible");
+    assert!(drawn(&h).contains("n'a pas pu être écrit dans ce dossier"));
+    assert!(!root.outside.exists());
+    std::fs::create_dir(&root.outside).unwrap();
+
+    // Without the settings, the file would lack the keys and not say it.
+    std::fs::write(&root.dirs.config_file, "not = [toml").unwrap();
+    let mut h = opened(&root, Config::load_or_default(&root.dirs.config_file));
+    h.click("Exporter…");
+    h.wait_text("Export impossible");
+    assert!(drawn(&h).contains("config.toml est invalide : les touches"));
+    assert!(snapshot(&root.outside).is_empty());
+}
+
+// ---- import ----------------------------------------------------------------------------------------------
+
+/// A core file put there by hand; `false` where emu-rust has no cores (nothing to test then).
+fn install(root: &Root, core: &str) -> bool {
+    let Some(platform) = Platform::current() else {
+        return false;
+    };
+    let name = platform.core_file_name(&CoreId::new(core).unwrap());
+    std::fs::write(root.dirs.cores.join(name), b"x").unwrap();
+    true
+}
+
+/// What the user set for the machine `zzfic` on the first computer.
+fn config_of_fic() -> Config {
+    let mut config = Config::default();
+    let keys = KeyMap::new(vec![(KeyCode::KeyX, 0, JoypadButton::A)]);
+    config.input.keyboard.insert("fic_core@zzfic".into(), keys);
+    config
+        .input
+        .gamepad
+        .bindings
+        .insert("fic_core@zzfic".into(), table(&[("south", "b")]));
+    config
+        .core_options
+        .insert("fic_core".into(), table(&[("fic_color", "on")]));
+    config
+}
+
+/// The file another computer exports for `draft` with `config`.
+fn exported(draft: &CustomSystemDraft, config: Config) -> String {
+    let source = root();
+    add(&source, draft);
+    let mut h = harness(&source, config);
+    h.click("Exporter…");
+    h.click(HERE);
+    h.wait_text("Machine exportée");
+    std::fs::read_to_string(source.outside.join(format!("{}.emu-rust.toml", draft.id))).unwrap()
+}
+
+fn offer(root: &Root, name: &str, text: &str) {
+    std::fs::write(root.outside.join(name), text).unwrap();
+}
+
+fn import(h: &mut LibraryHarness, name: &str) {
+    h.click("Importer…");
+    h.click(name);
+}
+
+fn saved(root: &Root) -> Config {
+    Config::load(&root.dirs.config_file).unwrap()
+}
+
+fn definition(root: &Root, id: &str) -> PathBuf {
+    root.dirs.custom_systems.join(format!("{id}.toml"))
+}
+
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Frames until the library lists `expected`.
+fn wait_games(h: &mut LibraryHarness, expected: &[&str]) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while h.games() != expected {
+        assert!(std::time::Instant::now() < deadline, "{:?}", h.games());
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_machine_goes_to_another_computer_with_its_keys_and_options_and_its_games_are_found() {
+    let _guard = lock();
+    let mut mine = fic();
+    mine.dats = vec![DatSource::NoIntro];
+    mine.screenscraper = Some(12);
+    mine.ignored_firmware = vec!["fic.rom".into()];
+    let text = exported(&mine, config_of_fic());
+
+    let root = root();
+    if !install(&root, "fic_core") {
+        return;
+    }
+    let games = root.dirs.root.join("roms").join("zzfic");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::write(games.join("Fic Game.fic"), b"rom").unwrap();
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    import(&mut h, FILE);
+    h.wait_text("Système ajouté");
+    assert_eq!(h.dialog(), DialogKind::Added);
+    wait_games(&mut h, &["Fic Game"]);
+
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert_eq!(
+        CustomSystemDraft::from_custom(&catalog, "zzfic"),
+        Some(mine)
+    );
+    let (got, sent) = (saved(&root), config_of_fic());
+    assert_eq!(got.input.keyboard, sent.input.keyboard);
+    assert_eq!(got.input.gamepad.bindings, sent.input.gamepad.bindings);
+    assert_eq!(got.core_options, sent.core_options);
+    assert_eq!(h.config().core_options, sent.core_options, "used at once");
+}
+
+#[test]
+fn the_folder_of_an_imported_cd_machine_is_made_and_its_redump_database_is_looked_for() {
+    let _guard = lock();
+    let text = exported(
+        &draft(
+            "pcenginecd",
+            "NEC - PC Engine CD - TurboGrafx-CD",
+            &["cue", "chd"],
+            &["fic_core"],
+        ),
+        Config::default(),
+    );
+    let root = root();
+    if !install(&root, "fic_core") {
+        return;
+    }
+    offer(&root, "machine.toml", &text);
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let mut h = harness(&root, Config::default());
+    h.set_dat_source(&format!("{}/", server.uri()));
+    import(&mut h, "machine.toml");
+    h.wait_text("Système ajouté");
+    h.wait_dat_work(WAIT);
+    let asked: Vec<String> = rt
+        .block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|r| r.url.path().to_owned())
+        .collect();
+    assert_eq!(
+        asked,
+        ["/metadat/redump/NEC%20-%20PC%20Engine%20CD%20-%20TurboGrafx-CD.dat"]
+    );
+    assert!(root.dirs.root.join("roms").join("pcenginecd").is_dir());
+}
+
+/// Imports `text` and reads why it is refused; the data folder does not change by a byte.
+#[track_caller]
+fn refused(root: &Root, h: &mut LibraryHarness, text: &str, why: &str) {
+    offer(root, "refused.toml", text);
+    let before = snapshot(&root.dirs.root);
+    import(h, "refused.toml");
+    h.wait_text("Import impossible");
+    let shown = drawn(h);
+    assert!(shown.contains(why), "{why}\n{shown}");
+    h.click("OK");
+    assert_eq!(h.dialog(), DialogKind::None);
+    assert_eq!(snapshot(&root.dirs.root), before);
+}
+
+#[test]
+fn a_machine_emu_rust_supports_or_that_doubles_another_one_is_refused() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    let root = root();
+    add(
+        &root,
+        &draft("zzother", "Zz - Other", &["oth"], &["fic_core"]),
+    );
+    let mut h = harness(&root, Config::default());
+    let with = |from: &str, to: &str| text.replace(from, to);
+    let snes = "Nintendo - Super Nintendo Entertainment System";
+    refused(
+        &root,
+        &mut h,
+        &with("id = \"zzfic\"", "id = \"snes\""),
+        "emu-rust prend déjà en charge cette machine : Super Nintendo",
+    );
+    refused(
+        &root,
+        &mut h,
+        &with(FIC, snes),
+        "emu-rust prend déjà en charge cette machine : Super Nintendo",
+    );
+    refused(
+        &root,
+        &mut h,
+        &with(FIC, "Zz - Other"),
+        "double emploi avec une machine déjà ajoutée : System zzother",
+    );
+}
+
+#[test]
+fn a_damaged_or_foreign_file_is_refused_and_says_why() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    let root = root();
+    let mut h = harness(&root, Config::default());
+    for (bad, why) in [
+        (
+            "[ui]\nlanguage = \"fr\"\n".to_owned(),
+            "n'est pas une machine exportée",
+        ),
+        (text.replace("KeyX", "KeyNope"), "KeyNope"),
+        (text.replace("[definition", "[[definition"), "abîmé"),
+        (
+            text.replacen("format = 1", "format = 9", 1),
+            "version plus récente",
+        ),
+        (text.replace("\"fic\"", "\"zip\""), "définition"),
+        (format!("{text}#{}", "x".repeat(256 * 1024)), "trop gros"),
+    ] {
+        refused(&root, &mut h, &bad, why);
+    }
+    // A definition the user wrote with an error is not written over.
+    std::fs::create_dir_all(&root.dirs.custom_systems).unwrap();
+    std::fs::write(definition(&root, "zzfic"), "format = 1\nmine").unwrap();
+    refused(&root, &mut h, &text, "zzfic.toml");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_not_an_ordinary_file() {
+    let _guard = lock();
+    let text = exported(&fic(), Config::default());
+    let root = root();
+    std::fs::write(root.dirs.root.join("real.txt"), text).unwrap();
+    std::os::unix::fs::symlink(
+        root.dirs.root.join("real.txt"),
+        root.outside.join("link.toml"),
+    )
+    .unwrap();
+    let mut h = harness(&root, Config::default());
+    import(&mut h, "link.toml");
+    h.wait_text("Import impossible");
+    assert!(drawn(&h).contains("fichier ordinaire"));
+}
+
+#[test]
+fn an_import_is_refused_while_config_toml_is_locked() {
+    let _guard = lock();
+    let root = root();
+    std::fs::write(&root.dirs.config_file, "not = [toml").unwrap();
+    let mut h = opened(&root, Config::load_or_default(&root.dirs.config_file));
+    let before = snapshot(&root.dirs.root);
+    h.click("Importer…");
+    h.wait_text("Import impossible");
+    assert!(drawn(&h).contains("config.toml est invalide : les touches"));
+    assert_eq!(snapshot(&root.dirs.root), before);
+}
+
+// ---- the questions ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_machine_already_there_is_replaced_only_when_the_user_says_so() {
+    let _guard = lock();
+    let mut theirs = fic();
+    theirs.name = "Their Name".into();
+    theirs.extensions = vec!["fic".into(), "fi2".into()];
+    let text = exported(&theirs, Config::default());
+
+    let root = root();
+    if !install(&root, "fic_core") {
+        return;
+    }
+    add(&root, &fic());
+    let game = root
+        .dirs
+        .root
+        .join("roms")
+        .join("zzfic")
+        .join("Fic Game.fic");
+    std::fs::create_dir_all(game.parent().unwrap()).unwrap();
+    std::fs::write(&game, b"rom").unwrap();
+    let save = root.dirs.root.join("saves").join("Fic Game.srm");
+    std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+    std::fs::write(&save, b"progress").unwrap();
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    let before = snapshot(&root.dirs.root);
+
+    // The safe answer has the keyboard: Enter keeps the machine, Escape too.
+    for key in [egui::Key::Enter, egui::Key::Escape] {
+        import(&mut h, FILE);
+        h.wait_text("Remplacer");
+        assert!(drawn(&h).contains("System zzfic"), "{}", drawn(&h));
+        assert_eq!(h.focused().as_deref(), Some("Annuler"));
+        h.key(key);
+        assert_eq!(h.dialog(), DialogKind::None);
+        assert_eq!(snapshot(&root.dirs.root), before);
+    }
+
+    import(&mut h, FILE);
+    h.click("Remplacer");
+    h.wait_text("Système ajouté");
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert_eq!(
+        CustomSystemDraft::from_custom(&catalog, "zzfic"),
+        Some(theirs)
+    );
+    assert_eq!(std::fs::read(&game).unwrap(), b"rom");
+    assert_eq!(std::fs::read(&save).unwrap(), b"progress");
+}
+
+/// Settings of the user that differ from [`config_of_fic`].
+fn other_config() -> Config {
+    let mut config = Config::default();
+    let keys = KeyMap::new(vec![(KeyCode::KeyQ, 0, JoypadButton::A)]);
+    config.input.keyboard.insert("fic_core@zzfic".into(), keys);
+    config
+        .core_options
+        .insert("fic_core".into(), table(&[("fic_color", "off")]));
+    config
+}
+
+#[test]
+fn keys_and_options_already_set_are_kept_or_replaced_as_the_user_answers() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    for (answer, theirs) in [
+        ("Garder les miens", false),
+        ("Prendre ceux du fichier", true),
+    ] {
+        let root = root();
+        if !install(&root, "fic_core") {
+            return;
+        }
+        offer(&root, FILE, &text);
+        let mut h = harness(&root, other_config());
+        let before = snapshot(&root.dirs.root);
+        for key in ["Escape", "Annuler"] {
+            import(&mut h, FILE);
+            h.wait_text("Garder les miens");
+            assert_eq!(h.focused().as_deref(), Some("Garder les miens"));
+            match key {
+                "Escape" => drop(h.key(egui::Key::Escape)),
+                label => h.click(label),
+            }
+            assert_eq!(h.dialog(), DialogKind::None);
+            assert_eq!(snapshot(&root.dirs.root), before, "{key}");
+        }
+        import(&mut h, FILE);
+        h.click(answer);
+        h.wait_text("Système ajouté");
+        let got = saved(&root);
+        let wanted = if theirs {
+            config_of_fic()
+        } else {
+            other_config()
+        };
+        assert_eq!(got.input.keyboard, wanted.input.keyboard, "{answer}");
+        assert_eq!(got.core_options, wanted.core_options, "{answer}");
+        // Never set here: taken from the file whatever the answer.
+        assert_eq!(
+            got.input.gamepad.bindings,
+            config_of_fic().input.gamepad.bindings
+        );
+    }
+}
+
+#[test]
+fn the_same_keys_and_options_ask_nothing() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    let root = root();
+    if !install(&root, "fic_core") {
+        return;
+    }
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, config_of_fic());
+    import(&mut h, FILE);
+    h.wait_text("Système ajouté");
+}
+
+#[test]
+fn the_options_of_the_amiga_change_only_if_the_user_takes_those_of_the_file() {
+    let _guard = lock();
+    let machine = draft("zzfic", FIC, &["fic"], &["puae"]);
+    let mut theirs = Config::default();
+    theirs
+        .core_options
+        .insert("puae".into(), table(&[("puae_model", "A1200")]));
+    let text = exported(&machine, theirs.clone());
+    for (answer, options) in [
+        ("Garder les miens", Config::default().core_options),
+        ("Prendre ceux du fichier", theirs.core_options),
+    ] {
+        let root = root();
+        if !install(&root, "puae") {
+            return;
+        }
+        // Another added machine uses the core too.
+        add(&root, &draft("zzother", "Zz - Other", &["oth"], &["puae"]));
+        offer(&root, FILE, &text);
+        // The options of the Amiga were never changed here.
+        let mut h = harness(&root, Config::default());
+        import(&mut h, FILE);
+        h.wait_text("Garder les miens");
+        let shown = drawn(&h);
+        assert!(shown.contains("Amiga, System zzother"), "{shown}");
+        h.click(answer);
+        h.wait_text("Système ajouté");
+        assert_eq!(saved(&root).core_options, options, "{answer}");
+        assert_eq!(h.config().core_options, options, "{answer}");
+    }
+}
+
+#[test]
+fn settings_that_cannot_be_saved_leave_the_machines_as_they_were() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    for there in [false, true] {
+        let root = root();
+        if !install(&root, "fic_core") {
+            return;
+        }
+        if there {
+            let mut mine = fic();
+            mine.name = "Mine".into();
+            add(&root, &mine);
+        }
+        offer(&root, FILE, &text);
+        // A folder in the place of the file cannot be written over.
+        let mut h = opened(&root, Config::default());
+        let _ = std::fs::remove_file(&root.dirs.config_file);
+        std::fs::create_dir(&root.dirs.config_file).unwrap();
+        let before = snapshot(&root.dirs.root);
+        import(&mut h, FILE);
+        if there {
+            h.click("Remplacer");
+        }
+        h.wait_text("Import impossible");
+        assert!(drawn(&h).contains("Réglages non enregistrés"));
+        assert_eq!(snapshot(&root.dirs.root), before, "already there: {there}");
+        assert!(h.config().core_options.is_empty());
+        assert!(!h.publication_waits());
+    }
+}
+
+/// A server that has these cores (none is ever loaded), `slow`: they take a minute to come.
+struct Buildbot {
+    rt: tokio::runtime::Runtime,
+    server: wiremock::MockServer,
+}
+
+fn zip_of(name: &str, data: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    writer
+        .start_file(name, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(data).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+/// `None` where emu-rust has no cores.
+fn buildbot(cores: &[&str], answer: u16, slow: bool) -> Option<Buildbot> {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let platform = Platform::current()?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let serve = |at: String, response: ResponseTemplate| {
+        let mock = Mock::given(method("GET")).and(path(at));
+        rt.block_on(mock.respond_with(response).mount(&server));
+    };
+    let latest = format!("/nightly/{}/latest", platform.buildbot_dir());
+    // A core of another machine is always there: a list without any core is an error.
+    let mut index = "2026-11-20 00000000 unrelated_libretro.so.zip\n"
+        .replace("so", platform.library_extension());
+    for core in cores {
+        let name = platform.core_file_name(&CoreId::new(core).unwrap());
+        let crc = crc32fast::hash(core.as_bytes());
+        index += &format!("2026-11-20 {crc:08x} {name}.zip\n");
+        let mut zip = ResponseTemplate::new(answer).set_body_bytes(zip_of(&name, core.as_bytes()));
+        if slow {
+            zip = zip.set_delay(std::time::Duration::from_secs(60));
+        }
+        serve(format!("{latest}/{name}.zip"), zip);
+    }
+    serve(
+        format!("{latest}/.index-extended"),
+        ResponseTemplate::new(200).set_body_string(index),
+    );
+    let info = zip_of("unrelated_libretro.info", b"display_name = \"Unrelated\"\n");
+    serve(
+        "/assets/frontend/info.zip".into(),
+        ResponseTemplate::new(200).set_body_bytes(info),
+    );
+    Some(Buildbot { rt, server })
+}
+
+impl Buildbot {
+    /// Files of cores asked for.
+    fn cores_asked(&self) -> Vec<String> {
+        let requests = self.rt.block_on(self.server.received_requests()).unwrap();
+        requests
+            .iter()
+            .filter_map(|r| r.url.path().rsplit('/').next())
+            .filter_map(|name| name.split_once("_libretro."))
+            .map(|(core, _)| core.to_owned())
+            .collect()
+    }
+}
+
+fn core_file(root: &Root, core: &str) -> PathBuf {
+    let platform = Platform::current().unwrap();
+    root.dirs
+        .cores
+        .join(platform.core_file_name(&CoreId::new(core).unwrap()))
+}
+
+/// Everything but the cores: an installation given up may leave its list of cores.
+fn without_cores(root: &Root) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = snapshot(&root.dirs.root);
+    found.retain(|path, _| !path.starts_with(root.dirs.cores.parent().unwrap()));
+    found
+}
+
+#[test]
+fn a_missing_core_is_asked_about_and_nothing_is_written_when_the_user_gives_up() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    let root = root();
+    offer(&root, FILE, &text);
+    // Accepted before: asked again all the same.
+    let mut config = Config::default();
+    config
+        .custom_systems
+        .content_accepted
+        .insert("fic_core".into());
+    let mut h = harness(&root, config);
+    let before = snapshot(&root.dirs.root);
+    for key in [egui::Key::Enter, egui::Key::Escape] {
+        import(&mut h, FILE);
+        h.wait_text("Installer et importer");
+        let shown = drawn(&h);
+        assert!(shown.contains("n'a pas examiné"), "{shown}");
+        assert!(shown.contains("fic_core"), "{shown}");
+        assert_eq!(h.focused().as_deref(), Some("Annuler"));
+        h.key(key);
+        assert_eq!(h.dialog(), DialogKind::None);
+        assert_eq!(snapshot(&root.dirs.root), before);
+    }
+}
+
+#[test]
+fn a_machine_can_be_imported_without_its_core_and_with_the_keyboard_alone() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    let root = root();
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    import(&mut h, FILE);
+    h.wait_text("Importer sans installer");
+    for label in [
+        "Annuler",
+        "Installer et importer",
+        "Importer sans installer",
+    ] {
+        assert_eq!(h.focused().as_deref(), Some(label));
+        if label != "Importer sans installer" {
+            h.key(egui::Key::Tab);
+        }
+    }
+    h.key(egui::Key::Enter);
+    h.wait_text("Système ajouté");
+    assert!(definition(&root, "zzfic").is_file());
+    let got = saved(&root);
+    assert_eq!(got.core_options, config_of_fic().core_options);
+    // The agreement is for the first launch.
+    assert!(got.custom_systems.content_accepted.is_empty());
+}
+
+#[test]
+fn the_first_core_that_exists_for_this_system_is_installed_and_no_other() {
+    let _guard = lock();
+    let machine = draft("zzfic", FIC, &["fic"], &["zz_absent", "zz_two", "zz_three"]);
+    let text = exported(&machine, Config::default());
+    let Some(bot) = buildbot(&["zz_two", "zz_three"], 200, false) else {
+        return;
+    };
+    let root = root();
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    h.set_buildbot(&bot.server.uri());
+    import(&mut h, FILE);
+    h.click("Installer et importer");
+    h.wait_text("Système ajouté");
+    assert_eq!(bot.cores_asked(), ["zz_two"]);
+    assert_eq!(
+        std::fs::read(core_file(&root, "zz_two")).unwrap(),
+        b"zz_two"
+    );
+    assert!(definition(&root, "zzfic").is_file());
+    let accepted = saved(&root).custom_systems.content_accepted;
+    assert_eq!(accepted.into_iter().collect::<Vec<_>>(), ["zz_two"]);
+}
+
+#[test]
+fn one_core_already_installed_is_enough() {
+    let _guard = lock();
+    let machine = draft("zzfic", FIC, &["fic"], &["zz_absent", "zz_two"]);
+    let text = exported(&machine, Config::default());
+    let root = root();
+    if !install(&root, "zz_two") {
+        return;
+    }
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    import(&mut h, FILE);
+    h.wait_text("Système ajouté");
+}
+
+#[test]
+fn no_core_for_this_system_is_said_and_the_machine_can_still_be_imported() {
+    let _guard = lock();
+    let text = exported(&fic(), Config::default());
+    let Some(bot) = buildbot(&[], 200, false) else {
+        return;
+    };
+    let root = root();
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    h.set_buildbot(&bot.server.uri());
+    let before = without_cores(&root);
+    import(&mut h, FILE);
+    h.click("Installer et importer");
+    h.wait_text("Aucun core de cette machine n'existe pour ce système");
+    assert_eq!(without_cores(&root), before);
+    h.click("Importer sans installer");
+    h.wait_text("Système ajouté");
+    assert!(definition(&root, "zzfic").is_file());
+}
+
+#[test]
+fn an_installation_that_fails_or_is_given_up_imports_nothing() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    for slow in [false, true] {
+        let answer = if slow { 200 } else { 404 };
+        let Some(bot) = buildbot(&["fic_core"], answer, slow) else {
+            return;
+        };
+        let root = root();
+        offer(&root, FILE, &text);
+        let mut h = harness(&root, Config::default());
+        h.set_buildbot(&bot.server.uri());
+        let before = without_cores(&root);
+        import(&mut h, FILE);
+        h.click("Installer et importer");
+        if slow {
+            h.wait_text("Installation du core");
+            let deadline = std::time::Instant::now() + WAIT;
+            while bot.cores_asked().is_empty() {
+                assert!(std::time::Instant::now() < deadline, "never asked");
+                h.frame();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            h.key(egui::Key::Escape);
+        } else {
+            h.wait_text("Le core n'a pas été installé");
+            h.click("Annuler");
+        }
+        assert_eq!(h.dialog(), DialogKind::None);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        h.frame();
+        assert_eq!(without_cores(&root), before);
+        assert!(!core_file(&root, "fic_core").exists());
+        assert!(h.config().core_options.is_empty());
+    }
+}
+
+#[test]
+fn a_core_emu_rust_has_examined_asks_for_no_agreement() {
+    let _guard = lock();
+    let machine = draft("zzfic", FIC, &["fic"], &["puae"]);
+    let text = exported(&machine, Config::default());
+    let Some(bot) = buildbot(&["puae"], 200, false) else {
+        return;
+    };
+    let root = root();
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    h.set_buildbot(&bot.server.uri());
+    import(&mut h, FILE);
+    h.wait_text("Installer et importer");
+    assert!(!drawn(&h).contains("examiné"), "{}", drawn(&h));
+    h.click("Installer et importer");
+    h.wait_text("Système ajouté");
+    assert!(saved(&root).custom_systems.content_accepted.is_empty());
+}
+
+#[test]
+fn every_question_is_asked_in_english_too() {
+    let _guard = lock();
+    let text = exported(&fic(), config_of_fic());
+    let root = root();
+    add(&root, &fic());
+    offer(&root, FILE, &text);
+    let mut config = other_config();
+    config.ui.language = Some(emu_ui::Lang::En);
+    let mut h = harness(&root, config);
+    h.click("Import…");
+    h.click(FILE);
+    h.wait_text("is already there. Replace it with the one from the file?");
+    h.click("Replace");
+    h.wait_text("Keep mine");
+    h.click("Use those of the file");
+    h.wait_text("Install and import");
+    assert!(drawn(&h).contains("has not examined"));
+    h.click("Import without installing");
+    h.wait_text("System added");
+}
+
+// ---- the refusals that depend on the moment --------------------------------------------------------------
+
+#[test]
+fn an_import_waits_for_the_list_of_machines_to_be_up_to_date() {
+    let _guard = lock();
+    let root = root();
+    let mut h = harness(&root, Config::default());
+    let hold = emu_ui::test_support::hold_catalog();
+    h.add_systems(vec![draft(
+        "zzother",
+        "Zz - Other",
+        &["oth"],
+        &["fic_core"],
+    )]);
+    assert!(h.publication_waits());
+    h.click("Importer…");
+    h.wait_text("Import impossible");
+    assert!(drawn(&h).contains("réessayez à la fin"));
+    drop(hold);
+}
+
+#[test]
+fn a_machine_that_comes_while_the_question_is_open_is_not_written_over() {
+    let _guard = lock();
+    let text = exported(&fic(), Config::default());
+    let root = root();
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    import(&mut h, FILE);
+    h.wait_text("Importer sans installer");
+    let mut mine = fic();
+    mine.name = "Mine".into();
+    add(&root, &mine);
+    let before = snapshot(&root.dirs.root);
+    h.click("Importer sans installer");
+    h.wait_text("Import impossible");
+    assert!(drawn(&h).contains("entre-temps"));
+    assert_eq!(snapshot(&root.dirs.root), before);
+}
+
+/// A switch of `mysnes` to the official `snes` that is not over (journal under `<data>/rangement`).
+fn open_switch(root: &Root) {
+    use emu_ui::library_db::{
+        KeysChoice, Library, ScanOptions, SwitchChoices, SwitchMove, TidyOptions,
+    };
+    let snes = "Nintendo - Super Nintendo Entertainment System";
+    add(root, &draft("mysnes", snes, &["sfc"], &["fic_core"]));
+    emu_ui::publish_catalog(&root.dirs);
+    let roms = root.dirs.root.join("roms");
+    std::fs::create_dir_all(roms.join("mysnes")).unwrap();
+    std::fs::write(roms.join("mysnes").join("Game.sfc"), [7; 3000]).unwrap();
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let (mut db, _) = Library::open(&root.dirs.library_db).unwrap();
+    let scan = ScanOptions {
+        roots: vec![roms.clone()],
+        ..ScanOptions::default()
+    };
+    db.scan(&scan, &never, &mut |_| {}).unwrap();
+    let options = TidyOptions::new(&roms, &root.dirs.tidy_journals)
+        .unwrap()
+        .with_systems_dir(&root.dirs.custom_systems);
+    let switch = SwitchMove {
+        custom_id: "mysnes".into(),
+        official_id: "snes".into(),
+    };
+    let official = Catalog::official();
+    let plan = db
+        .plan_switch(&options, &official, &switch, &never, &mut |_| {})
+        .unwrap();
+    let choices = SwitchChoices {
+        keys: KeysChoice::KeepUser,
+        prior_preference: None,
+        prior_profile: None,
+    };
+    db.apply_switch(&options, &plan, &choices, &never, &mut |_| {})
+        .unwrap();
+}
+
+#[test]
+fn a_machine_whose_switch_is_not_over_is_refused() {
+    let _guard = lock();
+    let text = exported(
+        &draft("mysnes", FIC, &["fic"], &["fic_core"]),
+        Config::default(),
+    );
+    let root = root();
+    open_switch(&root);
+    offer(&root, "machine.toml", &text);
+    let mut h = harness(&root, Config::default());
+    let mine = std::fs::read(definition(&root, "mysnes")).unwrap();
+    import(&mut h, "machine.toml");
+    h.wait_text("Import impossible");
+    let shown = drawn(&h);
+    assert!(shown.contains("Une bascule de « mysnes »"), "{shown}");
+    assert_eq!(std::fs::read(definition(&root, "mysnes")).unwrap(), mine);
+}

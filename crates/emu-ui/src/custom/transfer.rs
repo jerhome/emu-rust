@@ -1,13 +1,6 @@
 //! Export and import of an added machine (design 8.4 §7): the text of a `<id>.emu-rust.toml` and what it changes in
 //! the settings. Pure: no file is read or written here. An imported file is hostile data: one wrong entry refuses all
 //! of it.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used by the export and import screens (8.4, lot 9)"
-    )
-)]
 
 use std::collections::{BTreeMap, BTreeSet};
 

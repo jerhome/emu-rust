@@ -25,6 +25,7 @@ mod settings;
 pub mod test_support;
 pub(crate) mod text;
 pub(crate) mod tidy;
+mod transfer_text;
 mod wizard;
 mod worker;
 
@@ -181,6 +182,8 @@ enum Dialog {
     Custom(CustomDialog),
     /// Confirmations of the custom systems (delete, forget) and the notice of an addition.
     CustomSystems(custom_systems::Confirm),
+    /// Export or import of a custom system.
+    Transfer(Box<custom_systems::Transfer>),
     /// « Infos » of the selected game.
     Infos(Box<infos::Infos>),
 }
@@ -1944,6 +1947,9 @@ impl LibraryUi {
         if matches!(self.dialog, Some(Dialog::CustomSystems(_))) {
             return self.custom_systems_dialog(ctx);
         }
+        if matches!(self.dialog, Some(Dialog::Transfer(_))) {
+            return self.transfer_dialog(ctx);
+        }
         if matches!(self.dialog, Some(Dialog::Infos(_))) {
             return self.infos_dialog(ctx);
         }
@@ -2009,6 +2015,7 @@ impl LibraryUi {
                 | Dialog::Firmware3 { .. }
                 | Dialog::Custom(_)
                 | Dialog::CustomSystems(_)
+                | Dialog::Transfer(_)
                 | Dialog::Infos(_)
                 | Dialog::ChooseFolder(_)
                 | Dialog::FolderPath { .. }
@@ -2053,6 +2060,7 @@ impl LibraryUi {
                     | Dialog::Firmware3 { .. }
                     | Dialog::Custom(_)
                     | Dialog::CustomSystems(_)
+                    | Dialog::Transfer(_)
                     | Dialog::Infos(_)
                     | Dialog::ChooseFolder(_)
                     | Dialog::FolderPath { .. }

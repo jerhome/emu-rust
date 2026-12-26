@@ -2,10 +2,12 @@
 //! (edit, delete, restore, forget), the problems of the definitions, the publication of the catalog after a change
 //! (deferred while a scan or a tidying runs), and what follows the addition of a system.
 
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use egui::{Button, CollapsingHeader, Key, RichText, TextEdit, Ui};
-use emu_assets::cores::CoreId;
+use emu_assets::cores::{CoreError, CoreId, CoreManager};
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{
     CUSTOM_DISC_EXTENSIONS, Catalog, CatalogLoad, CustomSystemDraft, DatSource, DefinitionError,
@@ -14,13 +16,16 @@ use emu_library::{
     open_switch, parse_bounded_toml, restore_custom, retire_custom, retired_customs,
     validate_custom, write_custom,
 };
+use emu_runtime::{FileMode, write_atomic};
 
 use super::settings::help_anchor;
 use super::tidy::switch::{EndBlock, EndDue};
 use super::tidy::text as tidy_text;
 use super::worker::{FoundDat, FoundDatabase, search_dats_from, search_sources};
-use super::{Dialog, Level, LibraryUi, notify, text, weak};
+use super::{Dialog, Level, LibraryUi, notify, text, transfer_text, weak};
 use crate::cores_ui;
+use crate::custom::transfer::{self, Exported, Keep, MachineFile, TransferError};
+use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
 use crate::lang::{self, Message, Tr};
 
 /// Files of the games found under `roms/<id>/` that the refusal lists at most.
@@ -327,12 +332,16 @@ pub(super) struct State {
     pub(super) edit: Option<Edit>,
     /// The databases of the CD machines just added, searched without being asked.
     search: Option<Job<Vec<Searched>>>,
+    /// Tests: the export and the import choose in the built-in browser, opened here.
+    pub(super) browse_from: Option<PathBuf>,
 }
 
 enum Action {
     Switch(String),
     RemoveAndEnd(String),
     Edit(String),
+    Import,
+    Export(String),
     Delete(String),
     Restore(String),
     Forget(String),
@@ -1198,6 +1207,15 @@ impl LibraryUi {
             .edit
             .as_ref()
             .is_some_and(|e| e.job.is_some());
+        if ui
+            .add_enabled(
+                !busy_edit && !self.capture,
+                Button::new(transfer_text::IMPORT.get(l)),
+            )
+            .clicked()
+        {
+            action = Some(Action::Import);
+        }
         let rows: Vec<(String, String, Vec<String>)> = view
             .load
             .catalog
@@ -1265,6 +1283,15 @@ impl LibraryUi {
                     .clicked()
                 {
                     action = Some(Action::Edit(id.clone()));
+                }
+                if ui
+                    .add_enabled(
+                        !busy_edit && !self.capture,
+                        Button::new(transfer_text::EXPORT.get(l)),
+                    )
+                    .clicked()
+                {
+                    action = Some(Action::Export(id.clone()));
                 }
                 if ui
                     .add_enabled(
@@ -1350,6 +1377,8 @@ impl LibraryUi {
             Some(Action::Switch(id)) => self.start_switch(ctx, &id),
             Some(Action::RemoveAndEnd(id)) => self.remove_and_end_switch(ctx, &id),
             Some(Action::Edit(id)) => self.open_edit(&id),
+            Some(Action::Import) => self.start_import(),
+            Some(Action::Export(id)) => self.start_export(&id),
             Some(Action::Delete(id)) => self.ask_delete(&id),
             Some(Action::Restore(id)) => self.restore_custom_system(&id),
             Some(Action::Forget(id)) => {
@@ -1629,6 +1658,760 @@ pub(super) enum ConfirmPick {
 enum Found {
     Extensions(Vec<String>),
     Sources(Vec<FoundDat>),
+}
+
+// ---- export and import of a machine (design 8.4 §7) ----------------------------------------------------------
+
+/// An export or an import in progress: one dialog, from the choice of the place to the end.
+pub(super) enum Transfer {
+    Choosing(Picker, Purpose),
+    /// The name of the file written.
+    Writing(Job<Result<String, Message>>, Vec<String>),
+    Exported {
+        file: String,
+        left_out: Vec<String>,
+    },
+    Reading(Job<Result<MachineFile, Message>>),
+    /// The name of the machine that is already there.
+    AskReplace(Import, String),
+    /// By core with other options: the other machines that use it.
+    AskSettings(Import, Vec<(String, String)>),
+    /// No core of the machine is installed; why the last installation did not work.
+    AskCore(Import, Option<Message>),
+    Installing(
+        Import,
+        Job<Result<CoreId, Message>>,
+        Option<emu_assets::http::Progress>,
+    ),
+    Failed(Tr, Message),
+}
+
+pub(super) enum Picker {
+    Native(Receiver<Option<PathBuf>>),
+    Browser(FileBrowser),
+}
+
+pub(super) enum Purpose {
+    Export { id: String, machine: Exported },
+    Import,
+}
+
+/// A file being imported, and what the user answered so far.
+pub(super) struct Import {
+    file: MachineFile,
+    /// The machine was already there.
+    replace: bool,
+    keep: Keep,
+    /// Cores of the definition emu-rust has not examined.
+    unverified: Vec<String>,
+    /// The one of them just installed: the user agreed.
+    accepted: Option<CoreId>,
+}
+
+enum TransferPick {
+    Close,
+    /// The answer that goes on without changing anything of the user, or replaces the machine.
+    Yes,
+    TakeFile,
+    WithoutCore,
+    Place(PathBuf),
+}
+
+/// Files of the same name tried at most.
+const MAX_EXPORT_NAMES: usize = 1000;
+
+/// Writes `text` in `dir` under the first name nobody has, and gives this name.
+fn write_export(dir: &Path, id: &str, text: &str) -> std::io::Result<String> {
+    for n in 1..=MAX_EXPORT_NAMES {
+        let name = if n == 1 {
+            format!("{id}.emu-rust.toml")
+        } else {
+            format!("{id} ({n}).emu-rust.toml")
+        };
+        let path = dir.join(&name);
+        // The name is taken by an empty file first: the atomic write would replace the file of someone else.
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => drop(file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+        return match write_atomic(&path, text.as_bytes(), FileMode::Default) {
+            Ok(()) => Ok(name),
+            Err(e) => {
+                let _ = std::fs::remove_file(&path);
+                Err(e)
+            }
+        };
+    }
+    Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+}
+
+/// Reads and checks a file chosen by the user: a regular file, never more than the bound.
+fn read_machine(path: &Path) -> Result<MachineFile, Message> {
+    use std::io::Read as _;
+    let failed = |e: std::io::Error| {
+        let e = e.to_string();
+        Message::new(|l| transfer_text::unreadable(l, &e))
+    };
+    let meta = std::fs::symlink_metadata(path).map_err(failed)?;
+    if !meta.file_type().is_file() {
+        return Err(transfer_text::NOT_A_FILE.into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        // A pipe put there since must not block the task.
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let opened = options.open(path).map_err(failed)?;
+    if !opened.metadata().map_err(failed)?.is_file() {
+        return Err(transfer_text::NOT_A_FILE.into());
+    }
+    let mut bytes = Vec::new();
+    opened
+        .take(transfer::MAX_FILE_SIZE as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    transfer::parse(&bytes).map_err(|e: TransferError| transfer_text::refused_file(&e))
+}
+
+/// The first core of `cores` this system has, installed.
+fn install_first(
+    manager: &CoreManager,
+    cores: &[CoreId],
+    progress: &mut dyn FnMut(emu_assets::http::Progress),
+    cancel: &emu_assets::http::CancelToken,
+) -> Result<CoreId, Message> {
+    let failed = |e: &CoreError| {
+        let why = cores_ui::text::error(e);
+        Message::new(|l| transfer_text::install_failed(l, why.shown(l)))
+    };
+    let first = || {
+        let known = manager.catalog()?.cores;
+        cores.iter().find(|c| known.contains_key(*c)).cloned()
+    };
+    let core = match first() {
+        Some(core) => core,
+        // Unknown list, or older than the core.
+        None => {
+            manager.refresh(progress, cancel).map_err(|e| failed(&e))?;
+            first().ok_or(transfer_text::NO_CORE_HERE)?
+        }
+    };
+    manager
+        .install(&core, progress, cancel)
+        .map_err(|e| failed(&e))?;
+    Ok(core)
+}
+
+/// The result of a job that has ended.
+fn job_result<T: Send + 'static>(job: &mut Job<Result<T, Message>>) -> Option<Result<T, Message>> {
+    let done = job.poll().into_iter().find_map(|e| match e {
+        JobEvent::Done(result) => Some(result),
+        JobEvent::Progress(_) => None,
+    });
+    done.or_else(|| {
+        job.is_finished()
+            .then(|| Err(transfer_text::INTERRUPTED.into()))
+    })
+}
+
+impl LibraryUi {
+    fn open_transfer(&mut self, step: Transfer) {
+        let step = match step {
+            Transfer::Failed(title, why) => {
+                let why = self.for_user(&why);
+                tracing::warn!("{}: {}", Message::from(title).log(), why.log());
+                Transfer::Failed(title, why)
+            }
+            step => step,
+        };
+        self.open_dialog(Dialog::Transfer(Box::new(step)));
+    }
+
+    /// « Exporter… » of a machine: what the file will hold, then the folder.
+    fn start_export(&mut self, id: &str) {
+        if self.capture {
+            return;
+        }
+        let machine = if self.config.is_locked() {
+            Err(transfer_text::CONFIG_LOCKED.into())
+        } else {
+            self.read_unread_config().and_then(|()| {
+                let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
+                transfer::export(&catalog, &self.config, id).map_err(|e| {
+                    let e = e.to_string();
+                    Message::new(|l| transfer_text::cannot_export(l, &e))
+                })
+            })
+        };
+        match machine {
+            Ok(machine) => {
+                let id = id.to_owned();
+                self.choose_place(Purpose::Export { id, machine });
+            }
+            Err(why) => self.open_transfer(Transfer::Failed(transfer_text::EXPORT_FAILED, why)),
+        }
+    }
+
+    /// The window of the system, or the built-in browser where there is none.
+    fn choose_place(&mut self, purpose: Purpose) {
+        let l = self.config.language();
+        let (title, extensions) = match purpose {
+            Purpose::Export { .. } => (transfer_text::EXPORT_TITLE, Vec::new()),
+            Purpose::Import => (transfer_text::IMPORT_TITLE, vec!["toml".to_owned()]),
+        };
+        let native = self.custom_systems.browse_from.is_none()
+            && file_picker::picker_backend() == PickerBackend::Native;
+        let picker = if native {
+            Picker::Native(match purpose {
+                Purpose::Export { .. } => file_picker::pick_folder_in_background(title.get(l)),
+                Purpose::Import => file_picker::pick_file_in_background(
+                    title.get(l),
+                    &[("emu-rust (.toml)", &["toml"])],
+                ),
+            })
+        } else {
+            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+            let start = self
+                .custom_systems
+                .browse_from
+                .clone()
+                .or(home.map(PathBuf::from))
+                .unwrap_or_else(|| self.dirs.root.clone());
+            Picker::Browser(FileBrowser::new(start, extensions))
+        };
+        self.open_transfer(Transfer::Choosing(picker, purpose));
+    }
+
+    /// « Importer… »: nothing is written before the last answer.
+    fn start_import(&mut self) {
+        if self.capture {
+            return;
+        }
+        match self.import_allowed() {
+            Ok(()) => self.choose_place(Purpose::Import),
+            Err(why) => self.import_failed(why),
+        }
+    }
+
+    fn import_failed(&mut self, why: Message) {
+        self.open_transfer(Transfer::Failed(transfer_text::IMPORT_FAILED, why));
+    }
+
+    /// Refusals that do not depend on the file.
+    fn import_allowed(&mut self) -> Result<(), Message> {
+        if self.config.is_locked() {
+            return Err(transfer_text::CONFIG_LOCKED.into());
+        }
+        if self.tidy.busy() || self.publication_waits() || self.custom_systems.search.is_some() {
+            return Err(transfer_text::IMPORT_BUSY.into());
+        }
+        self.read_unread_config()
+    }
+
+    /// The machines as they are now, when `draft` may be written among them.
+    fn import_catalog(&mut self, draft: &CustomSystemDraft) -> Result<Catalog, Message> {
+        self.import_allowed()?;
+        let database = draft.database.as_deref();
+        let official = Catalog::official();
+        if let Some(system) = official
+            .systems()
+            .iter()
+            .find(|s| s.id == draft.id || (database.is_some() && s.libretro_name() == database))
+        {
+            return Err(Message::new(|l| transfer_text::official(l, &system.name)));
+        }
+        let CatalogLoad {
+            catalog, problems, ..
+        } = Catalog::load(&self.dirs.custom_systems);
+        if let Some(problem) = problems.iter().find(|p| p.id == draft.id) {
+            let (file, cause) = (file_name(&problem.file), problem.error.to_string());
+            return Err(Message::new(|l| {
+                transfer_text::broken_definition(l, &file, &cause)
+            }));
+        }
+        if let Some(other) = catalog
+            .systems()
+            .iter()
+            .find(|s| s.id != draft.id && database.is_some() && s.libretro_name() == database)
+        {
+            return Err(Message::new(|l| {
+                transfer_text::same_database(l, &other.name)
+            }));
+        }
+        let open = TidyOptions::new(&self.dirs.root, &self.dirs.tidy_journals)
+            .and_then(|options| open_switch(&options));
+        if let Some(why) = switch_refusal(open, &draft.id) {
+            return Err(why);
+        }
+        let creating = catalog.custom(&draft.id).is_none();
+        validate_custom(draft, &catalog, creating).map_err(|e| {
+            let e = e.to_string();
+            Message::new(|l| transfer_text::definition_refused(l, &e))
+        })?;
+        Ok(catalog)
+    }
+
+    /// The file was read: the questions, then the writing.
+    fn import_read(&mut self, file: MachineFile) {
+        let catalog = match self.import_catalog(&file.draft) {
+            Ok(catalog) => catalog,
+            Err(why) => return self.import_failed(why),
+        };
+        let there = catalog.custom(&file.draft.id).is_some();
+        let name = catalog.system(&file.draft.id).map(|s| s.name.clone());
+        let builtin = emu_assets::cores::CorePreferences::builtin();
+        let examined = |core: &str| CoreId::new(core).is_some_and(|c| builtin.is_examined(&c));
+        let cores = file.draft.cores.iter();
+        let import = Import {
+            unverified: cores.filter(|c| !examined(c)).cloned().collect(),
+            replace: there,
+            file,
+            keep: Keep::Mine,
+            accepted: None,
+        };
+        match name.filter(|_| there) {
+            Some(name) => self.open_transfer(Transfer::AskReplace(import, name)),
+            None => self.ask_settings(import),
+        }
+    }
+
+    /// The machines that use a core, by core: the official ones and the added ones, without the machine `id`.
+    fn core_users(&self, id: &str) -> BTreeMap<String, BTreeSet<String>> {
+        let mut users: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut uses = |core: &str, name: &str| {
+            users
+                .entry(core.trim().to_owned())
+                .or_default()
+                .insert(name.to_owned());
+        };
+        let builtin = emu_assets::cores::CorePreferences::builtin();
+        let official = Catalog::official();
+        for system in official.systems() {
+            for core in builtin.for_system(system.core_key()) {
+                uses(core.as_str(), &system.name);
+            }
+        }
+        let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
+        for custom in catalog.customs().filter(|c| c.id != id) {
+            let name = catalog.system(&custom.id).map_or(&custom.id, |s| &s.name);
+            for core in &custom.cores {
+                uses(core, name);
+            }
+        }
+        for (system, core) in self.config.cores.preferred.iter().filter(|(s, _)| *s != id) {
+            let known = catalog.system(system).or_else(|| official.system(system));
+            uses(core, known.map_or(system, |s| &s.name));
+        }
+        users
+    }
+
+    /// The settings to save for one answer.
+    fn merged_settings(&self, file: &MachineFile, keep: Keep) -> crate::config::Config {
+        let shared = self.core_users(&file.draft.id).into_keys().collect();
+        transfer::merged(&self.config, file, &shared, keep)
+    }
+
+    fn ask_settings(&mut self, import: Import) {
+        if let Err(why) = self.import_catalog(&import.file.draft) {
+            return self.import_failed(why);
+        }
+        let mine = self.merged_settings(&import.file, Keep::Mine);
+        let theirs = self.merged_settings(&import.file, Keep::File);
+        if mine == theirs {
+            return self.ask_core(import);
+        }
+        let changed = |core: &String| mine.core_options.get(core) != theirs.core_options.get(core);
+        let shared = self
+            .core_users(&import.file.draft.id)
+            .into_iter()
+            .filter(|(core, _)| changed(core))
+            .map(|(core, names)| (core, names.into_iter().collect::<Vec<_>>().join(", ")))
+            .collect();
+        self.open_transfer(Transfer::AskSettings(import, shared));
+    }
+
+    /// One core of the definition is enough.
+    fn ask_core(&mut self, import: Import) {
+        let installed = self
+            .cores
+            .manager()
+            .map(|m| m.installed())
+            .unwrap_or_default();
+        let cores = &import.file.draft.cores;
+        if installed
+            .iter()
+            .any(|i| cores.iter().any(|c| c == i.id.as_str()))
+        {
+            self.finish_import(import);
+        } else {
+            self.open_transfer(Transfer::AskCore(import, None));
+        }
+    }
+
+    /// Installs the first core of the list that exists for this system; the machine is written after it.
+    fn install_then_import(&mut self, import: Import, ctx: &egui::Context) {
+        let Some(manager) = self.cores.manager().cloned() else {
+            let why = transfer_text::NO_CORE_HERE.into();
+            return self.open_transfer(Transfer::AskCore(import, Some(why)));
+        };
+        let cores: Vec<CoreId> = import
+            .file
+            .draft
+            .cores
+            .iter()
+            .filter_map(|c| CoreId::new(c))
+            .collect();
+        let job = Job::spawn(
+            "machine-core-install",
+            notify(ctx),
+            move |progress, cancel| install_first(&manager, &cores, progress, cancel),
+        );
+        self.open_transfer(Transfer::Installing(import, job, None));
+    }
+
+    fn core_installed(&mut self, mut import: Import, result: Result<CoreId, Message>) {
+        self.cores.mark_dirty();
+        match result {
+            Ok(core) => {
+                let unverified = import.unverified.iter().any(|c| c == core.as_str());
+                import.accepted = unverified.then_some(core);
+                self.finish_import(import);
+            }
+            Err(why) => {
+                let why = self.for_user(&why);
+                tracing::warn!("import: {}", why.log());
+                self.open_transfer(Transfer::AskCore(import, Some(why)));
+            }
+        }
+    }
+
+    /// An answer to a question of the import.
+    fn import_answered(&mut self, step: Transfer, answer: &TransferPick, ctx: &egui::Context) {
+        match step {
+            Transfer::AskReplace(import, _) => self.ask_settings(import),
+            Transfer::AskSettings(mut import, _) => {
+                if matches!(answer, TransferPick::TakeFile) {
+                    import.keep = Keep::File;
+                }
+                self.ask_core(import);
+            }
+            Transfer::AskCore(import, _) if matches!(answer, TransferPick::WithoutCore) => {
+                self.finish_import(import);
+            }
+            Transfer::AskCore(import, _) => self.install_then_import(import, ctx),
+            step => self.open_transfer(step),
+        }
+    }
+
+    /// Every answer is there: the definition, then the settings.
+    fn finish_import(&mut self, import: Import) {
+        match self.write_import(&import) {
+            Ok(()) => {
+                let draft = import.file.draft;
+                let there = self.dirs.root.join("roms").join(&draft.id).exists();
+                self.focus = Some(super::Focus::Grid);
+                self.request_catalog_publication(Some(AfterPublish::Added {
+                    names: vec![draft.name],
+                    existing: there.then(|| draft.id.clone()).into_iter().collect(),
+                    ids: vec![draft.id],
+                }));
+            }
+            Err(why) => self.import_failed(why),
+        }
+    }
+
+    fn write_import(&mut self, import: &Import) -> Result<(), Message> {
+        let draft = &import.file.draft;
+        let catalog = self.import_catalog(draft)?;
+        if catalog.custom(&draft.id).is_some() != import.replace {
+            return Err(transfer_text::MACHINE_CHANGED.into());
+        }
+        let mut config = self.merged_settings(&import.file, import.keep);
+        if let Some(core) = &import.accepted {
+            config
+                .custom_systems
+                .content_accepted
+                .insert(core.to_string());
+        }
+        let dir = self.dirs.custom_systems.clone();
+        let refused = |e: String| Message::new(|l| text::custom_write_failed(l, &e));
+        let old = match catalog.custom(&draft.id) {
+            Some(custom) => Some(std::fs::read(&custom.file).map_err(|e| refused(e.to_string()))?),
+            None => None,
+        };
+        let had_dir = dir.exists();
+        let remove_new_dir = || {
+            if !had_dir {
+                // Only if empty.
+                let _ = std::fs::remove_dir(&dir);
+            }
+        };
+        let path = write_custom(&dir, draft, &catalog).map_err(|e| {
+            remove_new_dir();
+            refused(e.to_string())
+        })?;
+        let Err(cause) = config.save(&self.dirs.config_file) else {
+            self.config = config;
+            let accepted = self.config.custom_systems.content_accepted.clone();
+            self.cores.set_content_accepted(accepted);
+            return Ok(());
+        };
+        let cause = cause.to_string();
+        // Both or nothing: the definition as it was.
+        let undone = match &old {
+            Some(bytes) => write_atomic(&path, bytes, FileMode::Default),
+            None => std::fs::remove_file(&path),
+        };
+        match undone {
+            Ok(()) => {
+                remove_new_dir();
+                Err(Message::new(|l| transfer_text::not_imported(l, &cause)))
+            }
+            Err(undo) => {
+                let undo = undo.to_string();
+                self.request_catalog_publication(None);
+                Err(Message::new(|l| {
+                    transfer_text::half_imported(l, &cause, &undo)
+                }))
+            }
+        }
+    }
+
+    /// Dialog of an export or an import. The safe choice has the focus.
+    pub(super) fn transfer_dialog(&mut self, ctx: &egui::Context) {
+        let Some(Dialog::Transfer(step)) = self.dialog.take() else {
+            return;
+        };
+        let Some(mut step) = self.poll_transfer(*step, ctx) else {
+            return;
+        };
+        let focus = std::mem::take(&mut self.focus_dialog);
+        match draw_transfer(ctx, &mut step, focus) {
+            None => self.dialog = Some(Dialog::Transfer(Box::new(step))),
+            Some(TransferPick::Close) => self.focus = Some(super::Focus::Grid),
+            Some(
+                answer @ (TransferPick::Yes | TransferPick::TakeFile | TransferPick::WithoutCore),
+            ) => self.import_answered(step, &answer, ctx),
+            Some(TransferPick::Place(path)) => {
+                if let Transfer::Choosing(_, purpose) = step {
+                    self.place_chosen(purpose, path, ctx);
+                }
+            }
+        }
+    }
+
+    /// The step to draw, once what ran in the background is over; `None`: another one was opened, or none is left.
+    fn poll_transfer(&mut self, mut step: Transfer, ctx: &egui::Context) -> Option<Transfer> {
+        match &mut step {
+            Transfer::Choosing(Picker::Native(rx), _) => match rx.try_recv() {
+                Err(TryRecvError::Empty) => Some(step),
+                Ok(Some(path)) => {
+                    if let Transfer::Choosing(_, purpose) = step {
+                        self.place_chosen(purpose, path, ctx);
+                    }
+                    None
+                }
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    self.focus = Some(super::Focus::Grid);
+                    None
+                }
+            },
+            Transfer::Writing(job, left_out) => {
+                let Some(result) = job_result(job) else {
+                    return Some(step);
+                };
+                let left_out = std::mem::take(left_out);
+                self.open_transfer(match result {
+                    Ok(file) => Transfer::Exported { file, left_out },
+                    Err(why) => Transfer::Failed(transfer_text::EXPORT_FAILED, why),
+                });
+                None
+            }
+            Transfer::Installing(_, job, progress) => {
+                let mut result = None;
+                for event in job.poll() {
+                    match event {
+                        JobEvent::Progress(p) => *progress = Some(p),
+                        JobEvent::Done(done) => result = Some(done),
+                    }
+                }
+                if result.is_none() && job.is_finished() {
+                    result = Some(Err(transfer_text::INTERRUPTED.into()));
+                }
+                let Some(result) = result else {
+                    return Some(step);
+                };
+                if let Transfer::Installing(import, ..) = step {
+                    self.core_installed(import, result);
+                }
+                None
+            }
+            Transfer::Reading(job) => {
+                match job_result(job) {
+                    None => return Some(step),
+                    Some(Ok(file)) => self.import_read(file),
+                    Some(Err(why)) => self.import_failed(why),
+                }
+                None
+            }
+            _ => Some(step),
+        }
+    }
+
+    fn place_chosen(&mut self, purpose: Purpose, path: PathBuf, ctx: &egui::Context) {
+        let step = match purpose {
+            Purpose::Export { id, machine } => {
+                let Exported { text, left_out } = machine;
+                let job = Job::spawn("machine-export", notify(ctx), move |_, _| {
+                    write_export(&path, &id, &text).map_err(|e| {
+                        let e = e.to_string();
+                        Message::new(|l| transfer_text::folder_refused(l, &e))
+                    })
+                });
+                Transfer::Writing(job, left_out)
+            }
+            Purpose::Import => {
+                Transfer::Reading(Job::spawn("machine-import", notify(ctx), move |_, _| {
+                    read_machine(&path)
+                }))
+            }
+        };
+        self.open_transfer(step);
+    }
+}
+
+fn draw_transfer(ctx: &egui::Context, step: &mut Transfer, focus: bool) -> Option<TransferPick> {
+    let l = lang::of(ctx);
+    let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+    let mut pick = None;
+    egui::Modal::new(egui::Id::unique("library-transfer")).show(ctx, |ui| {
+        ui.set_max_width(620.0);
+        let title = match step {
+            Transfer::Choosing(_, Purpose::Export { .. }) | Transfer::Writing(..) => {
+                transfer_text::EXPORT_TITLE
+            }
+            Transfer::Exported { .. } => transfer_text::EXPORT_DONE,
+            Transfer::Choosing(_, Purpose::Import) | Transfer::Reading(_) => {
+                transfer_text::IMPORT_TITLE
+            }
+            Transfer::AskReplace(..) => transfer_text::REPLACE_TITLE,
+            Transfer::AskSettings(..) => transfer_text::SETTINGS_TITLE,
+            Transfer::AskCore(..) | Transfer::Installing(..) => transfer_text::CORE_TITLE,
+            Transfer::Failed(title, _) => *title,
+        };
+        ui.heading(title.get(l));
+        let mut closing = transfer_text::CANCEL;
+        let mut safe = None;
+        let mut answers: Vec<(Tr, TransferPick)> = Vec::new();
+        match step {
+            Transfer::Choosing(Picker::Browser(browser), purpose) => {
+                let outcome = browser.show(ui);
+                let folder = matches!(purpose, Purpose::Export { .. });
+                let here = folder && ui.button(transfer_text::EXPORT_HERE.get(l)).clicked();
+                pick = match outcome {
+                    // A file: its folder is meant.
+                    Some(BrowserOutcome::Picked(file)) if folder => {
+                        let dir = file.parent().map(Path::to_owned);
+                        Some(TransferPick::Place(dir.unwrap_or(file)))
+                    }
+                    Some(BrowserOutcome::Picked(file)) => Some(TransferPick::Place(file)),
+                    Some(BrowserOutcome::Cancelled) => Some(TransferPick::Close),
+                    None => here.then(|| TransferPick::Place(browser.dir().to_owned())),
+                };
+                // It has its own « Annuler ».
+                return;
+            }
+            Transfer::Choosing(Picker::Native(_), _) => {
+                waiting(ui, transfer_text::CHOOSING.get(l));
+                return;
+            }
+            Transfer::Writing(..) | Transfer::Reading(_) => {
+                waiting(ui, transfer_text::WORKING.get(l));
+            }
+            Transfer::Exported { file, left_out } => {
+                closing = text::OK;
+                ui.add(egui::Label::new(transfer_text::exported(l, file)).selectable(true));
+                if !left_out.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .show(ui, |ui| ui.label(transfer_text::left_out(l, left_out)));
+                }
+            }
+            Transfer::AskReplace(_, name) => {
+                ui.label(transfer_text::replace_body(l, name));
+                answers.push((transfer_text::REPLACE, TransferPick::Yes));
+            }
+            Transfer::AskSettings(_, shared) => {
+                ui.label(transfer_text::SETTINGS_BODY.get(l));
+                for (core, machines) in shared {
+                    ui.label(transfer_text::shared_core(l, core, machines));
+                }
+                safe = Some((transfer_text::KEEP_MINE, TransferPick::Yes));
+                answers.push((transfer_text::USE_FILE, TransferPick::TakeFile));
+            }
+            Transfer::AskCore(import, why) => {
+                let cores = &import.file.draft.cores;
+                ui.label(transfer_text::core_body(l, cores));
+                if !import.unverified.is_empty() {
+                    ui.label(transfer_text::unverified(l, &import.unverified));
+                }
+                if let Some(why) = why {
+                    crate::copyable::message(ui, super::ERROR, why.shown(l));
+                }
+                answers.push((transfer_text::INSTALL, TransferPick::Yes));
+                answers.push((transfer_text::WITHOUT_CORE, TransferPick::WithoutCore));
+            }
+            Transfer::Installing(_, _, progress) => {
+                waiting(ui, cores_ui::text::ADD_INSTALLING.get(l));
+                if let Some(p) = progress {
+                    ui.label(cores_ui::text::progress(l, p.done, p.total));
+                }
+            }
+            Transfer::Failed(_, why) => {
+                closing = text::OK;
+                crate::copyable::message(ui, super::ERROR, why.shown(l));
+            }
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            // The safe choice first: it holds the focus. « Annuler » is always there, last when it is not the safe one.
+            match safe {
+                Some(safe) => {
+                    answers.insert(0, safe);
+                    answers.push((closing, TransferPick::Close));
+                }
+                None => answers.insert(0, (closing, TransferPick::Close)),
+            }
+            for (i, (label, answer)) in answers.into_iter().enumerate() {
+                let button = ui.button(label.get(l));
+                if focus && i == 0 {
+                    button.request_focus();
+                }
+                if button.clicked() {
+                    pick = Some(answer);
+                }
+            }
+            if escape {
+                pick = Some(TransferPick::Close);
+            }
+        });
+    });
+    pick
+}
+
+fn waiting(ui: &mut Ui, label: &str) {
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.label(label);
+    });
 }
 
 #[cfg(test)]
