@@ -31,6 +31,8 @@ libc = "0.2"
 winapi-util = "0.1.11"
 
 [dev-dependencies]
+# Test builds only: copies a migrated database instead of migrating one per case.
+rusqlite = { version = "0.43", features = ["backup", "bundled"] }
 # Reads the manifest of tests/tools/mkcustom.py (already in the lock file). MIT/Apache-2.0.
 serde_json = "1"
 # Encoders, for the archives built by tests/support/sevenz.rs.

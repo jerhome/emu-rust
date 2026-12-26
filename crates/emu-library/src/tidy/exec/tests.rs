@@ -11,7 +11,7 @@ use super::*;
 use crate::tidy::journal::{Journal, JournalWriter, Op, State, header};
 use crate::tidy::sys::RealSys;
 use crate::tidy::sys::faulty::{Faulty, Mode};
-use crate::tidy::tests::{cd, noise, psx_track, write};
+use crate::tidy::tests::{cd, noise, psx_track, sweep, write};
 use crate::{Library, ScanOptions, TidyOptions, TidyPlan};
 
 fn rel(s: &str) -> PathBuf {
@@ -313,7 +313,7 @@ fn undo_with(
 fn setup() -> (Fx, Library, TidyPlan, BTreeMap<PathBuf, Vec<u8>>) {
     let fx = Fx::new();
     tree(&fx.roms);
-    let mut library = Library::open_in_memory().unwrap();
+    let mut library = Library::open_in_memory_copy();
     fx.scan(&mut library);
     let plan = fx.plan(&library);
     let initial = snapshot(&fx.roms);
@@ -444,7 +444,7 @@ fn fault_at_every_call_of_the_run_then_recovery() {
         apply_with(sys, &mut library, &fx.options(), &plan).unwrap();
     });
     assert!(total > 40, "{total}");
-    for at in 0..=total {
+    sweep(total + 1, |at| {
         for mode in [Mode::Crash, Mode::Once, Mode::DoneButFailed] {
             let (fx, mut library, plan, initial) = setup();
             let options = fx.options();
@@ -470,7 +470,7 @@ fn fault_at_every_call_of_the_run_then_recovery() {
                 assert!(!j.state.in_progress(), "{context}");
             }
         }
-    }
+    });
 }
 
 /// A crash during the recovery itself (after each of its calls), then a second recovery (idempotent).
@@ -490,7 +490,7 @@ fn crash_during_the_recovery_then_recovery_again() {
         );
         (fx, library, plan, initial)
     };
-    for at in 0..total {
+    sweep(total, |at| {
         let recovery_calls = calls_of(|sys| {
             let (fx, mut library, _, _) = crashed(at);
             recover_with(sys, &mut library, &fx.options()).unwrap();
@@ -516,7 +516,7 @@ fn crash_during_the_recovery_then_recovery_again() {
             check_invariant(&fx.roms, &initial, &units, &context);
             db_paths_exist(&library, &context);
         }
-    }
+    });
 }
 
 /// Undo of a full run with a fault at every call of the undo, then the recovery (state 4 → 5).
@@ -536,7 +536,7 @@ fn fault_at_every_call_of_the_undo_then_recovery() {
             "{report:?}"
         );
     });
-    for at in 0..=total {
+    sweep(total + 1, |at| {
         for mode in [Mode::Crash, Mode::Once, Mode::DoneButFailed] {
             let (fx, mut library, plan, initial, journal) = prepared();
             let options = fx.options();
@@ -564,7 +564,7 @@ fn fault_at_every_call_of_the_undo_then_recovery() {
                 }
             }
         }
-    }
+    });
 }
 
 /// A crash during the recovery of an interrupted undo, then the recovery again.
@@ -588,7 +588,7 @@ fn crash_during_the_recovery_of_an_undo() {
         let journal = fx.journals()[0].clone();
         undo_with(sys, &mut library, &fx.options(), &journal).unwrap();
     });
-    for at in 0..undo_calls {
+    sweep(undo_calls, |at| {
         let recovery_calls = calls_of(|sys| {
             let (fx, mut library, _, _) = interrupted(at);
             recover_with(sys, &mut library, &fx.options()).unwrap();
@@ -606,7 +606,7 @@ fn crash_during_the_recovery_of_an_undo() {
             check_invariant(&fx.roms, &initial, &sides(&plan, &initial), &context);
             db_paths_exist(&library, &context);
         }
-    }
+    });
 }
 
 #[test]

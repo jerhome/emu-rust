@@ -1269,6 +1269,25 @@ impl Library {
         })
     }
 
+    /// [`Library::open_in_memory`], copied from a base migrated once: the sweeps of the tidy tests open hundreds.
+    #[cfg(test)]
+    pub(crate) fn open_in_memory_copy() -> Self {
+        static TEMPLATE: std::sync::OnceLock<std::sync::Mutex<Library>> =
+            std::sync::OnceLock::new();
+        let template = TEMPLATE
+            .get_or_init(|| std::sync::Mutex::new(Library::open_in_memory().unwrap()))
+            .lock()
+            .unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        rusqlite::backup::Backup::new(&template.conn, &mut conn)
+            .unwrap()
+            .run_to_completion(1000, Duration::ZERO, None)
+            .unwrap();
+        // Per connection, not copied with the pages.
+        assert!(configure(&conn).is_ok());
+        Library { conn }
+    }
+
     /// Replaces the entries of the **first declared source** of `system` in one transaction, then re-identifies
     /// its games. Returns the entry count.
     pub fn import_dat(

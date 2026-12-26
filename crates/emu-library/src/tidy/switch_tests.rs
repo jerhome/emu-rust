@@ -11,7 +11,7 @@ use super::exec::Exec;
 use super::journal::{self, Journal, State};
 use super::sys::faulty::{Faulty, Mode};
 use super::sys::{RealSys, Sys};
-use super::tests::{noise, write, zip_of};
+use super::tests::{noise, sweep, write, zip_of};
 use super::*;
 use crate::archive::tests::sevenz;
 use crate::catalog::Catalog;
@@ -102,7 +102,7 @@ impl Fx {
         write(&own.join("Second.smc"), &noise(2500, 2));
         write(&own.join("Mine.xyz"), &noise(2000, 3));
         fs::write(own.join("Pack.zip"), zip_of(&[("a.xyz", &noise(1500, 4))])).unwrap();
-        let mut lib = Library::open_in_memory().unwrap();
+        let mut lib = Library::open_in_memory_copy();
         let report = scan_in(&mut lib, before, &roms);
         assert_eq!(report.removed, 0);
         lib.conn
@@ -786,7 +786,7 @@ fn a_fault_at_every_call_of_the_run_then_the_recovery_and_the_end() {
         counter.calls()
     };
     assert!(total > 30, "{total}");
-    for at in 0..=total {
+    sweep(total + 1, |at| {
         for mode in [Mode::Crash, Mode::DoneButFailed] {
             let mut fx = Fx::new();
             let plan = fx.plan();
@@ -820,9 +820,9 @@ fn a_fault_at_every_call_of_the_run_then_the_recovery_and_the_end() {
                     continue;
                 }
                 assert!(again.switchable(), "{context}");
-                fx.apply(&again);
+                apply_with(&fast(), &mut fx, &again).unwrap_or_else(|e| panic!("{context}: {e}"));
             }
-            fx.complete();
+            complete_with(&fast(), &mut fx).unwrap_or_else(|e| panic!("{context}: {e}"));
             assert!(fx.pending().is_none(), "{context}");
             assert_eq!(fx.retired().len(), 1, "{context}");
             assert!(!fx.systems.join("mysnes.toml").exists(), "{context}");
@@ -832,7 +832,7 @@ fn a_fault_at_every_call_of_the_run_then_the_recovery_and_the_end() {
             assert_eq!(system_of(&fx.lib, "Game.sfc"), "snes", "{context}");
             assert_eq!(system_of(&fx.lib, "Mine.xyz"), "mysnes", "{context}");
         }
-    }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -842,7 +842,7 @@ fn a_fault_at_every_call_of_the_run_then_the_recovery_and_the_end() {
 fn due() -> Fx {
     let mut fx = Fx::new();
     let plan = fx.plan();
-    fx.apply(&plan);
+    apply_with(&fast(), &mut fx, &plan).unwrap();
     assert!(fx.pending().is_some());
     fx
 }

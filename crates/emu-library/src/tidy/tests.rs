@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
 use crate::disc::fixtures::{opera_sector0, psx_iso, to_raw};
@@ -75,6 +75,26 @@ pub(super) fn noise(len: usize, seed: u32) -> Vec<u8> {
             (x >> 8) as u8
         })
         .collect()
+}
+
+/// Runs `case` for every value of `0..n`, a few at a time. For the sweeps over the cut points, whose cases are
+/// independent (each builds its own folder and database).
+pub(super) fn sweep(n: u64, case: impl Fn(u64) + Sync) {
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get().min(4));
+    let next = AtomicU64::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let value = next.fetch_add(1, Ordering::Relaxed);
+                    if value >= n {
+                        break;
+                    }
+                    case(value);
+                }
+            });
+        }
+    });
 }
 
 struct Fixture {

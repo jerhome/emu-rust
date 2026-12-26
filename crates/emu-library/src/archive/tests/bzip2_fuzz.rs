@@ -63,12 +63,17 @@ fn damaged_bzip2_never_stops_the_process() {
 /// The parent sees each way to die, and names the case.
 #[test]
 fn a_dying_child_is_detected_with_its_seed() {
-    assert_eq!(run(7, 5, None).unwrap()[..2], [11, 5]);
-    for how in ["extern-c", "abort", "panic"] {
-        let failure = run(7, 5, Some(&format!("9 {how}"))).unwrap_err();
-        assert!(failure.contains("seed 9:"), "{how}: {failure}");
-        println!("{how}: {}", failure.lines().next().unwrap());
-    }
+    // The four children at once: each has its own folder.
+    std::thread::scope(|scope| {
+        scope.spawn(|| assert_eq!(run(7, 5, None).unwrap()[..2], [11, 5]));
+        for how in ["extern-c", "abort", "panic"] {
+            scope.spawn(move || {
+                let failure = run(7, 5, Some(&format!("9 {how}"))).unwrap_err();
+                assert!(failure.contains("seed 9:"), "{how}: {failure}");
+                println!("{how}: {}", failure.lines().next().unwrap());
+            });
+        }
+    });
 }
 
 /// Runs the cases in a child; `Err` says which one stopped it.
