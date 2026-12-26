@@ -245,7 +245,7 @@ fn reduce(name: &str, manufacturer: bool) -> String {
     }
 }
 
-/// Files of a definition, as TOML (format 1, ADR 0025 §2). The writer and the reader share these shapes.
+/// Files of a definition, as TOML (format 1 or 2, ADR 0025 §2). The writer and the reader share these shapes.
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct RawDefinition {
@@ -295,25 +295,37 @@ fn syntax(message: impl std::fmt::Display) -> DefinitionError {
     DefinitionError::Syntax(message.to_string().chars().take(200).collect())
 }
 
-/// Text of a definition to a draft (no validation but the format, the render and the DAT names).
+/// Text of a definition to a draft (no validation but the format, with the kind of extensions it goes with, the render
+/// and the DAT names).
 fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> {
     let text = std::str::from_utf8(bytes).map_err(|_| syntax("text is not UTF-8"))?;
     let table: toml::Table = toml::from_str(text).map_err(|e| syntax(e.message()))?;
-    match table.get("format").and_then(toml::Value::as_integer) {
-        Some(1) => {}
-        Some(n) if n > i64::from(CUSTOM_FORMAT) => {
+    let disc = match table.get("format").and_then(toml::Value::as_integer) {
+        Some(n) if n == i64::from(CUSTOM_FORMAT) => false,
+        Some(n) if n == i64::from(CUSTOM_DISC_FORMAT) => true,
+        Some(n) if n > i64::from(CUSTOM_DISC_FORMAT) => {
             return Err(DefinitionError::NewerFormat(
                 u32::try_from(n).unwrap_or(u32::MAX),
             ));
         }
         _ => return Err(syntax("format missing or invalid")),
-    }
+    };
     if let Some(render) = table.get("render").and_then(toml::Value::as_str)
         && render != "software"
     {
         return Err(DefinitionError::UnsupportedRender(clip(render)));
     }
     let raw: RawDefinition = table.try_into().map_err(|e| syntax(e.message()))?;
+    // The draft keeps no format, its extensions tell it: a file where the two disagree is refused here.
+    let extensions = &raw.system.extensions;
+    let foreign = if disc {
+        extensions.iter().find(|e| !is_custom_disc_extension(e))
+    } else {
+        extensions.first().filter(|_| all_disc(extensions))
+    };
+    if let Some(ext) = foreign {
+        return Err(DefinitionError::ForbiddenExtension(clip(ext)));
+    }
     let mut dats = Vec::with_capacity(raw.system.dat.len());
     for name in &raw.system.dat {
         dats.push(
@@ -387,7 +399,7 @@ pub(crate) fn load_definition(
     Ok(draft)
 }
 
-/// The system of the catalog: every extension is valid under `roms/<id>/` only (ADR 0025 §12), cartridges only.
+/// The system of the catalog: every extension is valid under `roms/<id>/` only (ADR 0025 §12).
 pub(crate) fn build_system(draft: &CustomSystemDraft) -> SystemInfo {
     let mut extensions: Vec<String> = Vec::new();
     for ext in &draft.extensions {
@@ -414,7 +426,7 @@ pub(crate) fn build_system(draft: &CustomSystemDraft) -> SystemInfo {
         dats,
         folder_games: false,
         default_input: InputDefault::Keyboard,
-        disc: false,
+        disc: draft.is_disc(),
         group_discs: true,
         origin: SystemOrigin::Custom,
     }
@@ -610,7 +622,10 @@ pub(crate) fn parse_retired_name(name: &str) -> Option<(String, Retirement, u64)
 /// Names read at most from `.retired/` (a folder the user may fill).
 pub(crate) const MAX_RETIRED_READ: usize = 1024;
 
+/// Machine with cartridges: the only format before 8.4, still written byte for byte.
 pub const CUSTOM_FORMAT: u32 = 1;
+/// Machine with CDs (8.4): an older version refuses it as a newer format.
+pub const CUSTOM_DISC_FORMAT: u32 = 2;
 pub const MAX_DEFINITION_SIZE: u64 = 64 * 1024;
 pub const MAX_DEFINITION_FILES: usize = 256;
 
@@ -619,6 +634,8 @@ pub const DISC_EXTENSIONS_8_0: &[&str] = &[
     "cue", "chd", "iso", "ccd", "toc", "gdi", "cdi", "mds", "mdf", "nrg", "pbp", "cso", "img",
     "bin",
 ];
+/// The only extensions of a machine with CDs; never beside those of cartridges.
+pub const CUSTOM_DISC_EXTENSIONS: &[&str] = &["cue", "chd", "iso"];
 pub const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z"];
 pub const PLAYLIST_EXTENSIONS: &[&str] = &["m3u", "m3u8"];
 
@@ -655,7 +672,20 @@ pub struct CustomSystemDraft {
     pub origin: DefinitionOrigin,
 }
 
+fn is_custom_disc_extension(ext: &str) -> bool {
+    CUSTOM_DISC_EXTENSIONS.contains(&ext)
+}
+
+fn all_disc(extensions: &[String]) -> bool {
+    !extensions.is_empty() && extensions.iter().all(|e| is_custom_disc_extension(e))
+}
+
 impl CustomSystemDraft {
+    /// A machine with CDs, written as [`CUSTOM_DISC_FORMAT`]: every extension is one of [`CUSTOM_DISC_EXTENSIONS`].
+    pub fn is_disc(&self) -> bool {
+        all_disc(&self.extensions)
+    }
+
     pub fn from_custom(catalog: &Catalog, id: &str) -> Option<Self> {
         let custom = catalog.custom(id)?;
         let system = catalog.system(id).filter(|s| s.is_custom())?;
@@ -764,9 +794,15 @@ pub(crate) fn validate_fields(
     if draft.extensions.is_empty() {
         return Err(DefinitionError::NoExtension);
     }
-    if draft.extensions.len() > MAX_EXTENSIONS {
+    let disc = draft.is_disc();
+    let max_extensions = if disc {
+        CUSTOM_DISC_EXTENSIONS.len()
+    } else {
+        MAX_EXTENSIONS
+    };
+    if draft.extensions.len() > max_extensions {
         return Err(DefinitionError::InvalidExtension(format!(
-            "more than {MAX_EXTENSIONS} extensions"
+            "more than {max_extensions} extensions"
         )));
     }
     for ext in &draft.extensions {
@@ -777,11 +813,16 @@ pub(crate) fn validate_fields(
             || PLAYLIST_EXTENSIONS.contains(&ext.as_str())
             // `bin` is the extension of cartridges too (Atari 2600): `cartridge_extensions` decides per core.
             || (ext != "bin" && DISC_EXTENSIONS_8_0.contains(&ext.as_str()));
-        if listed {
+        if listed && !disc {
             return Err(DefinitionError::ForbiddenExtension(ext.clone()));
         }
     }
-    if let Some(dat) = draft.dats.iter().find(|d| **d == DatSource::Redump) {
+    // Redump for CDs, the other sources for cartridges.
+    if let Some(dat) = draft
+        .dats
+        .iter()
+        .find(|d| (**d == DatSource::Redump) != disc)
+    {
         return Err(DefinitionError::UnsupportedDat(dat.id().to_owned()));
     }
     if draft.cores.is_empty() {
@@ -847,7 +888,11 @@ fn write_custom_inner(
     let creating = catalog.custom(&draft.id).is_none();
     validate_custom(draft, catalog, creating).map_err(LibraryError::Definition)?;
     let raw = RawDefinition {
-        format: CUSTOM_FORMAT,
+        format: if draft.is_disc() {
+            CUSTOM_DISC_FORMAT
+        } else {
+            CUSTOM_FORMAT
+        },
         render: "software".to_owned(),
         system: RawSystem {
             id: draft.id.clone(),
@@ -1322,6 +1367,15 @@ pub fn cartridge_extensions(core_extensions: &[String]) -> Vec<String> {
                 && !PLAYLIST_EXTENSIONS.contains(&e.as_str())
                 && (!DISC_EXTENSIONS_8_0.contains(&e.as_str()) || (e == "bin" && !other_disc))
         })
+        .collect()
+}
+
+/// Those of [`CUSTOM_DISC_EXTENSIONS`] the core announces (any case), in that order; empty: no machine with CDs.
+pub fn disc_extensions(core_extensions: &[String]) -> Vec<String> {
+    CUSTOM_DISC_EXTENSIONS
+        .iter()
+        .filter(|ext| core_extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+        .map(|ext| (*ext).to_owned())
         .collect()
 }
 

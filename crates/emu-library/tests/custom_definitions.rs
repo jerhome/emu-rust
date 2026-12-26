@@ -1,12 +1,14 @@
 //! The synthetic definitions of `tests/tools/mkcustom.py` loaded by `Catalog::load`: every case
 //! of its manifest gives the expected systems and errors. Public API only; no test publishes a catalog.
 //!
-//! Three expectations of the manifest are corrected here, each one with the reason (design 8.0, ADR 0025):
+//! Four expectations of the manifest are corrected here, each one with the reason (design 8.0, ADR 0025):
 //! - `e-reserved-table-id` (id `psx`, another database): an id of an **official** system is a conflict of the catalog
 //!   (`SwitchKind::Uncertain`, ADR 0025 §10), exactly like `conflict-same-id` (id `megadrive`); only the ids of the
 //!   table that no official system uses stay reserved to their own database (case added below with `pcengine`);
 //! - `e-forbidden-extension-bin`: `bin` is in the 8.0 disc list but is kept for cartridges (Atari 2600, ADR 0025
 //!   §9): `cartridge_extensions` decides per core, the definition may hold it;
+//! - `e-newer-format` (format 2, extension `dmo`): since 8.4, format 2 is a machine with CDs (ADR 0025, amendment of
+//!   2026-12-26), so it is its extension that is refused; the first format too new is 3;
 //! - the case names themselves are kept.
 
 use std::collections::BTreeMap;
@@ -110,6 +112,9 @@ fn every_definition_case_of_the_manifest_loads_as_expected() {
             ok = vec!["fe".into()];
             errors.clear();
         }
+        if name == "e-newer-format" {
+            errors.insert("fmt2".into(), "ForbiddenExtension".into());
+        }
         let mut got_ok: Vec<String> = loaded.catalog.customs().map(|c| c.id.clone()).collect();
         got_ok.sort();
         ok.sort();
@@ -138,10 +143,15 @@ fn every_definition_case_of_the_manifest_loads_as_expected() {
 fn a_newer_format_keeps_the_file_intact_and_a_pcengine_with_another_database_is_reserved() {
     let (root, _) = data();
     let dir = root.join("definitions").join("e-newer-format");
-    let before = fs::read(dir.join("fmt2.toml")).unwrap();
-    let loaded = Catalog::load(&dir);
-    assert_eq!(loaded.problems[0].error, DefinitionError::NewerFormat(2));
-    assert_eq!(fs::read(dir.join("fmt2.toml")).unwrap(), before);
+    let newer = tempfile::tempdir().unwrap();
+    let file = newer.path().join("fmt2.toml");
+    let before = fs::read_to_string(dir.join("fmt2.toml"))
+        .unwrap()
+        .replace("format = 2", "format = 3");
+    fs::write(&file, &before).unwrap();
+    let loaded = Catalog::load(newer.path());
+    assert_eq!(loaded.problems[0].error, DefinitionError::NewerFormat(3));
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
 
     // A table id that no official system uses is reserved to its own database.
     let tmp = tempfile::tempdir().unwrap();

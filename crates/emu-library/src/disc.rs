@@ -297,6 +297,152 @@ pub(crate) fn first_track(cue: &Path) -> Result<Option<PathBuf>, LibraryError> {
         .filter(|track| track_in_folder(cue, track)))
 }
 
+/// Bytes of a raw sector: the only size the Redump DATs count in.
+const RAW_SECTOR: u64 = 2352;
+
+/// Where the data track of a `.cue` lies.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DataTrack {
+    pub path: PathBuf,
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// The `FILE`, `TRACK` and `INDEX` lines of a `.cue`, in order.
+#[derive(Default)]
+struct CueSheet<'t> {
+    files: Vec<&'t str>,
+    /// Mode of each track.
+    tracks: Vec<&'t str>,
+    marks: Vec<CueMark>,
+}
+
+/// An `INDEX 00` (gap) or `INDEX 01` (start) line. The two of a track may be in different files.
+struct CueMark {
+    track: usize,
+    file: usize,
+    index: u32,
+    sector: u64,
+}
+
+/// `MM:SS:FF`, 75 frames (sectors) per second.
+fn cue_sector(time: &str) -> Option<u64> {
+    let mut parts = time.split(':').map(|part| {
+        let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        part.parse::<u32>().ok().filter(|_| digits).map(u64::from)
+    });
+    let (minutes, seconds, frames) = (parts.next()??, parts.next()??, parts.next()??);
+    (parts.next().is_none() && seconds < 60 && frames < 75)
+        .then_some((minutes * 60 + seconds) * 75 + frames)
+}
+
+/// The sectors of a data track in one of the files.
+struct CueSpan {
+    file: usize,
+    start: u64,
+    /// `INDEX 01`: inside the track.
+    first: u64,
+    /// `None`: to the end of the file.
+    end: Option<u64>,
+}
+
+impl<'t> CueSheet<'t> {
+    /// `None` when a line cannot be understood, or past the 99 files and tracks of a CD.
+    fn parse(text: &'t str) -> Option<Self> {
+        let mut sheet = CueSheet::default();
+        for line in text.lines() {
+            let mut words = line.split_whitespace();
+            let keyword = words.next().unwrap_or_default();
+            if keyword.eq_ignore_ascii_case("FILE") {
+                sheet.files.push(file_line_name(line)?);
+            } else if keyword.eq_ignore_ascii_case("TRACK") {
+                sheet.tracks.push(words.nth(1)?);
+            } else if keyword.eq_ignore_ascii_case("INDEX") {
+                let index = words.next()?.parse().ok()?;
+                if index <= 1 {
+                    sheet.marks.push(CueMark {
+                        track: sheet.tracks.len().checked_sub(1)?,
+                        file: sheet.files.len().checked_sub(1)?,
+                        index,
+                        sector: cue_sector(words.next()?)?,
+                    });
+                }
+            }
+            if sheet.files.len().max(sheet.tracks.len()) > MAX_CUE_REFERENCES {
+                return None;
+            }
+        }
+        Some(sheet)
+    }
+
+    /// The first data track, from its gap to the gap of the next track.
+    fn data(&self) -> Option<CueSpan> {
+        let (track, size) = self.tracks.iter().enumerate().find_map(|(i, mode)| {
+            let (kind, size) = mode.split_once('/').unwrap_or((mode, ""));
+            ["MODE1", "MODE2", "CDI"]
+                .iter()
+                .any(|k| kind.eq_ignore_ascii_case(k))
+                .then_some((i, size))
+        })?;
+        if size.parse() != Ok(RAW_SECTOR) {
+            return None;
+        }
+        let first = self
+            .marks
+            .iter()
+            .find(|m| m.track == track && m.index == 1)?;
+        let in_file = || self.marks.iter().filter(|m| m.file == first.file);
+        // A file of its own is the track, whatever its marks say.
+        let start = if in_file().all(|m| m.track == track) {
+            0
+        } else {
+            in_file()
+                .filter(|m| m.track == track)
+                .min_by_key(|m| m.index)?
+                .sector
+        };
+        let end = in_file()
+            .filter(|m| m.track > track)
+            .min_by_key(|m| (m.track, m.index))
+            .map(|m| m.sector);
+        (start <= first.sector && end.is_none_or(|end| first.sector < end)).then_some(CueSpan {
+            file: first.file,
+            start,
+            first: first.sector,
+            end,
+        })
+    }
+}
+
+/// The first data track (`MODE1`, `MODE2` or `CDI`) of a `.cue`: its whole file, or its part of a file of several
+/// tracks. `Ok(None)`: only audio, a missing file or one outside the folder, sectors that are not raw, a sheet that
+/// makes no sense or does not fit the file.
+pub(crate) fn data_track(cue: &Path) -> Result<Option<DataTrack>, LibraryError> {
+    let text = read_cue(cue)?;
+    Ok(CueSheet::parse(&text).and_then(|sheet| {
+        let span = sheet.data()?;
+        let name = sheet.files.get(span.file)?;
+        let path = cue.parent().unwrap_or(Path::new("")).join(name);
+        if !is_plain_name(name) || !track_in_folder(cue, &path) {
+            return None;
+        }
+        let size = fs::metadata(&path).ok().filter(|m| m.is_file())?.len();
+        let offset = span.start.checked_mul(RAW_SECTOR)?;
+        let end = match span.end {
+            Some(sector) => sector.checked_mul(RAW_SECTOR)?,
+            None => size,
+        };
+        if end > size || span.first.checked_mul(RAW_SECTOR)? >= end {
+            return None;
+        }
+        Some(DataTrack {
+            path,
+            offset,
+            len: end.checked_sub(offset)?,
+        })
+    }))
+}
+
 /// How the sectors of a data track are stored: bytes per sector and offset of the 2048 user bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Layout {
