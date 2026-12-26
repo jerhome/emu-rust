@@ -1,6 +1,6 @@
 //! Texts of the export and import of an added machine (design v8.4 section 7).
 
-use crate::custom::transfer::{LeftOut, LeftOutKind, TransferError};
+use crate::custom::transfer::{LeftOut, LeftOutKind, TransferError, shown_cause};
 use crate::lang::{Lang, Message, Tr, tr};
 use crate::ui::text::sanitize_core_line;
 
@@ -65,7 +65,8 @@ pub fn folder_refused(l: Lang, cause: &str) -> String {
     )
 }
 
-pub fn cannot_export(l: Lang, cause: &str) -> String {
+pub fn cannot_export(l: Lang, error: &TransferError) -> String {
+    let cause = refused_value(l, error);
     tr!(
         l,
         "Cette machine ne peut pas être exportée : {cause}.",
@@ -99,7 +100,66 @@ pub fn unreadable(l: Lang, cause: &str) -> String {
     )
 }
 
-/// Why a file is refused; the cause itself stays in English.
+/// What is wrong in a machine or in its file; what `toml` and emu-library say stays in English.
+fn refused_value(l: Lang, error: &TransferError) -> String {
+    match error {
+        TransferError::UnknownMachine => tr!(
+            l,
+            "ce n'est pas une machine ajoutée",
+            "it is not an added machine"
+        ),
+        TransferError::TooLarge => tr!(l, "fichier trop gros", "file too large"),
+        TransferError::NotMachineFile => tr!(
+            l,
+            "ce n'est pas une machine exportée",
+            "it is not an exported machine"
+        ),
+        TransferError::NewerFormat(n) => tr!(l, "format {n} trop récent", "format {n} too new"),
+        TransferError::NotUtf8 => tr!(l, "le texte n'est pas en UTF-8", "the text is not UTF-8"),
+        TransferError::NoFormat => tr!(
+            l,
+            "numéro de format absent ou refusé",
+            "format number missing or not allowed"
+        ),
+        TransferError::Syntax(why) => tr!(l, "syntaxe refusée : {why}", "invalid syntax: {why}"),
+        TransferError::Definition(why) => {
+            let why = shown_cause(why);
+            tr!(l, "définition refusée : {why}", "invalid definition: {why}")
+        }
+        TransferError::UnknownCore(core) => tr!(
+            l,
+            "core absent de cette machine : {core}",
+            "not a core of this machine: {core}"
+        ),
+        TransferError::TooManyEntries(table) => tr!(
+            l,
+            "trop d'entrées dans {table}",
+            "too many entries in {table}"
+        ),
+        TransferError::UnknownKey(key) => tr!(l, "touche inconnue : {key}", "unknown key: {key}"),
+        TransferError::ModifierKey(key) => tr!(
+            l,
+            "touche réservée aux raccourcis : {key}",
+            "key reserved for shortcuts: {key}"
+        ),
+        TransferError::DuplicateKey(key) => tr!(
+            l,
+            "touche utilisée deux fois : {key}",
+            "key bound twice: {key}"
+        ),
+        TransferError::UnknownPort(port) => tr!(l, "port inconnu : {port}", "unknown port: {port}"),
+        TransferError::UnknownButton(button) => {
+            tr!(l, "bouton inconnu : {button}", "unknown button: {button}")
+        }
+        TransferError::InvalidOption(option) => tr!(
+            l,
+            "option refusée : {option}",
+            "option not allowed: {option}"
+        ),
+    }
+}
+
+/// Why a file is refused.
 pub fn refused_file(error: &TransferError) -> Message {
     match error {
         TransferError::TooLarge => Tr::new(
@@ -117,10 +177,7 @@ pub fn refused_file(error: &TransferError) -> Message {
             "This file comes from a newer version of emu-rust. Update emu-rust, then try again.",
         )
         .into(),
-        other => {
-            let cause = other.to_string();
-            Message::new(|l| damaged(l, &cause))
-        }
+        other => Message::new(|l| damaged(l, &refused_value(l, other))),
     }
 }
 

@@ -137,9 +137,9 @@ pub(crate) fn without_ignored(check: LaunchCheck, ignored: &[String]) -> LaunchC
     }
 }
 
-/// Files to list when a custom disc machine finds no BIOS: `Some` when the core announces files that count for
-/// `database`, none of them is present and at least one is not ignored. Optional files count, and so does a present
-/// file of any content.
+/// Files to list when a custom disc machine finds no BIOS: the absent ones that are not ignored, among those the core
+/// announces and that count for `database`. `None`: there is none, or a present file is enough. Optional files count, and
+/// so does a present file of any content.
 pub(crate) fn missing_disc_bios(
     info: &CoreInfo,
     database: Option<&str>,
@@ -169,11 +169,14 @@ pub(crate) fn missing_disc_bios(
             .fold(system_dir.to_owned(), |dir, part| dir.join(part));
         std::fs::metadata(path).is_ok_and(|m| m.is_file())
     };
-    if files.iter().any(present) {
+    // A CDTV needs both of its files, and that of the A500 is often there for the Amiga: it is not enough.
+    let enough = |file: &&str| own.is_none() || *file != "kick34005.A500";
+    if files.iter().any(|f| enough(f) && present(f)) {
         return None;
     }
     let listed: Vec<String> = files
         .into_iter()
+        .filter(|f| !present(f))
         .map(str::to_owned)
         .filter(|f| !ignored.contains(f))
         .collect();
@@ -559,10 +562,13 @@ mod disc_bios_tests {
             let puae = info(core, &files);
             assert_eq!(missing(&puae, CD32, &[], &[]), cd32, "{core}");
             assert_eq!(missing(&puae, CDTV, &[], &[]), cdtv, "{core}");
-            // The Kickstart of the Amiga 500 starts no CD32; it is half of the CDTV.
+            // The Kickstart of the Amiga 500 starts no CD32, nor a CDTV without the one of the CDTV.
             let a500 = &["kick34005.A500"][..];
             assert_eq!(missing(&puae, CD32, &[], a500), cd32, "{core}");
-            assert_eq!(missing(&puae, CDTV, &[], a500), None, "{core}");
+            let own = "kick34005.CDTV";
+            assert_eq!(missing(&puae, CDTV, &[], a500), listed(&[own]), "{core}");
+            assert_eq!(missing(&puae, CDTV, &[own], a500), None, "{core}");
+            assert_eq!(missing(&puae, CDTV, &[], &[own]), None, "{core}");
             assert_eq!(missing(&puae, CD32, &[], &["kick40060.CD32"]), None);
         }
         // Another core of the same machine, or another machine: every file counts.

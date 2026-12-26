@@ -375,6 +375,23 @@ fn the_playlist_of_the_user_is_replaced_by_its_discs_for_the_other_cores() {
     assert_eq!(t.saves(), [("Mine.srm".to_owned(), 9)]);
 }
 
+/// As the `.info` of yabause: it lists playlists, and says that the core does not change discs.
+#[test]
+fn a_core_that_says_it_cannot_change_discs_asks_even_if_it_reads_playlists() {
+    if !in_child(
+        "a_core_that_says_it_cannot_change_discs_asks_even_if_it_reads_playlists",
+        Discs::NoInterface,
+    ) {
+        return;
+    }
+    let mut t =
+        with_playlist("supported_extensions = \"cue|chd|iso|m3u\"\ndisk_control = \"false\"");
+    let request = t.play_disc(2);
+    let mut app = t.start(&request);
+    assert_eq!(played(&mut app), "Two");
+    assert_eq!(app.emulator().game_name(), "Mine");
+}
+
 /// The `.info` announces what the core does not do: the disc is asked for instead of the error, and nothing else is.
 #[test]
 fn a_core_without_the_announced_interface_asks_for_the_disc() {

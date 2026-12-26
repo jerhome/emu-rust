@@ -59,9 +59,13 @@ pub(crate) enum TransferError {
     NotMachineFile,
     #[error("format {0} is newer than this version")]
     NewerFormat(u32),
+    #[error("text is not UTF-8")]
+    NotUtf8,
+    #[error("format missing or invalid")]
+    NoFormat,
     #[error("invalid syntax: {0}")]
     Syntax(String),
-    #[error("invalid definition: {}", shown(&.0.to_string(), MAX_MESSAGE))]
+    #[error("invalid definition: {}", shown_cause(.0))]
     Definition(DefinitionError),
     /// Settings for a core the definition does not list.
     #[error("not a core of this machine: {0}")]
@@ -117,6 +121,11 @@ fn shown(text: &str, max: usize) -> String {
 
 fn is_unsafe(c: char) -> bool {
     c.is_control() || is_format_char(c) || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// What emu-library says of a definition, safe to show.
+pub(crate) fn shown_cause(error: &DefinitionError) -> String {
+    shown(&error.to_string(), MAX_MESSAGE)
 }
 
 fn quoted(text: &str) -> String {
@@ -219,7 +228,10 @@ pub(crate) fn export(
     config: &Config,
     id: &str,
 ) -> Result<Exported, TransferError> {
-    let draft = CustomSystemDraft::from_custom(catalog, id).ok_or(TransferError::UnknownMachine)?;
+    let mut draft =
+        CustomSystemDraft::from_custom(catalog, id).ok_or(TransferError::UnknownMachine)?;
+    // « Ne plus avertir » is about the BIOS files of this computer.
+    draft.ignored_firmware.clear();
     let definition = custom_text(&draft).map_err(TransferError::Definition)?;
     let mut raw = RawFile {
         kind: KIND.to_owned(),
@@ -334,7 +346,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MachineFile, TransferError> {
     if bytes.len() > MAX_FILE_SIZE {
         return Err(TransferError::TooLarge);
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| syntax("text is not UTF-8"))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| TransferError::NotUtf8)?;
     let table = bounded_table(text)?;
     if table.get("kind").and_then(toml::Value::as_str) != Some(KIND) {
         return Err(TransferError::NotMachineFile);
@@ -347,11 +359,13 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MachineFile, TransferError> {
                 u32::try_from(n).unwrap_or(u32::MAX),
             ));
         }
-        _ => return Err(syntax("format missing or invalid")),
+        _ => return Err(TransferError::NoFormat),
     }
     let raw: RawFile = table.try_into().map_err(|e| syntax(e.message()))?;
     let definition = toml::to_string(&raw.definition).map_err(|e| syntax(&e.to_string()))?;
-    let draft = parse_custom(&definition).map_err(TransferError::Definition)?;
+    let mut draft = parse_custom(&definition).map_err(TransferError::Definition)?;
+    // A choice made for another computer, see `export`.
+    draft.ignored_firmware.clear();
 
     let check_section = |section: &str, core: &String, count: usize, max: usize| {
         if !draft.cores.contains(core) {
@@ -505,7 +519,7 @@ dat = ["no-intro"]
 
 [cores]
 list = ["handy", "mednafen_lynx"]
-ignored_firmware = ["lynxboot.img"]
+ignored_firmware = []
 
 [origin]
 core = "handy"

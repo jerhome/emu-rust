@@ -2125,6 +2125,12 @@ pub const SEARCH_NOT_FOUND: Tr = Tr::new(
     "No identification database found for this name.",
 );
 
+/// Such as the sign-in page of a network. Follows « : ».
+pub const SEARCH_NOT_A_DAT: Tr = Tr::new(
+    "la réponse reçue n'est pas un DAT avec des jeux",
+    "the answer is not a DAT with games",
+);
+
 pub fn search_failed(l: Lang, why: &str) -> String {
     tr!(
         l,

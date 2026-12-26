@@ -167,8 +167,8 @@ run as well." Import yours from the **Cores** screen, choose **Launch anyway**, 
 core, unless you made a setting for that game. Your Amiga games on floppy disks do not change. The CD32 needs its two
 Kickstart files, `kick40060.CD32` and `kick40060.CD32.ext`, or the file that combines both, under the name
 `kick40060.CD32`. **With only one of the two files, emu-rust does not warn you**, and the game may stay on a black
-screen. The CDTV needs `kick34005.CDTV` or `kick34005.A500`. The Kickstarts of other Amigas do not count for the
-warning.
+screen. The CDTV needs `kick34005.CDTV` and `kick34005.A500`. **With only the `kick34005.CDTV` file, emu-rust does not
+warn you** either. The Kickstarts of other Amigas do not count for the warning.
 
 **Test before the launch.** It reads the CD where it is, without copying it. A CD in an archive is extracted first. For
 a game on several discs, only the first one, or the one you chose, is tested.
