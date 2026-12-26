@@ -380,3 +380,140 @@ pub struct CatalogHold(#[allow(dead_code)] crate::CatalogPin);
 pub fn hold_catalog() -> CatalogHold {
     CatalogHold(crate::CatalogPin::new())
 }
+
+// ---- export and import of a machine (8.4), as the user does them: by the buttons ------------------------------
+
+impl LibraryHarness {
+    /// Réglages > Systèmes non testés.
+    pub fn open_custom_settings(&mut self) {
+        self.ui.open_settings(crate::ui::tabs::SettingsTab::Custom);
+        self.frame();
+        self.frame();
+    }
+
+    /// The export and the import choose in the built-in browser, opened on `dir`, never in a window of the system.
+    pub fn browse_from(&mut self, dir: &Path) {
+        self.ui.custom_systems.browse_from = Some(dir.to_owned());
+    }
+
+    /// The cores come from this local server (plain `http://127.0.0.1`).
+    pub fn set_buildbot(&mut self, url: &str) {
+        use emu_assets::cores::{BuildbotSource, CoreDirs, CoreManager, Platform};
+        use emu_assets::http::{HttpClient, HttpConfig};
+        let http = HttpClient::new(HttpConfig {
+            allow_loopback_http: true,
+            ..HttpConfig::default()
+        });
+        let dirs = CoreDirs {
+            cores: self.ui.dirs.cores.clone(),
+            system: self.ui.dirs.system.clone(),
+        };
+        let manager = Platform::current()
+            .zip(BuildbotSource::custom(url).ok())
+            .zip(http.ok())
+            .and_then(|((platform, source), http)| {
+                CoreManager::open(dirs, platform, source, http).ok()
+            });
+        assert!(manager.is_some(), "no core manager for {url}");
+        self.ui.cores = crate::cores_ui::CoresUi::new(
+            manager.map(std::sync::Arc::new),
+            None,
+            self.ui.dirs.system.clone(),
+            crate::cores_ui::preferences(&self.ui.config.cores),
+            self.ui.config.language(),
+        );
+    }
+
+    /// The texts of one more frame with their places, the topmost last.
+    fn places(&mut self) -> Vec<(String, egui::Rect)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let raw = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            focused: true,
+            ..RawInput::default()
+        };
+        let ui = &mut self.ui;
+        let mut run = self.ctx.run_ui(raw, |root| {
+            ui.show(root);
+        });
+        run.textures_delta.clear();
+        let mut out = Vec::new();
+        run.shapes.iter().for_each(|c| collect(&c.shape, &mut out));
+        out
+    }
+
+    /// Frames until a text holding `part` is drawn (panics after ten seconds).
+    pub fn wait_text(&mut self, part: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.frame();
+            if self.drawn.iter().any(|t| t.contains(part)) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "never drawn: {part}\n{:#?}",
+                self.drawn
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Clicks on the button `label`, once it is there.
+    pub fn click(&mut self, label: &str) {
+        self.wait_text(label);
+        // A window only measures itself in its first frame.
+        self.frame();
+        let places = self.places();
+        let Some((_, place)) = places.iter().rev().find(|(t, _)| t == label) else {
+            panic!("no button {label}: {places:#?}");
+        };
+        let pos = place.center();
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame_with(vec![Event::PointerMoved(pos)]);
+        self.frame_with(vec![button(true)]);
+        self.frame_with(vec![button(false)]);
+        self.frame();
+    }
+
+    /// The search of the database of the machine `name`, whose task dies.
+    pub fn start_dying_search(&mut self, name: &str) {
+        self.ui.start_dying_search(name);
+    }
+
+    /// An installation given up has not ended yet.
+    pub fn install_ending(&self) -> bool {
+        self.ui.install_ending()
+    }
+
+    /// A setting another part of the program changes while a dialog is open.
+    pub fn change_config(&mut self, change: impl Fn(&mut Config) + 'static) {
+        self.ui.change_config(change);
+    }
+
+    /// The label of the button that has the keyboard.
+    pub fn focused(&mut self) -> Option<String> {
+        self.frame();
+        let places = self.places();
+        let id = self.ctx.memory(|m| m.focused())?;
+        let rect = self.ctx.read_response(id)?.rect;
+        let found = places.iter().rev().find(|(_, r)| rect.contains(r.center()));
+        found.map(|(t, _)| t.clone())
+    }
+}

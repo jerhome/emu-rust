@@ -262,8 +262,8 @@ pub const DAT_SYSTEM: Tr = Tr::new("Système", "System");
 pub const DAT_AUTO: Tr = Tr::new("détection automatique", "automatic detection");
 pub const DAT_DOWNLOAD: Tr = Tr::new("Mettre à jour la base (DAT)", "Update the database (DAT)");
 pub const DAT_DOWNLOAD_NOTE: Tr = Tr::new(
-    "Télécharge les DAT No-Intro de libretro-database (seulement s'ils ont changé).",
-    "Downloads the No-Intro DATs of libretro-database (only if they changed).",
+    "Télécharge les DAT de libretro-database : No-Intro, Redump (CD), TOSEC et libretro (seulement s'ils ont changé).",
+    "Downloads the DATs of libretro-database: No-Intro, Redump (CDs), TOSEC and libretro (only if they changed).",
 );
 pub const COVERS_TITLE: Tr = Tr::new("Jaquettes", "Covers");
 pub const COVERS_DOWNLOAD: Tr = Tr::new("Télécharger les jaquettes", "Download covers");
@@ -2157,6 +2157,15 @@ pub fn added_database_not_found(l: Lang, name: &str) -> String {
         l,
         "Aucune base d'identification trouvée pour « {} ». Relancez la recherche dans Réglages > Systèmes non testés.",
         "No identification database found for \"{}\". Search again in Settings > Custom systems.",
+        clean(name)
+    )
+}
+
+pub fn added_database_changed(l: Lang, name: &str) -> String {
+    tr!(
+        l,
+        "Le nom de base de « {} » a changé pendant la recherche. Relancez-la dans Réglages > Systèmes non testés.",
+        "The database name of \"{}\" changed during the search. Search again in Settings > Custom systems.",
         clean(name)
     )
 }
