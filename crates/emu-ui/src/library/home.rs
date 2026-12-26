@@ -40,7 +40,8 @@ impl LibraryUi {
             || self.cores.import.is_active()
             || self.snapshot_busy()
             || self.preparing()
-            || self.programs_open();
+            || self.programs_open()
+            || self.custom_trying();
         let mut refilter = false;
         let search_id = Id::unique("library-search");
         // An open menu has the keyboard: read before the bar, which may close its own.
@@ -73,19 +74,24 @@ impl LibraryUi {
             let typing = ui.ctx().text_edit_focused();
             let menu_open = menu_open || Popup::is_any_open(ui.ctx());
             let learning = self.pad_wants_learning() || self.pad_learn_target().is_some();
-            // Held, V does its work once.
-            let new_v = new_press(ui, Key::V);
-            let (slash, ctrl_f, escape, pane) = ui.input_mut(|i| {
+            // Held, V and I do their work once.
+            let (new_v, new_i) = (new_press(ui, Key::V), new_press(ui, Key::I));
+            let own_key = !typing && !menu_open && !learning;
+            let (slash, ctrl_f, escape, pane, infos) = ui.input_mut(|i| {
                 (
                     !typing && !menu_open && i.consume_key(Modifiers::NONE, Key::Slash),
                     !menu_open && i.consume_key(Modifiers::COMMAND, Key::F),
                     !menu_open && i.key_pressed(Key::Escape),
-                    !typing && !menu_open && !learning && i.consume_key(Modifiers::NONE, Key::V),
+                    own_key && i.consume_key(Modifiers::NONE, Key::V),
+                    own_key && i.consume_key(Modifiers::NONE, Key::I),
                 )
             });
             if pane && new_v {
                 self.toggle_pane();
                 ui.ctx().request_repaint();
+            }
+            if infos && new_i {
+                self.open_infos();
             }
             if slash || ctrl_f {
                 self.focus = Some(Focus::Search);
@@ -599,9 +605,10 @@ impl LibraryUi {
         }
         let mut clicked = None;
         let mut double = false;
+        let mut infos_pos = None;
         let mut reset_pos = None;
         let mut mark_pos = None;
-        let mut card_menu = false;
+        let mut card_menu = Vec::new();
         let mut on_screen = Vec::new();
         let out = area.show_rows(ui, CARD_H, rows, |ui, range| {
             for row in range {
@@ -630,16 +637,23 @@ impl LibraryUi {
                     if resp.secondary_clicked() {
                         clicked = Some(pos);
                     }
-                    // One menu for every card (design v7.5 §3): the cover, then the CD 32X mark when offered.
+                    // One menu for every card (design v7.5 §3, v8.3 §5): the window, the cover, then the CD 32X mark when offered.
                     let manual = &self.config.library.cd32x;
                     let toggle = cd32x::can_toggle(game, manual)
                         .then(|| cd32x::cd32x_mark(game, manual) == Cd32xMark::Manual);
                     resp.context_menu(|ui| {
-                        card_menu = true;
-                        let reset = ui.button(text::COVER_RESET.get(l));
-                        if !self.card_menu {
-                            reset.request_focus();
+                        let infos = ui.button(super::home_text::INFOS.get(l));
+                        // Just opened, here or on another card.
+                        if !self.card_menu.contains(&infos.id) {
+                            infos.request_focus();
                         }
+                        card_menu.push(infos.id);
+                        if infos.clicked() {
+                            infos_pos = Some(pos);
+                            ui.close();
+                        }
+                        let reset = ui.button(text::COVER_RESET.get(l));
+                        card_menu.push(reset.id);
                         if reset.clicked() {
                             reset_pos = Some(pos);
                             ui.close();
@@ -650,7 +664,9 @@ impl LibraryUi {
                             } else {
                                 text::CD32X_MENU_ON.get(l)
                             };
-                            if ui.button(label).clicked() {
+                            let mark = ui.button(label);
+                            card_menu.push(mark.id);
+                            if mark.clicked() {
                                 mark_pos = Some(pos);
                                 ui.close();
                             }
@@ -672,10 +688,15 @@ impl LibraryUi {
                 }
             }
         });
+        let open = !card_menu.is_empty();
+        let escape = open && ui.input(|i| i.key_pressed(Key::Escape));
+        // Closed by a click elsewhere: the grid takes the focus, unless the click gave it to something.
+        let left = !open
+            && !self.card_menu.is_empty()
+            && ui.memory(|m| m.focused().is_none_or(|id| self.card_menu.contains(&id)));
         self.card_menu = card_menu;
-        let escape = card_menu && ui.input(|i| i.key_pressed(Key::Escape));
-        if escape || reset_pos.is_some() || mark_pos.is_some() {
-            self.card_menu = false;
+        if escape || left || infos_pos.or(reset_pos).or(mark_pos).is_some() {
+            self.card_menu.clear();
             focus_resp.request_focus();
             ui.ctx().request_repaint();
         }
@@ -686,6 +707,10 @@ impl LibraryUi {
             self.page_rows = ((self.grid_height / row_step).floor() as usize).max(1);
         }
         self.covers.visible(&on_screen);
+        if let Some(pos) = infos_pos {
+            self.selected = pos;
+            self.open_infos();
+        }
         if let Some(pos) = reset_pos {
             self.selected = pos;
             self.reset_selected_cover();
@@ -697,7 +722,7 @@ impl LibraryUi {
         if let Some(pos) = clicked {
             self.selected = pos;
             // Unless the click opened the menu of the card, whose first entry has the focus.
-            if !card_menu {
+            if !open {
                 focus_resp.request_focus();
             }
             if double {
@@ -741,7 +766,7 @@ fn take_plain_tab(ui: &Ui) -> bool {
 }
 
 /// `key` was pressed in this frame, not repeated by the keyboard.
-pub(super) fn new_press(ui: &Ui, key: Key) -> bool {
+fn new_press(ui: &Ui, key: Key) -> bool {
     ui.input(|i| {
         i.events.iter().any(|e| {
             matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key)

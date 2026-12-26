@@ -2777,6 +2777,11 @@ impl ApplicationHandler for App {
             };
             let pressed = key.state == ElementState::Pressed;
             let host_key = self.options.config.hotkeys.host_key;
+            // Whoever this release is for: the press may date from the library or from the menu.
+            let finished = match (&mut self.egui, &self.window) {
+                (Some(egui), Some(w)) => egui.finish_key(w.window(), &event),
+                _ => false,
+            };
             if self.overlay.is_open() && self.computer.is_some() && code == Some(host_key) {
                 // Host key alone closes the menu it opened (its press went to the state machine before).
                 if !pressed && self.overlay.capture().is_none() {
@@ -2801,7 +2806,8 @@ impl ApplicationHandler for App {
                         return;
                     }
                 }
-                if self.overlay.capture().is_none()
+                if !finished
+                    && self.overlay.capture().is_none()
                     && let (Some(egui), Some(w)) = (&mut self.egui, &self.window)
                 {
                     egui.on_window_event(w.window(), &event);
@@ -2824,7 +2830,9 @@ impl ApplicationHandler for App {
                     match outcome {
                         KeyOutcome::Action(action, down) => self.hotkey(event_loop, action, down),
                         KeyOutcome::ToUi => {
-                            if let (Some(egui), Some(w)) = (&mut self.egui, &self.window) {
+                            if !finished
+                                && let (Some(egui), Some(w)) = (&mut self.egui, &self.window)
+                            {
                                 egui.on_window_event(w.window(), &event);
                             }
                             self.request_redraw();

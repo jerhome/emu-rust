@@ -3,7 +3,7 @@
 
 use egui::{Align, Button, Key, Label, Layout, Response, Ui};
 
-use super::home::{ARROWS, new_press, step_aside, take_arrow};
+use super::home::{ARROWS, step_aside, take_arrow};
 use super::{Focus, Level, LibraryUi, grid, home_text, text};
 use crate::lang::{self, Lang, Tr};
 use crate::theme;
@@ -43,6 +43,7 @@ fn signals_label(l: Lang, signals: &[PaneSignal]) -> Option<String> {
 #[derive(Default)]
 struct Asked {
     toggle: bool,
+    infos: bool,
     end_switch: Option<String>,
     /// `(custom system, start the switch)`; `false`: banner closed.
     switch: Option<(String, bool)>,
@@ -65,12 +66,15 @@ impl LibraryUi {
                     home_text::PANE_FOLD
                 };
                 let fold = ui.button(label.get(l));
-                // Enter held on the button folds once.
-                let held = [Key::Enter, Key::Space]
-                    .into_iter()
-                    .any(|key| ui.input(|i| i.key_pressed(key)) && !new_press(ui, key));
-                asked.toggle = fold.clicked() && !held;
+                asked.toggle = fold.clicked();
                 stops.push(fold);
+                // For a pad without Triangle.
+                if !folded {
+                    let enabled = !dialog_open && self.selected_game().is_some();
+                    let infos = ui.add_enabled(enabled, Button::new(home_text::INFOS.get(l)));
+                    asked.infos = infos.clicked();
+                    stops.push(infos);
+                }
                 if folded && self.folded_line(ui, l, &mut stops) {
                     asked.toggle = true;
                     // The signal goes away: the button next to it takes over.
@@ -88,6 +92,9 @@ impl LibraryUi {
         if asked.toggle {
             self.toggle_pane();
             ui.ctx().request_repaint();
+        }
+        if asked.infos {
+            self.open_infos();
         }
         let ctx = ui.ctx().clone();
         if let Some(id) = asked.end_switch {
@@ -258,7 +265,13 @@ impl LibraryUi {
                 .iter()
                 .rev()
                 .find(|s| s.enabled() && s.rect.bottom() <= here.top());
-            match above {
+            // The first button of that line, as on the way down.
+            let first = above.and_then(|last| {
+                stops
+                    .iter()
+                    .find(|s| s.enabled() && last.rect.y_range().contains(s.rect.center().y))
+            });
+            match first {
                 Some(button) => button.request_focus(),
                 None => self.focus = Some(self.above_pane()),
             }

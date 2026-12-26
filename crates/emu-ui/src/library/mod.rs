@@ -313,8 +313,10 @@ pub(crate) struct LibraryUi {
     empty_focus: Option<egui::Id>,
     /// The arrows of the next frame come from a direction held on the pad.
     nav_repeat: bool,
-    /// The menu of a card was open at the last frame.
-    card_menu: bool,
+    /// What had the keyboard at the end of the last frame.
+    focused: Option<egui::Id>,
+    /// Entries of the menu of a card, at the last frame; empty: none is open.
+    card_menu: Vec<egui::Id>,
     /// The « Ordinateurs » menu was open at the last frame.
     computers_open: bool,
     scroll_to_selected: bool,
@@ -472,7 +474,8 @@ impl LibraryUi {
             focus: Some(Focus::Grid),
             empty_focus: None,
             nav_repeat: false,
-            card_menu: false,
+            focused: None,
+            card_menu: Vec::new(),
             computers_open: false,
             scroll_to_selected: false,
             scan: None,
@@ -1591,6 +1594,7 @@ impl LibraryUi {
     /// One frame of the library; returns what the host must do.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Vec<LibraryEvent> {
         let ctx = ui.ctx().clone();
+        self.drop_held_keys(&ctx);
         lang::set(&ctx, self.config.language());
         if std::mem::take(&mut self.scan_on_open) {
             self.start_scan(&ctx);
@@ -1687,7 +1691,32 @@ impl LibraryUi {
         self.gate_prepared_launches(&ctx);
         self.hold_launches_of_unread_config();
         self.nav_repeat = false;
+        self.focused = ctx.memory(|m| m.focused());
         std::mem::take(&mut self.events)
+    }
+
+    /// Enter, Space and Escape act once for each press, on every page and window: held, they would act on what the first
+    /// press opened or uncovered.
+    fn drop_held_keys(&self, ctx: &egui::Context) {
+        let mut escape = false;
+        ctx.input_mut(|i| {
+            i.events.retain(|event| match event {
+                egui::Event::Key {
+                    key: key @ (Key::Enter | Key::Space | Key::Escape),
+                    pressed: true,
+                    repeat: true,
+                    ..
+                } => {
+                    escape |= *key == Key::Escape;
+                    false
+                }
+                _ => true,
+            });
+        });
+        // egui took the focus away before the page could see the key.
+        if escape && let Some(id) = self.focused {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
     }
 
     /// Returns its « Copier » buttons, for the pages where the arrows go from button to button.

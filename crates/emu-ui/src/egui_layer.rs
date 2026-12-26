@@ -2,10 +2,34 @@
 //! painting. Per frame: `run` (egui pass) → app applies actions → `GlWindow::draw_frame` → `paint` →
 //! `swap_buffers`. `draw_frame` resets all the GL state it uses, so egui may leave anything behind.
 
+use std::collections::HashSet;
+
 use egui::{ClippedPrimitive, Context, TexturesDelta, ViewportId};
 use emu_runtime::GlWindow;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
+use winit::keyboard::PhysicalKey;
 use winit::window::Window;
+
+/// The keys whose press was given to egui. During a game the keys are for the core: without the release of these, egui
+/// would take the next press, back in the library, for a repeat.
+#[derive(Debug, Default)]
+pub(crate) struct UiKeys(HashSet<PhysicalKey>);
+
+impl UiKeys {
+    /// `key` was given to egui.
+    pub(crate) fn sent(&mut self, key: PhysicalKey, pressed: bool) {
+        if pressed {
+            self.0.insert(key);
+        } else {
+            self.0.remove(&key);
+        }
+    }
+
+    /// egui saw the press of `key`, not its release.
+    pub(crate) fn owed(&self, key: PhysicalKey) -> bool {
+        self.0.contains(&key)
+    }
+}
 
 pub struct EguiLayer {
     ctx: Context,
@@ -14,6 +38,7 @@ pub struct EguiLayer {
     pending: Option<Pending>,
     /// Key presses synthesised from the gamepad (menu navigation), fed to the next pass.
     injected: Vec<egui::Event>,
+    keys: UiKeys,
     destroyed: bool,
 }
 
@@ -47,6 +72,7 @@ impl EguiLayer {
             painter,
             pending: None,
             injected: Vec::new(),
+            keys: UiKeys::default(),
             destroyed: false,
         })
     }
@@ -57,7 +83,26 @@ impl EguiLayer {
 
     /// Feeds a window event; returns whether egui wants a repaint.
     pub fn on_window_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::KeyboardInput { event, .. } => {
+                let pressed = event.state == ElementState::Pressed;
+                self.keys.sent(event.physical_key, pressed);
+            }
+            // egui forgets the keys too.
+            WindowEvent::Focused(false) => self.keys = UiKeys::default(),
+            _ => {}
+        }
         self.state.on_window_event(window, event).repaint
+    }
+
+    /// During a game, for every key event: the release of a key that egui saw pressed goes to egui too. `true`: it did.
+    pub fn finish_key(&mut self, window: &Window, event: &WindowEvent) -> bool {
+        let owed = matches!(event, WindowEvent::KeyboardInput { event, .. }
+            if event.state == ElementState::Released && self.keys.owed(event.physical_key));
+        if owed {
+            self.on_window_event(window, event);
+        }
+        owed
     }
 
     /// Treats the window as focused. egui only shows keyboard focus in a focused window, and a window under a

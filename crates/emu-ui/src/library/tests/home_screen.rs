@@ -70,15 +70,15 @@ fn the_labels_of_the_bar_are_short() {
 
 /// The pad gives the press and the release of a key in the same frame, the keyboard in two.
 #[derive(Debug, Clone, Copy)]
-enum By {
+pub(super) enum By {
     Keyboard,
     Pad,
 }
 
-const DEVICES: [By; 2] = [By::Keyboard, By::Pad];
-const GRID: &str = "(grid)";
+pub(super) const DEVICES: [By; 2] = [By::Keyboard, By::Pad];
+pub(super) const GRID: &str = "(grid)";
 
-fn press(h: &mut Harness, by: By, nav: NavKey) -> Vec<LibraryEvent> {
+pub(super) fn press(h: &mut Harness, by: By, nav: NavKey) -> Vec<LibraryEvent> {
     let (key, modifiers) = egui_press(nav);
     let [down, up] = [true, false].map(|pressed| Event::Key {
         key,
@@ -127,18 +127,18 @@ fn draw(h: &mut Harness) -> Vec<(String, egui::Rect)> {
     out
 }
 
-fn settled(h: &mut Harness) -> Vec<(String, egui::Rect)> {
+pub(super) fn settled(h: &mut Harness) -> Vec<(String, egui::Rect)> {
     draw(h);
     draw(h);
     draw(h)
 }
 
-fn shows(h: &mut Harness, text: &str) -> bool {
+pub(super) fn shows(h: &mut Harness, text: &str) -> bool {
     settled(h).iter().any(|(t, _)| t == text)
 }
 
 /// What has the keyboard: the grid, or the text of the widget.
-fn focused(h: &mut Harness) -> String {
+pub(super) fn focused(h: &mut Harness) -> String {
     let texts = settled(h);
     let Some(id) = h.ctx.memory(|m| m.focused()) else {
         return "(nothing)".to_owned();
@@ -155,7 +155,7 @@ fn focused(h: &mut Harness) -> String {
     inside.join(" | ")
 }
 
-fn click_text(h: &mut Harness, text: &str) {
+pub(super) fn click_text(h: &mut Harness, text: &str) {
     let texts = settled(h);
     let place = texts.iter().find(|(t, _)| t == text);
     let place = place.unwrap_or_else(|| panic!("{text} in {texts:?}")).1;
@@ -320,7 +320,7 @@ fn proposal() -> emu_library::SwitchProposal {
     }
 }
 
-fn unknown_pad() -> crate::gamepad::UnrecognizedPad {
+pub(super) fn unknown_pad() -> crate::gamepad::UnrecognizedPad {
     crate::gamepad::UnrecognizedPad {
         id: crate::gamepad::PadId(7),
         name: "USB Gamepad".to_owned(),
@@ -504,7 +504,7 @@ fn v_does_nothing_in_the_search_under_a_window_or_a_menu() {
 }
 
 /// From the first row of the grid to the menu, open.
-fn open_computers(h: &mut Harness, by: By) {
+pub(super) fn open_computers(h: &mut Harness, by: By) {
     settled(h);
     press(h, by, NavKey::Up);
     let menu = fr(text::COMPUTERS_TITLE);
@@ -782,11 +782,15 @@ fn the_last_favorite_removed_leaves_a_way_out() {
 fn the_cards_are_no_stop_of_their_own() {
     let mut h = harness(false);
     settled(&mut h);
-    h.key(Key::Tab);
-    let focused = h.ctx.memory(|m| m.focused());
+    let mut drawn = 0;
     for game in &h.ui.games {
-        assert_ne!(focused, Some(egui::Id::unique(("library-card", game.id))));
+        let id = egui::Id::unique(("library-card", game.id));
+        if let Some(card) = h.ctx.read_response(id) {
+            assert!(!card.sense.is_focusable());
+            drawn += 1;
+        }
     }
+    assert!(drawn > 5, "{drawn}");
 }
 
 // ---- Held keys, menus, Tab, footer ----------------------------------------------------------------------------
@@ -807,7 +811,7 @@ fn nav_event(nav: NavKey, pressed: bool) -> Event {
 }
 
 /// One press, then `repeats` of it while it is held: the pad gives a release with each of them.
-fn hold(h: &mut Harness, by: By, nav: NavKey, repeats: usize) {
+pub(super) fn hold(h: &mut Harness, by: By, nav: NavKey, repeats: usize) {
     match by {
         By::Keyboard => {
             for _ in 0..=repeats {
@@ -1015,7 +1019,7 @@ fn the_copy_of_an_error_is_on_the_way_of_the_arrows() {
 }
 
 /// Right click on the selected game.
-fn open_card_menu(h: &mut Harness) {
+pub(super) fn open_card_menu(h: &mut Harness) {
     settled(h);
     let id = h.ui.selected_game().unwrap().id;
     let card = h.ctx.read_response(egui::Id::unique(("library-card", id)));
@@ -1036,25 +1040,30 @@ fn open_card_menu(h: &mut Harness) {
 fn the_menu_of_a_card_has_the_keyboard() {
     for by in DEVICES {
         let mut h = harness(false);
+        let last = fr(text::COVER_RESET);
         open_card_menu(&mut h);
+        assert_eq!(focused(&mut h), fr(pane_text::INFOS), "{by:?}");
         press(&mut h, by, NavKey::Pane);
         assert!(!h.ui.config.ui.pane_folded, "{by:?}: V");
         press(&mut h, by, NavKey::Down);
         assert_eq!(h.ui.selected, 0, "{by:?}");
-        assert_eq!(focused(&mut h), fr(text::COVER_RESET), "{by:?}");
+        assert_eq!(focused(&mut h), last, "{by:?}");
         // Without focus either, the arrows are not for the grid: egui gives them to the menu.
         let entry = h.ctx.memory(|m| m.focused()).unwrap();
         h.ctx.memory_mut(|m| m.surrender_focus(entry));
         press(&mut h, by, NavKey::Down);
         assert_eq!(h.ui.selected, 0, "{by:?}");
-        assert_eq!(focused(&mut h), fr(text::COVER_RESET), "{by:?}");
+        assert_eq!(focused(&mut h), fr(pane_text::INFOS), "{by:?}");
+        press(&mut h, by, NavKey::Down);
         press(&mut h, by, NavKey::Right);
         press(&mut h, by, NavKey::Left);
-        assert_eq!(focused(&mut h), fr(text::COVER_RESET), "{by:?}");
+        assert_eq!(focused(&mut h), last, "{by:?}");
         press(&mut h, by, NavKey::Back);
         assert!(!shows(&mut h, fr(text::COVER_RESET)), "{by:?}: closed");
         assert_eq!(focused(&mut h), GRID, "{by:?}");
         open_card_menu(&mut h);
+        press(&mut h, by, NavKey::Down);
+        assert_eq!(focused(&mut h), last, "{by:?}");
         h.frame(vec![nav_event(NavKey::Activate, true)]);
         h.frame(vec![nav_event(NavKey::Activate, false)]);
         assert!(!shows(&mut h, fr(text::COVER_RESET)), "{by:?}: chosen");
@@ -1145,4 +1154,176 @@ fn a_key_of_the_keyboard_is_new_after_a_direction_held_on_the_pad() {
     assert_eq!(focused(&mut h), GRID);
     press(&mut h, By::Keyboard, NavKey::Down);
     assert_eq!(focused(&mut h), fr(pane_text::PANE_FOLD));
+}
+
+fn card_rect(h: &Harness, pos: usize) -> egui::Rect {
+    let id = h.ui.games[h.ui.visible[pos]].id;
+    let card = h.ctx.read_response(egui::Id::unique(("library-card", id)));
+    card.expect("drawn").rect
+}
+
+#[test]
+fn a_click_that_closes_the_menu_of_a_card_gives_the_grid_its_keys_back() {
+    let columns = {
+        let mut h = harness(false);
+        settled(&mut h);
+        h.ui.columns
+    };
+    for by in DEVICES {
+        // On another card, then beside the last one.
+        for on_card in [true, false] {
+            let mut h = harness(false);
+            h.ui.visible.truncate(columns + 1);
+            open_card_menu(&mut h);
+            let place = if on_card {
+                card_rect(&h, 3).center()
+            } else {
+                card_rect(&h, columns).right_center() + egui::vec2(200.0, 60.0)
+            };
+            click_at(&mut h, place);
+            assert!(!shows(&mut h, fr(text::COVER_RESET)), "closed");
+            assert_eq!(focused(&mut h), GRID, "{by:?}, card: {on_card}");
+            assert_eq!(h.ui.selected, if on_card { 3 } else { 0 });
+            let favorite = h.ui.selected_game().unwrap().favorite;
+            h.key(Key::F);
+            assert_ne!(h.ui.selected_game().unwrap().favorite, favorite);
+            press(&mut h, by, NavKey::Activate);
+            assert!(h.ui.dialog.is_some(), "{by:?}: launched, no core");
+        }
+    }
+}
+
+#[test]
+fn a_click_that_closes_the_menu_of_a_card_keeps_its_own_target() {
+    let mut h = harness(false);
+    open_card_menu(&mut h);
+    let search = egui::Id::unique("library-search");
+    let place = h.ctx.read_response(search).unwrap().rect.center();
+    click_at(&mut h, place);
+    settled(&mut h);
+    assert_eq!(h.ctx.memory(|m| m.focused()), Some(search));
+
+    // A right click on another card opens its menu, with its first entry.
+    let mut h = harness(false);
+    open_card_menu(&mut h);
+    let first = focused(&mut h);
+    let place = card_rect(&h, 3).center();
+    h.frame(vec![Event::PointerMoved(place)]);
+    for pressed in [true, false] {
+        h.frame(vec![Event::PointerButton {
+            pos: place,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    assert_eq!(h.ui.selected, 3);
+    assert_eq!(focused(&mut h), first);
+}
+
+#[test]
+fn a_held_enter_opens_the_computers_and_starts_none() {
+    let mut h = harness(false);
+    settled(&mut h);
+    press(&mut h, By::Keyboard, NavKey::Up);
+    while focused(&mut h) != fr(text::COMPUTERS_TITLE) {
+        press(&mut h, By::Keyboard, NavKey::Right);
+    }
+    hold(&mut h, By::Keyboard, NavKey::Activate, 5);
+    assert!(h.ui.dialog.is_none(), "no machine started");
+    assert_eq!(focused(&mut h), fr(text::DESKTOP_BUTTON));
+    press(&mut h, By::Keyboard, NavKey::Activate);
+    assert!(h.ui.dialog.is_some(), "a new press starts it");
+}
+
+// ---- Keys around a game ---------------------------------------------------------------------------------------
+
+/// Enter, as `EguiLayer` and `App` give it to egui: `to_ui` is false while the core has the keyboard.
+#[derive(Default)]
+struct EnterKey {
+    keys: crate::egui_layer::UiKeys,
+    /// For the next frame of egui: none is drawn during the game.
+    queue: Vec<Event>,
+}
+
+impl EnterKey {
+    fn is(&mut self, pressed: bool, to_ui: bool) {
+        use winit::keyboard::{KeyCode, PhysicalKey};
+        let key = PhysicalKey::Code(KeyCode::Enter);
+        if to_ui || (!pressed && self.keys.owed(key)) {
+            self.keys.sent(key, pressed);
+            self.queue
+                .push(key_event(Key::Enter, pressed, Modifiers::NONE));
+        }
+    }
+
+    fn frame(&mut self, h: &mut Harness) {
+        h.frame(std::mem::take(&mut self.queue));
+    }
+}
+
+/// What a launch shows here, without any core.
+fn launched(h: &mut Harness) -> bool {
+    h.ui.dialog.take().is_some()
+}
+
+#[test]
+fn the_first_enter_after_a_game_works() {
+    for by in DEVICES {
+        let mut h = harness(false);
+        settled(&mut h);
+        let mut enter = EnterKey::default();
+        enter.is(true, true);
+        enter.frame(&mut h);
+        assert!(launched(&mut h));
+        h.ui.focus = Some(Focus::Grid);
+        // Released in the game, then used there.
+        for pressed in [false, true, false] {
+            enter.is(pressed, false);
+        }
+        assert!(enter.queue.len() <= 1, "nothing piles up during the game");
+        if matches!(by, By::Pad) {
+            enter.frame(&mut h);
+            press(&mut h, by, NavKey::Activate);
+        } else {
+            enter.is(true, true);
+            enter.frame(&mut h);
+        }
+        assert!(launched(&mut h), "{by:?}");
+    }
+}
+
+#[test]
+fn an_enter_still_held_after_a_game_does_not_start_it_again() {
+    // Held since the launch, or since « Quitter » in the menu of the game.
+    for since_launch in [true, false] {
+        let mut h = harness(false);
+        settled(&mut h);
+        let mut enter = EnterKey::default();
+        enter.is(true, true);
+        enter.frame(&mut h);
+        assert!(launched(&mut h));
+        h.ui.focus = Some(Focus::Grid);
+        if !since_launch {
+            enter.is(false, false);
+            // The menu is drawn: egui sees the press.
+            enter.is(true, true);
+            let raw = RawInput {
+                events: std::mem::take(&mut enter.queue),
+                ..RawInput::default()
+            };
+            h.ctx.run_ui(raw, |_| {}).textures_delta.clear();
+        }
+        for _ in 0..5 {
+            enter.is(true, true);
+            enter.frame(&mut h);
+            assert!(!launched(&mut h), "since the launch: {since_launch}");
+        }
+        enter.is(false, true);
+        h.ui.focus = Some(Focus::Grid);
+        enter.frame(&mut h);
+        enter.is(true, true);
+        enter.frame(&mut h);
+        assert!(launched(&mut h), "a new press");
+    }
 }
