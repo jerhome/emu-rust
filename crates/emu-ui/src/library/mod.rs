@@ -47,6 +47,7 @@ use emu_runtime::ContentSpec;
 
 use self::covers::{CoverProvider, Covers, Placeholder};
 use self::custom_launch::CustomDialog;
+use self::custom_systems::AfterPublish;
 pub(crate) use self::host::run;
 pub(crate) use self::prepare::DISC_CONTENTS;
 pub(crate) use self::worker::decode_gate;
@@ -332,6 +333,10 @@ pub(crate) struct LibraryUi {
     scan_on_open: bool,
     dat: Option<DatTask>,
     dat_download: Option<DatDownloadTask>,
+    /// `dat_download` is the download of the arcade lists alone.
+    lists_running: bool,
+    /// An update of the databases asked during it: run after.
+    dat_queued: bool,
     dat_progress: Option<DatProgress>,
     /// DAT download offered once per session.
     dat_offered: bool,
@@ -490,6 +495,8 @@ impl LibraryUi {
             scan_on_open,
             dat: None,
             dat_download: None,
+            lists_running: false,
+            dat_queued: false,
             dat_progress: None,
             dat_offered: false,
             dat_base_url: worker::DAT_REPO_ROOT.to_owned(),
@@ -723,7 +730,7 @@ impl LibraryUi {
             self.dirs.library_db.clone(),
             self.scan_roots(),
             worker::ArcadeDirs {
-                lists: self.dirs.database.join("arcade"),
+                lists: self.dirs.arcade_lists(),
                 system: self.dirs.system.clone(),
             },
             notify(ctx),
@@ -759,7 +766,11 @@ impl LibraryUi {
 
     /// « Mettre à jour la base (DAT) » : every catalog system, conditional GET, then import.
     fn start_dat_download(&mut self, ctx: &egui::Context) {
-        if self.capture || self.dat_download.is_some() || self.db.is_none() {
+        if self.capture || self.db.is_none() {
+            return;
+        }
+        if self.dat_download.is_some() {
+            self.dat_queued |= self.lists_running;
             return;
         }
         self.dat_progress = None;
@@ -864,6 +875,7 @@ impl LibraryUi {
             if let Some(result) = done {
                 self.dat_download = None;
                 self.dat_progress = None;
+                self.lists_running = false;
                 match result {
                     Some(Ok(summary)) => {
                         let level = if summary.failed.is_empty() {
@@ -871,19 +883,19 @@ impl LibraryUi {
                         } else {
                             Level::Warn
                         };
-                        let msg = Message::new(|l| {
-                            text::dat_download_done(
-                                l,
-                                summary.updated.len(),
-                                summary.unchanged,
-                                &summary.failed,
-                                summary.offline,
-                            )
-                        });
+                        let msg = Message::new(|l| text::dat_download_done(l, &summary));
+                        // The scan that follows the lists, or the one of the addition, would cover the failures.
+                        if summary.lists.is_some() && !summary.failed.is_empty() {
+                            self.hold_warning(msg.clone());
+                        }
                         self.set_status(msg, level);
-                        if !summary.updated.is_empty() {
+                        let lists = summary.lists.is_some_and(|lists| lists.updated > 0);
+                        if !summary.updated.is_empty() || lists {
                             // Titles changed: covers recorded missing under the old names may now be found.
                             self.covers.retry_missing();
+                        }
+                        if summary.scan_due {
+                            self.request_catalog_publication(Some(AfterPublish::Rescan));
                         }
                     }
                     Some(Err(e)) => {
@@ -1692,6 +1704,10 @@ impl LibraryUi {
         self.start_covers(&ctx);
         self.covers.poll(&ctx);
         self.poll_workers();
+        if self.dat_queued && self.dat_download.is_none() {
+            self.dat_queued = false;
+            self.start_dat_download(&ctx);
+        }
         self.poll_catalog_publication(&ctx);
         self.poll_custom_jobs();
         if self.page != Page::Cores {

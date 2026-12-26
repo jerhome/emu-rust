@@ -38,8 +38,8 @@ pub(crate) struct Machine {
     pub database: Option<String>,
     pub name: String,
     pub state: MachineState,
-    /// The one arcade machine, which every arcade core shares.
-    pub arcade: bool,
+    /// What the core makes of it; `Arcade`: the one arcade machine, which every arcade core shares.
+    pub support: Support,
 }
 
 /// One core of the list.
@@ -76,8 +76,17 @@ fn arcade_line(info: &CoreInfo, catalog: &Catalog) -> Machine {
         database: None,
         name: ARCADE_NAME.to_owned(),
         state,
-        arcade: true,
+        support: Support::Arcade,
     }
+}
+
+/// Whether an official machine (`custom` false) or an added one has this `database`.
+fn has_system(catalog: &Catalog, database: &str, custom: bool) -> bool {
+    catalog
+        .systems()
+        .iter()
+        .chain(catalog.masked_official())
+        .any(|s| s.is_custom() == custom && s.libretro_name() == Some(database))
 }
 
 /// The machines of `info` that no official system plays, in the order of the `.info`. All its arcade databases make
@@ -85,7 +94,8 @@ fn arcade_line(info: &CoreInfo, catalog: &Catalog) -> Machine {
 fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
     let emulator = is_emulator(info);
     if info.databases.is_empty() {
-        if support(&info.extensions, None, emulator) == Support::Arcade {
+        let supported = support(&info.extensions, None, emulator);
+        if supported == Support::Arcade {
             return vec![arcade_line(info, catalog)];
         }
         let raw = info.system_name.as_deref().unwrap_or(&info.display_name);
@@ -103,27 +113,24 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
             } else {
                 MachineState::Available
             },
-            arcade: false,
+            support: supported,
         }];
     }
-    let has_database = |database: &str, custom: bool| {
-        catalog
-            .systems()
-            .iter()
-            .chain(catalog.masked_official())
-            .any(|s| s.is_custom() == custom && s.libretro_name() == Some(database))
-    };
     let mut machines: Vec<Machine> = Vec::new();
     // A machine an official system plays is not offered at all.
-    for database in info.databases.iter().filter(|d| !has_database(d, false)) {
+    for database in info
+        .databases
+        .iter()
+        .filter(|d| !has_system(catalog, d, false))
+    {
         let supported = support(&info.extensions, Some(database), emulator);
         if supported == Support::Arcade {
-            if !machines.iter().any(|m| m.arcade) {
+            if !machines.iter().any(|m| m.support == Support::Arcade) {
                 machines.push(arcade_line(info, catalog));
             }
             continue;
         }
-        let state = if has_database(database, true) {
+        let state = if has_system(catalog, database, true) {
             MachineState::AlreadyAdded
         } else {
             match supported {
@@ -137,7 +144,7 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
             database: Some(database.clone()),
             name: normalize_name(database),
             state,
-            arcade: false,
+            support: supported,
         });
     }
     machines
@@ -167,16 +174,7 @@ pub(crate) fn add_rows(
                 return None;
             }
             // Only the machines on the row count: a supported one must not make the core look addable.
-            let supports: Vec<Support> = machines
-                .iter()
-                .map(|m| {
-                    if m.arcade {
-                        Support::Arcade
-                    } else {
-                        support(&info.extensions, m.database.as_deref(), is_emulator(info))
-                    }
-                })
-                .collect();
+            let supports: Vec<Support> = machines.iter().map(|m| m.support).collect();
             let verdict = with_prefs(verdict(info, &supports), info, prefs);
             if verdict == Addability::NotProposed {
                 return None;
@@ -192,13 +190,7 @@ pub(crate) fn add_rows(
             let matches = words.is_empty() || {
                 let mut texts = vec![info.display_name.as_str(), info.id.as_str()];
                 // The system name may name a hidden machine: searched only when none is.
-                let hidden = info.databases.iter().any(|d| {
-                    catalog
-                        .systems()
-                        .iter()
-                        .chain(catalog.masked_official())
-                        .any(|s| !s.is_custom() && s.libretro_name() == Some(d))
-                });
+                let hidden = info.databases.iter().any(|d| has_system(catalog, d, false));
                 if !hidden {
                     texts.extend(info.system_name.as_deref());
                 }
@@ -254,7 +246,7 @@ pub(crate) fn drafts_for(
     let mut ids: Vec<String> = Vec::new();
     let mut drafted = Drafted::default();
     for machine in chosen {
-        if machine.arcade {
+        if machine.support == Support::Arcade {
             drafted
                 .drafts
                 .push(arcade_draft(info, catalog, now_unix, created_by));

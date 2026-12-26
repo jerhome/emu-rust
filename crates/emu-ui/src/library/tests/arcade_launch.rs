@@ -2,32 +2,25 @@
 //! itself again in a child process.
 
 use std::io::{Cursor, Write as _};
-use std::process::Command;
 
 use super::*;
 
-const CHILD: &str = "EMU_UI_TEST_ARCADE_LAUNCH_CHILD";
 const KEY: &str = "arcade";
 /// What the archives of the games hold.
 const CHIP: &[u8] = b"the chip of an arcade board";
 
-/// `true` in the child, where the test goes on.
+/// The arcade machine is published for the whole process: see [`super::in_child`].
 fn in_child(test: &str) -> bool {
-    if std::env::var_os(CHILD).is_some() {
-        return true;
-    }
-    let module = module_path!().split_once("::").unwrap().1;
-    let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("{module}::{test}"), "--test-threads=1"])
-        .env(CHILD, "1")
-        .env("MOCK_EXTENSIONS", "zip|7z")
-        // The core writes down the path it was given.
-        .env("MOCK_DISK", "ext")
-        .env("MOCK_DISK_DUMP", "1")
-        .status()
-        .unwrap();
-    assert!(status.success(), "child test failed");
-    false
+    super::in_child(
+        module_path!(),
+        test,
+        &[
+            ("MOCK_EXTENSIONS", "zip|7z"),
+            // The core writes down the path it was given.
+            ("MOCK_DISK", "ext"),
+            ("MOCK_DISK_DUMP", "1"),
+        ],
+    )
 }
 
 fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {

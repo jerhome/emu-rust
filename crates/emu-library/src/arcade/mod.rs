@@ -23,6 +23,13 @@ pub struct ArcadeSource {
     pub(crate) marks_bios_revisions: bool,
 }
 
+impl ArcadeSource {
+    /// Name under which the list is kept in the folder of the lists.
+    pub fn list_file(&self) -> String {
+        format!("{}.xml", self.core)
+    }
+}
+
 /// In the order that decides the title of a game and the first core of the machine.
 pub const ARCADE_SOURCES: &[ArcadeSource] = &[
     ArcadeSource {

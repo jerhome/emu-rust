@@ -10,15 +10,15 @@ use egui::{Button, CollapsingHeader, Key, RichText, TextEdit, Ui};
 use emu_assets::cores::{CoreError, CoreId, CoreManager};
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{
-    CUSTOM_DISC_EXTENSIONS, Catalog, CatalogLoad, CustomSystemDraft, DatSource, DefinitionError,
-    DefinitionProblem, ForgetDats, ForgetScope, LibraryError, RetiredSystem, Retirement,
-    SwitchKind, SwitchMove, SwitchProposal, SystemInfo, TidyOptions, custom_games_on_disk,
-    normalize_name, open_switch, parse_bounded_toml, restore_custom, retire_custom,
-    retired_customs, validate_custom, write_custom,
+    ARCADE_ID, CUSTOM_DISC_EXTENSIONS, Catalog, CatalogLoad, CustomSystemDraft, DatSource,
+    DefinitionError, DefinitionProblem, ForgetDats, ForgetScope, LibraryError, RetiredSystem,
+    Retirement, SwitchKind, SwitchMove, SwitchProposal, SystemInfo, TidyOptions,
+    custom_games_on_disk, normalize_name, open_switch, parse_bounded_toml, restore_custom,
+    retire_custom, retired_customs, validate_custom, write_custom,
 };
 use emu_runtime::{FileMode, write_atomic};
 
-use super::arcade_lists::{spawn_list_download, take_scan_due};
+use super::arcade_lists::spawn_list_download;
 use super::settings::help_anchor;
 use super::tidy::switch::{EndBlock, EndDue};
 use super::tidy::text as tidy_text;
@@ -189,6 +189,35 @@ fn untranslated(cause: &dyn std::fmt::Display) -> Message {
     Message::same(cause.to_string())
 }
 
+/// Title and text of the notice of an addition. A core that joined the arcade machine is named; the machine is not said
+/// added again.
+fn added_notice(
+    l: lang::Lang,
+    names: &[String],
+    ids: &[String],
+    existing: &[String],
+    joined: Option<&str>,
+) -> (&'static str, String) {
+    let Some(core) = joined else {
+        let body = text::added_body(l, names, ids, existing);
+        return (text::ADDED_TITLE.get(l), body);
+    };
+    let new = |id: &&String| id.as_str() != ARCADE_ID;
+    let (new_names, new_ids): (Vec<String>, Vec<String>) = names
+        .iter()
+        .zip(ids)
+        .filter(|(_, id)| new(id))
+        .map(|(name, id)| (name.clone(), id.clone()))
+        .unzip();
+    let joined = text::joined_arcade_body(l, core);
+    if new_ids.is_empty() {
+        return (text::JOINED_TITLE.get(l), joined);
+    }
+    let existing: Vec<String> = existing.iter().filter(new).cloned().collect();
+    let added = text::added_body(l, &new_names, &new_ids, &existing);
+    (text::ADDED_TITLE.get(l), format!("{added}\n\n{joined}"))
+}
+
 /// The cause of a refused write, as shown.
 fn refusal(error: &LibraryError) -> Message {
     match error {
@@ -275,6 +304,8 @@ pub(in crate::library) enum AfterPublish {
         ids: Vec<String>,
         /// Folders `roms/<id>/` that were already there (their files are scanned).
         existing: Vec<String>,
+        /// Name of the core that joined the arcade machine, already there.
+        joined: Option<String>,
     },
     /// A switch ended (or was undone): the library is scanned again under the new catalog.
     Rescan,
@@ -309,6 +340,7 @@ pub(super) enum Confirm {
         names: Vec<String>,
         ids: Vec<String>,
         existing: Vec<String>,
+        joined: Option<String>,
     },
 }
 
@@ -460,9 +492,6 @@ impl LibraryUi {
     /// Once per frame: publishes a due catalog when nothing pins it, then refreshes what depends on it.
     pub(super) fn poll_catalog_publication(&mut self, ctx: &egui::Context) {
         self.start_due_lists(ctx);
-        if take_scan_due() {
-            self.request_catalog_publication(Some(AfterPublish::Rescan));
-        }
         if !self.custom_systems.publish_due {
             return;
         }
@@ -505,6 +534,7 @@ impl LibraryUi {
                 names,
                 ids,
                 existing,
+                joined,
             } => {
                 let roms = self.dirs.root.join("roms");
                 if let Err(e) = emu_library::create_system_folders(&roms) {
@@ -521,6 +551,7 @@ impl LibraryUi {
                     names,
                     ids,
                     existing,
+                    joined,
                 }));
             }
         }
@@ -541,9 +572,10 @@ impl LibraryUi {
             return;
         }
         self.custom_systems.lists_due = false;
+        self.lists_running = true;
         self.dat_progress = None;
         self.dat_download = Some(spawn_list_download(
-            self.dirs.database.join("arcade"),
+            self.dirs.arcade_lists(),
             self.dat_base_url.clone(),
             self.dat_http.clone(),
             notify(ctx),
@@ -767,10 +799,22 @@ impl LibraryUi {
         if !drafts.iter().all(|draft| self.switch_allows(&draft.id)) {
             return;
         }
+        // The cores of the arcade machine as it is, to tell the one that joins it.
+        let arcade_cores = catalog
+            .custom(ARCADE_ID)
+            .filter(|_| catalog.system(ARCADE_ID).is_some_and(SystemInfo::is_arcade))
+            .map(|machine| machine.cores.clone());
+        let mut joined = None;
         let (mut names, mut ids, mut failure) = (Vec::new(), Vec::new(), None);
         for draft in drafts {
             match write_custom(&self.dirs.custom_systems, &draft, &catalog) {
                 Ok(_) => {
+                    if draft.id == ARCADE_ID
+                        && let Some(before) = &arcade_cores
+                    {
+                        let new = draft.cores.iter().find(|c| !before.contains(c));
+                        joined = new.map(|c| self.core_name(c));
+                    }
                     names.push(draft.name);
                     ids.push(draft.id);
                 }
@@ -794,8 +838,24 @@ impl LibraryUi {
                 names,
                 ids,
                 existing,
+                joined,
             }));
         }
+    }
+
+    /// The name of a core as its `.info` gives it, else its id.
+    fn core_name(&self, id: &str) -> String {
+        let info = self
+            .cores
+            .manager()
+            .zip(CoreId::new(id))
+            .and_then(|(manager, id)| manager.info(&id));
+        info.map_or_else(|| id.to_owned(), |info| info.display_name)
+    }
+
+    /// A line to say once the scans and the imports that follow are over, so that they do not cover it.
+    pub(super) fn hold_warning(&mut self, line: Message) {
+        self.custom_systems.search_failures.push(line);
     }
 
     /// `true` when no switch journal blocks the definition `id`; otherwise the refusal is on the status line.
@@ -1692,13 +1752,11 @@ impl LibraryUi {
                     names,
                     ids,
                     existing,
-                } => (
-                    text::ADDED_TITLE.get(l),
-                    text::added_body(l, names, ids, existing),
-                    None,
-                    text::ADDED_OK.get(l),
-                    true,
-                ),
+                    joined,
+                } => {
+                    let (title, body) = added_notice(l, names, ids, existing, joined.as_deref());
+                    (title, body, None, text::ADDED_OK.get(l), true)
+                }
             };
             ui.heading(title);
             ui.add(egui::Label::new(&body).selectable(true));
@@ -2362,6 +2420,7 @@ impl LibraryUi {
                     names: vec![draft.name],
                     existing: there.then(|| draft.id.clone()).into_iter().collect(),
                     ids: vec![draft.id],
+                    joined: None,
                 }));
             }
             Err(why) => self.import_failed(why),

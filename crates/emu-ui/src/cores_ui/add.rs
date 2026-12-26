@@ -747,13 +747,14 @@ fn demo_infos() -> std::collections::BTreeMap<CoreId, CoreInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::custom::Support;
 
     fn machine(name: &str, state: MachineState) -> Machine {
         Machine {
             database: Some(name.to_owned()),
             name: name.to_owned(),
             state,
-            arcade: false,
+            support: Support::Cartridge,
         }
     }
 

@@ -37,7 +37,7 @@ const CONTAINER_EXTENSIONS: [&str; 4] = ["zip", "7z", "m3u", "m3u8"];
 
 /// What one machine of a core can be, from the extensions the core reads and the tier of the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Support {
+pub(crate) enum Support {
     Cartridge,
     Disc,
     NoDiscFormat,
@@ -80,7 +80,9 @@ pub(super) fn support(extensions: &[String], database: Option<&str>, emulator: b
 
 /// The extensions of a definition of this machine; empty when it cannot be written.
 pub(super) fn machine_extensions(extensions: &[String], database: Option<&str>) -> Vec<String> {
-    match support(extensions, database, true) {
+    // Only a machine already found addable gets here: whether the core is an emulator has been answered.
+    const EMULATOR: bool = true;
+    match support(extensions, database, EMULATOR) {
         Support::Cartridge => cartridge_extensions(extensions),
         Support::Disc => disc_extensions(extensions),
         _ => Vec::new(),

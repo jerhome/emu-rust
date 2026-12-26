@@ -31,7 +31,7 @@ pub(crate) type Lists = Vec<(&'static ArcadeSource, ArcadeList)>;
 pub(crate) fn load_lists(dir: &Path) -> (Lists, Vec<(PathBuf, LibraryError)>) {
     let (mut lists, mut refused) = (Vec::new(), Vec::new());
     for source in ARCADE_SOURCES {
-        let path = dir.join(format!("{}.xml", source.core));
+        let path = dir.join(source.list_file());
         match ArcadeList::load(&path) {
             Ok(list) => lists.push((source, list)),
             Err(LibraryError::Io { source, .. })

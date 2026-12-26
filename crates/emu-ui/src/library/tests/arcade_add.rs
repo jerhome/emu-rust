@@ -1,7 +1,6 @@
 //! Adding the arcade machine and its lists (design v8.5 sections 2 and 3). The arcade machine is published for the
 //! whole process: the tests that add it run themselves again in a child process.
 
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,9 +15,8 @@ use super::*;
 use crate::custom::{add_rows, drafts_for};
 use crate::library::arcade_lists::fetch_lists;
 use crate::library::covers::{ChainFactory, CoverSettings, Worker, arcade_cover_query};
-use crate::library::worker::{DatSummary, spawn_dat_download};
+use crate::library::worker::{DatSummary, ListCount, spawn_dat_download};
 
-const CHILD: &str = "EMU_UI_TEST_ARCADE_ADD_CHILD";
 const FBNEO_PATH: &str =
     "/metadat/fbneo-split/FinalBurn%20Neo%20%28ClrMame%20Pro%20XML%2C%20Arcade%20only%29.dat";
 const MAME_PATH: &str = "/metadat/mame/MAME%202003-Plus%20XML.xml";
@@ -40,19 +38,8 @@ const MAME_LIST: &str = r#"<?xml version="1.0"?>
 "#;
 const SIGN_IN: &str = "<html><body>Sign in to the network</body></html>";
 
-/// `true` in the child, where the test goes on.
 fn in_child(test: &str) -> bool {
-    if std::env::var_os(CHILD).is_some() {
-        return true;
-    }
-    let module = module_path!().split_once("::").unwrap().1;
-    let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("{module}::{test}"), "--test-threads=1"])
-        .env(CHILD, "1")
-        .status()
-        .unwrap();
-    assert!(status.success(), "child test failed");
-    false
+    super::in_child(module_path!(), test, &[])
 }
 
 struct Server {
@@ -153,7 +140,7 @@ fn add(h: &mut Harness, core: &str) {
 }
 
 fn list_file(h: &Harness, name: &str) -> PathBuf {
-    h.ui.dirs.database.join("arcade").join(name)
+    h.ui.dirs.arcade_lists().join(name)
 }
 
 fn put_game(h: &Harness) {
@@ -374,7 +361,15 @@ fn a_list_in_place_stays_when_unchanged_or_replaced_by_no_list() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("arcade");
     let first = Server::with_lists();
-    assert_eq!(fetch(&first.base(), &dir).updated.len(), 2);
+    let summary = fetch(&first.base(), &dir);
+    assert_eq!(
+        summary.lists,
+        Some(ListCount {
+            updated: 2,
+            unchanged: 0
+        })
+    );
+    assert!(summary.scan_due);
     let list = dir.join("fbneo.xml");
 
     // The ETag is sent: nothing comes back.
@@ -385,9 +380,13 @@ fn a_list_in_place_stays_when_unchanged_or_replaced_by_no_list() {
             .respond_with(ResponseTemplate::new(304)),
     );
     let summary = fetch(&unchanged.base(), &dir);
+    let unchanged = Some(ListCount {
+        updated: 0,
+        unchanged: 2,
+    });
     assert_eq!(
-        (summary.unchanged, summary.failed.len()),
-        (2, 0),
+        (summary.lists, summary.failed.len()),
+        (unchanged, 0),
         "{summary:?}"
     );
     assert_eq!(std::fs::read_to_string(&list).unwrap(), FBNEO_LIST);
@@ -398,6 +397,13 @@ fn a_list_in_place_stays_when_unchanged_or_replaced_by_no_list() {
     captive.serve(MAME_PATH, SIGN_IN);
     let summary = fetch(&captive.base(), &dir);
     assert_eq!(summary.failed.len(), 2, "{summary:?}");
+    assert!(!summary.scan_due);
+    let why = &summary.failed[0].1;
+    assert_eq!(
+        why.shown(Lang::Fr),
+        "la réponse reçue n'est pas une liste de jeux"
+    );
+    assert_eq!(why.shown(Lang::En), "the answer is not a list of games");
     assert!(!summary.offline);
     assert_eq!(std::fs::read_to_string(&list).unwrap(), FBNEO_LIST);
     assert!(!dir.join("fbneo.xml.new").exists());
@@ -460,4 +466,123 @@ fn the_cover_is_named_by_the_list_of_the_core_or_the_first_that_knows_the_game()
         checks: vec![check("fbneo", None)],
     };
     assert!(arcade_cover_query(&outrun, &unknown, None).is_none());
+}
+
+fn status(h: &Harness) -> String {
+    h.ui.status
+        .as_ref()
+        .map(|(m, _)| m.clone())
+        .unwrap_or_default()
+}
+
+/// The scan that follows the list received would otherwise cover what went wrong with the other.
+#[test]
+fn a_list_that_failed_is_still_said_after_the_scan() {
+    if !in_child("a_list_that_failed_is_still_said_after_the_scan") {
+        return;
+    }
+    let server = Server::new();
+    server.serve(FBNEO_PATH, FBNEO_LIST);
+    server.serve(MAME_PATH, SIGN_IN);
+    let mut h = harness(false);
+    use_server(&mut h, &server);
+    put_game(&h);
+    add(&mut h, "fbneo");
+    let said = status(&h);
+    assert!(
+        said.contains("Arcade (mame2003_plus) (la réponse reçue n'est pas une liste de jeux)"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_database_update_asked_during_the_lists_runs_after_them() {
+    if !in_child("a_database_update_asked_during_the_lists_runs_after_them") {
+        return;
+    }
+    let server = Server::new();
+    let slow = ResponseTemplate::new(200)
+        .set_body_string(FBNEO_LIST)
+        .set_delay(Duration::from_millis(500));
+    server.mount(
+        Mock::given(method("GET"))
+            .and(path(FBNEO_PATH))
+            .respond_with(slow),
+    );
+    let mut h = harness(false);
+    use_server(&mut h, &server);
+    h.ui.add_custom_systems(drafts("fbneo"));
+    h.frame(Vec::new());
+    h.ui.publish_if_due(&h.ctx.clone());
+    assert!(h.ui.dat_download.is_some(), "the lists are on their way");
+    let databases = |server: &Server| {
+        let requests = server
+            .rt
+            .block_on(server.server.received_requests())
+            .unwrap();
+        let dat = |r: &&wiremock::Request| r.url.path().contains("/no-intro/");
+        requests.iter().filter(dat).count()
+    };
+    assert_eq!(databases(&server), 0);
+    h.ui.start_dat_download(&h.ctx.clone());
+    settle(&mut h);
+    assert!(databases(&server) > 0, "never asked");
+}
+
+#[test]
+fn a_core_that_joins_the_machine_is_named() {
+    if !in_child("a_core_that_joins_the_machine_is_named") {
+        return;
+    }
+    let mut h = harness(false);
+    h.ui.dat_base_url = "http://127.0.0.1:1/".to_owned();
+    h.ui.dat_http = http();
+    add(&mut h, "fbneo");
+    let first = h.read();
+    assert!(first.contains("Système ajouté"), "{first}");
+    h.ui.dialog = None;
+    add(&mut h, "mame2003_plus");
+    let shown = h.read();
+    assert!(shown.contains("Core ajouté"), "{shown}");
+    assert!(
+        shown.contains("mame2003_plus a rejoint la machine Arcade."),
+        "{shown}"
+    );
+    assert!(!shown.contains("existait déjà"), "{shown}");
+}
+
+/// Without the arcade machine an update of the databases asks for no scan.
+#[test]
+fn a_database_update_without_the_arcade_machine_asks_for_no_scan() {
+    let server = Server::new();
+    let mut h = harness(false);
+    use_server(&mut h, &server);
+    h.ui.start_dat_download(&h.ctx.clone());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.ui.dat_download.is_some() {
+        assert!(Instant::now() < deadline, "never over");
+        h.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!h.ui.publication_waits());
+}
+
+#[test]
+fn the_end_of_an_update_of_the_lists_speaks_of_lists() {
+    let summary = DatSummary {
+        lists: Some(ListCount {
+            updated: 1,
+            unchanged: 1,
+        }),
+        lists_only: true,
+        ..DatSummary::default()
+    };
+    assert_eq!(
+        text::dat_download_done(Lang::Fr, &summary),
+        "Listes d'arcade : 1 mises à jour, 1 inchangées"
+    );
+    assert_eq!(
+        text::dat_download_done(Lang::En, &summary),
+        "Arcade lists: updated: 1, unchanged: 1"
+    );
 }

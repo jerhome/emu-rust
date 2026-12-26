@@ -10,17 +10,12 @@ use emu_assets::http::{HttpClient, HttpConfig};
 use emu_assets::{AssetError, DatDownload, download_dat, file_url};
 use emu_library::{ARCADE_SOURCES, ArcadeList, ArcadeSource};
 
-use super::worker::{DatDownloadTask, DatProgress, DatSummary, Notify, Task};
+use super::text;
+use super::worker::{DatDownloadTask, DatProgress, DatSummary, ListCount, Notify, Task};
+use crate::lang::Message;
 
 /// Longest ETag read back.
 const MAX_ETAG: u64 = 256;
-
-/// A list was asked and answered since the last scan: the arcade games are to be read again.
-static SCAN_DUE: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn take_scan_due() -> bool {
-    SCAN_DUE.swap(false, Ordering::SeqCst)
-}
 
 /// « Mettre à jour les listes », and what follows the addition of the arcade machine or of one of its cores.
 /// Nothing but the scan that follows waits for it: the catalog is not held.
@@ -32,7 +27,10 @@ pub(crate) fn spawn_list_download(
 ) -> DatDownloadTask {
     Task::spawn("arcade-lists", notify, move |cancel, progress| {
         let client = HttpClient::new(http).map_err(|e| e.to_string())?;
-        let mut summary = DatSummary::default();
+        let mut summary = DatSummary {
+            lists_only: true,
+            ..DatSummary::default()
+        };
         fetch_lists(&client, &base_url, &dir, cancel, &mut summary, progress);
         Ok(summary)
     })
@@ -48,7 +46,7 @@ pub(crate) fn fetch_lists(
     progress: &mut dyn FnMut(DatProgress),
 ) {
     let mut network_errors = 0;
-    let mut answered = false;
+    let mut count = ListCount::default();
     for (done, source) in ARCADE_SOURCES.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
@@ -57,37 +55,33 @@ pub(crate) fn fetch_lists(
         progress(DatProgress {
             done,
             total: ARCADE_SOURCES.len(),
-            system: label.clone(),
+            system: label,
         });
         match fetch_list(client, repo_root, dir, source) {
-            Ok(updated) => {
-                answered = true;
-                match updated {
-                    Some(games) => summary.updated.push((label, games)),
-                    None => summary.unchanged += 1,
-                }
-            }
+            Ok(true) => count.updated += 1,
+            Ok(false) => count.unchanged += 1,
             Err(Failed { why, network }) => {
-                summary.failed.push((label, why));
+                summary
+                    .failed
+                    .push((format!("Arcade ({})", source.core), why));
                 network_errors += usize::from(network);
             }
         }
     }
     summary.offline |= network_errors == ARCADE_SOURCES.len();
-    if answered {
-        SCAN_DUE.store(true, Ordering::SeqCst);
-    }
+    summary.scan_due |= count.updated + count.unchanged > 0;
+    summary.lists = Some(count);
 }
 
 struct Failed {
-    why: String,
+    why: Message,
     network: bool,
 }
 
 impl From<AssetError> for Failed {
     fn from(e: AssetError) -> Self {
         Self {
-            why: e.to_string(),
+            why: Message::same(e.to_string()),
             network: e.is_transient(),
         }
     }
@@ -95,22 +89,22 @@ impl From<AssetError> for Failed {
 
 fn disk(e: &std::io::Error) -> Failed {
     Failed {
-        why: e.to_string(),
+        why: Message::same(e.to_string()),
         network: false,
     }
 }
 
-/// `Some(games)`: replaced; `None`: unchanged. The list in place is only replaced by one with games: the sign-in page
+/// `true`: replaced; `false`: unchanged. The list in place is only replaced by one with games: the sign-in page
 /// of a network is not one.
 fn fetch_list(
     client: &HttpClient,
     repo_root: &str,
     dir: &Path,
     source: &ArcadeSource,
-) -> Result<Option<u64>, Failed> {
+) -> Result<bool, Failed> {
     fs::create_dir_all(dir).map_err(|e| disk(&e))?;
-    let dest = dir.join(format!("{}.xml", source.core));
-    let fresh = dir.join(format!("{}.xml.new", source.core));
+    let dest = dir.join(source.list_file());
+    let fresh = dir.join(format!("{}.new", source.list_file()));
     let etag_file = dir.join(format!("{}.etag", source.core));
     match fs::remove_file(&fresh) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(disk(&e)),
@@ -125,9 +119,9 @@ fn fetch_list(
     let url = file_url(&format!("{repo_root}{}", source.repo_dir), source.file);
     let answer = download_dat(client, &url, &fresh, etag.as_deref());
     let kept = match answer {
-        Ok(DatDownload::NotModified) => Ok(None),
+        Ok(DatDownload::NotModified) => Ok(false),
         Ok(DatDownload::Updated { etag, .. }) => match ArcadeList::load(&fresh) {
-            Ok(list) => fs::rename(&fresh, &dest).map_err(|e| disk(&e)).map(|()| {
+            Ok(_) => fs::rename(&fresh, &dest).map_err(|e| disk(&e)).map(|()| {
                 // Written after the list: a lost ETag only costs one download.
                 let written = match etag {
                     Some(etag) => fs::write(&etag_file, etag),
@@ -136,13 +130,12 @@ fn fetch_list(
                 if let Err(e) = written {
                     tracing::debug!("arcade list: ETag not saved: {e}");
                 }
-                Some(list.len() as u64)
+                true
             }),
             Err(e) => {
                 tracing::warn!("arcade list of {}: {e}", source.core);
                 Err(Failed {
-                    // A cause, in English like the others of a download.
-                    why: "the answer is not a list of games".to_owned(),
+                    why: text::LIST_NOT_A_LIST.into(),
                     network: false,
                 })
             }

@@ -18,6 +18,7 @@ use emu_library::{
 use super::arcade_lists::fetch_lists;
 use super::grid::detect_dat_system;
 use super::text;
+use crate::config::DataDirs;
 use crate::lang::Message;
 
 pub(crate) type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -217,13 +218,25 @@ pub(crate) struct DatProgress {
     pub system: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ListCount {
+    pub updated: usize,
+    pub unchanged: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DatSummary {
+    /// The arcade lists, when the task asked for them.
+    pub lists: Option<ListCount>,
+    /// Nothing but the lists was asked for.
+    pub lists_only: bool,
+    /// A list was asked and answered: the arcade games are to be scanned again.
+    pub scan_due: bool,
     /// `(system name, entries)`.
     pub updated: Vec<(String, u64)>,
     pub unchanged: usize,
     /// `(system name, message)`; messages never hold a URL (`AssetError`).
-    pub failed: Vec<(String, String)>,
+    pub failed: Vec<(String, Message)>,
     /// Stopped after consecutive network errors.
     pub offline: bool,
 }
@@ -271,7 +284,7 @@ pub(crate) fn spawn_dat_download(
             progress,
         );
         if !summary.offline && systems().iter().any(SystemInfo::is_arcade) {
-            let lists = dest_dir.join("arcade");
+            let lists = DataDirs::arcade_lists_in(&dest_dir);
             fetch_lists(&client, &base_url, &lists, cancel, &mut summary, progress);
         }
         Ok(summary)
@@ -375,7 +388,9 @@ pub(crate) fn import_found_dats(
             .and_then(|dat| library.import_dat_source(id, *source, &dat, etag.as_deref()));
         match imported {
             Ok(n) => summary.updated.push((label.clone(), n)),
-            Err(e) => summary.failed.push((label.clone(), e.to_string())),
+            Err(e) => summary
+                .failed
+                .push((label.clone(), Message::same(e.to_string()))),
         }
     }
     summary
@@ -455,12 +470,12 @@ pub(crate) fn download_dats(
                 });
                 match imported {
                     Ok(n) => summary.updated.push((label, n)),
-                    Err(e) => summary.failed.push((label, e.to_string())),
+                    Err(e) => summary.failed.push((label, Message::same(e.to_string()))),
                 }
             }
             Err(e) => {
                 let transient = e.is_transient();
-                summary.failed.push((label, e.to_string()));
+                summary.failed.push((label, Message::same(e.to_string())));
                 if transient {
                     network_errors += 1;
                     if network_errors >= DAT_MAX_NETWORK_ERRORS {
