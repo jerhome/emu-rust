@@ -106,3 +106,11 @@ Termes employés dans l'interface anglaise :
 | Signal | Le symbole ⚠ et son texte court, sur un onglet ou sur le volet replié : quelque chose attend une action. |
 | Nom de secours | Un nom plus court essayé quand une jaquette est absente sous le nom complet du jeu : sans les langues, puis sans la révision. |
 | Jaquette témoin | Une jaquette dont l'existence est connue, demandée à une source pour savoir si ses absences sont vraies ou si elle est en panne. |
+
+## Machines à CD ajoutées (8.4)
+
+| Terme | Sens |
+| --- | --- |
+| Piste de données | La piste d'un CD qui contient le programme du jeu ; les autres sont de la musique. C'est souvent la première, mais la deuxième sur PC Engine CD. Son empreinte sert à reconnaître le CD. |
+| Définition | La description d'un système personnalisé : nom, dossier, extensions, cores, sources de reconnaissance. Ni jeu, ni core, ni BIOS. |
+| Export / import | Le passage d'un système personnalisé d'un poste à l'autre, par un fichier : sa définition, les touches et les options de son core. |
