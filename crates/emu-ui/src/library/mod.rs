@@ -3,7 +3,7 @@
 //! in `worker` threads; only quick SQLite reads/writes (game list, favorite, last played) happen here.
 
 mod arcade_lists;
-mod arcade_text;
+pub(crate) mod arcade_text;
 mod cd32x;
 mod covers;
 mod custom_launch;
@@ -1133,9 +1133,22 @@ impl LibraryUi {
             None => check,
         };
         let machine = emu_library::system(&args.system_id).filter(|s| is_added_disc_machine(s));
+        let arcade = emu_library::system(&args.system_id).is_some_and(SystemInfo::is_arcade);
         let (check, missing_bios) = match machine {
             Some(machine) => self.disc_machine_bios(check, machine),
             None => (check, None),
+        };
+        // The `.info` of these cores names the BIOS of every board, most of them foreign to the game.
+        let arcade_list = match &check {
+            LaunchCheck::Ready { id, .. } | LaunchCheck::FirmwareMissing { id, .. } => {
+                arcade && emu_library::arcade_source(id.as_str()).is_some()
+            }
+            _ => false,
+        };
+        let check = if arcade_list {
+            without_firmware(check)
+        } else {
+            check
         };
         // Disc systems (design v6.0 §2.1): the discs of the game for this core; an archive whose CD was not extracted is
         // refused before anything.
@@ -1145,32 +1158,39 @@ impl LibraryUi {
             | LaunchCheck::NeedsInstall(id) => Some(id.clone()),
             _ => None,
         };
-        let spec = match (&args.disc, core) {
-            (Some(game), Some(core)) => {
+        let to_install = matches!(check, LaunchCheck::NeedsInstall(_));
+        let planned = match (&args.disc, args.content.first(), core) {
+            (Some(game), _, Some(core)) => {
                 let extracted = extracted.map(|d| &d.disc);
-                let planned = if machine.is_some() {
+                Some(if machine.is_some() {
                     let info = manager.info(&core);
                     let info = info.as_ref();
                     crate::content::plan_added_disc_launch(game, extracted, &core, &prefs, info)
                 } else {
                     crate::content::plan_disc_launch(game, extracted, &core, &prefs)
-                };
-                match planned {
-                    Ok(spec) => Some(spec),
-                    Err(refusal) => {
-                        if !matches!(check, LaunchCheck::NeedsInstall(_)) {
-                            // `prepare_launch` marked the core in use.
-                            cores_ui::release(&manager);
-                        }
-                        let why = refusal.message();
-                        self.open_dialog(Dialog::Message(Message::new(|l| {
-                            text::game_failed(l, &args.title, why.get(l))
-                        })));
-                        return;
-                    }
-                }
+                })
+            }
+            (None, Some(archive), Some(core)) if arcade => {
+                let info = manager.info(&core);
+                // Without an `.info` yet, the launch that follows the installation decides.
+                (info.is_some() || !to_install)
+                    .then(|| crate::content::plan_arcade_launch(archive, info.as_ref()))
             }
             _ => None,
+        };
+        let spec = match planned.transpose() {
+            Ok(spec) => spec,
+            Err(refusal) => {
+                if !to_install {
+                    // `prepare_launch` marked the core in use.
+                    cores_ui::release(&manager);
+                }
+                let why = refusal.message();
+                self.open_dialog(Dialog::Message(Message::new(|l| {
+                    text::game_failed(l, &args.title, why.get(l))
+                })));
+                return;
+            }
         };
         let title = args.title.clone();
         let game_id = args.game_id;
@@ -1192,7 +1212,7 @@ impl LibraryUi {
                 self.open_dialog(Dialog::Custom(CustomDialog::NoBios { request, files }));
                 return;
             }
-            (_, check) if machine.is_some() => check,
+            (_, check) if machine.is_some() || arcade_list => check,
             (_, check) => match self.gate_firmware(&prefs, check, &args, spec.as_ref(), &request) {
                 Some(check) => check,
                 None => return,
@@ -1266,14 +1286,12 @@ impl LibraryUi {
         check: LaunchCheck,
         machine: &SystemInfo,
     ) -> (LaunchCheck, Option<Vec<String>>) {
-        match check {
-            LaunchCheck::Ready { id, path, .. } | LaunchCheck::FirmwareMissing { id, path, .. } => {
-                let missing = self.missing_disc_bios(&id, machine);
-                let warnings = Vec::new();
-                (LaunchCheck::Ready { id, path, warnings }, missing)
-            }
-            check => (check, None),
-        }
+        let check = without_firmware(check);
+        let missing = match &check {
+            LaunchCheck::Ready { id, .. } => self.missing_disc_bios(id, machine),
+            _ => None,
+        };
+        (check, missing)
     }
 
     /// Core options of the global settings for `core`.
@@ -2489,6 +2507,17 @@ fn firmware_info(
             .map(|(key, file)| (file.clone(), DiscRegion::from_key(key)))
             .collect(),
         others_present: lf.check.others_present.clone(),
+    }
+}
+
+/// `check` with nothing left to say about the BIOS files of the `.info`.
+fn without_firmware(check: LaunchCheck) -> LaunchCheck {
+    match check {
+        LaunchCheck::Ready { id, path, .. } | LaunchCheck::FirmwareMissing { id, path, .. } => {
+            let warnings = Vec::new();
+            LaunchCheck::Ready { id, path, warnings }
+        }
+        check => check,
     }
 }
 

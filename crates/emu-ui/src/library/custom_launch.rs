@@ -174,20 +174,21 @@ pub(super) fn try_game(
     ))
 }
 
-/// A CD to try: the file the core opens and the options of its launch.
-struct DiscTry {
+/// A game to try where it is: the file the core opens and the options of its launch.
+struct TryInPlace {
     file: PathBuf,
     options: Vec<(String, String)>,
 }
 
-/// The dry run of a CD, read where it is: a copy of the sheet would leave its tracks behind, and a CD is too large to
-/// copy. The core still writes only in the folder of the try. Runs on a job thread.
-fn try_disc(
+/// The dry run of a game read where it is: a copy of the sheet of a CD would leave its tracks behind, one of an arcade
+/// archive the BIOS and the parent next to it, and a CD is too large to copy. The core still writes only in the folder of
+/// the try. Runs on a job thread.
+fn try_in_place(
     command: &DryRunCommand,
     cache: &Path,
     system_dir: &Path,
     core: &Path,
-    disc: DiscTry,
+    game: TryInPlace,
     cancelled: &dyn Fn() -> bool,
 ) -> Tried {
     let Some(dir) = try_folder(cache) else {
@@ -195,11 +196,11 @@ fn try_disc(
     };
     let request = DryRunRequest {
         core: core.to_owned(),
-        content: Some(disc.file),
+        content: Some(game.file),
         system_dir: system_dir.to_owned(),
         scratch_dir: dir.path().to_owned(),
         copy_dir: None,
-        options: disc.options,
+        options: game.options,
         frames: DRY_RUN_FRAMES,
     };
     Tried::Verdict(run_dry_run_until(
@@ -211,8 +212,8 @@ fn try_disc(
 }
 
 /// Key of the dry run of `request` (its `core_sha256` empty: the try fills it in, off the interface thread), or why the
-/// game cannot be tried (an archive may need extracting, several files or a folder are not one file to copy). A CD is
-/// known by the file of the library, its archive if it has one, and several CDs by the first.
+/// game cannot be tried (an archive may need extracting, except that of an arcade game; several files or a folder are not
+/// one file to copy). A CD is known by the file of the library, its archive if it has one, and several CDs by the first.
 fn try_key(request: &LaunchRequest, system: &SystemInfo) -> Result<DryRunKey, Tr> {
     let game = match &request.content {
         GameContent::Files(files) if files.len() == 1 => &files[0],
@@ -223,7 +224,7 @@ fn try_key(request: &LaunchRequest, system: &SystemInfo) -> Result<DryRunKey, Tr
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("7z"));
-    if archive && !system.disc {
+    if archive && !system.disc && !system.is_arcade() {
         return Err(text::NOT_TRIED_ARCHIVE);
     }
     let game = game.to_str().ok_or(text::NOT_TRIED_FAILED)?;
@@ -365,7 +366,7 @@ impl LibraryUi {
         let core = request.core_path.clone();
         let game = std::path::PathBuf::from(&key.game);
         let command = self.custom.command.clone();
-        let disc = self.disc_try(&request);
+        let in_place = self.try_where_it_is(&request);
         let job = Job::spawn("dry-run", notify(ctx), move |_, cancel| {
             let Some(sha) = core_sha256(&core) else {
                 return (Tried::NotTried(text::NOT_TRIED_FAILED), String::new());
@@ -377,9 +378,9 @@ impl LibraryUi {
             let tried = match command {
                 Ok(command) => {
                     let cancelled = || cancel.is_cancelled();
-                    match disc {
-                        Some(disc) => {
-                            try_disc(&command, &cache, &system_dir, &core, disc, &cancelled)
+                    match in_place {
+                        Some(game) => {
+                            try_in_place(&command, &cache, &system_dir, &core, game, &cancelled)
                         }
                         None => try_game(&command, &cache, &system_dir, &core, &game, &cancelled),
                     }
@@ -396,10 +397,11 @@ impl LibraryUi {
         });
     }
 
-    /// What to try for a game of a machine with CDs added by the user; `None` for the others.
-    fn disc_try(&self, request: &LaunchRequest) -> Option<DiscTry> {
-        let system =
-            custom_system(request.system.as_deref()?).filter(|s| is_added_disc_machine(s))?;
+    /// What to try for a game of the arcade machine or of one with CDs added by the user; `None` for the others, tried on
+    /// a copy.
+    fn try_where_it_is(&self, request: &LaunchRequest) -> Option<TryInPlace> {
+        let system = custom_system(request.system.as_deref()?)
+            .filter(|s| s.is_arcade() || is_added_disc_machine(s))?;
         let prefs = cores_ui::preferences(&self.config.cores);
         let spec = request
             .spec
@@ -427,7 +429,7 @@ impl LibraryUi {
             &prefs,
             &mut game,
         );
-        Some(DiscTry {
+        Some(TryInPlace {
             file: file.to_owned(),
             options: launch.options,
         })
