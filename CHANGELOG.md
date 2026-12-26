@@ -2,10 +2,11 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.3.0-rc.1] - 2026-12-26
+## [8.3.0] - 2026-12-26
 
-Confort au quotidien (#24) : jaquettes (#29) et écrans (#30). La base de la bibliothèque reste au schéma v8 (aucune
-migration).
+Confort au quotidien (#24) : jaquettes (#29) et écrans (#30). Reprend la 8.3.0-rc.1 du même jour, sans changement de
+l'application : essai réel fait, dix étapes OK, 8.2 comprise (guide d'essai : `docs/guide-essai-8.3.md`). La base de la
+bibliothèque reste au schéma v8 (aucune migration).
 
 ### Ajouté
 

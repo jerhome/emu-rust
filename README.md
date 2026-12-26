@@ -7,7 +7,7 @@ jaquettes et lance chacun avec le bon émulateur. L'émulation est faite par des
 [libretro](https://www.libretro.com/) existants, que l'application installe pour vous. Projet à usage personnel,
 interface en français et en anglais.
 
-**Version stable : 8.2.0** ([télécharger](../../releases/latest) · [nouveautés](CHANGELOG.md) · [manuel](docs/manuel.md))
+**Version stable : 8.3.0** ([télécharger](../../releases/latest) · [nouveautés](CHANGELOG.md) · [manuel](docs/manuel.md))
 
 L'application ne télécharge **jamais** de jeu ni de BIOS commercial : fournissez vos propres fichiers.
 
@@ -96,7 +96,7 @@ l'application s'en souvient.
 |---|---|---|
 | 8.0, 8.1 | Supports de stockage archivés/compressés | livrées |
 | 8.2 | Interface en anglais, pas d'autre langue prévue pour le moment | livrée |
-| 8.3 | Confort au quotidien : écrans moins denses (onglets, volet repliable), jaquettes mieux trouvées, fiche « Infos » d'un jeu | prévue |
+| 8.3 | Confort au quotidien : écrans moins denses (onglets, volet repliable), jaquettes mieux trouvées, fiche « Infos » d'un jeu | livrée |
 | 8.4 | Machines à CD. Prévues aux essais : PC Engine CD, Amiga CD32, Neo Geo CD | prévue |
 | 8.5 | Arcade. Prévus aux essais : FinalBurn Neo (Neo Geo, CPS2), MAME 2003-Plus | prévue |
 | 8.6 | Ordinateurs. Prévus aux essais : Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | prévue |

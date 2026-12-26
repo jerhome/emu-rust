@@ -2,10 +2,13 @@
 
 Version essayée : **8.3.0-rc.1**. Cet essai couvre aussi la 8.2, publiée sans essai réel.
 
-Empreintes SHA-256 des fichiers téléchargés (à remplir avant l'essai) :
+**Résultat (2026-12-26)** : dix étapes OK. À l'étape 8, le changement de disque est bien dans le menu, mais n'a pas été
+essayé (le jeu ne l'a pas demandé). La **8.3.0** reprend ce code sans changement.
 
-- Windows : `________________________________________________________________`
-- Mac Intel : `________________________________________________________________`
+Empreintes SHA-256 des fichiers téléchargés :
+
+- Windows : `2f26a0b4dc451d4c1b60c8b972bdbbf7bad69a5227f117181f1c8a67118af7a2`
+- Mac Intel : `1ea3af430cb63e700cee2f225dfc061933355b16651f9c5923372ef94d40787d`
 
 **Vérifier le build** : le bas de la fenêtre affiche `emu-rust 8.3.0-rc.1+<commit>`. Dans un terminal ouvert dans le
 dossier décompressé : `.\emu-rust-cli.exe --version` (Windows) ou
@@ -19,7 +22,8 @@ autre chose, notez le texte réel.
 
 ## Avant de commencer
 
-- Fermez emu-rust, puis **copiez le dossier de données** ailleurs.
+- Fermez emu-rust, puis **copiez le dossier de données** ailleurs : `%APPDATA%\emu-rust\data` (Windows) ou
+  `~/Library/Application Support/emu-rust` (Mac), sauf si vous en avez choisi un autre (`--data-dir`, `EMU_DATA_DIR`).
 - Avec la version que vous utilisez aujourd'hui, notez deux ou trois jeux **sans jaquette** (surtout des noms avec une
   liste de langues, comme « (En,Fr,De) », ou une révision, comme « (Rev 1) »).
 
