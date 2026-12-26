@@ -2,7 +2,8 @@
 
 Version à essayer : **8.4.0-rc.1**, sur le Mac.
 
-Empreinte SHA-256 du fichier téléchargé (Mac Intel) : à compléter à la publication de la rc.1.
+Empreinte SHA-256 du fichier téléchargé (Mac Intel) :
+`c6a196bd917238a42a0cce6f18bbc9cbe84d11d3f3de17a50374dc2239cd565d`.
 
 **Vérifier le build** : le bas de la fenêtre affiche `emu-rust 8.4.0-rc.1+<commit>`. Dans un terminal ouvert dans le
 dossier décompressé : `./emu-rust.app/Contents/MacOS/emu-rust --version`.

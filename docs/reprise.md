@@ -4,7 +4,7 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-26 — 8.4.0-rc.1 prête, pas encore publiée (#25)
+## État au 2026-12-26 — 8.4.0-rc.1 publiée, essai réel à faire (#25)
 
 - **Code fini** sur `wip-8.4`, version `8.4.0-rc.1` : machines à CD ajoutées par l'utilisateur (PC Engine CD, Amiga CD32,
   Neo Geo CD…), base Redump cherchée dès l'ajout, plusieurs disques, BIOS absent signalé, export et import d'une machine.
@@ -13,8 +13,12 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Règles posées** : l'ajout d'une machine ne supprime jamais un jeu déjà en base ; « Remplacer » à l'import garde les
   extensions, les cores (en tête) et les bases en place ; un choix fait pour un ordinateur (« Ne plus avertir ») n'est pas
   exporté.
-- **Suite** : push, fusion dans `main` et tag `v8.4.0-rc.1`, avec l'accord de l'utilisateur ; puis essai réel sur le Mac
-  (`docs/guide-essai-8.4.md`, empreinte à compléter), sans export ni import (demande de l'utilisateur) ; correctifs, puis
+- **Publiée** le 2026-12-26 : fusion dans `main` et tag `v8.4.0-rc.1` (`1548b33`), avec l'accord de l'utilisateur ;
+  paquets et empreintes contrôlés.
+- **Test instable** : `a_configuration_not_read_again_after_a_switch_is_never_written_over` a dépassé ses 20 s une fois
+  en CI Linux (run 51982694388), cause non prouvée. Avant la 8.4.0 : délai de 60 s et étape affichée à l'échec.
+- **Suite** : essai réel sur le Mac (`docs/guide-essai-8.4.md`, fiche en lecture seule pour Claude :
+  <https://claude.ai/artifact/R2dV63Ebd5DsGr2zZVuLNp>), sans export ni import (demande de l'utilisateur) ; correctifs, puis
   8.4.0 et ligne 8.4 de la feuille de route des deux `README` (accord à demander).
 - **Jamais essayé** : un vrai jeu PC Engine CD, CD32 ou Neo Geo CD. Les tests à vrais cores
   (`crates/emu-ui/tests/custom_disc_real.rs`, à lancer à la main) se servent de disques libres ou fabriqués.
