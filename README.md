@@ -53,9 +53,9 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 | PC MS-DOS | oui | `dos` | dosbox_pure | aucun |
 | Amstrad CPC | oui | `cpc` | cap32 | aucun |
 | Commodore 64 | oui | `c64` | vice_x64 | aucun |
-| PC Engine CD | prévu en 8.4 | — | à choisir | **à fournir** |
-| Amiga CD32 | prévu en 8.4 | — | puae | à préciser |
-| Neo Geo CD | prévu en 8.4 | — | neocd | **à fournir** |
+| PC Engine CD | à ajouter, non testé | créé à l'ajout | à choisir | **à fournir** |
+| Amiga CD32 | à ajouter, non testé | créé à l'ajout | puae | **à fournir** (Kickstart du CD32) |
+| Neo Geo CD | à ajouter, non testé | créé à l'ajout | neocd | **à fournir** |
 | Arcade : Neo Geo | prévu en 8.5 | — | FinalBurn Neo | **à fournir** |
 | Arcade : CPS2 | prévu en 8.5 | — | FinalBurn Neo | à préciser |
 | Arcade : autres bornes | prévu en 8.5 | — | MAME 2003-Plus | selon le jeu |
@@ -73,8 +73,8 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 
 Pour les systèmes prévus, le core et les fichiers à fournir peuvent encore changer.
 
-**Autres machines** : l'écran **Cores** permet d'ajouter des systèmes libretro à cartouches, comme l'Atari Lynx. Ils
-sont marqués « non testé », sans garantie.
+**Autres machines** : l'écran **Cores** permet d'ajouter des systèmes libretro à cartouches, comme l'Atari Lynx, ou à CD,
+comme les trois machines « à ajouter » du tableau. Ils sont marqués « non testé », sans garantie.
 
 **Archives** : un jeu peut rester dans son `.zip` ou son `.7z`. Un CD Mega CD, PlayStation ou 3DO est extrait au premier
 lancement : un seul CD par archive, 2 Gio au plus. Limites et détails : [manuel](docs/manuel.md#cd-dans-une-archive).
