@@ -451,13 +451,27 @@ pub fn import_unverified_as(l: Lang, name: &str) -> String {
     )
 }
 
-// ---- « Core utilisé » (design v3.0 §3.3) -------------------------------------------------------------------
+// ---- « Core par système » (design v3.0 §3.3) ---------------------------------------------------------------
 
-pub const CORE_CHOICE_TITLE: Tr = Tr::new("Core utilisé par système", "Core used for each system");
+pub const CORE_CHOICE_TITLE: Tr = Tr::new("Core par système", "Core for each system");
+pub const BETTER_CORE: Tr = Tr::new(
+    "Un core plus adapté à cet ordinateur est conseillé.",
+    "A core better suited to this computer is recommended.",
+);
 pub const TAB_BIOS: Tr = Tr::same("BIOS");
+pub const MISSING_BIOS_TITLE: Tr =
+    Tr::new("BIOS obligatoires manquants", "Missing required BIOS files");
 pub const CORE_NOT_INSTALLED: Tr = Tr::new("non installé", "not installed");
 
-/// What sets apart the cores of one system in « Core utilisé » (design v7.0 §3.5).
+pub fn missing_bios(l: Lang, file: &str, cores: &str) -> String {
+    tr!(
+        l,
+        "{file} : demandé par {cores}",
+        "{file}: required by {cores}"
+    )
+}
+
+/// What sets apart the cores of one system in « Core par système » (design v7.0 §3.5).
 pub fn core_choice_hint(core: &str) -> Option<Tr> {
     match core {
         "pcsx_rearmed" => Some(Tr::new("rapide, défaut", "fast, default")),

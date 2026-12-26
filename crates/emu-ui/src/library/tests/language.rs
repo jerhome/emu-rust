@@ -104,7 +104,7 @@ fn the_language_is_chosen_in_the_wizard_with_a_pad() {
 #[test]
 fn the_language_chosen_in_the_settings_is_used_at_once_and_kept() {
     let mut h = player(Lang::Fr);
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::App);
     shows(
         &mut h,
         "Afficher le terminal (après redémarrage)",
@@ -148,7 +148,7 @@ fn a_locked_configuration_changes_language_for_this_session_and_says_so() {
     let ctx = egui::Context::default();
     crate::ui::apply_style(&ctx);
     let mut h = Harness { _tmp: tmp, ctx, ui };
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::App);
     shows(&mut h, "Afficher le terminal", "Show the terminal");
     h.use_button("English");
     shows(&mut h, "Show the terminal", "Afficher le terminal");
@@ -564,7 +564,7 @@ fn an_open_dialog_follows_the_language() {
 #[test]
 fn a_controller_button_pressed_during_a_switch_is_kept() {
     let mut h = player(Lang::Fr);
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::Pads);
     h.ui.set_pad_status(true, vec![(0, "Pad".to_owned())]);
     h.use_button(text::PAD_REMAP_TITLE.get(Lang::Fr));
     h.use_button(text::PAD_REMAP_CHANGE.get(Lang::Fr));

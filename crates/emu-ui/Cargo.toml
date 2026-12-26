@@ -12,7 +12,8 @@ audio-cpal = ["emu-runtime/audio-cpal"]
 gamepad = ["dep:gilrs"]
 
 [dependencies]
-egui = { workspace = true }
+# The « ⚠ » of the signals: `default_fonts` alone has no symbols since egui 0.37.
+egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
 egui-winit = { workspace = true }
 egui_glow = { workspace = true }
 emu-assets = { workspace = true }

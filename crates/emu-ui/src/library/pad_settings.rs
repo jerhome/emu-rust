@@ -1,4 +1,4 @@
-//! Settings › Manette: attached pads, deadzone, trigger threshold, hotkey button, and « press a button » remap
+//! Settings › Manettes: attached pads, deadzone, trigger threshold, hotkey button, and « press a button » remap
 //! per system, and the learning of an unrecognized pad (7.2). The pad backend lives in the host loop
 //! (`library/host.rs`); this page only sees snapshots and exchanges facts with it through the `pad_*` methods.
 
@@ -17,6 +17,7 @@ use crate::keyboard::PadStyle;
 use crate::lang::{self, Message};
 use crate::pad_mode::PadMode;
 use crate::theme;
+use crate::ui::tabs::SettingsTab;
 
 /// Systems of the remap page: label, core id (profile key base), pad style, library system id.
 const SYSTEMS: [(&str, &str, PadStyle, &str); 6] = [
@@ -366,12 +367,13 @@ impl LibraryUi {
         }
     }
 
-    /// Opens Réglages on the learning screen of `id` (« Configurer » of a notice). `false`: pad gone.
+    /// Opens Réglages › Manettes on the learning screen of `id` (« Configurer » of a notice). `false`: pad gone.
     pub(crate) fn open_pad_learning(&mut self, id: PadId) -> bool {
         self.pad.unrecognized.retain(|u| u.id != id);
         let Some(pad) = self.pad.learnable.iter().find(|p| p.id == id).cloned() else {
             return false;
         };
+        self.settings.tab = SettingsTab::Pads;
         if self.page != super::Page::Settings {
             self.set_page(super::Page::Settings);
         }
@@ -388,25 +390,28 @@ impl LibraryUi {
     }
 
     /// Notice line of the status bars (home and settings): « Manette non reconnue : <nom> », « Configurer »,
-    /// « Ignorer ». Plain buttons: reachable with Tab and with the pad's navigation.
-    pub(super) fn pad_notice_line(&mut self, ui: &mut Ui, enabled: bool) {
+    /// « Ignorer ». Plain buttons: reachable with Tab and with the pad's navigation. Returns both, in this order, for
+    /// the arrows of the pane; empty without a notice.
+    pub(super) fn pad_notice_line(&mut self, ui: &mut Ui, enabled: bool) -> Vec<egui::Response> {
         let l = lang::of(ui.ctx());
         let Some(pad) = self.pad_notice().cloned() else {
-            return;
+            return Vec::new();
         };
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(super::WARNING, text::pad_unrecognized(l, &pad.name));
             let enabled = enabled && self.pad.learn.is_none();
-            if ui
-                .add_enabled(enabled, egui::Button::new(text::LEARN_CONFIGURE.get(l)))
-                .clicked()
-            {
+            let configure =
+                ui.add_enabled(enabled, egui::Button::new(text::LEARN_CONFIGURE.get(l)));
+            if configure.clicked() {
                 self.open_pad_learning(pad.id);
             }
-            if ui.button(text::PAD_NOTICE_DISMISS.get(l)).clicked() {
+            let dismiss = ui.button(text::PAD_NOTICE_DISMISS.get(l));
+            if dismiss.clicked() {
                 self.pad.unrecognized.retain(|u| u.id != pad.id);
             }
-        });
+            vec![configure, dismiss]
+        })
+        .inner
     }
 
     /// The pad whose raw inputs the host must route to `pad_raw_input` (`set_raw_capture`); `None`: no session.
@@ -435,6 +440,11 @@ impl LibraryUi {
     pub(crate) fn save_pad_config(&mut self) {
         self.settings.dirty = false;
         self.save_config();
+    }
+
+    /// The pad is being learned, or a button of the game waits for a press.
+    pub(super) fn pad_learning(&self) -> bool {
+        self.pad.learn.is_some() || self.pad.learning.is_some()
     }
 
     /// Escape while waiting for a button cancels the remap or the learning instead of leaving the page.

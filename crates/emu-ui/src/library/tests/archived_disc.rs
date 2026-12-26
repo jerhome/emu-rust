@@ -284,11 +284,11 @@ impl Rig {
         self.frame(Vec::new());
     }
 
-    /// The settings, whole, once the cache is measured.
+    /// The « Stockage » tab, whole, once the cache is measured.
     fn open_settings(&mut self) {
         self.height = 4000.0;
         self.h.ui.dialog = None;
-        self.h.ui.set_page(Page::Settings);
+        self.h.ui.open_settings(SettingsTab::Storage);
         self.frame(Vec::new());
         self.until("the size of the cache", |r| {
             let line = r.drawn.lines().find(|l| l.starts_with("CD extraits : "));

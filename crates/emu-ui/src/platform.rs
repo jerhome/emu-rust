@@ -122,12 +122,6 @@ pub(crate) fn current_platform() -> Option<Platform> {
     Platform::current()
 }
 
-/// `recommended_on` of a core contains the running platform (« recommandé sur Mac » shows on every OS; this is
-/// for highlighting only, never for choosing the default core).
-pub(crate) fn recommended_here(recommended_on: &[Platform]) -> bool {
-    current_platform().is_some_and(|p| recommended_on.contains(&p))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,14 +190,5 @@ mod tests {
         );
         let container = open_folder_with(p, true, None, |_| panic!("opener called in a container"));
         assert!(matches!(container, FolderOutcome::ShowPath { .. }));
-    }
-
-    #[test]
-    fn recommended_here_matches_current_platform() {
-        let Some(cur) = current_platform() else {
-            return;
-        };
-        assert!(recommended_here(&[cur]));
-        assert!(!recommended_here(&[]));
     }
 }

@@ -624,3 +624,262 @@ fn the_states_of_a_bios_have_both_languages() {
         format!("a.rom: wrong hash (md5 {hex})")
     );
 }
+
+/// The name of the tab as drawn: with its signal, when it has one.
+fn tab_label(texts: &str, name: &str) -> String {
+    let mut lines = texts.lines();
+    let found = lines.find(|t| *t == name || t.starts_with(&format!("{name} ⚠")));
+    found
+        .unwrap_or_else(|| panic!("{name}\n{texts}"))
+        .to_owned()
+}
+
+#[test]
+fn a_missing_bios_is_signalled_listed_and_gone_once_imported() {
+    let Some((_tmp, dirs)) = fixture() else {
+        return;
+    };
+    let mut cores = ui_for(&dirs);
+    for (lang, title, line) in [
+        (
+            Lang::Fr,
+            "BIOS obligatoires manquants",
+            "req.bin : demandé par Handmade",
+        ),
+        (
+            Lang::En,
+            "Missing required BIOS files",
+            "req.bin: required by Handmade",
+        ),
+    ] {
+        cores.tab = CoresTab::Cores;
+        let texts = drawn(&mut cores, lang);
+        assert_eq!(tab_label(&texts, "BIOS"), "BIOS ⚠ 1", "optional: not one");
+        assert!(!texts.contains(line), "{texts}");
+        cores.tab = CoresTab::Bios;
+        let texts = drawn(&mut cores, lang);
+        assert!(texts.contains(title) && texts.contains(line), "{texts}");
+    }
+    fs::write(dirs.system.join("req.bin"), b"bios").unwrap();
+    // What the library does after an import.
+    cores.mark_dirty();
+    let texts = drawn(&mut cores, Lang::Fr);
+    assert_eq!(tab_label(&texts, "BIOS"), "BIOS");
+    assert!(!texts.contains("BIOS obligatoires manquants"), "{texts}");
+}
+
+#[test]
+fn the_import_of_a_missing_bios_starts_from_its_line() {
+    let Some((_tmp, dirs)) = fixture() else {
+        return;
+    };
+    let mut cores = ui_for(&dirs);
+    cores.tab = CoresTab::Bios;
+    cores.import.force_builtin_browser(dirs.system.clone());
+    let ctx = egui::Context::default();
+    let key = |key, modifiers| egui::RawInput {
+        focused: true,
+        events: vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }],
+        ..egui::RawInput::default()
+    };
+    let mut run = |raw| {
+        let mut out = ctx.run_ui(raw, |root| {
+            cores.show(root);
+        });
+        out.textures_delta.clear();
+    };
+    run(egui::RawInput::default());
+    // Round the tabs, then down: the first widget of the tab is the button.
+    for _ in 0..3 {
+        run(key(egui::Key::Tab, egui::Modifiers::CTRL));
+    }
+    run(key(egui::Key::ArrowDown, egui::Modifiers::NONE));
+    run(key(egui::Key::Enter, egui::Modifiers::NONE));
+    assert!(cores.import.is_active());
+}
+
+#[test]
+fn a_better_core_is_signalled_until_it_is_chosen() {
+    let Some((_tmp, dirs)) = fixture() else {
+        return;
+    };
+    let ext = Platform::current().unwrap().library_extension();
+    fs::write(dirs.cores.join(format!("puae_libretro.{ext}")), b"x").unwrap();
+    let mut config = Config::default();
+    let mut cores = ui_for(&dirs);
+    cores.platform = Some(Platform::MacosX86_64);
+    cores.tab = CoresTab::PerSystem;
+    for (lang, name, advice) in [
+        (
+            Lang::Fr,
+            "Core par système",
+            "Un core plus adapté à cet ordinateur est conseillé.",
+        ),
+        (
+            Lang::En,
+            "Core for each system",
+            "A core better suited to this computer is recommended.",
+        ),
+    ] {
+        let texts = drawn(&mut cores, lang);
+        assert_eq!(tab_label(&texts, name), format!("{name} ⚠ 1"));
+        assert_eq!(texts.matches(advice).count(), 1, "{texts}");
+    }
+    let amiga = emu_library::systems()
+        .iter()
+        .find(|s| {
+            let cores = cores.prefs.for_system(s.core_key());
+            cores.contains(&id("puae2021"))
+        })
+        .unwrap();
+    let preferred = &mut config.cores.preferred;
+    preferred.insert(amiga.id.clone(), "puae2021".to_owned());
+    cores.set_preferences(&config.cores);
+    let texts = drawn(&mut cores, Lang::Fr);
+    assert_eq!(tab_label(&texts, "Core par système"), "Core par système");
+    assert!(!texts.contains("plus adapté"), "{texts}");
+}
+
+#[test]
+fn details_and_the_add_view_replace_the_tabs() {
+    let Some((_tmp, dirs)) = fixture() else {
+        return;
+    };
+    let ctx = egui::Context::default();
+    let next = || egui::RawInput {
+        focused: true,
+        events: vec![egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::CTRL,
+        }],
+        ..egui::RawInput::default()
+    };
+    for add in [false, true] {
+        let mut cores = ui_for(&dirs);
+        if add {
+            cores.open_add();
+        } else {
+            cores.detail = Some(id("handmade"));
+        }
+        assert!(!drawn(&mut cores, Lang::Fr).contains("Core par système"));
+        let mut out = ctx.run_ui(next(), |root| {
+            cores.show(root);
+        });
+        out.textures_delta.clear();
+        assert_eq!(cores.tab, CoresTab::Cores, "the keys are inert");
+        // A link to a tab shows it.
+        cores.show_tabs();
+        assert!(drawn(&mut cores, Lang::Fr).contains("Core par système"));
+    }
+}
+
+#[test]
+fn back_from_the_details_comes_back_to_the_tabs_with_a_focus() {
+    let Some((_tmp, dirs)) = fixture() else {
+        return;
+    };
+    let mut cores = ui_for(&dirs);
+    cores.detail = Some(id("handmade"));
+    let ctx = egui::Context::default();
+    let mut run = |events| {
+        let raw = egui::RawInput {
+            focused: true,
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut event = None;
+        let mut out = ctx.run_ui(raw, |root| event = cores.show(root).or(event.take()));
+        out.textures_delta.clear();
+        event
+    };
+    run(Vec::new());
+    run(Vec::new());
+    // The first focus of the page is « Retour ».
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    assert_eq!(run(vec![enter]), Some(CoresEvent::Back));
+    ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap()));
+    run(Vec::new());
+    assert!(ctx.memory(|m| m.focused()).is_some());
+    assert!(drawn(&mut cores, Lang::Fr).contains("Core par système"));
+}
+
+/// A pad with neither L1 nor R1 needs a focus to move from.
+#[test]
+fn the_tab_takes_the_focus_of_a_button_that_is_gone() {
+    let Some((_tmp, dirs)) = fixture() else {
+        return;
+    };
+    let ext = Platform::current().unwrap().library_extension();
+    // The first button of each tab: « Installer cap32 », « Importer… » of `req.bin`.
+    let installed = dirs.cores.join(format!("cap32_libretro.{ext}"));
+    for (tab, file, before) in [
+        (CoresTab::PerSystem, installed, CoresTab::Cores),
+        (
+            CoresTab::Bios,
+            dirs.system.join("req.bin"),
+            CoresTab::PerSystem,
+        ),
+    ] {
+        let mut cores = ui_for(&dirs);
+        let ctx = egui::Context::default();
+        let run = |cores: &mut CoresUi, press: Option<(egui::Key, egui::Modifiers)>| {
+            let raw = egui::RawInput {
+                focused: true,
+                events: press
+                    .map(|(key, modifiers)| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    })
+                    .into_iter()
+                    .collect(),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(raw, |root| {
+                cores.show(root);
+            });
+            out.textures_delta.clear();
+            ctx.memory(|m| m.focused())
+        };
+        run(&mut cores, None);
+        let next = Some((egui::Key::Tab, egui::Modifiers::CTRL));
+        while cores.tab != tab {
+            run(&mut cores, next);
+        }
+        let on_tab = run(&mut cores, None);
+        run(
+            &mut cores,
+            Some((egui::Key::ArrowDown, egui::Modifiers::NONE)),
+        );
+        let button = run(&mut cores, None);
+        assert!(button.is_some() && button != on_tab, "{tab:?}");
+        fs::write(file, b"x").unwrap();
+        cores.mark_dirty();
+        for _ in 0..3 {
+            run(&mut cores, None);
+        }
+        assert_eq!(run(&mut cores, None), on_tab, "{tab:?}");
+        run(
+            &mut cores,
+            Some((egui::Key::ArrowLeft, egui::Modifiers::NONE)),
+        );
+        assert_eq!(cores.tab, before);
+    }
+}

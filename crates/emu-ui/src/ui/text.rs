@@ -545,9 +545,9 @@ pub const DOS_RESET_CONFIRM: Tr = Tr::new(
 );
 pub const DOS_RESET_YES: Tr = Tr::new("Oui, tout réinitialiser", "Yes, undo everything");
 pub const DOS_SOUNDFONT_HINT: Tr = Tr::new(
-    "Musique MIDI : installez le SoundFont libre GeneralUser GS (32 Mo) depuis l'écran Cores de la bibliothèque, \
+    "Musique MIDI : installez le SoundFont libre GeneralUser GS (32 Mo) depuis l'onglet BIOS de l'écran Cores, \
      ou importez des ROM MT-32, puis redémarrez le jeu.",
-    "MIDI music: install the free SoundFont GeneralUser GS (32 MB) from the Cores screen of the library, or import \
+    "MIDI music: install the free SoundFont GeneralUser GS (32 MB) from the BIOS tab of the Cores screen, or import \
      MT-32 ROMs, then restart the game.",
 );
 
@@ -860,10 +860,11 @@ pub const GAMEPAD_PAUSED: Tr = Tr::new(
 pub fn gamepad_unrecognized(name: &str) -> Message {
     let name = sanitize_core_text(name);
     Message::new(|l| {
+        let tab = crate::library::text::TAB_PADS.get(l);
         tr!(
             l,
-            "Manette non reconnue : {name}. À configurer après la partie : Réglages > Manette > Configurer.",
-            "Controller not recognized: {name}. Set it up after the game: Settings > Controller > Set up."
+            "Manette non reconnue : {name}. À configurer après la partie : Réglages > {tab} > Configurer.",
+            "Controller not recognized: {name}. Set it up after the game: Settings > {tab} > Set up."
         )
     })
 }
@@ -1206,10 +1207,11 @@ pub fn disc_over_limit(bytes: u64) -> Message {
 /// The copies to keep take more than `[library] archive_cache_mb`: `total` and `limit` in bytes.
 pub fn copies_over_limit(total: u64, limit: u64) -> Message {
     Message::new(|l| {
+        let tab = crate::library::text::TAB_STORAGE.get(l);
         tr!(
             l,
-            "Les copies à garder dépassent la place prévue ({} sur {}) : augmentez le cache dans les Réglages.",
-            "The copies to keep take up more than the space allowed ({} of {}): increase the cache in Settings.",
+            "Les copies à garder dépassent la place prévue ({} sur {}) : augmentez le cache dans les Réglages › {tab}.",
+            "The copies to keep take up more than the space allowed ({} of {}): increase the cache in Settings › {tab}.",
             in_mb(l, total),
             in_mb(l, limit)
         )
@@ -1294,11 +1296,12 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message>
             needed,
             limit,
         } => Message::new(|l| {
+            let tab = crate::library::text::TAB_STORAGE.get(l);
             tr!(
                 l,
                 "{} : une fois décompressé, ce jeu occupe {}, plus que le cache ({}) : augmentez le cache dans les \
-                 Réglages.",
-                "{}: once extracted, this game takes {}, more than the cache ({}): increase the cache in Settings.",
+                 Réglages › {tab}.",
+                "{}: once extracted, this game takes {}, more than the cache ({}): increase the cache in Settings › {tab}.",
                 sanitize_core_line(archive),
                 in_mb(l, *needed),
                 in_mb(l, *limit)

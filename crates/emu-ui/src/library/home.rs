@@ -1,13 +1,15 @@
-//! Home screen: top bar (search, views, sort, system filters, actions), cover grid, status bar.
+//! Home screen: top bar (search, views, sort, actions), systems column, cover grid; the bottom pane is in `pane`.
 //! The grid is one focusable widget: arrows / Page / Home / End move the selection, Enter plays, F toggles the
-//! favorite. Tab leaves it for the bar; `/` or Ctrl+F jumps to the search field, Échap clears the search.
+//! favorite. Up from its first row goes to the bar, Down from its last one to the pane; both come back to the same
+//! game. `/` or Ctrl+F jumps to the search field, Escape clears the search.
 
 use crate::lang::{self, Tr};
 use crate::theme;
 use crate::ui::tabs::{CoresTab, SettingsTab};
 use egui::{
-    Align2, Color32, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, Rect, RichText,
-    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    Align2, Color32, CornerRadius, EventFilter, FocusDirection, FontId, Id, Key, Modifiers, Popup,
+    Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2,
+    vec2,
 };
 use emu_library::{SortOrder, systems};
 
@@ -16,12 +18,21 @@ use super::grid::{self, Nav};
 use super::{Focus, LibraryEvent, LibraryUi, Page, View, text};
 
 const FAVORITE_MARK: &str = "★";
+/// The whole bar holds on one line at 1280 px, in both languages.
+const SEARCH_W: f32 = 180.0;
+pub(super) const ARROWS: [Key; 4] = [
+    Key::ArrowLeft,
+    Key::ArrowRight,
+    Key::ArrowUp,
+    Key::ArrowDown,
+];
 
 const CARD_W: f32 = 168.0;
 const COVER_H: f32 = 210.0;
 const TITLE_H: f32 = 44.0;
 const CARD_H: f32 = COVER_H + TITLE_H;
 const GAP: f32 = theme::SP_M;
+
 impl LibraryUi {
     pub(super) fn home(&mut self, ui: &mut Ui) {
         let l = lang::of(ui.ctx());
@@ -32,242 +43,60 @@ impl LibraryUi {
             || self.programs_open();
         let mut refilter = false;
         let search_id = Id::unique("library-search");
+        // An open menu has the keyboard: read before the bar, which may close its own.
+        let menu_open = Popup::is_any_open(ui.ctx());
+
+        // Tab from the grid goes to the bar, not to the footer that egui draws first; Shift+Tab is left to egui.
+        if !dialog_open
+            && !menu_open
+            && ui.memory(|m| m.has_focus(grid_focus_id()))
+            && take_plain_tab(ui)
+        {
+            ui.memory_mut(|m| m.move_focus(FocusDirection::None));
+            self.focus = Some(Focus::Search);
+        }
 
         egui::Panel::top("library-top").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                let search = ui.add(
-                    TextEdit::singleline(&mut self.filter.search)
-                        .id(search_id)
-                        .hint_text(text::SEARCH_HINT.get(l))
-                        .desired_width(240.0),
-                );
-                if self.focus == Some(Focus::Search) {
-                    search.request_focus();
-                    self.focus = None;
-                }
-                if search.changed() {
-                    refilter = true;
-                }
-                if search.lost_focus()
-                    && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::ArrowDown))
-                {
-                    self.focus = Some(Focus::Grid);
-                }
+                self.search_field(ui, search_id, &mut refilter);
                 ui.separator();
-                for (view, label) in [
-                    (View::All, text::VIEW_ALL.get(l)),
-                    (View::Favorites, text::VIEW_FAVORITES.get(l)),
-                    (View::Recent, text::VIEW_RECENT.get(l)),
-                ] {
-                    if ui.selectable_label(self.view == view, label).clicked() {
-                        self.view = view;
-                        refilter = true;
-                    }
-                }
-                let sort = if self.filter.sort == SortOrder::Title {
-                    text::SORT_TITLE.get(l)
-                } else {
-                    text::SORT_LAST_PLAYED.get(l)
-                };
-                if ui.button(sort).clicked() {
-                    self.filter.sort = match self.filter.sort {
-                        SortOrder::Title => SortOrder::LastPlayed,
-                        SortOrder::LastPlayed => SortOrder::Title,
-                    };
-                    refilter = true;
-                }
-                ui.separator();
-                let scanning = self.scan.is_some();
-                let scan_label = if scanning {
-                    text::SCAN_CANCEL.get(l)
-                } else {
-                    text::SCAN.get(l)
-                };
-                if ui
-                    .add_enabled(
-                        self.db.is_some() && !self.capture,
-                        egui::Button::new(scan_label),
-                    )
-                    .clicked()
-                {
-                    if let Some(t) = &self.scan {
-                        t.cancel();
-                    } else {
-                        self.start_scan(ui.ctx());
-                    }
-                }
-                if ui.button(text::OPEN_ROM_FOLDER.get(l)).clicked() {
-                    self.open_rom_folder();
-                }
-                if ui.button(text::DESKTOP_BUTTON.get(l)).clicked() {
-                    self.launch_desktop("atarist");
-                }
-                if ui.button(text::AMIGA_DESKTOP_BUTTON.get(l)).clicked() {
-                    self.launch_desktop("amiga");
-                }
-                if ui.button(text::CPC_BASIC_BUTTON.get(l)).clicked() {
-                    self.launch_desktop("cpc");
-                }
-                if ui.button(text::C64_BASIC_BUTTON.get(l)).clicked() {
-                    self.launch_desktop("c64");
-                }
-                if ui.button(text::CORES.get(l)).clicked() {
-                    self.set_page(Page::Cores);
-                }
-                if ui.button(crate::help::text::BUTTON.get(l)).clicked() {
-                    self.open_help(None);
-                }
-                if ui.button(text::SETTINGS.get(l)).clicked() {
-                    self.set_page(Page::Settings);
-                }
-                if ui.button(text::QUIT.get(l)).clicked() {
-                    self.events.push(LibraryEvent::Quit);
-                }
+                self.bar_buttons(ui, dialog_open, &mut refilter);
             });
             ui.add_space(2.0);
         });
 
-        let firmware = self.firmware_banner();
-        let proposals = self.visible_switch_proposals();
-        let mut switch_pick: Option<(String, bool)> = None;
-        let end_due = self
-            .custom_systems
-            .view
-            .as_ref()
-            .and_then(|v| v.end_due.clone());
-        let mut end_pick = false;
-        egui::Panel::bottom("library-status").show(ui, |ui| {
-            ui.add_space(2.0);
-            if let Some(due) = &end_due {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(
-                        super::WARNING,
-                        super::tidy::text::switch_end_banner(
-                            l,
-                            &due.switch.custom_id,
-                            due.block,
-                            &due.retired_name,
-                        ),
-                    );
-                    if due.block == super::tidy::switch::EndBlock::PlaceTaken
-                        && ui
-                            .add_enabled(
-                                !dialog_open && !self.capture,
-                                egui::Button::new(super::tidy::text::SWITCH_REMOVE_AND_END.get(l)),
-                            )
-                            .clicked()
-                    {
-                        end_pick = true;
-                    }
-                });
-            }
-            for proposal in &proposals {
-                if let Some(pick) = switch_banner(ui, proposal, !dialog_open && !self.capture) {
-                    switch_pick = Some((proposal.custom_id.clone(), pick));
-                }
-            }
-            if let Some(banner) = firmware {
-                ui.horizontal_wrapped(|ui| {
-                    let color = if banner.required {
-                        super::ERROR
-                    } else {
-                        super::WARNING
-                    };
-                    ui.colored_label(color, banner.text.shown(l));
-                    if ui
-                        .add_enabled(
-                            !dialog_open,
-                            egui::Button::new(text::FIRMWARE_IMPORT.get(l)),
-                        )
-                        .clicked()
-                    {
-                        self.cores.import.start(Some(banner.wanted.clone()));
-                    }
-                });
-                for line in &banner.lines {
-                    super::weak(ui, line.shown(l));
-                }
-            }
-            if let Some(game) = self
-                .selected_game()
-                .filter(|g| super::cd32x::effective_needs_32x(g, &self.config.library.cd32x))
-            {
-                let labels = grid::badges(game, &self.config.library.cd32x);
-                ui.horizontal_wrapped(|ui| {
-                    for label in labels {
-                        badge(ui, label);
-                    }
-                    super::weak(ui, text::NOTE_32X.get(l));
-                });
-            }
-            self.pad_notice_line(ui, !dialog_open);
-            self.status_line(ui);
-            if !self.unclassified.is_empty()
-                && ui.small_button(text::UNCLASSIFIED_SHOW.get(l)).clicked()
-            {
-                let list = self.unclassified.clone();
-                self.open_dialog(super::Dialog::Unclassified(list));
-            }
-            if self.scan_errors.total > 0
-                && ui.small_button(text::SCAN_ERRORS_SHOW.get(l)).clicked()
-            {
-                self.open_dialog(super::Dialog::ScanErrors(self.scan_errors.clone()));
-            }
-            if !self.has_dat && !self.games.is_empty() {
-                super::weak(ui, text::NO_DAT.get(l));
-            }
-            if !self.config.covers.download && !self.capture {
-                ui.horizontal(|ui| {
-                    super::weak(ui, text::COVERS_DISABLED.get(l));
-                    if ui.small_button(text::COVERS_ENABLE.get(l)).clicked() {
-                        self.enable_cover_downloads();
-                    }
-                });
-            } else if let Some(status) = self.covers.status() {
-                super::weak(ui, status.shown(l));
-            }
-            super::weak(ui, text::HOME_HINT.get(l));
-            if self.selected_game().is_some_and(|g| g.is_dir) {
-                super::weak(ui, text::DOS_FOLDER_HINT.get(l));
-            }
-            if let Some(line) = self.cd32x_help() {
-                super::weak(ui, line.get(l));
-            }
-        });
-
-        if let (true, Some(due)) = (end_pick, &end_due) {
-            let ctx = ui.ctx().clone();
-            self.remove_and_end_switch(&ctx, &due.switch.custom_id);
-        }
-        match switch_pick {
-            Some((id, true)) => {
-                let ctx = ui.ctx().clone();
-                self.start_switch(&ctx, &id);
-            }
-            Some((id, false)) => {
-                self.tidy.dismissed.insert(id);
-            }
-            None => {}
-        }
+        self.pane(ui, dialog_open);
 
         // Keys that work wherever the focus is (not while typing, not under a dialog).
         if !dialog_open {
             let typing = ui.ctx().text_edit_focused();
-            let (slash, ctrl_f, escape) = ui.input_mut(|i| {
+            let menu_open = menu_open || Popup::is_any_open(ui.ctx());
+            let learning = self.pad_wants_learning() || self.pad_learn_target().is_some();
+            // Held, V does its work once.
+            let new_v = new_press(ui, Key::V);
+            let (slash, ctrl_f, escape, pane) = ui.input_mut(|i| {
                 (
-                    !typing && i.consume_key(Modifiers::NONE, Key::Slash),
-                    i.consume_key(Modifiers::COMMAND, Key::F),
-                    i.key_pressed(Key::Escape),
+                    !typing && !menu_open && i.consume_key(Modifiers::NONE, Key::Slash),
+                    !menu_open && i.consume_key(Modifiers::COMMAND, Key::F),
+                    !menu_open && i.key_pressed(Key::Escape),
+                    !typing && !menu_open && !learning && i.consume_key(Modifiers::NONE, Key::V),
                 )
             });
+            if pane && new_v {
+                self.toggle_pane();
+                ui.ctx().request_repaint();
+            }
             if slash || ctrl_f {
                 self.focus = Some(Focus::Search);
             }
-            if escape && !self.filter.search.is_empty() {
-                self.filter.search.clear();
+            if escape {
+                // egui takes the focus away on Escape.
                 self.focus = Some(Focus::Grid);
-                refilter = true;
+                if !self.filter.search.is_empty() {
+                    self.filter.search.clear();
+                    refilter = true;
+                }
             }
         }
 
@@ -321,8 +150,196 @@ impl LibraryUi {
         egui::CentralPanel::default().show(ui, |ui| self.grid(ui, dialog_open));
     }
 
+    fn search_field(&mut self, ui: &mut Ui, id: Id, refilter: &mut bool) {
+        let l = lang::of(ui.ctx());
+        let search = ui.add(
+            TextEdit::singleline(&mut self.filter.search)
+                .id(id)
+                .hint_text(text::SEARCH_HINT.get(l))
+                .desired_width(SEARCH_W),
+        );
+        if self.focus == Some(Focus::Search) {
+            search.request_focus();
+            self.focus = None;
+        }
+        if search.changed() {
+            *refilter = true;
+        }
+        if search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            self.focus = Some(Focus::Grid);
+        }
+        // The field keeps its focus on the arrows.
+        if search.has_focus() {
+            self.drop_held(ui, &UP_DOWN);
+            take_arrow(ui, Key::ArrowUp);
+            if take_arrow(ui, Key::ArrowDown) {
+                self.focus = Some(self.below_bar());
+            }
+        }
+    }
+
+    /// The buttons of the top bar: one list for the arrows, left and right from one to the next.
+    fn bar_buttons(&mut self, ui: &mut Ui, dialog_open: bool, refilter: &mut bool) {
+        let l = lang::of(ui.ctx());
+        let mut bar = Vec::new();
+        let mut current = 0;
+        for (view, label) in [
+            (View::All, text::VIEW_ALL),
+            (View::Favorites, text::VIEW_FAVORITES),
+            (View::Recent, text::VIEW_RECENT),
+        ] {
+            let button = ui.selectable_label(self.view == view, label.get(l));
+            if button.clicked() {
+                self.view = view;
+                *refilter = true;
+            }
+            if self.view == view {
+                current = bar.len();
+            }
+            bar.push(button);
+        }
+        let sort = ui.button(if self.filter.sort == SortOrder::Title {
+            text::SORT_TITLE.get(l)
+        } else {
+            text::SORT_LAST_PLAYED.get(l)
+        });
+        if sort.clicked() {
+            self.filter.sort = match self.filter.sort {
+                SortOrder::Title => SortOrder::LastPlayed,
+                SortOrder::LastPlayed => SortOrder::Title,
+            };
+            *refilter = true;
+        }
+        bar.push(sort);
+        ui.separator();
+        let scan_label = if self.scan.is_some() {
+            text::SCAN_CANCEL.get(l)
+        } else {
+            text::SCAN.get(l)
+        };
+        let scan = ui.add_enabled(
+            self.db.is_some() && !self.capture,
+            egui::Button::new(scan_label),
+        );
+        if scan.clicked() {
+            if let Some(t) = &self.scan {
+                t.cancel();
+            } else {
+                self.start_scan(ui.ctx());
+            }
+        }
+        bar.push(scan);
+        let folder = ui.button(text::OPEN_ROM_FOLDER.get(l));
+        if folder.clicked() {
+            self.open_rom_folder();
+        }
+        bar.push(folder);
+        bar.push(self.computers_menu(ui));
+        let cores = ui.button(text::CORES.get(l));
+        if cores.clicked() {
+            self.set_page(Page::Cores);
+        }
+        bar.push(cores);
+        let help = ui.button(crate::help::text::BUTTON.get(l));
+        if help.clicked() {
+            self.open_help(None);
+        }
+        bar.push(help);
+        let settings = ui.button(text::SETTINGS.get(l));
+        if settings.clicked() {
+            self.set_page(Page::Settings);
+        }
+        bar.push(settings);
+        let quit = ui.button(text::QUIT.get(l));
+        if quit.clicked() {
+            self.events.push(LibraryEvent::Quit);
+        }
+        bar.push(quit);
+
+        if dialog_open {
+            return;
+        }
+        if self.focus == Some(Focus::Bar) {
+            bar[current].request_focus();
+            self.focus = None;
+        }
+        let Some(at) = bar.iter().position(Response::has_focus) else {
+            return;
+        };
+        step_aside(ui, &bar, at);
+        self.drop_held(ui, &UP_DOWN);
+        take_arrow(ui, Key::ArrowUp);
+        if take_arrow(ui, Key::ArrowDown) {
+            self.focus = Some(self.below_bar());
+        }
+    }
+
+    /// The four machines without a game. egui moves the focus up and down in an open menu.
+    fn computers_menu(&mut self, ui: &mut Ui) -> Response {
+        let l = lang::of(ui.ctx());
+        let mut picked = None;
+        let just_opened = !self.computers_open;
+        let menu = ui.menu_button(text::COMPUTERS_TITLE.get(l), |ui| {
+            for (i, (system, label)) in [
+                ("atarist", text::DESKTOP_BUTTON),
+                ("amiga", text::AMIGA_DESKTOP_BUTTON),
+                ("cpc", text::CPC_BASIC_BUTTON),
+                ("c64", text::C64_BASIC_BUTTON),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let entry = ui.button(label.get(l));
+                if i == 0 && just_opened {
+                    entry.request_focus();
+                }
+                if entry.clicked() {
+                    picked = Some(system);
+                    ui.close();
+                }
+            }
+            // Nothing beside the entries.
+            take_arrow(ui, Key::ArrowLeft);
+            take_arrow(ui, Key::ArrowRight);
+        });
+        self.computers_open = menu.inner.is_some();
+        let escape = self.computers_open && ui.input(|i| i.key_pressed(Key::Escape));
+        if escape || picked.is_some() {
+            self.computers_open = false;
+            menu.response.request_focus();
+            ui.ctx().request_repaint();
+        }
+        if let Some(system) = picked {
+            self.launch_desktop(system);
+        }
+        menu.response
+    }
+
+    /// The empty grid shows at least one button that can be used.
+    fn empty_has_button(&self) -> bool {
+        self.games.is_empty() || !self.filter.search.is_empty() || self.filter.system.is_some()
+    }
+
+    /// Where Down goes from the top bar: a view without game nor button is crossed.
+    fn below_bar(&self) -> Focus {
+        if self.visible.is_empty() && !self.empty_has_button() {
+            Focus::Pane
+        } else {
+            Focus::Grid
+        }
+    }
+
+    /// Where Up goes from the bottom pane.
+    pub(super) fn above_pane(&self) -> Focus {
+        if self.visible.is_empty() && !self.empty_has_button() {
+            Focus::Bar
+        } else {
+            Focus::Grid
+        }
+    }
+
     /// Nothing to show: one short sentence + the action that fixes it, as buttons (keyboard reachable).
-    fn empty_state(&mut self, ui: &mut Ui) {
+    fn empty_state(&mut self, ui: &mut Ui, dialog_open: bool) {
         let l = lang::of(ui.ctx());
         let filtered = !self.filter.search.is_empty() || self.filter.system.is_some();
         let (title, hint) = if self.games.is_empty() {
@@ -355,6 +372,7 @@ impl LibraryUi {
         let no_games = self.games.is_empty();
         let scanning = self.scan.is_some();
         let (mut clear, mut settings, mut scan, mut cores) = (false, false, false, false);
+        let mut buttons = Vec::new();
         ui.add_space(theme::SP_L * 2.0);
         ui.vertical_centered(|ui| {
             ui.label(
@@ -376,22 +394,31 @@ impl LibraryUi {
                 ui.add_space((ui.available_width() / 2.0 - 160.0).max(0.0));
                 if no_games {
                     if self.config.library.roots.is_empty() {
-                        settings = ui.button(text::EMPTY_ADD_FOLDER.get(l)).clicked();
+                        let button = ui.button(text::EMPTY_ADD_FOLDER.get(l));
+                        settings = button.clicked();
+                        buttons.push(button);
                     }
                     let label = if self.config.library.roots.is_empty() {
                         text::EMPTY_SCAN.get(l)
                     } else {
                         text::EMPTY_RESCAN.get(l)
                     };
-                    scan = ui
-                        .add_enabled(!scanning, egui::Button::new(label))
-                        .clicked();
-                    cores = ui.button(text::EMPTY_CORES_BUTTON.get(l)).clicked();
+                    let button = ui.add_enabled(!scanning, egui::Button::new(label));
+                    scan = button.clicked();
+                    buttons.push(button);
+                    let button = ui.button(text::EMPTY_CORES_BUTTON.get(l));
+                    cores = button.clicked();
+                    buttons.push(button);
                 } else if filtered {
-                    clear = ui.button(text::NO_MATCH_CLEAR.get(l)).clicked();
+                    let button = ui.button(text::NO_MATCH_CLEAR.get(l));
+                    clear = button.clicked();
+                    buttons.push(button);
                 }
             });
         });
+        if !dialog_open {
+            self.empty_state_focus(ui, &buttons);
+        }
         if clear {
             self.filter.search.clear();
             self.filter.system = None;
@@ -408,11 +435,41 @@ impl LibraryUi {
         }
     }
 
+    /// The buttons of the empty grid stand for the grid: a pad without focus would have no way out.
+    fn empty_state_focus(&mut self, ui: &Ui, buttons: &[Response]) {
+        let nothing_focused = ui.memory(|m| m.focused().is_none());
+        let arrow = ui.input(|i| ARROWS.iter().any(|&key| i.key_pressed(key)));
+        if self.focus == Some(Focus::Grid) || (nothing_focused && arrow) {
+            self.focus = None;
+            if let Some(first) = buttons.iter().find(|b| b.enabled()) {
+                first.request_focus();
+                ui.memory_mut(|m| m.move_focus(FocusDirection::None));
+            } else if nothing_focused {
+                self.focus = Some(Focus::Bar);
+                ui.ctx().request_repaint();
+            }
+        } else if buttons.iter().any(Response::has_focus) {
+            self.drop_held(ui, &UP_DOWN);
+            if take_arrow(ui, Key::ArrowUp) {
+                self.focus = Some(Focus::Bar);
+            } else if take_arrow(ui, Key::ArrowDown) {
+                self.focus = Some(Focus::Pane);
+            }
+        }
+        self.empty_focus = buttons.iter().find(|b| b.has_focus()).map(|b| b.id);
+    }
+
     fn grid(&mut self, ui: &mut Ui, dialog_open: bool) {
         let l = lang::of(ui.ctx());
         if self.visible.is_empty() {
-            self.empty_state(ui);
+            self.empty_state(ui, dialog_open);
             return;
+        }
+        // The games arrive (scan, filters cleared) while a button of the empty grid has the focus: it was for them.
+        if let Some(button) = self.empty_focus.take()
+            && ui.memory(|m| m.has_focus(button))
+        {
+            self.focus = Some(Focus::Grid);
         }
         let width = ui.available_width();
         self.columns = grid::columns_for(width, CARD_W, GAP);
@@ -420,7 +477,7 @@ impl LibraryUi {
         let row_step = CARD_H + ui.spacing().item_spacing.y;
 
         // Focus widget over the whole grid; it never takes clicks (cards do).
-        let grid_id = Id::unique("library-grid-focus");
+        let grid_id = grid_focus_id();
         let focus_resp = ui.interact(
             ui.available_rect_before_wrap(),
             grid_id,
@@ -444,7 +501,9 @@ impl LibraryUi {
                 );
             });
         }
-        if !dialog_open && (focused || nothing_focused) {
+        // An open menu has the keys.
+        let menu_open = Popup::is_any_open(ui.ctx());
+        if !dialog_open && !menu_open && (focused || nothing_focused) {
             let page = self.page_rows;
             let (navs, enter, fav, programs, reset, mark) = ui.input(|i| {
                 let mut navs = Vec::new();
@@ -471,10 +530,33 @@ impl LibraryUi {
                     focused && i.key_pressed(Key::X) && i.modifiers.is_none(),
                 )
             });
-            if !navs.is_empty() && !focused {
-                focus_resp.request_focus();
+            if !navs.is_empty() {
+                if !focused {
+                    focus_resp.request_focus();
+                }
+                // The filter above is not set yet in the first frame of the focus: egui would move it.
+                ui.memory_mut(|m| m.move_focus(FocusDirection::None));
             }
             for nav in navs {
+                let edge = grid::leaves(self.selected, self.visible.len(), self.columns, nav);
+                if focused && edge {
+                    // Held, an arrow stops at the edge.
+                    let key = if nav == Nav::Up {
+                        Key::ArrowUp
+                    } else {
+                        Key::ArrowDown
+                    };
+                    if !self.new_arrow(ui, key) {
+                        break;
+                    }
+                    self.focus = Some(if nav == Nav::Up {
+                        Focus::Bar
+                    } else {
+                        Focus::Pane
+                    });
+                    ui.ctx().request_repaint();
+                    break;
+                }
                 self.selected =
                     grid::step(self.selected, self.visible.len(), self.columns, page, nav);
                 self.scroll_to_selected = true;
@@ -499,14 +581,19 @@ impl LibraryUi {
         let mut area = ScrollArea::vertical()
             .id_salt("library-grid")
             .auto_shrink([false, false]);
-        if std::mem::take(&mut self.scroll_to_selected) && self.grid_height > 0.0 {
-            #[allow(clippy::cast_precision_loss)] // row counts are small
-            let top = (self.selected / self.columns) as f32 * row_step;
+        #[allow(clippy::cast_precision_loss)] // row counts are small
+        let top = (self.selected / self.columns) as f32 * row_step;
+        let height = ui.available_height();
+        // The pane was folded, unfolded or says something else: a selected game that was in sight stays there.
+        let resized = (height - self.grid_height).abs() > 0.5
+            && top >= self.grid_offset - 0.5
+            && top + CARD_H <= self.grid_offset + self.grid_height + 0.5;
+        if (std::mem::take(&mut self.scroll_to_selected) || resized) && self.grid_height > 0.0 {
             let mut offset = self.grid_offset;
             if top < offset {
                 offset = top;
-            } else if top + CARD_H > offset + self.grid_height {
-                offset = top + CARD_H - self.grid_height;
+            } else if top + CARD_H > offset + height {
+                offset = top + CARD_H - height;
             }
             area = area.vertical_scroll_offset(offset.max(0.0));
         }
@@ -514,6 +601,7 @@ impl LibraryUi {
         let mut double = false;
         let mut reset_pos = None;
         let mut mark_pos = None;
+        let mut card_menu = false;
         let mut on_screen = Vec::new();
         let out = area.show_rows(ui, CARD_H, rows, |ui, range| {
             for row in range {
@@ -529,8 +617,9 @@ impl LibraryUi {
                     let rect = Rect::from_min_size(pos2(x, row_rect.top()), vec2(CARD_W, CARD_H));
                     let game = &self.games[gi];
                     on_screen.push(game.id);
+                    // Not focusable: the grid has the focus for all of them.
                     let resp =
-                        ui.interact(rect, Id::unique(("library-card", game.id)), Sense::click());
+                        ui.interact(rect, Id::unique(("library-card", game.id)), Sense::CLICK);
                     if resp.clicked() {
                         clicked = Some(pos);
                     }
@@ -546,7 +635,12 @@ impl LibraryUi {
                     let toggle = cd32x::can_toggle(game, manual)
                         .then(|| cd32x::cd32x_mark(game, manual) == Cd32xMark::Manual);
                     resp.context_menu(|ui| {
-                        if ui.button(text::COVER_RESET.get(l)).clicked() {
+                        card_menu = true;
+                        let reset = ui.button(text::COVER_RESET.get(l));
+                        if !self.card_menu {
+                            reset.request_focus();
+                        }
+                        if reset.clicked() {
                             reset_pos = Some(pos);
                             ui.close();
                         }
@@ -561,6 +655,9 @@ impl LibraryUi {
                                 ui.close();
                             }
                         }
+                        // Nothing beside the entries.
+                        take_arrow(ui, Key::ArrowLeft);
+                        take_arrow(ui, Key::ArrowRight);
                     });
                     let texture = self.covers.texture(ui.ctx(), game);
                     paint_card(
@@ -575,6 +672,13 @@ impl LibraryUi {
                 }
             }
         });
+        self.card_menu = card_menu;
+        let escape = card_menu && ui.input(|i| i.key_pressed(Key::Escape));
+        if escape || reset_pos.is_some() || mark_pos.is_some() {
+            self.card_menu = false;
+            focus_resp.request_focus();
+            ui.ctx().request_repaint();
+        }
         self.grid_offset = out.state.clamped_offset().y;
         self.grid_height = out.inner_rect.height();
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // small positive
@@ -592,11 +696,79 @@ impl LibraryUi {
         }
         if let Some(pos) = clicked {
             self.selected = pos;
-            focus_resp.request_focus();
+            // Unless the click opened the menu of the card, whose first entry has the focus.
+            if !card_menu {
+                focus_resp.request_focus();
+            }
             if double {
                 self.launch_selected();
             }
         }
+    }
+}
+
+impl LibraryUi {
+    /// `false`: `key` is held since an earlier frame, on the keyboard or on the pad.
+    fn new_arrow(&self, ui: &Ui, key: Key) -> bool {
+        !self.nav_repeat && new_press(ui, key)
+    }
+
+    /// A held arrow does not leave the zone or the button it is in: its repeats are taken and do nothing.
+    pub(super) fn drop_held(&self, ui: &Ui, keys: &[Key]) {
+        for &key in keys {
+            if !self.new_arrow(ui, key) {
+                take_arrow(ui, key);
+            }
+        }
+    }
+}
+
+const UP_DOWN: [Key; 2] = [Key::ArrowUp, Key::ArrowDown];
+
+fn grid_focus_id() -> Id {
+    Id::unique("library-grid-focus")
+}
+
+/// Tab without Shift: `consume_key` would take Shift+Tab too.
+fn take_plain_tab(ui: &Ui) -> bool {
+    ui.input_mut(|i| {
+        let before = i.events.len();
+        i.events.retain(|e| {
+            !matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if modifiers.is_none())
+        });
+        i.events.len() < before
+    })
+}
+
+/// `key` was pressed in this frame, not repeated by the keyboard.
+pub(super) fn new_press(ui: &Ui, key: Key) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key)
+        })
+    })
+}
+
+/// An arrow for the widget that has the focus: nobody else sees it, and egui does not move the focus with it.
+pub(super) fn take_arrow(ui: &Ui, key: Key) -> bool {
+    let pressed = ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+    if pressed {
+        ui.memory_mut(|m| m.move_focus(FocusDirection::None));
+        ui.ctx().request_repaint();
+    }
+    pressed
+}
+
+/// Left / Right from `row[at]` to the next button that can be used; they stop at the ends.
+pub(super) fn step_aside(ui: &Ui, row: &[Response], at: usize) {
+    if take_arrow(ui, Key::ArrowLeft)
+        && let Some(button) = row[..at].iter().rev().find(|b| b.enabled())
+    {
+        button.request_focus();
+    } else if take_arrow(ui, Key::ArrowRight)
+        && let Some(button) = row[at + 1..].iter().find(|b| b.enabled())
+    {
+        button.request_focus();
     }
 }
 
@@ -803,16 +975,6 @@ fn paint_badge(painter: &egui::Painter, at: egui::Pos2, label: &str) -> f32 {
     rect.width()
 }
 
-/// Same badge as a widget (status bar of the selected game).
-fn badge(ui: &mut Ui, label: &str) {
-    ui.label(
-        egui::RichText::new(format!(" {label} "))
-            .strong()
-            .color(theme::TEXT)
-            .background_color(theme::ACCENT_DIM),
-    );
-}
-
 /// Largest rectangle of `size`'s aspect ratio centred in `frame`.
 pub(super) fn fit_rect(frame: Rect, size: Vec2) -> Rect {
     if size.x <= 0.0 || size.y <= 0.0 {
@@ -820,40 +982,4 @@ pub(super) fn fit_rect(frame: Rect, size: Vec2) -> Rect {
     }
     let scale = (frame.width() / size.x).min(frame.height() / size.y);
     Rect::from_center_size(frame.center(), size * scale)
-}
-
-/// One line of the switch banner (ADR 0025 §10): « emu-rust prend désormais en charge … officiellement », or the
-/// question of an uncertain conflict. `Some(true)`: the user asks for the switch; `Some(false)`: closed.
-fn switch_banner(
-    ui: &mut Ui,
-    proposal: &emu_library::SwitchProposal,
-    enabled: bool,
-) -> Option<bool> {
-    use super::tidy::text as t;
-    let l = lang::of(ui.ctx());
-    let uncertain = proposal.kind == emu_library::SwitchKind::Uncertain;
-    let line = if uncertain {
-        t::switch_banner_uncertain(l, &proposal.official.name)
-    } else {
-        t::switch_banner(l, &proposal.official.name)
-    };
-    let mut pick = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.colored_label(theme::ACCENT, line);
-        let (yes, no) = if uncertain {
-            (t::SWITCH_UNCERTAIN_YES, t::SWITCH_NOT_THIS_ONE)
-        } else {
-            (t::SWITCH_START_RECOMMENDED, t::SWITCH_BANNER_DISMISS)
-        };
-        if ui
-            .add_enabled(enabled, egui::Button::new(yes.get(l)))
-            .clicked()
-        {
-            pick = Some(true);
-        }
-        if ui.button(no.get(l)).clicked() {
-            pick = Some(false);
-        }
-    });
-    pick
 }

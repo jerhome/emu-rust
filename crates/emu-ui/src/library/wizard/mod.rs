@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 mod tests;
-mod text;
+pub(super) mod text;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -21,6 +21,7 @@ use crate::cores_ui::{self, InstallState};
 use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
 use crate::lang::{self, Lang, Message, Tr};
 use crate::theme;
+use crate::ui::tabs::CoresTab;
 use crate::ui::{language, text as common};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -463,7 +464,10 @@ impl LibraryUi {
             }
             Action::Install => self.wizard_install(&ctx),
             Action::Help(anchor) => self.open_help(Some(anchor)),
-            Action::CoresPage => self.set_page(Page::Cores),
+            Action::CoresPage => {
+                self.cores.show_tabs();
+                self.open_cores(CoresTab::Cores);
+            }
             Action::Language(lang) => self.set_language(lang, &ctx),
             Action::Pad(id) => {
                 self.open_pad_learning(id);
@@ -776,9 +780,9 @@ impl LibraryUi {
         ui.add_space(theme::SP_M);
         section(ui, text::PAD_TITLE.get(l));
         if !self.config.input.gamepad.enabled {
-            weak(ui, text::PAD_DISABLED.get(l));
+            weak(ui, &text::pad_disabled(l));
         } else if w.pads.is_empty() {
-            weak(ui, text::PAD_NONE.get(l));
+            weak(ui, &text::pad_none(l));
         } else {
             for pad in &w.pads {
                 ui.horizontal(|ui| {

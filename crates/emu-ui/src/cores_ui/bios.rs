@@ -54,6 +54,8 @@ pub(crate) struct BiosUi {
     selected: Vec<usize>,
     install: Option<Install>,
     confirm_replace: Option<usize>,
+    /// The question has just been asked: « Non » takes the focus, once.
+    focus_no: bool,
     messages: Vec<Option<(Message, Color32)>>,
     done: Vec<BiosDone>,
     dirty: bool,
@@ -93,6 +95,7 @@ impl BiosUi {
             selected,
             install: None,
             confirm_replace: None,
+            focus_no: false,
             messages: vec![None; n],
             done: Vec::new(),
             dirty: true,
@@ -252,6 +255,8 @@ impl BiosUi {
         self.poll();
         if self.dirty {
             self.refresh();
+            // The focus of a button that is gone moves in the next frame.
+            ctx.request_repaint();
         }
         if self.catalogue.is_empty() || self.manager.is_none() {
             return;
@@ -344,7 +349,9 @@ impl BiosUi {
                 );
                 ui.horizontal(|ui| {
                     let no = ui.button(text::CONFIRM_REMOVE_NO.get(l));
-                    no.request_focus();
+                    if std::mem::take(&mut self.focus_no) {
+                        no.request_focus();
+                    }
                     if no.clicked() {
                         self.confirm_replace = None;
                     }
@@ -363,7 +370,7 @@ impl BiosUi {
                     };
                     if ui.add_enabled(!busy, Button::new(label)).clicked() {
                         if user_file {
-                            self.confirm_replace = Some(i);
+                            self.ask_replace(i);
                         } else {
                             self.start_install(i, ReplacePolicy::Refuse, ctx);
                         }
@@ -395,6 +402,11 @@ impl BiosUi {
                 ui.colored_label(*color, msg.shown(l));
             }
         });
+    }
+
+    fn ask_replace(&mut self, i: usize) {
+        self.confirm_replace = Some(i);
+        self.focus_no = true;
     }
 
     /// Quick (one file + the manifest): not worth a job. Disabled while an install holds the manager's lock.
@@ -522,5 +534,52 @@ mod tests {
                 assert!(chosen.ends_with(id), "{locale}, {lang:?}: {chosen}");
             }
         }
+    }
+
+    /// « Non » first, but the arrows must reach « Oui, remplacer ».
+    #[test]
+    fn the_replacement_can_be_confirmed_without_a_mouse() {
+        let mut ui = BiosUi::new(None, None);
+        ui.states[0] = FreeBiosState::Modified;
+        let ctx = egui::Context::default();
+        let run = |ui: &mut BiosUi, key: Option<egui::Key>| {
+            let raw = egui::RawInput {
+                focused: true,
+                events: key
+                    .map(|key| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                    .into_iter()
+                    .collect(),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(raw, |root| ui.row(root, &ctx, 0));
+            out.textures_delta.clear();
+            ctx.memory(|m| m.focused())
+        };
+        // Past the variant: « Remplacer ».
+        for _ in 0..2 {
+            run(&mut ui, Some(egui::Key::Tab));
+        }
+        run(&mut ui, Some(egui::Key::Enter));
+        assert_eq!(ui.confirm_replace, Some(0));
+        run(&mut ui, None);
+        let no = run(&mut ui, None);
+        assert!(no.is_some());
+        run(&mut ui, Some(egui::Key::ArrowRight));
+        let yes = run(&mut ui, None);
+        assert!(yes.is_some() && yes != no, "the focus is taken back");
+        run(&mut ui, Some(egui::Key::ArrowLeft));
+        assert_eq!(run(&mut ui, None), no);
+        run(&mut ui, Some(egui::Key::Enter));
+        assert_eq!(ui.confirm_replace, None);
+        // Asked again: « Non » again.
+        ui.ask_replace(0);
+        run(&mut ui, None);
+        assert_eq!(run(&mut ui, None), no);
     }
 }

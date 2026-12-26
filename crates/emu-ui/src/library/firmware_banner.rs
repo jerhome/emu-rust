@@ -29,6 +29,8 @@ pub(crate) struct Banner {
     pub lines: Vec<Message>,
     /// At least one listed file is required (the launch will stop on the firmware dialog).
     pub required: bool,
+    /// At least one required file is absent (present but not verified is not).
+    pub missing: bool,
     /// First file to act on: hint of the import dialog.
     pub wanted: String,
 }
@@ -60,6 +62,9 @@ pub(crate) fn banner(advice: &FirmwareAdvice) -> Option<Banner> {
             })
             .collect(),
         required,
+        missing: to_act
+            .iter()
+            .any(|f| f.need == AdviceNeed::Required && f.state == FirmwareState::Missing),
         wanted: first.name.clone(),
     })
 }
@@ -284,6 +289,20 @@ mod tests {
                 .shown(Lang::Fr)
                 .contains("bios_CD_E.bin, bios_CD_U.bin")
         );
+    }
+
+    #[test]
+    fn only_an_absent_required_file_is_missing() {
+        use AdviceNeed::{Improves, Required};
+        for (need, state, missing) in [
+            (Required, FirmwareState::Missing, true),
+            (Required, FirmwareState::Unverified, false),
+            (Required, FirmwareState::WrongHash { md5: [0; 16] }, false),
+            (Improves, FirmwareState::Missing, false),
+        ] {
+            let b = banner(&advice(&[("a.bin", need, state.clone())])).unwrap();
+            assert_eq!(b.missing, missing, "{need:?} {state:?}");
+        }
     }
 
     #[test]

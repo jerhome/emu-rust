@@ -275,6 +275,10 @@ enum Level {
 enum Focus {
     Grid,
     Search,
+    /// The button of the current view, in the top bar.
+    Bar,
+    /// The button that folds the bottom pane.
+    Pane,
 }
 
 pub(crate) struct LibraryUi {
@@ -305,6 +309,14 @@ pub(crate) struct LibraryUi {
     grid_offset: f32,
     grid_height: f32,
     focus: Option<Focus>,
+    /// Button of the empty grid that has the focus.
+    empty_focus: Option<egui::Id>,
+    /// The arrows of the next frame come from a direction held on the pad.
+    nav_repeat: bool,
+    /// The menu of a card was open at the last frame.
+    card_menu: bool,
+    /// The « Ordinateurs » menu was open at the last frame.
+    computers_open: bool,
     scroll_to_selected: bool,
     scan: Option<ScanTask>,
     scan_progress: Option<ScanProgress>,
@@ -376,8 +388,9 @@ fn now_unix() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// Forgets the `Missing` cover records once per purge generation (records written while a source was
-/// answering 404 for everything). The new generation is saved only after the purge succeeded.
+/// Forgets the `Missing` cover records once per purge generation (2: records written while a source was
+/// answering 404 for everything; 3: records written before the search by fallback names). The new generation is saved
+/// only after the purge succeeded.
 pub(crate) fn purge_missing_covers_once(db: &mut Library, config: &mut Config, path: &Path) {
     if config.library.covers_missing_reset >= COVERS_MISSING_RESET {
         return;
@@ -457,6 +470,10 @@ impl LibraryUi {
             grid_offset: 0.0,
             grid_height: 0.0,
             focus: Some(Focus::Grid),
+            empty_focus: None,
+            nav_repeat: false,
+            card_menu: false,
+            computers_open: false,
             scroll_to_selected: false,
             scan: None,
             scan_progress: None,
@@ -1413,7 +1430,7 @@ impl LibraryUi {
         }
     }
 
-    /// « Core utilisé » changed on the cores screen: `[cores.preferred]` written (the built-in first core is the
+    /// « Core par système » changed on the cores screen: `[cores.preferred]` written (the built-in first core is the
     /// default and is not written).
     fn prefer_core(&mut self, system_db: &str, core: CoreId) {
         let Some(info) = emu_library::systems()
@@ -1565,6 +1582,12 @@ impl LibraryUi {
 
     // ---- drawing -------------------------------------------------------------------------------------------
 
+    /// Host -> page: the navigation keys given to the next frame are repeats of a direction held on the pad. egui cannot
+    /// tell: each comes with its release.
+    pub(crate) fn set_nav_repeat(&mut self, repeat: bool) {
+        self.nav_repeat = repeat;
+    }
+
     /// One frame of the library; returns what the host must do.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Vec<LibraryEvent> {
         let ctx = ui.ctx().clone();
@@ -1663,13 +1686,16 @@ impl LibraryUi {
         self.gate_custom_launches();
         self.gate_prepared_launches(&ctx);
         self.hold_launches_of_unread_config();
+        self.nav_repeat = false;
         std::mem::take(&mut self.events)
     }
 
-    fn status_line(&self, ui: &mut Ui) {
+    /// Returns its « Copier » buttons, for the pages where the arrows go from button to button.
+    fn status_line(&self, ui: &mut Ui) -> Vec<egui::Response> {
         let l = lang::of(ui.ctx());
+        let mut buttons = Vec::new();
         if let Some(b) = &self.db_banner {
-            crate::copyable::message(ui, WARNING, b.shown(l));
+            buttons.extend(copyable_line(ui, WARNING, b.shown(l)));
         }
         if let Some(p) = &self.dat_progress {
             ui.label(text::dat_downloading(l, &p.system, p.done, p.total));
@@ -1699,9 +1725,10 @@ impl LibraryUi {
                         .selectable(true),
                 );
             } else {
-                crate::copyable::message(ui, color, msg);
+                buttons.extend(copyable_line(ui, color, msg));
             }
         }
+        buttons
     }
 
     /// Free BIOS installs that finished (cores screen or launch dialog): variant remembered, game launched.
@@ -2361,6 +2388,17 @@ fn firmware_info(
 
 fn firmware_names(list: &[FirmwareStatus]) -> Vec<String> {
     list.iter().map(|f| f.spec.path.clone()).collect()
+}
+
+/// `copyable::message`, with the response of its « Copier » button: the next widget after the text.
+fn copyable_line(ui: &mut Ui, color: egui::Color32, msg: &str) -> Option<egui::Response> {
+    ui.horizontal_wrapped(|ui| {
+        ui.add(egui::Label::new(egui::RichText::new(msg).color(color)).selectable(true));
+        let button = ui.next_auto_id();
+        crate::copyable::copy_button(ui, msg);
+        ui.ctx().read_response(button)
+    })
+    .inner
 }
 
 /// Small coloured label used by both pages.

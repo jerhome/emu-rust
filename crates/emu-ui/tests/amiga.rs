@@ -1073,22 +1073,12 @@ fn interface_captures() {
         "the AROS dialog is not drawn over the library"
     );
 
-    // Cores screen (static), then the « Core utilisé par système » selector opened by a click.
+    // Cores screen, then its « Core par système » tab.
     let cores = out.join("2-cores.png");
     dump_screen(d, &data, "cores", &[], &cores);
     let selector = out.join("3-cores-selector-puae2021-mac.png");
-    click_scene(
-        d,
-        &data,
-        "cores",
-        &[],
-        &["move", "95", "310", "click", "1"],
-        &selector,
-    );
-    assert!(
-        png_diff(&cores, &selector) > 0.002,
-        "the selector did not open"
-    );
+    dump_screen(d, &data, "cores=per-system", &[], &selector);
+    assert!(png_diff(&cores, &selector) > 0.002, "the tab is not shown");
 
     // Kickstart import: « Importer un BIOS… », built-in browser (EMU_RUST_CONTAINER), a copy of a ROM that is
     // not a known Kickstart (generated zeros: never a real ROM).

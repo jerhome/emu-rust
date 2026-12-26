@@ -136,6 +136,8 @@ impl CoresUi {
             infos,
             catalog: None,
             checks: Checks::default(),
+            missing_bios: Vec::new(),
+            better_cores: Vec::new(),
         });
         self.dirty = false;
         self.add.demo = true;
@@ -146,6 +148,13 @@ impl CoresUi {
                 core: row.core,
                 checked,
             };
+        }
+    }
+
+    /// Nothing is chosen yet in the list.
+    pub(super) fn close_add_list(&mut self) {
+        if matches!(self.add.stage, Stage::List) {
+            self.add.stage = Stage::Closed;
         }
     }
 

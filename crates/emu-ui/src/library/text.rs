@@ -142,9 +142,10 @@ pub const LAUNCH_FIX: Tr = Tr::new(
     "Check that the file exists and that the core is installed (Cores screen), then try again.",
 );
 pub const NO_DAT: Tr = Tr::new(
-    "Aucune base de jeux (DAT) importée : les jeux portent le nom de leur fichier. Réglages › Mettre \
-         à jour la base (DAT).",
-    "No game database (DAT) imported: games are named after their files. Settings › Update the database (DAT).",
+    "Aucune base de jeux (DAT) importée : les jeux portent le nom de leur fichier. Réglages › \
+         Jeux › Mettre à jour la base (DAT).",
+    "No game database (DAT) imported: games are named after their files. Settings › Games › \
+         Update the database (DAT).",
 );
 pub const DB_UNAVAILABLE: Tr = Tr::new(
     "Bibliothèque indisponible : les jeux ne peuvent pas être listés. Relancez l'application ; si \
@@ -161,10 +162,11 @@ pub const COVERS_ENABLE: Tr = Tr::new(
     "Turn on the download of covers",
 );
 pub fn covers_offline(l: Lang) -> String {
+    let tab = crate::ui::tabs::SettingsTab::Covers.label().get(l);
     tr!(
         l,
-        "Jaquettes : hors ligne (cache seulement). Pour réessayer : Réglages › « {} ».",
-        "Covers: offline (cache only). To retry: Settings › \"{}\".",
+        "Jaquettes : hors ligne (cache seulement). Pour réessayer : Réglages › {tab} › « {} ».",
+        "Covers: offline (cache only). To retry: Settings › {tab} › \"{}\".",
         COVERS_RETRY.get(l)
     )
 }
@@ -392,11 +394,12 @@ pub const SCAN_CAUTIOUS: Tr = Tr::new(
 );
 
 pub fn scan_failed(l: Lang, e: &str) -> String {
+    let tab = TAB_GAMES.get(l);
     tr!(
         l,
-        "Scan impossible : {e}. Vérifiez que le dossier existe et est lisible (Réglages › Dossiers de \
+        "Scan impossible : {e}. Vérifiez que le dossier existe et est lisible (Réglages › {tab} › Dossiers de \
          ROMs), puis rescannez.",
-        "Cannot scan: {e}. Check that the folder exists and can be read (Settings › ROM folders), then scan again."
+        "Cannot scan: {e}. Check that the folder exists and can be read (Settings › {tab} › ROM folders), then scan again."
     )
 }
 
@@ -429,10 +432,11 @@ pub fn dat_imported(l: Lang, system: &str, n: u64) -> String {
 
 pub fn dat_failed(l: Lang, e: &str) -> String {
     let e = clean(e);
+    let tab = TAB_GAMES.get(l);
     tr!(
         l,
-        "Import du DAT impossible : {e}. Vérifiez le fichier ou votre connexion, puis réessayez (Réglages › Bases d'identification).",
-        "Cannot import the DAT: {e}. Check the file or your connection, then try again (Settings › Identification databases)."
+        "Import du DAT impossible : {e}. Vérifiez le fichier ou votre connexion, puis réessayez (Réglages › {tab} › Bases d'identification).",
+        "Cannot import the DAT: {e}. Check the file or your connection, then try again (Settings › {tab} › Identification databases)."
     )
 }
 
@@ -546,10 +550,11 @@ pub fn save_failed(l: Lang, e: &str) -> String {
 }
 
 pub fn empty_hint(l: Lang, roms: &Path) -> String {
+    let tab = TAB_GAMES.get(l);
     tr!(
         l,
-        "Copiez vos ROMs dans {} (ou ajoutez un dossier dans les Réglages), puis lancez un scan.",
-        "Copy your ROMs into {} (or add a folder in Settings), then start a scan.",
+        "Copiez vos ROMs dans {} (ou ajoutez un dossier dans Réglages › {tab}), puis lancez un scan.",
+        "Copy your ROMs into {} (or add a folder in Settings › {tab}), then start a scan.",
         roms.display()
     )
 }
@@ -1283,12 +1288,13 @@ pub fn disc_will_be_over_limit(l: Lang, total: u64, limit: u64) -> String {
 
 /// The same, once the CD is extracted.
 pub fn disc_over_limit(l: Lang, total: u64, limit: u64) -> String {
+    let tab = TAB_STORAGE.get(l);
     tr!(
         l,
         "Le cache dépasse sa limite de {} ({} en tout) : les autres copies sont à garder. Vous pouvez \
-         l'augmenter dans les Réglages.",
+         l'augmenter dans les Réglages › {tab}.",
         "The cache exceeds its limit of {} ({} in total): the other copies have to be kept. You can \
-         increase it in Settings.",
+         increase it in Settings › {tab}.",
         megabytes(l, limit),
         megabytes(l, total)
     )

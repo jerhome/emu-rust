@@ -263,7 +263,7 @@ impl Host {
         // Game shortcuts mean nothing in the library.
         let _ = pad.take_hotkeys();
         redraw |= !pad.take_notices().is_empty();
-        let nav = pad.take_nav();
+        let nav = take_nav(pad, &mut self.library);
         let learned = pad.take_learned();
         let pads = pad.attached_names();
         self.library.set_pad_status(true, pads.clone());
@@ -277,8 +277,7 @@ impl Host {
         }
         redraw |= sync_pad_learning(&mut self.library, pad, &mut self.last_infos);
         if let Some(egui) = &mut self.egui {
-            for key in nav {
-                let (key, modifiers) = egui_press(key);
+            for (key, modifiers) in nav {
                 egui.inject_press(key, modifiers);
                 redraw = true;
             }
@@ -545,7 +544,20 @@ impl ApplicationHandler<Wake> for Host {
     }
 }
 
-/// The keys a pad button stands for in the library.
+/// The navigation of the last `pump`, as keys for egui; the library is told when a held direction gave it.
+pub(super) fn take_nav<S: GamepadSource>(
+    pad: &mut GamepadInput<S>,
+    library: &mut LibraryUi,
+) -> Vec<(egui::Key, egui::Modifiers)> {
+    let nav = pad.take_nav();
+    if !nav.is_empty() {
+        library.set_nav_repeat(pad.nav_is_repeat());
+    }
+    nav.into_iter().map(egui_press).collect()
+}
+
+/// The keys a pad button stands for in the library. `COMMAND`, as for the Ctrl of a keyboard but on a Mac: without it,
+/// egui takes Ctrl+Shift+Tab for Shift+Tab and moves the focus.
 pub(super) fn egui_press(key: NavKey) -> (egui::Key, egui::Modifiers) {
     use egui::{Key, Modifiers};
     let key = match key {
@@ -555,8 +567,13 @@ pub(super) fn egui_press(key: NavKey) -> (egui::Key, egui::Modifiers) {
         NavKey::Right => Key::ArrowRight,
         NavKey::Activate => Key::Enter,
         NavKey::Back => Key::Escape,
-        NavKey::PrevTab => return (Key::Tab, Modifiers::CTRL | Modifiers::SHIFT),
-        NavKey::NextTab => return (Key::Tab, Modifiers::CTRL),
+        NavKey::PrevTab => {
+            return (
+                Key::Tab,
+                Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT,
+            );
+        }
+        NavKey::NextTab => return (Key::Tab, Modifiers::CTRL | Modifiers::COMMAND),
         NavKey::Info => Key::I,
         NavKey::Pane => Key::V,
     };

@@ -8,6 +8,7 @@ use super::tidy::switch::{SwitchAnalysis, SwitchPreview};
 use super::tidy::{Stage, exec::LastTidy};
 use super::{LibraryUi, Page};
 use crate::lang::{Lang, tr};
+use crate::ui::tabs::{CoresTab, SettingsTab};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Demo {
@@ -122,8 +123,8 @@ impl LibraryUi {
     /// Opens `demo` with sample data. Capture mode only.
     pub(super) fn open_custom_demo(&mut self, demo: Demo) {
         if matches!(demo, Demo::Add | Demo::Sheet) {
+            self.open_cores(CoresTab::Cores);
             self.cores.open_add_demo(demo == Demo::Sheet);
-            self.set_page(Page::Cores);
             return;
         }
         // `switch-preview` analyses for real when the data folder proposes a switch (as `library-tidy` does).
@@ -144,8 +145,7 @@ impl LibraryUi {
         }
         match demo {
             Demo::Settings => {
-                self.set_page(Page::Settings);
-                self.custom_systems.scroll_here = true;
+                self.open_settings(SettingsTab::Custom);
             }
             Demo::SwitchPreview => {
                 self.refresh_custom_systems();

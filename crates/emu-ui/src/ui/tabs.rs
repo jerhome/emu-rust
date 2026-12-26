@@ -1,12 +1,12 @@
 //! Tabs of the settings and of the « Cores » page (8.3): which ones exist, and the row that shows them.
 
-use egui::{Button, Ui};
+use egui::{Button, Context, EventFilter, FocusDirection, Id, Key, Modifiers, Popup, Sense, Ui};
 
 use crate::cores_ui::text as cores_text;
 use crate::lang::{self, Tr};
 use crate::library::text as library_text;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SettingsTab {
     #[default]
     Games,
@@ -19,6 +19,17 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
+    /// In the order of the row.
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Games,
+        Self::Covers,
+        Self::Pads,
+        Self::Computers,
+        Self::Storage,
+        Self::Custom,
+        Self::App,
+    ];
+
     /// Name of the tab after `--screen library-settings=`.
     pub fn from_key(key: &str) -> Option<Self> {
         Some(match key {
@@ -33,7 +44,6 @@ impl SettingsTab {
         })
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "drawn with the tabs (#30)"))]
     pub(crate) fn label(self) -> Tr {
         match self {
             Self::Games => library_text::TAB_GAMES,
@@ -47,7 +57,7 @@ impl SettingsTab {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CoresTab {
     #[default]
     Cores,
@@ -56,6 +66,9 @@ pub enum CoresTab {
 }
 
 impl CoresTab {
+    /// In the order of the row.
+    pub(crate) const ALL: [Self; 3] = [Self::Cores, Self::PerSystem, Self::Bios];
+
     /// Name of the tab after `--screen cores=`.
     pub fn from_key(key: &str) -> Option<Self> {
         Some(match key {
@@ -66,7 +79,6 @@ impl CoresTab {
         })
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "drawn with the tabs (#30)"))]
     pub(crate) fn label(self) -> Tr {
         match self {
             Self::Cores => cores_text::TITLE,
@@ -76,7 +88,6 @@ impl CoresTab {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "drawn with the tabs (#30)"))]
 pub(crate) struct Tab<T> {
     pub id: T,
     pub label: Tr,
@@ -85,7 +96,9 @@ pub(crate) struct Tab<T> {
 }
 
 /// The tab to show from now on. `enabled: false`: drawn, but neither mouse nor keys act.
-#[cfg_attr(not(test), expect(dead_code, reason = "drawn with the tabs (#30)"))]
+///
+/// One stop of Tab, the active tab: left and right change tab, down enters the content (what is drawn next), up goes
+/// back to what was drawn before. Ctrl+Tab and Ctrl+Shift+Tab work from the whole page.
 pub(crate) fn bar<T: Copy + PartialEq>(
     ui: &mut Ui,
     salt: &str,
@@ -93,20 +106,115 @@ pub(crate) fn bar<T: Copy + PartialEq>(
     current: T,
     enabled: bool,
 ) -> Option<T> {
-    let l = lang::of(ui.ctx());
-    let mut picked = None;
+    let ctx = ui.ctx().clone();
+    let l = lang::of(&ctx);
+    let at = tabs.iter().position(|t| t.id == current)?;
+    // The id of the active tab in the last frame: the keys are read before the row is drawn.
+    let known = Id::unique(("tabs", salt));
+    let wanted = if enabled {
+        wanted_by_keys(&ctx, known, at, tabs.len())
+    } else {
+        None
+    };
+    let active = wanted.unwrap_or(at);
+    // On a Mac, Ctrl+Shift+Tab from a button above also moved the focus, which egui carries out one frame later.
+    let again = known.with("again");
+    let claimed = ctx.data_mut(|d| d.remove_temp::<()>(again)).is_some();
+    if wanted.is_some() {
+        ctx.data_mut(|d| d.insert_temp(again, ()));
+        ctx.request_repaint();
+    }
+    let orphan = enabled && lost_focus(&ctx, known.with("focused"));
+    let mut clicked = None;
     ui.push_id(salt, |ui| {
         ui.horizontal_wrapped(|ui| {
-            for tab in tabs {
+            for (i, tab) in tabs.iter().enumerate() {
                 let label = signal_label(tab.label.get(l), tab.signal);
-                let button = Button::selectable(tab.id == current, label);
-                if ui.add_enabled(enabled, button).clicked() && tab.id != current {
-                    picked = Some(tab.id);
+                // Only the active tab takes the focus.
+                let sense = if i == active {
+                    Sense::click()
+                } else {
+                    Sense::CLICK
+                };
+                let button = Button::selectable(i == active, label).sense(sense);
+                let tab = ui.add_enabled(enabled, button);
+                if tab.clicked() && i != active {
+                    clicked = Some(i);
+                    // This frame still shows the other one as active.
+                    ctx.request_repaint();
+                }
+                if clicked == Some(i) || (i == active && (wanted.is_some() || claimed || orphan)) {
+                    tab.request_focus();
+                }
+                if i == active {
+                    let arrows = EventFilter {
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        ..EventFilter::default()
+                    };
+                    ctx.memory_mut(|m| m.set_focus_lock_filter(tab.id, arrows));
+                }
+                if i == clicked.unwrap_or(active) {
+                    ctx.data_mut(|d| d.insert_temp(known, tab.id));
                 }
             }
         });
     });
-    picked
+    clicked
+        .or(wanted)
+        .map(|i| tabs[i].id)
+        .filter(|id| *id != current)
+}
+
+/// What had the focus is gone (a button that did its work, a window): the arrows would have nothing to start from.
+/// Not after a click, which takes the focus away on purpose.
+fn lost_focus(ctx: &Context, had: Id) -> bool {
+    let focused = ctx.memory(|m| m.focused()).is_some();
+    let clicked = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+    ctx.data_mut(|d| {
+        let before = d.get_temp(had).unwrap_or(false);
+        d.insert_temp(had, focused && !clicked);
+        before && !focused && !clicked
+    })
+}
+
+/// The tab the keys ask for, `at` being shown. Up and down only move the focus.
+fn wanted_by_keys(ctx: &Context, known: Id, at: usize, count: usize) -> Option<usize> {
+    let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+    let moves = |direction| ctx.memory_mut(|m| m.move_focus(direction));
+    // `consume_key` ignores a Shift too many: the longer shortcut first.
+    let previous = pressed(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    if previous {
+        // On a Mac, egui takes it for Shift+Tab.
+        moves(FocusDirection::None);
+    }
+    if ctx.text_edit_focused() || Popup::is_any_open(ctx) {
+        return None;
+    }
+    if previous {
+        return Some((at + count - 1) % count);
+    }
+    if pressed(Modifiers::CTRL, Key::Tab) {
+        return Some((at + 1) % count);
+    }
+    let focused = ctx.memory(|m| m.focused())?;
+    if ctx.data(|d| d.get_temp::<Id>(known)) != Some(focused) {
+        return None;
+    }
+    // egui moves the focus by itself in the frame that follows its arrival, before the filter of `bar` applies: each
+    // arrow says what it does. Next and Previous are carried out when the active tab is drawn.
+    if pressed(Modifiers::NONE, Key::ArrowDown) {
+        moves(FocusDirection::Next);
+    } else if pressed(Modifiers::NONE, Key::ArrowUp) {
+        moves(FocusDirection::Previous);
+    } else if pressed(Modifiers::NONE, Key::ArrowLeft) {
+        moves(FocusDirection::None);
+        return at.checked_sub(1);
+    } else if pressed(Modifiers::NONE, Key::ArrowRight) {
+        moves(FocusDirection::None);
+        return Some(at + 1).filter(|i| *i < count);
+    }
+    None
 }
 
 /// « BIOS ⚠ 2 »; the label alone for 0.
@@ -193,5 +301,19 @@ mod tests {
         assert_eq!(click("BIOS", true), Some(CoresTab::Bios));
         assert_eq!(click("Cores", true), None, "already shown");
         assert_eq!(click("BIOS", false), None);
+    }
+
+    /// Asked to the fonts themselves: a missing glyph shows as an empty square.
+    #[test]
+    fn the_sign_of_a_signal_is_in_the_fonts() {
+        let ctx = Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+        for style in [egui::TextStyle::Button, egui::TextStyle::Small] {
+            let font = style.resolve(&ctx.global_style());
+            for c in signal_label("BIOS", 2).chars() {
+                assert!(ctx.fonts_mut(|f| f.has_glyph(&font, c)), "{c:?}");
+            }
+        }
     }
 }

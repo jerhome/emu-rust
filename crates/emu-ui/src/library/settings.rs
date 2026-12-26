@@ -12,7 +12,7 @@ use super::{Level, LibraryUi, Page, text, weak};
 use crate::config_library::{IgdbConfig, MIN_ARCHIVE_CACHE_MB, ScreenScraperConfig};
 use crate::cores_ui::text::field_label;
 use crate::lang::{self, Message, Tr};
-use crate::ui::tabs::SettingsTab;
+use crate::ui::tabs::{self, SettingsTab, Tab};
 
 const KNOWN_SOURCES: [&str; 3] = ["libretro", "screenscraper", "igdb"];
 
@@ -160,8 +160,18 @@ impl LibraryUi {
         }
     }
 
+    /// Takes the password typed in `field`; no copy is kept.
+    fn take_secret_edit(&mut self, field: SecretField) {
+        let value = std::mem::take(&mut self.settings.secret_buf);
+        *self.secret_mut(field) = Secret::new(value);
+        self.end_secret_edit();
+        self.settings.dirty = true;
+    }
+
     pub(super) fn leave_settings(&mut self) {
         self.end_secret_edit();
+        // Its screen is in one tab, and it turns the row of tabs off.
+        self.cancel_pad_learning();
         if std::mem::take(&mut self.settings.dirty) {
             self.save_config();
         }
@@ -196,6 +206,16 @@ impl LibraryUi {
         };
     }
 
+    /// Something is drawn over the page and has the keyboard.
+    fn window_open(&self) -> bool {
+        self.dialog.is_some()
+            || self.cores.import.is_active()
+            || self.snapshot_busy()
+            || self.preparing()
+            || self.custom_trying()
+            || self.programs_open()
+    }
+
     pub(super) fn settings_page(&mut self, ui: &mut Ui) {
         let l = lang::of(ui.ctx());
         let ctx = ui.ctx().clone();
@@ -221,6 +241,12 @@ impl LibraryUi {
                     .add_enabled(!self.capture, Button::new(text::SAVE.get(l)))
                     .clicked()
                 {
+                    // A password typed but not confirmed, in whatever tab; an empty field removes nothing.
+                    if let Some(field) = self.settings.editing
+                        && !self.settings.secret_buf.is_empty()
+                    {
+                        self.take_secret_edit(field);
+                    }
                     self.settings.dirty = false;
                     self.save_config();
                 }
@@ -237,37 +263,48 @@ impl LibraryUi {
             if self.config.is_locked() {
                 ui.colored_label(super::WARNING, text::LOCKED.get(l));
             }
+            let all = SettingsTab::ALL.map(|id| Tab {
+                id,
+                label: id.label(),
+                signal: 0,
+            });
+            let enabled = !self.window_open() && !self.pad_learning();
+            // What was changed or typed is in `config` and `settings`: nothing to save nor to drop here.
+            if let Some(tab) = tabs::bar(ui, "settings", &all, self.settings.tab, enabled) {
+                self.settings.tab = tab;
+            }
             ui.separator();
             ScrollArea::vertical()
+                .id_salt(self.settings.tab)
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    self.roots_section(ui, &ctx);
-                    ui.separator();
-                    self.dat_section(ui, &ctx);
-                    ui.separator();
-                    self.covers_section(ui);
-                    ui.separator();
-                    self.credentials_section(ui);
-                    ui.separator();
-                    self.gamepad_section(ui);
-                    ui.separator();
-                    self.computers_section(ui);
-                    ui.separator();
-                    self.archive_cache_section(ui);
-                    ui.separator();
-                    self.dos_cache_section(ui);
-                    ui.separator();
-                    self.custom_systems_section(ui, &ctx);
-                    ui.separator();
-                    self.app_section(ui);
+                .show(ui, |ui| match self.settings.tab {
+                    SettingsTab::Games => {
+                        self.roots_section(ui, &ctx);
+                        ui.separator();
+                        self.dat_section(ui, &ctx);
+                    }
+                    SettingsTab::Covers => {
+                        self.covers_section(ui);
+                        ui.separator();
+                        self.credentials_section(ui);
+                    }
+                    SettingsTab::Pads => self.gamepad_section(ui),
+                    SettingsTab::Computers => self.computers_section(ui),
+                    SettingsTab::Storage => {
+                        self.archive_cache_section(ui);
+                        ui.separator();
+                        self.dos_cache_section(ui);
+                    }
+                    SettingsTab::Custom => self.custom_systems_section(ui, &ctx),
+                    SettingsTab::App => self.app_section(ui),
                 });
         });
         if escape {
             if self.cancel_pad_learning() {
                 // Remap cancelled: stay on the page.
-            } else if self.settings.editing.is_some() {
+            } else if self.settings.tab == SettingsTab::Covers && self.settings.editing.is_some() {
                 self.end_secret_edit();
-            } else if self.extracted_discs.refuse() {
+            } else if self.settings.tab == SettingsTab::Storage && self.extracted_discs.refuse() {
                 // The question about the extracted CDs is over: stay on the page.
             } else {
                 self.leave_settings();
@@ -721,10 +758,7 @@ impl LibraryUi {
         });
         match action {
             Some(true) => {
-                let value = std::mem::take(&mut self.settings.secret_buf);
-                *self.secret_mut(field) = Secret::new(value);
-                self.end_secret_edit();
-                self.settings.dirty = true;
+                self.take_secret_edit(field);
             }
             Some(false) => self.end_secret_edit(),
             None => {}

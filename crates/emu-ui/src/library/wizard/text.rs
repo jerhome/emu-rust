@@ -1,6 +1,7 @@
 //! User-facing strings of the first-run wizard.
 
 use crate::lang::{Lang, Tr, plural, tr};
+use crate::library::text::TAB_PADS;
 
 pub const TITLE: Tr = Tr::new("Bienvenue dans emu-rust", "Welcome to emu-rust");
 pub const RELAUNCH: Tr = Tr::new(
@@ -78,9 +79,9 @@ pub fn roms_not_a_folder(l: Lang, path: &str) -> String {
 
 const ROMS_NONE: Tr = Tr::new(
     "Aucun jeu reconnu pour l'instant. Vérifiez le dossier (formats acceptés : voir l'Aide), ou passez : vous \
-     pourrez l'ajouter dans Réglages.",
+     pourrez l'ajouter dans Réglages > Jeux.",
     "No game recognized yet. Check the folder (see Help for the accepted formats), or skip: you can add it later in \
-     Settings.",
+     Settings > Games.",
 );
 
 pub fn roms_found(l: Lang, games: usize, systems: usize) -> String {
@@ -200,14 +201,24 @@ pub fn host_key(l: Lang, key: &str) -> String {
 }
 
 pub const PAD_TITLE: Tr = Tr::new("Manette", "Controller");
-pub const PAD_DISABLED: Tr = Tr::new(
-    "Manettes désactivées : réactivez-les dans Réglages > Manette.",
-    "Controllers are turned off: turn them on in Settings > Controller.",
-);
-pub const PAD_NONE: Tr = Tr::new(
-    "Aucune manette détectée. Branchez-la maintenant, ou configurez-la plus tard dans Réglages > Manette.",
-    "No controller detected. Plug one in now, or set it up later in Settings > Controller.",
-);
+pub fn pad_disabled(l: Lang) -> String {
+    let tab = TAB_PADS.get(l);
+    tr!(
+        l,
+        "Manettes désactivées : réactivez-les dans Réglages > {tab}.",
+        "Controllers are turned off: turn them on in Settings > {tab}."
+    )
+}
+
+pub fn pad_none(l: Lang) -> String {
+    let tab = TAB_PADS.get(l);
+    tr!(
+        l,
+        "Aucune manette détectée. Branchez-la maintenant, ou configurez-la plus tard dans Réglages > {tab}.",
+        "No controller detected. Plug one in now, or set it up later in Settings > {tab}."
+    )
+}
+
 pub const PAD_CONFIGURE: Tr = Tr::new("Configurer", "Set up");
 
 pub fn pad_note(l: Lang) -> String {
