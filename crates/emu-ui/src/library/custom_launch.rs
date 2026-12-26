@@ -25,6 +25,7 @@ use crate::dry_run::{
 };
 use crate::dry_run_log::{DryRunKey, DryRunLog, core_sha256};
 use crate::lang::{self, Message, Tr};
+use crate::ui::tabs::CoresTab;
 
 /// What a dry run came to.
 #[derive(Debug)]
@@ -586,9 +587,10 @@ impl LibraryUi {
         }
     }
 
-    /// « Changer de core »: the cores screen, where « Core utilisé » is chosen per system.
+    /// « Changer de core »: where the core of each system is chosen.
     fn change_core(&mut self) {
-        self.set_page(super::Page::Cores);
+        self.cores.show_tabs();
+        self.open_cores(CoresTab::PerSystem);
         self.set_status(Message::new(text::custom_change_core_hint), Level::Info);
     }
 

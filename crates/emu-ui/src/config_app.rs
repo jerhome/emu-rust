@@ -30,6 +30,9 @@ pub struct UiConfig {
     /// Language of the interface (`"fr"` | `"en"`, ADR 0028). Absent: not chosen yet (`lang::settle_language`).
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub language: Option<Lang>,
+    /// The bottom pane of the library is reduced to one line (8.3).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pane_folded: bool,
     /// Unknown keys, written back unchanged.
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -69,6 +72,17 @@ mod tests {
         assert!(text.contains("[ui]"));
         let back: crate::Config = toml::from_str(&text).unwrap();
         assert!(back.ui.wizard_done);
+    }
+
+    #[test]
+    fn the_folded_pane_is_written_only_when_set() {
+        let mut c = crate::Config::default();
+        c.ui.wizard_done = true;
+        assert!(!toml::to_string(&c).unwrap().contains("pane_folded"));
+        c.ui.pane_folded = true;
+        let text = toml::to_string(&c).unwrap();
+        let back: crate::Config = toml::from_str(&text).unwrap();
+        assert!(back.ui.pane_folded);
     }
 
     #[test]

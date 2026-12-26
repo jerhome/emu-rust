@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What stays on purpose: end of the path, part of the finding, reason.
-const EXCEPTIONS: [(&str, &str, &str); 7] = [
+const EXCEPTIONS: [(&str, &str, &str); 9] = [
     (
         "emu-ui/src/lang.rs",
         "Français",
@@ -17,6 +17,8 @@ const EXCEPTIONS: [(&str, &str, &str); 7] = [
         "Langue / Language",
         "found by whoever reads only one of the two",
     ),
+    ("emu-assets/src/covers.rs", "\"Et\"", LANGUAGE_CODE),
+    ("emu-assets/src/covers.rs", "\"La\"", LANGUAGE_CODE),
     ("emu-ui/src/theme.rs", "\"le\"", ARTICLE),
     ("emu-ui/src/theme.rs", "\"la\"", ARTICLE),
     ("emu-ui/src/theme.rs", "\"les\"", ARTICLE),
@@ -29,6 +31,8 @@ const EXCEPTIONS: [(&str, &str, &str); 7] = [
 ];
 
 const ARTICLE: &str = "an article skipped in the title of a game, never shown";
+
+const LANGUAGE_CODE: &str = "a language code of the No-Intro / Redump file names, never shown";
 
 const WORDS: &str = "le la les des une du et est sur pas pour dans avec sans jeu jeux fichier fichiers dossier aucun \
                      aucune impossible retour manette clavier";

@@ -298,6 +298,15 @@ impl InputBackend for WithPad<'_> {
 /// Mouse wheel: pixels per notch for touchpads reporting pixel deltas.
 const WHEEL_PIXELS_PER_NOTCH: f64 = 40.0;
 
+/// By its extension, one that only a CD has.
+fn is_cd(image: &Path) -> bool {
+    image.extension().is_some_and(|ext| {
+        crate::library::DISC_CONTENTS
+            .iter()
+            .any(|cd| ext.eq_ignore_ascii_case(cd))
+    })
+}
+
 /// Most images listed by « ajouter une image du même dossier ».
 const MAX_ADDABLE: usize = 64;
 
@@ -1654,7 +1663,13 @@ impl App {
     }
 
     fn warn_states_once(&mut self) {
-        if self.emulator.prepared_media().is_some()
+        // Nothing writes to a CD, except DOS: its changed files are outside the state (ADR 0018 §3). `images` has the
+        // disks added from the menu; `work_dir` ignores them, and is `None` for a DOS `.zip`.
+        let dos = self.dos;
+        let may_change = |p: &emu_runtime::PreparedMedia| {
+            dos || p.images.is_empty() || !p.images.iter().all(|i| is_cd(i))
+        };
+        if self.emulator.prepared_media().is_some_and(may_change)
             && !self.emulator.is_unprotected()
             && !std::mem::replace(&mut self.states_warned, true)
         {
@@ -2400,6 +2415,8 @@ impl App {
                     }
                     continue;
                 }
+                // Only the library has tabs, « Infos » and a pane.
+                NavKey::PrevTab | NavKey::NextTab | NavKey::Info | NavKey::Pane => continue,
             };
             if let Some(egui) = &mut self.egui {
                 egui.inject_key(egui_key);
@@ -2760,6 +2777,11 @@ impl ApplicationHandler for App {
             };
             let pressed = key.state == ElementState::Pressed;
             let host_key = self.options.config.hotkeys.host_key;
+            // Whoever this release is for: the press may date from the library or from the menu.
+            let finished = match (&mut self.egui, &self.window) {
+                (Some(egui), Some(w)) => egui.finish_key(w.window(), &event),
+                _ => false,
+            };
             if self.overlay.is_open() && self.computer.is_some() && code == Some(host_key) {
                 // Host key alone closes the menu it opened (its press went to the state machine before).
                 if !pressed && self.overlay.capture().is_none() {
@@ -2784,7 +2806,8 @@ impl ApplicationHandler for App {
                         return;
                     }
                 }
-                if self.overlay.capture().is_none()
+                if !finished
+                    && self.overlay.capture().is_none()
                     && let (Some(egui), Some(w)) = (&mut self.egui, &self.window)
                 {
                     egui.on_window_event(w.window(), &event);
@@ -2807,7 +2830,9 @@ impl ApplicationHandler for App {
                     match outcome {
                         KeyOutcome::Action(action, down) => self.hotkey(event_loop, action, down),
                         KeyOutcome::ToUi => {
-                            if let (Some(egui), Some(w)) = (&mut self.egui, &self.window) {
+                            if !finished
+                                && let (Some(egui), Some(w)) = (&mut self.egui, &self.window)
+                            {
                                 egui.on_window_event(w.window(), &event);
                             }
                             self.request_redraw();

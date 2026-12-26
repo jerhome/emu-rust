@@ -303,9 +303,6 @@ pub(super) struct State {
     publish_due: bool,
     after: Vec<AfterPublish>,
     pub(super) edit: Option<Edit>,
-    /// A capture (`--screen custom-settings`) keeps the page scrolled to this section (the layout settles over its
-    /// few frames).
-    pub(super) scroll_here: bool,
 }
 
 enum Action {
@@ -1188,9 +1185,6 @@ impl LibraryUi {
             action = Some(Action::OpenFolder);
         }
         self.edit_form(ui, ctx);
-        if self.custom_systems.scroll_here {
-            ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
-        }
         match action {
             Some(Action::Switch(id)) => self.start_switch(ctx, &id),
             Some(Action::RemoveAndEnd(id)) => self.remove_and_end_switch(ctx, &id),

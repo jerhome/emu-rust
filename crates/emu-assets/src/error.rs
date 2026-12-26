@@ -32,10 +32,14 @@ pub enum AssetError {
     /// `CoverChain`: no source could be asked (none configured, or all refused their credentials).
     #[error("no cover source available")]
     NoSource,
-    /// A cover source answered only 404 (no success) many times in a row: judged down for the session. The
-    /// result is inconclusive (nothing must be recorded as « absent »); no URL.
+    /// A cover source answered only 404 many times in a row, witness covers included: judged down for the session.
+    /// The result is inconclusive (nothing must be recorded as "absent"); no URL.
     #[error("cover source broken")]
     SourceBroken,
+    /// Nothing was proven about a cover (witness cover unreadable, search time spent): nothing must be recorded as
+    /// "absent", and it says nothing against the source.
+    #[error("cover search not concluded")]
+    Inconclusive,
     #[error("{path}: {source}")]
     Io {
         path: PathBuf,

@@ -4,7 +4,8 @@ Statut : accepté (2026-11-20) avec les défauts recommandés de `docs/design/ph
 livraison : 2.1** (décision de l'utilisateur du 2026-11-21 : T2 à T7 juste après la 2.0 ; T0 et T1 sont faits).
 **Amendée le 2026-11-21** (section « Amendement 2026-11-21 » en fin de document) : champ `analog = true` de
 `cores.toml`, raccourcis manette du mode ordinateur, colonne GBA du mapping. **Amendement 2026-11-23 (7.2, accepté)** : manettes non
-reconnues ou mal mappées, apprentissage par GUID (remplace le point 5 « ignorée avec un `warn!` »). Précise ADR 0003 (« backend SDL3
+reconnues ou mal mappées, apprentissage par GUID (remplace le point 5 « ignorée avec un `warn!` »).
+**Amendement 2026-12-26 (8.3, accepté)** : onglets, Infos et volet à la manette, hors d'une partie. Précise ADR 0003 (« backend SDL3
 candidat, à confirmer par une ADR dédiée »). Conception détaillée et découpage : `docs/design/phase6-manette.md`.
 
 ## Contexte
@@ -259,3 +260,23 @@ SNES (DragonRise 0079:0011 et similaires), souvent absents de la base SDL embarq
 **Non vérifié** (sources gilrs absentes du registre local, aucun téléchargement) : présence de 0079:0011, 0810:e501,
 081f:e401, 12bd:d015 dans la base embarquée par plateforme ; forme exacte des événements d'un pad non mappé et du hat
 sous macOS / Windows. À contrôler par `qa-systems` (tâche Q1) et à l'essai ; la décision ne dépend pas du résultat.
+
+## Amendement 2026-12-26 — onglets, Infos et volet à la manette (8.3, statut : accepté par l'utilisateur)
+
+Décisions : `docs/specs/v8.3-confort-grill.md` (Q11, Q12). Contrat : `docs/design/v8.3-ecrans.md`.
+
+1. **Hors d'une partie**, quatre boutons s'ajoutent à la croix, à Croix et à Rond :
+
+   | Bouton | Action | Écran |
+   | --- | --- | --- |
+   | L1 / R1 | Onglet précédent / suivant | Réglages, Cores |
+   | Triangle | Infos du jeu choisi | Bibliothèque |
+   | Carré | Replier / déplier le volet | Bibliothèque |
+
+2. Ils passent par `NavKey` et injectent les touches du clavier (Ctrl+Maj+Tab, Ctrl+Tab, I, V). Une pression donne une
+   action, sans répétition.
+3. Ils sont sans effet pendant une saisie, sous une fenêtre ou un menu ouvert, et pendant l'apprentissage d'une manette.
+4. **En jeu, rien ne change**, menu compris : ces boutons vont au core, et PS + L1, R1, Triangle ou Carré gardent leurs
+   raccourcis.
+5. **Manette sans ces boutons** : tout reste accessible par la croix (barre d'onglets, bouton du volet, bouton
+   « Infos »). Haut depuis la première rangée de la grille mène à la barre du haut, Bas en revient.

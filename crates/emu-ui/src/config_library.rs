@@ -7,7 +7,7 @@ use emu_assets::Secret;
 use serde::{Deserialize, Serialize};
 
 /// Current purge generation: a config below it (a missing field reads 0) is purged once at start.
-pub const COVERS_MISSING_RESET: u32 = 2;
+pub const COVERS_MISSING_RESET: u32 = 3;
 
 /// `[library] archive_cache_mb` when absent.
 pub const DEFAULT_ARCHIVE_CACHE_MB: u64 = 2000;
@@ -22,7 +22,7 @@ pub struct LibraryConfig {
     /// Incremental scan when the library screen opens.
     pub scan_on_start: bool,
     /// One-shot purge generation of the `Missing` cover records (2: records written by sources that
-    /// answered 404 for everything are forgotten).
+    /// answered 404 for everything are forgotten; 3: records written before the search by fallback names are too).
     pub covers_missing_reset: u32,
     /// File names (with extension) of `megacd` games marked « CD 32X » by hand (ADR 0024 §2); compared in
     /// Unicode lower case on both sides.

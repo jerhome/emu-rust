@@ -157,6 +157,14 @@ pub enum NavKey {
     Activate,
     /// Circle (East): back / close.
     Back,
+    /// L1: previous tab.
+    PrevTab,
+    /// R1: next tab.
+    NextTab,
+    /// Triangle (North): « Infos » of the selected game.
+    Info,
+    /// Square (West): folds or unfolds the bottom pane of the library.
+    Pane,
 }
 
 impl NavKey {
@@ -172,6 +180,10 @@ impl NavKey {
             PadButton::DPadRight => Some(Self::Right),
             PadButton::South => Some(Self::Activate),
             PadButton::East => Some(Self::Back),
+            PadButton::L1 => Some(Self::PrevTab),
+            PadButton::R1 => Some(Self::NextTab),
+            PadButton::North => Some(Self::Info),
+            PadButton::West => Some(Self::Pane),
             _ => None,
         }
     }
@@ -296,6 +308,8 @@ pub struct GamepadInput<S: GamepadSource> {
     fresh_dir: Option<NavKey>,
     /// Direction being repeated and when its next repeat is due.
     repeat: Option<(NavKey, Instant)>,
+    /// The last `pump_at` gave a repeat.
+    nav_is_repeat: bool,
     /// Remap screen: the next pressed button is reported by `take_learned` instead of being acted on.
     learning: bool,
     learned: Option<PadButton>,
@@ -327,6 +341,7 @@ impl<S: GamepadSource> GamepadInput<S> {
             nav: Vec::new(),
             fresh_dir: None,
             repeat: None,
+            nav_is_repeat: false,
             learning: false,
             learned: None,
             ui_capture: false,
@@ -481,6 +496,7 @@ impl<S: GamepadSource> GamepadInput<S> {
         let mut events = std::mem::take(&mut self.scratch);
         events.clear();
         self.source.poll_events(&mut events);
+        self.nav_is_repeat = false;
         if self.settings.enabled {
             for event in events.drain(..) {
                 self.handle(event);
@@ -518,6 +534,7 @@ impl<S: GamepadSource> GamepadInput<S> {
                 self.repeat = None;
             } else if now >= due {
                 self.nav.push(key);
+                self.nav_is_repeat = true;
                 self.repeat = Some((key, now + REPEAT_INTERVAL));
             }
         }
@@ -544,7 +561,7 @@ impl<S: GamepadSource> GamepadInput<S> {
     }
 
     /// While `true` (menu or virtual keyboard open), no pad button reaches the core; presses of the D-pad, the
-    /// left stick, Cross and Circle become `NavKey`s (`take_nav`). Hotkeys keep working.
+    /// left stick, Cross, Circle, Square, Triangle, L1 and R1 become `NavKey`s (`take_nav`). Hotkeys keep working.
     pub fn set_ui_capture(&mut self, capture: bool) {
         if capture != self.ui_capture {
             self.ui_capture = capture;
@@ -557,6 +574,11 @@ impl<S: GamepadSource> GamepadInput<S> {
     /// Navigation presses since the last call (empty unless `set_ui_capture(true)`).
     pub fn take_nav(&mut self) -> Vec<NavKey> {
         std::mem::take(&mut self.nav)
+    }
+
+    /// The direction given by the last `pump` is a repeat (held), not a new press.
+    pub fn nav_is_repeat(&self) -> bool {
+        self.nav_is_repeat
     }
 
     /// Replaces the button map (new game launched, or remap screen).
@@ -1466,6 +1488,48 @@ mod tests {
     }
 
     #[test]
+    fn tabs_infos_and_pane_are_sent_once_and_never_as_shortcuts() {
+        let t0 = Instant::now();
+        let buttons = [
+            PadButton::L1,
+            PadButton::R1,
+            PadButton::North,
+            PadButton::West,
+        ];
+        let press = |on| buttons.map(|b| btn(A, b, on)).to_vec();
+        let mut with_ps = vec![btn(A, PadButton::Mode, true)];
+        with_ps.extend(press(true));
+        let mut i = nav_input(vec![
+            vec![connected(A, "g")],
+            press(true),
+            vec![],
+            press(false),
+            with_ps,
+        ]);
+        i.pump_at(t0);
+        i.pump_at(t0);
+        assert_eq!(
+            i.take_nav(),
+            [NavKey::PrevTab, NavKey::NextTab, NavKey::Info, NavKey::Pane]
+        );
+        i.pump_at(t0 + REPEAT_DELAY * 2);
+        assert!(i.take_nav().is_empty(), "held: no repeat");
+        i.pump_at(t0 + REPEAT_DELAY * 3);
+        assert!(i.take_hotkeys().is_empty());
+        i.pump_at(t0 + REPEAT_DELAY * 4);
+        assert!(i.take_nav().is_empty(), "PS held: shortcuts of the game");
+        assert_eq!(
+            i.take_hotkeys(),
+            [
+                HotkeyAction::LoadState,
+                HotkeyAction::SaveState,
+                HotkeyAction::ToggleFullscreen,
+                HotkeyAction::Reset
+            ]
+        );
+    }
+
+    #[test]
     fn navigation_is_off_without_ui_capture() {
         let mut i = input(
             PadStyle::Nes,
@@ -1534,10 +1598,12 @@ mod tests {
             vec![],
         ]);
         i.pump_at(t0);
+        assert!(!i.nav_is_repeat(), "a new press");
         assert_eq!(i.take_nav(), vec![NavKey::Down]);
         i.pump_at(t0 + REPEAT_DELAY - Duration::from_millis(1));
         assert!(i.take_nav().is_empty());
         i.pump_at(t0 + REPEAT_DELAY);
+        assert!(i.nav_is_repeat());
         assert_eq!(i.take_nav(), vec![NavKey::Down]);
         i.pump_at(t0 + REPEAT_DELAY + REPEAT_INTERVAL - Duration::from_millis(1));
         assert!(i.take_nav().is_empty());
@@ -1545,6 +1611,7 @@ mod tests {
         assert_eq!(i.take_nav(), vec![NavKey::Down]);
         // Released: nothing more, however late.
         i.pump_at(t0 + Duration::from_secs(5));
+        assert!(!i.nav_is_repeat());
         assert!(i.take_nav().is_empty());
         i.pump_at(t0 + Duration::from_secs(6));
         assert!(i.take_nav().is_empty());
@@ -1597,6 +1664,18 @@ mod tests {
         assert_eq!(i.take_learned(), Some(PadButton::R2));
         i.set_learning(false);
         assert_eq!(i.take_learned(), None);
+    }
+
+    #[test]
+    fn a_tab_button_pressed_to_be_learned_is_not_sent() {
+        for learned in [PadButton::L1, PadButton::R1] {
+            let mut i = nav_input(vec![vec![connected(A, "g")], vec![btn(A, learned, true)]]);
+            i.pump();
+            i.set_learning(true);
+            i.pump();
+            assert_eq!(i.take_learned(), Some(learned));
+            assert!(i.take_nav().is_empty());
+        }
     }
 
     #[test]

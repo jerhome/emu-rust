@@ -175,7 +175,7 @@ impl Harness {
         out
     }
 
-    /// One frame and the texts it shows, with their place. The screen is tall enough for the whole settings page: what
+    /// One frame and the texts it shows, with their place. The screen is tall enough for a whole tab of the settings: what
     /// is scrolled out of view is not drawn.
     fn texts(&mut self, events: Vec<Event>) -> Vec<(String, egui::Rect)> {
         fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
@@ -447,13 +447,12 @@ fn secrets_are_never_prefilled_nor_drawn() {
             .screenscraper
             .get_or_insert_with(Default::default);
     ss.password = Secret::new("hunter2-ui");
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::Covers);
     h.ui.settings.editing = None;
     let raw = RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
-            // Tall enough for the whole settings page: rows scrolled out of view are not drawn, and the page
-            // grows with the catalog (10 systems since Mega CD and the Amiga).
+            // Tall enough for the whole tab: rows scrolled out of view are not drawn.
             egui::vec2(1280.0, 2400.0),
         )),
         ..RawInput::default()
@@ -692,7 +691,7 @@ fn captures_never_record_history() {
 #[test]
 fn secret_input_state_is_wiped_after_validation() {
     let mut h = harness(true);
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::Covers);
     h.frame(Vec::new());
     let id = settings::secret_edit_id(SecretField::IgdbSecret);
     h.ctx.data_mut(|d| {
@@ -2053,7 +2052,7 @@ fn three_hundred_definitions_make_one_line_and_a_folded_list_of_forty_four_names
         "45 définitions ignorées au-delà de 256"
     );
     // The page draws without panicking, the list folded.
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::Custom);
     h.frame(Vec::new());
 }
 
@@ -2069,7 +2068,7 @@ fn the_settings_open_with_a_system_in_error_and_a_retired_one() {
         bare_definition("old"),
     )
     .unwrap();
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::Custom);
     for _ in 0..3 {
         h.frame(Vec::new());
     }
@@ -2087,7 +2086,7 @@ fn editing_a_definition_validates_it_before_writing_and_asks_for_the_publication
     std::fs::write(dir.join("fine.toml"), bare_definition("fine")).unwrap();
     h.ui.refresh_custom_systems();
     // The catalog of this test is the official one: `fine` is not published, so the edit works on the view.
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::Custom);
     h.ui.open_edit("fine");
     // The form draws (focus on the name, then free).
     h.frame(Vec::new());
@@ -2128,7 +2127,7 @@ fn a_form_saved_after_its_system_was_deleted_writes_nothing() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("fine.toml"), bare_definition("fine")).unwrap();
     h.ui.refresh_custom_systems();
-    h.ui.set_page(Page::Settings);
+    h.ui.open_settings(SettingsTab::Custom);
     h.ui.open_edit("fine");
     // The system is deleted while the form is open (the end of a search of the form would save it again).
     emu_library::retire_custom(&dir, "fine", emu_library::Retirement::Removed, 5).unwrap();
@@ -2443,8 +2442,11 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
 mod archived_disc;
 #[cfg(unix)]
 mod e2e;
+mod home_screen;
+mod infos;
 mod language;
 mod prepare;
+mod tabs;
 mod tidy_7z;
 
 // ---- « Fichiers d'origine » banner of an Amiga game (#21) ---------------------------------------------------

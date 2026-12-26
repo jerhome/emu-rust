@@ -13,7 +13,7 @@ use winit::window::{WindowAttributes, WindowId};
 
 use super::{CoresEvent, CoresUi};
 use crate::egui_layer::EguiLayer;
-use crate::{LibraryOptions, UiError};
+use crate::{LibraryOptions, LibraryScreen, UiError};
 
 const CAPTURE_PASSES: u32 = 4;
 const IDLE_POLL: Duration = Duration::from_millis(100);
@@ -30,7 +30,10 @@ struct CaptureApp {
 }
 
 pub(crate) fn run_capture(options: LibraryOptions) -> Result<(), UiError> {
-    let cores = CoresUi::open(&options.dirs, &options.config);
+    let mut cores = CoresUi::open(&options.dirs, &options.config);
+    if let Some(LibraryScreen::CoresTab(tab)) = options.screen {
+        cores.tab = tab;
+    }
     let event_loop = EventLoop::new().map_err(|e| UiError::EventLoop(e.to_string()))?;
     let mut app = CaptureApp {
         egui: None,

@@ -13,8 +13,11 @@ mod firmware_banner;
 pub(crate) mod firmware_gate;
 mod grid;
 mod home;
+mod home_text;
 mod host;
+mod infos;
 mod pad_settings;
+mod pane;
 mod prepare;
 mod settings;
 #[doc(hidden)]
@@ -40,6 +43,7 @@ use emu_runtime::ContentSpec;
 
 use self::covers::{CoverProvider, Covers, Placeholder};
 pub(crate) use self::host::run;
+pub(crate) use self::prepare::DISC_CONTENTS;
 pub(crate) use self::worker::decode_gate;
 use self::worker::{DatDownloadTask, DatProgress, DatTask, Notify, ScanTask};
 use crate::GameContent;
@@ -55,6 +59,7 @@ use crate::launch_firmware::{
 use crate::launch_prepare::{PreparedGame, Preparer};
 use crate::platform::{FolderOutcome, FolderPlan, plan_open_folder, spawn_open_folder};
 use crate::ui::footer::FooterAction;
+use crate::ui::tabs::{CoresTab, SettingsTab};
 
 const WARNING: Color32 = crate::theme::WARN;
 const ERROR: Color32 = crate::theme::ERROR;
@@ -174,6 +179,8 @@ enum Dialog {
     Custom(custom_launch::CustomDialog),
     /// Confirmations of the custom systems (delete, forget) and the notice of an addition.
     CustomSystems(custom_systems::Confirm),
+    /// « Infos » of the selected game.
+    Infos(Box<infos::Infos>),
 }
 
 /// Files the last scan could not read, ready to show.
@@ -268,6 +275,10 @@ enum Level {
 enum Focus {
     Grid,
     Search,
+    /// The button of the current view, in the top bar.
+    Bar,
+    /// The button that folds the bottom pane.
+    Pane,
 }
 
 pub(crate) struct LibraryUi {
@@ -298,6 +309,16 @@ pub(crate) struct LibraryUi {
     grid_offset: f32,
     grid_height: f32,
     focus: Option<Focus>,
+    /// Button of the empty grid that has the focus.
+    empty_focus: Option<egui::Id>,
+    /// The arrows of the next frame come from a direction held on the pad.
+    nav_repeat: bool,
+    /// What had the keyboard at the end of the last frame.
+    focused: Option<egui::Id>,
+    /// Entries of the menu of a card, at the last frame; empty: none is open.
+    card_menu: Vec<egui::Id>,
+    /// The « Ordinateurs » menu was open at the last frame.
+    computers_open: bool,
     scroll_to_selected: bool,
     scan: Option<ScanTask>,
     scan_progress: Option<ScanProgress>,
@@ -369,8 +390,9 @@ fn now_unix() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// Forgets the `Missing` cover records once per purge generation (records written while a source was
-/// answering 404 for everything). The new generation is saved only after the purge succeeded.
+/// Forgets the `Missing` cover records once per purge generation (2: records written while a source was
+/// answering 404 for everything; 3: records written before the search by fallback names). The new generation is saved
+/// only after the purge succeeded.
 pub(crate) fn purge_missing_covers_once(db: &mut Library, config: &mut Config, path: &Path) {
     if config.library.covers_missing_reset >= COVERS_MISSING_RESET {
         return;
@@ -450,6 +472,11 @@ impl LibraryUi {
             grid_offset: 0.0,
             grid_height: 0.0,
             focus: Some(Focus::Grid),
+            empty_focus: None,
+            nav_repeat: false,
+            focused: None,
+            card_menu: Vec::new(),
+            computers_open: false,
             scroll_to_selected: false,
             scan: None,
             scan_progress: None,
@@ -519,6 +546,18 @@ impl LibraryUi {
         if page == Page::Home {
             self.focus = Some(Focus::Grid);
         }
+    }
+
+    /// `set_page(Page::Settings)` keeps the last tab.
+    pub(crate) fn open_settings(&mut self, tab: SettingsTab) {
+        self.settings.tab = tab;
+        self.set_page(Page::Settings);
+    }
+
+    /// `set_page(Page::Cores)` keeps the last tab.
+    pub(crate) fn open_cores(&mut self, tab: CoresTab) {
+        self.cores.tab = tab;
+        self.set_page(Page::Cores);
     }
 
     /// Opens the manual at the section named by `section` (anchor or number; `None`: start).
@@ -1394,7 +1433,7 @@ impl LibraryUi {
         }
     }
 
-    /// « Core utilisé » changed on the cores screen: `[cores.preferred]` written (the built-in first core is the
+    /// « Core par système » changed on the cores screen: `[cores.preferred]` written (the built-in first core is the
     /// default and is not written).
     fn prefer_core(&mut self, system_db: &str, core: CoreId) {
         let Some(info) = emu_library::systems()
@@ -1422,6 +1461,10 @@ impl LibraryUi {
 
     /// An install requested by a launch dialog finished: relaunch that game (success) or forget it.
     fn relaunch_after_install(&mut self) {
+        // The player reads « Infos »: the end of the install waits, and the game starts when the window closes.
+        if matches!(self.dialog, Some(Dialog::Infos(_))) {
+            return;
+        }
         for (core, ok) in self.cores.take_completed() {
             let Some((wanted, game_id)) = self.awaiting_core.clone() else {
                 continue;
@@ -1546,9 +1589,16 @@ impl LibraryUi {
 
     // ---- drawing -------------------------------------------------------------------------------------------
 
+    /// Host -> page: the navigation keys given to the next frame are repeats of a direction held on the pad. egui cannot
+    /// tell: each comes with its release.
+    pub(crate) fn set_nav_repeat(&mut self, repeat: bool) {
+        self.nav_repeat = repeat;
+    }
+
     /// One frame of the library; returns what the host must do.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Vec<LibraryEvent> {
         let ctx = ui.ctx().clone();
+        self.drop_held_keys(&ctx);
         lang::set(&ctx, self.config.language());
         if std::mem::take(&mut self.scan_on_open) {
             self.start_scan(&ctx);
@@ -1644,13 +1694,41 @@ impl LibraryUi {
         self.gate_custom_launches();
         self.gate_prepared_launches(&ctx);
         self.hold_launches_of_unread_config();
+        self.nav_repeat = false;
+        self.focused = ctx.memory(|m| m.focused());
         std::mem::take(&mut self.events)
     }
 
-    fn status_line(&self, ui: &mut Ui) {
+    /// Enter, Space and Escape act once for each press, on every page and window: held, they would act on what the first
+    /// press opened or uncovered.
+    fn drop_held_keys(&self, ctx: &egui::Context) {
+        let mut escape = false;
+        ctx.input_mut(|i| {
+            i.events.retain(|event| match event {
+                egui::Event::Key {
+                    key: key @ (Key::Enter | Key::Space | Key::Escape),
+                    pressed: true,
+                    repeat: true,
+                    ..
+                } => {
+                    escape |= *key == Key::Escape;
+                    false
+                }
+                _ => true,
+            });
+        });
+        // egui took the focus away before the page could see the key.
+        if escape && let Some(id) = self.focused {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+    }
+
+    /// Returns its « Copier » buttons, for the pages where the arrows go from button to button.
+    fn status_line(&self, ui: &mut Ui) -> Vec<egui::Response> {
         let l = lang::of(ui.ctx());
+        let mut buttons = Vec::new();
         if let Some(b) = &self.db_banner {
-            crate::copyable::message(ui, WARNING, b.shown(l));
+            buttons.extend(copyable_line(ui, WARNING, b.shown(l)));
         }
         if let Some(p) = &self.dat_progress {
             ui.label(text::dat_downloading(l, &p.system, p.done, p.total));
@@ -1680,9 +1758,10 @@ impl LibraryUi {
                         .selectable(true),
                 );
             } else {
-                crate::copyable::message(ui, color, msg);
+                buttons.extend(copyable_line(ui, color, msg));
             }
         }
+        buttons
     }
 
     /// Free BIOS installs that finished (cores screen or launch dialog): variant remembered, game launched.
@@ -1813,6 +1892,9 @@ impl LibraryUi {
         if matches!(self.dialog, Some(Dialog::CustomSystems(_))) {
             return self.custom_systems_dialog(ctx);
         }
+        if matches!(self.dialog, Some(Dialog::Infos(_))) {
+            return self.infos_dialog(ctx);
+        }
         if matches!(
             self.dialog,
             Some(
@@ -1875,6 +1957,7 @@ impl LibraryUi {
                 | Dialog::Firmware3 { .. }
                 | Dialog::Custom(_)
                 | Dialog::CustomSystems(_)
+                | Dialog::Infos(_)
                 | Dialog::ChooseFolder(_)
                 | Dialog::FolderPath { .. }
                 | Dialog::Unclassified(_)
@@ -1918,6 +2001,7 @@ impl LibraryUi {
                     | Dialog::Firmware3 { .. }
                     | Dialog::Custom(_)
                     | Dialog::CustomSystems(_)
+                    | Dialog::Infos(_)
                     | Dialog::ChooseFolder(_)
                     | Dialog::FolderPath { .. }
                     | Dialog::Unclassified(_)
@@ -1961,7 +2045,8 @@ impl LibraryUi {
             (Choice::Install(core, game), _) => {
                 self.awaiting_core = Some((core.clone(), game));
                 self.cores.request_install(core, ctx);
-                self.set_page(Page::Cores);
+                // The tab where the install shows.
+                self.open_cores(CoresTab::Cores);
             }
             (Choice::DownloadDat, _) => self.start_dat_download(ctx),
             (Choice::Launch, Some(Dialog::Firmware { request, .. })) => {
@@ -2336,6 +2421,17 @@ fn firmware_info(
 
 fn firmware_names(list: &[FirmwareStatus]) -> Vec<String> {
     list.iter().map(|f| f.spec.path.clone()).collect()
+}
+
+/// `copyable::message`, with the response of its « Copier » button: the next widget after the text.
+fn copyable_line(ui: &mut Ui, color: egui::Color32, msg: &str) -> Option<egui::Response> {
+    ui.horizontal_wrapped(|ui| {
+        ui.add(egui::Label::new(egui::RichText::new(msg).color(color)).selectable(true));
+        let button = ui.next_auto_id();
+        crate::copyable::copy_button(ui, msg);
+        ui.ctx().read_response(button)
+    })
+    .inner
 }
 
 /// Small coloured label used by both pages.

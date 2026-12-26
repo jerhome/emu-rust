@@ -2,6 +2,54 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.3.0-rc.1] - 2026-12-26
+
+Confort au quotidien (#24) : jaquettes (#29) et écrans (#30). La base de la bibliothèque reste au schéma v8 (aucune
+migration).
+
+### Ajouté
+
+- **Jaquettes, noms de secours** : un jeu sans jaquette sous son nom complet est cherché sans les langues, puis sans la
+  révision, jamais sous une autre région.
+- **Jaquette témoin** : après 8 absences de suite, emu-rust demande une jaquette dont l'existence est connue, pour
+  savoir si les absences sont vraies ou si la source est en panne.
+- **Onglets** : sept dans les Réglages (Jeux, Jaquettes, Manettes, Ordinateurs, Stockage, Systèmes non testés,
+  Application), trois dans l'écran Cores (Cores, Core par système, BIOS). Le dernier onglet utilisé est retenu jusqu'à
+  la fermeture.
+- **Signaux** : « BIOS ⚠ 2 » quand des BIOS obligatoires manquent à des cores installés (ils sont listés en haut de
+  l'onglet, avec « Importer… ») ; « Core par système ⚠ 1 » quand un core plus adapté à l'ordinateur est conseillé.
+- **Volet du bas repliable** : une seule ligne, avec ce qui est en cours et un signal cliquable s'il y a quelque chose
+  à voir (erreur, BIOS manquant, bascule en attente, fichiers non lus, manette non reconnue).
+- **Infos sur un jeu** : titre, système, core utilisé, façon dont il a été reconnu, région, marque CD 32X et fichiers ;
+  le texte se copie, et le dossier s'ouvre (sauf sous Docker).
+- **Clavier et manette** : Ctrl+Tab et Ctrl+Maj+Tab ou L1 et R1 changent d'onglet, I ou Triangle ouvre Infos, V ou
+  Carré replie le volet. Depuis la première rangée de jeux, Haut mène à la barre du haut.
+
+### Modifié
+
+- **Barre du haut** sur une ligne à 1280 px : les quatre machines à démarrer sans jeu sont dans le menu
+  « Ordinateurs », et des libellés sont plus courts (« Récents », « Tri : récents », « Dossier des ROMs »).
+- Les messages qui renvoient aux Réglages ou à l'écran Cores nomment l'onglet.
+- Les jaquettes notées « absentes » avant la mise à jour sont recherchées une fois de plus. La condition sur trois
+  systèmes avant de juger une source en panne disparaît.
+
+### Corrigé
+
+- L'avertissement « disquettes » ne s'affiche plus pour un jeu sur CD.
+- Réglages : un mot de passe des jaquettes tapé mais non validé est gardé par « Enregistrer ».
+- Écran Cores : « Oui, remplacer » un BIOS est accessible sans souris.
+- Ouvrir un dossier ouvre toujours un dossier, jamais un programme voisin qui porte le même nom (`DOOM.EXE` à côté de
+  `DOOM`). Sous macOS, un dossier qui peut être un paquet (`DOOM.app`) n'est pas lancé : son dossier parent est ouvert.
+- Bibliothèque : Entrée, Espace et Échap n'agissent qu'une fois par pression, même maintenus.
+
+### Limites connues
+
+- À la manette, la colonne des systèmes et les boutons du pied de page ne s'atteignent pas depuis la grille.
+- Quitter les Réglages perd un apprentissage de manette non enregistré.
+- Un jeu en plusieurs CD `.bin`, `.img` ou `.ccd` avertit encore pour les disquettes.
+- Quelques lignes techniques du Journal (préparation d'un jeu, disquettes) contiennent encore un chemin complet : à relire
+  avant de le partager.
+
 ## [8.2.0] - 2026-12-26
 
 Interface en français et en anglais (États-Unis) (#23). Pas d'essai réel avant la publication (décision de

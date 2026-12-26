@@ -35,11 +35,15 @@ pub(crate) use self::launch::{
     CustomLaunchState, CustomStep, GameNeeds, LaunchCheck, choose_game_core, custom_launch_steps,
     hardware_check, plan_launch, release, without_ignored,
 };
-use self::rows::{Checks, CoreRow, CoreState, RowFilter, Scope, recommended_missing, rows};
+use self::rows::{
+    Checks, CoreRow, CoreState, MissingBios, RowFilter, Scope, better_core_systems,
+    ignored_firmware, missing_bios, recommended_missing, rows,
+};
 use crate::Config;
 use crate::config::DataDirs;
 use crate::config_library::CoresConfig;
 use crate::lang::{self, Lang, Message, Tr};
+use crate::ui::tabs::{self, CoresTab, Tab};
 use crate::ui::text::sanitize_core_text;
 
 /// Core zips are large: the default 60 s of cover downloads is too short.
@@ -108,7 +112,7 @@ const JIFFYDOS_OPTION: &str = "vice_jiffydos";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CoresEvent {
     Back,
-    /// « Core utilisé » of a system (libretro database name) changed: `[cores.preferred]` to write.
+    /// The core of a system (libretro database name) changed: `[cores.preferred]` to write.
     PreferCore {
         system: String,
         core: CoreId,
@@ -126,6 +130,10 @@ struct Snapshot {
     infos: BTreeMap<CoreId, CoreInfo>,
     catalog: Option<RemoteCatalog>,
     checks: Checks,
+    /// Signal of the « BIOS » tab.
+    missing_bios: Vec<MissingBios>,
+    /// Signal of « Core par système »: libretro database names.
+    better_cores: Vec<String>,
 }
 
 struct Running {
@@ -203,8 +211,12 @@ pub(crate) struct CoresUi {
     /// A dialog of the host is open over this screen: Échap belongs to it.
     modal_open: bool,
     in_use: Option<CoreId>,
+    /// Where the cores run (tests: another one).
+    platform: Option<Platform>,
     focus_first: bool,
     focus_confirm: bool,
+    /// Tab shown; kept while the program runs.
+    pub(crate) tab: CoresTab,
     /// Free BIOS section (EmuTOS).
     pub(crate) bios: BiosUi,
     /// « Importer un BIOS… » dialog; drawn by the library over any page.
@@ -270,19 +282,27 @@ impl CoresUi {
             detail_note: None,
             modal_open: false,
             in_use: None,
+            platform: crate::platform::current_platform(),
             focus_first: true,
             focus_confirm: false,
+            tab: CoresTab::default(),
             bios: BiosUi::new(None, None),
             import: ImportUi::new(system_dir_for_import, manager_for_import, lang),
             add: add::AddUi::default(),
         }
     }
 
-    /// `[cores.preferred]` changed (« Core utilisé »).
+    /// `[cores.preferred]` changed (« Core par système »).
     pub(crate) fn set_preferences(&mut self, config: &CoresConfig) {
         self.prefs = preferences(config);
         self.preferred.clone_from(&config.preferred);
         self.dirty = true;
+    }
+
+    /// Before a link to a tab: closes what replaces the tabs. A system being added is kept: its choices would be lost.
+    pub(crate) fn show_tabs(&mut self) {
+        self.detail = None;
+        self.close_add_list();
     }
 
     /// The core being played (its actions are disabled), `None` back in the library.
@@ -569,7 +589,10 @@ impl CoresUi {
             &self.system_dir,
         );
         checks.ps1 = crate::ps1_bios::scan(&self.system_dir);
+        let ignored = ignored_firmware(&self.prefs, emu_library::catalog().customs());
         self.snapshot = Some(Snapshot {
+            missing_bios: missing_bios(&self.prefs, &installed, &checks, &ignored),
+            better_cores: better_core_systems(&self.prefs, &installed, self.platform),
             installed,
             infos,
             catalog: manager.catalog(),
@@ -616,6 +639,8 @@ impl CoresUi {
         self.poll(&ctx);
         if self.dirty {
             self.rebuild_snapshot();
+            // The focus of a button that is gone moves in the next frame.
+            ctx.request_repaint();
         }
         let mut event = None;
         let escape = !self.modal_open
@@ -635,6 +660,12 @@ impl CoresUi {
             }
             return event;
         }
+        // Before the content, which takes all the height left.
+        egui::Panel::bottom("cores-hint")
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
+            });
         self.header(ui, &ctx, &mut event);
 
         if let Some(id) = self.detail.clone() {
@@ -649,30 +680,103 @@ impl CoresUi {
         } else if self.add_open() {
             self.add_view(ui, escape);
         } else {
-            if escape && self.confirm_remove.is_some() {
+            let confirming = self.tab == CoresTab::Cores && self.confirm_remove.is_some();
+            if escape && confirming {
                 self.confirm_remove = None;
             } else if escape {
                 event = Some(CoresEvent::Back);
             }
-            self.bios.show(ui, &ctx);
-            if let Some((core, key, value)) = self.bios.use_for_all.take() {
-                event = Some(CoresEvent::SetCoreOption { core, key, value });
+            let enabled = !self.modal_open && !self.import.is_active();
+            if let Some(tab) = tabs::bar(ui, "cores", &self.tabs(), self.tab, enabled) {
+                self.tab = tab;
             }
             ui.separator();
-            if let Some(e) = self.core_choice(ui) {
-                event = Some(e);
-            }
-            ui.separator();
-            self.filter_bar(ui);
-            ui.separator();
-            let actions = self.list(ui);
-            for a in actions {
-                self.apply(a, &ctx);
+            match self.tab {
+                CoresTab::Cores => {
+                    self.filter_bar(ui);
+                    ui.separator();
+                    for a in self.list(ui) {
+                        self.apply(a, &ctx);
+                    }
+                }
+                CoresTab::PerSystem => {
+                    if let Some(e) = self.tab_area(ui, Self::core_choice) {
+                        event = Some(e);
+                    }
+                }
+                CoresTab::Bios => {
+                    self.tab_area(ui, |cores, ui| {
+                        cores.missing_bios_lines(ui);
+                        cores.bios.show(ui, &ctx);
+                    });
+                    if let Some((core, key, value)) = self.bios.use_for_all.take() {
+                        event = Some(CoresEvent::SetCoreOption { core, key, value });
+                    }
+                }
             }
         }
-        ui.separator();
-        ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
+        if event == Some(CoresEvent::Back) {
+            // The next visit starts from the tabs, with a focus a pad can move.
+            self.show_tabs();
+            self.focus_first = true;
+        }
         event
+    }
+
+    fn tabs(&self) -> [Tab<CoresTab>; 3] {
+        let signals = self.snapshot.as_ref();
+        CoresTab::ALL.map(|id| Tab {
+            id,
+            label: id.label(),
+            signal: signals.map_or(0, |s| match id {
+                CoresTab::Cores => 0,
+                CoresTab::PerSystem => s.better_cores.len(),
+                CoresTab::Bios => s.missing_bios.len(),
+            }),
+        })
+    }
+
+    /// The content of the tab shown, which scrolls on its own.
+    fn tab_area<R>(&mut self, ui: &mut Ui, content: impl FnOnce(&mut Self, &mut Ui) -> R) -> R {
+        ScrollArea::vertical()
+            .id_salt(self.tab)
+            .auto_shrink([false, false])
+            .show(ui, |ui| content(self, ui))
+            .inner
+    }
+
+    fn core_name(&self, id: &CoreId) -> String {
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.infos.get(id))
+            .map_or_else(|| id.to_string(), |i| sanitize_core_text(&i.display_name))
+    }
+
+    /// Top of the « BIOS » tab: what its signal counts, one line per file.
+    fn missing_bios_lines(&mut self, ui: &mut Ui) {
+        let l = lang::of(ui.ctx());
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if snapshot.missing_bios.is_empty() {
+            return;
+        }
+        ui.label(RichText::new(text::MISSING_BIOS_TITLE.get(l)).strong());
+        let mut import = None;
+        for MissingBios { file, cores } in &snapshot.missing_bios {
+            let names: Vec<String> = cores.iter().map(|c| self.core_name(c)).collect();
+            ui.horizontal_wrapped(|ui| {
+                let line = text::missing_bios(l, &sanitize_core_text(file), &names.join(", "));
+                ui.colored_label(WARNING, line);
+                if ui.small_button(text::IMPORT_ONE.get(l)).clicked() {
+                    import = Some(file.clone());
+                }
+            });
+        }
+        ui.separator();
+        if import.is_some() {
+            self.import.start(import);
+        }
     }
 
     /// Lines of `[cores.preferred]` that change nothing: the player wrote them, only the player can correct them.
@@ -949,7 +1053,7 @@ impl CoresUi {
         }
     }
 
-    /// « Core utilisé » for each system with several cores (design v3.0 §3.3). Writes nothing itself: the library
+    /// « Core par système »: the core of each system (design v3.0 §3.3). Writes nothing itself: the library
     /// saves `[cores.preferred]`. A core that is not installed can be chosen; its row offers « Installer ».
     fn core_choice(&mut self, ui: &mut Ui) -> Option<CoresEvent> {
         let l = lang::of(ui.ctx());
@@ -965,76 +1069,73 @@ impl CoresUi {
             .map(|s| s.installed.iter().map(|c| c.id.clone()).collect())
             .unwrap_or_default();
         let mut event = None;
-        // Folded (keyboard: the header is focusable, Entrée opens it) so the core list stays visible, unless an
-        // alternative is recommended on this OS (puae2021 on a Mac).
-        let open = systems.iter().any(|(_, cores)| {
-            cores
+        for (system, cores) in systems {
+            let name = emu_library::systems()
                 .iter()
-                .any(|c| crate::platform::recommended_here(&self.prefs.recommended_on(c)))
-        });
-        egui::CollapsingHeader::new(RichText::new(text::CORE_CHOICE_TITLE.get(l)).strong())
-            .id_salt("core-choice")
-            .default_open(open)
-            .show(ui, |ui| {
-                for (system, cores) in systems {
-                    let name = emu_library::systems()
-                        .iter()
-                        .find(|s| s.core_key() == system)
-                        .map_or_else(|| system.clone(), |s| s.name.clone());
-                    let current = self.prefs.for_system(&system).first().cloned();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(text::field_label(l, &name));
-                        let mut sorted = cores.clone();
-                        sorted.sort();
-                        for core in sorted {
-                            let display = self
-                                .snapshot
-                                .as_ref()
-                                .and_then(|s| s.infos.get(&core))
-                                .map_or_else(
-                                    || core.to_string(),
-                                    |i| sanitize_core_text(&i.display_name),
-                                );
-                            let mut label = display;
-                            if let Some(hint) = text::core_choice_hint(core.as_str()) {
-                                label.push_str(&format!(" ({})", hint.get(l)));
-                            }
-                            let on = self.prefs.recommended_on(&core);
-                            if let Some(r) = text::recommended_on(l, &on) {
-                                label.push_str(&format!(" ({r})"));
-                            }
-                            if !installed.contains(&core) {
-                                label.push_str(&format!(" — {}", text::CORE_NOT_INSTALLED.get(l)));
-                            }
-                            let mut rich = RichText::new(label);
-                            if crate::platform::recommended_here(&on) {
-                                rich = rich.strong();
-                            }
-                            let selected = current.as_ref() == Some(&core);
-                            if cores.len() == 1 {
-                                // Nothing to choose: shown, not focusable.
-                                ui.label(rich);
-                            } else if ui.selectable_label(selected, rich).clicked() && !selected {
-                                event = Some(CoresEvent::PreferCore {
-                                    system: system.clone(),
-                                    core: core.clone(),
-                                });
-                            }
-                        }
-                    });
-                    // The chosen core is not installed: install it from here (7.0: one click for SwanStation or
-                    // Beetle PSX), its row below offers the same.
-                    if let Some(core) = current.filter(|c| !installed.contains(c))
-                        && !self.installs.contains_key(&core)
-                        && ui
-                            .small_button(text::install_chosen(l, core.as_str()))
-                            .clicked()
-                    {
-                        let ctx = ui.ctx().clone();
-                        self.request_install(core, &ctx);
+                .find(|s| s.core_key() == system)
+                .map_or_else(|| system.clone(), |s| s.name.clone());
+            let current = self.prefs.for_system(&system).first().cloned();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(text::field_label(l, &name));
+                let mut sorted = cores.clone();
+                sorted.sort();
+                for core in sorted {
+                    let mut label = self.core_name(&core);
+                    if let Some(hint) = text::core_choice_hint(core.as_str()) {
+                        label.push_str(&format!(" ({})", hint.get(l)));
+                    }
+                    let on = self.prefs.recommended_on(&core);
+                    if let Some(r) = text::recommended_on(l, &on) {
+                        label.push_str(&format!(" ({r})"));
+                    }
+                    if !installed.contains(&core) {
+                        label.push_str(&format!(" — {}", text::CORE_NOT_INSTALLED.get(l)));
+                    }
+                    let mut rich = RichText::new(label);
+                    if self.platform.is_some_and(|p| on.contains(&p)) {
+                        rich = rich.strong();
+                    }
+                    let selected = current.as_ref() == Some(&core);
+                    if cores.len() == 1 {
+                        // Nothing to choose: shown, not focusable.
+                        ui.label(rich);
+                    } else if ui.selectable_label(selected, rich).clicked() && !selected {
+                        event = Some(CoresEvent::PreferCore {
+                            system: system.clone(),
+                            core: core.clone(),
+                        });
                     }
                 }
             });
+            let better = self.snapshot.as_ref().map(|s| &s.better_cores);
+            if better.is_some_and(|b| b.contains(&system)) {
+                ui.colored_label(WARNING, text::BETTER_CORE.get(l));
+            }
+            // The chosen core is not installed: install it from here (7.0: one click for SwanStation or
+            // Beetle PSX), its row in the « Cores » tab offers the same.
+            let Some(core) = current.filter(|c| !installed.contains(c)) else {
+                continue;
+            };
+            if let Some(run) = self.installs.get(&core) {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    if let Some(p) = run.progress {
+                        ui.label(text::progress(l, p.done, p.total));
+                    }
+                });
+                continue;
+            }
+            if let Some(e) = self.errors.get(&core) {
+                crate::copyable::message(ui, ERROR, e.shown(l));
+            }
+            if ui
+                .small_button(text::install_chosen(l, core.as_str()))
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.request_install(core, &ctx);
+            }
+        }
         event
     }
 
@@ -1383,7 +1484,7 @@ pub(crate) fn region_files(prefs: &CorePreferences, core: &CoreId) -> Vec<String
     if out.len() > 1 { out } else { Vec::new() }
 }
 
-/// Systems of « Core utilisé par système », in the order of `cores.toml`, single-core ones included.
+/// Systems of « Core par système », in the order of `cores.toml`, single-core ones included.
 pub(crate) fn choice_systems(prefs: &CorePreferences) -> Vec<(String, Vec<CoreId>)> {
     prefs
         .systems()

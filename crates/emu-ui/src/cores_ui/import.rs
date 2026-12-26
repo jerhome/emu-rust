@@ -94,9 +94,15 @@ impl ImportUi {
 
     #[cfg(test)]
     pub(crate) fn with_builtin_browser(mut self, start: PathBuf) -> Self {
+        self.force_builtin_browser(start);
+        self
+    }
+
+    /// Never a window of the system: it would wait for someone.
+    #[cfg(test)]
+    pub(crate) fn force_builtin_browser(&mut self, start: PathBuf) {
         self.backend = Some(PickerBackend::Builtin);
         self.start_dir = start;
-        self
     }
 
     pub(crate) fn is_active(&self) -> bool {

@@ -7,8 +7,8 @@
 //! per core and file ».
 
 use emu_assets::cores::{
-    AdviceFile, AdviceNeed, CoreChoice, CoreId, CorePreferences, FirmwareAdvice, FirmwareState,
-    FirmwareVariant, firmware_advice, firmware_advice_from_info,
+    AdviceFile, AdviceNeed, CoreChoice, CoreId, CoreInfo, CoreManager, CorePreferences,
+    FirmwareAdvice, FirmwareState, FirmwareVariant, firmware_advice, firmware_advice_from_info,
 };
 use emu_library::{Game, SystemKind};
 use emu_runtime::{SaveNamePreview, identity_request_for, preview_save_name};
@@ -29,6 +29,8 @@ pub(crate) struct Banner {
     pub lines: Vec<Message>,
     /// At least one listed file is required (the launch will stop on the firmware dialog).
     pub required: bool,
+    /// At least one required file is absent (present but not verified is not).
+    pub missing: bool,
     /// First file to act on: hint of the import dialog.
     pub wanted: String,
 }
@@ -60,6 +62,9 @@ pub(crate) fn banner(advice: &FirmwareAdvice) -> Option<Banner> {
             })
             .collect(),
         required,
+        missing: to_act
+            .iter()
+            .any(|f| f.need == AdviceNeed::Required && f.state == FirmwareState::Missing),
         wanted: first.name.clone(),
     })
 }
@@ -127,29 +132,47 @@ impl LibraryUi {
             .unwrap_or_default()
     }
 
-    fn compute_banner(&self, game: &Game) -> Option<Banner> {
+    /// The core that a launch of `game` would choose, and whether it is installed. `None`: no core is known for it.
+    pub(super) fn game_core(&self, game: &Game) -> Option<(CoreId, bool)> {
         let manager = self.cores.manager()?;
         let prefs = cores_ui::preferences(&self.config.cores);
-        let database = emu_library::system(&game.system).map(|s| s.core_key().to_owned())?;
+        self.chosen_core(game, manager, &prefs, &manager.infos())
+    }
+
+    fn chosen_core(
+        &self,
+        game: &Game,
+        manager: &CoreManager,
+        prefs: &CorePreferences,
+        infos: &BTreeMap<CoreId, CoreInfo>,
+    ) -> Option<(CoreId, bool)> {
+        let system = emu_library::system(&game.system)?;
         let installed: Vec<_> = manager.installed().into_iter().map(|c| c.id).collect();
-        let infos = manager.infos();
-        let ext = grid::launch_extension(game);
         let explicit = self.explicit_core(&game.system);
         let needs = cores_ui::GameNeeds {
             needs_32x: cd32x::effective_needs_32x(game, &self.config.library.cd32x),
             explicit: explicit.as_ref(),
         };
-        let core = match cores_ui::choose_game_core(
-            Some(&database),
-            ext.as_deref(),
+        match cores_ui::choose_game_core(
+            Some(system.core_key()),
+            grid::launch_extension(game).as_deref(),
             &installed,
-            &infos,
-            &prefs,
+            infos,
+            prefs,
             needs,
         ) {
-            CoreChoice::Installed(id) | CoreChoice::Install(id) => id,
-            CoreChoice::Unknown => return None,
-        };
+            CoreChoice::Installed(id) => Some((id, true)),
+            CoreChoice::Install(id) => Some((id, false)),
+            CoreChoice::Unknown => None,
+        }
+    }
+
+    fn compute_banner(&self, game: &Game) -> Option<Banner> {
+        let manager = self.cores.manager()?;
+        let prefs = cores_ui::preferences(&self.config.cores);
+        let database = emu_library::system(&game.system).map(|s| s.core_key().to_owned())?;
+        let infos = manager.infos();
+        let (core, _) = self.chosen_core(game, manager, &prefs, &infos)?;
         let known = &self.known_firmware;
         let system = emu_library::system(&game.system)?;
         let advice = if system.is_custom() {
@@ -284,6 +307,20 @@ mod tests {
                 .shown(Lang::Fr)
                 .contains("bios_CD_E.bin, bios_CD_U.bin")
         );
+    }
+
+    #[test]
+    fn only_an_absent_required_file_is_missing() {
+        use AdviceNeed::{Improves, Required};
+        for (need, state, missing) in [
+            (Required, FirmwareState::Missing, true),
+            (Required, FirmwareState::Unverified, false),
+            (Required, FirmwareState::WrongHash { md5: [0; 16] }, false),
+            (Improves, FirmwareState::Missing, false),
+        ] {
+            let b = banner(&advice(&[("a.bin", need, state.clone())])).unwrap();
+            assert_eq!(b.missing, missing, "{need:?} {state:?}");
+        }
     }
 
     #[test]

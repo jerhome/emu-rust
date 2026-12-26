@@ -23,9 +23,9 @@ pub const SEARCH_HINT: Tr = Tr::new("Rechercher (/ ou Ctrl+F)", "Search (/ or Ct
 pub const ALL_SYSTEMS: Tr = Tr::new("Tous", "All");
 pub const VIEW_ALL: Tr = Tr::new("Tous les jeux", "All games");
 pub const VIEW_FAVORITES: Tr = Tr::new("Favoris", "Favorites");
-pub const VIEW_RECENT: Tr = Tr::new("Récemment joués", "Recently played");
+pub const VIEW_RECENT: Tr = Tr::new("Récents", "Recent");
 pub const SORT_TITLE: Tr = Tr::new("Tri : titre", "Sort: title");
-pub const SORT_LAST_PLAYED: Tr = Tr::new("Tri : dernière partie", "Sort: last played");
+pub const SORT_LAST_PLAYED: Tr = Tr::new("Tri : récents", "Sort: recent");
 
 pub const FIRMWARE_IMPORT: Tr = Tr::new("Importer…", "Import…");
 pub const FIRMWARE_STATE_MISSING: Tr = Tr::new("absent", "missing");
@@ -90,9 +90,10 @@ pub const NOTE_32X: Tr = Tr::new(
     "Mega CD 32X disc: launched with the picodrive core (Mega CD BIOS required, 32X BIOS files built into the core).",
 );
 pub const HOME_HINT: Tr = Tr::new(
-    "Flèches : choisir un jeu · Entrée : jouer · F : favori · / : rechercher · Tab : barre du haut · \
-         Échap : effacer la recherche",
-    "Arrow keys: choose a game · Enter: play · F: favorite · /: search · Tab: top bar · Esc: clear the search",
+    "Flèches : choisir un jeu · Entrée : jouer · F : favori · I : infos · V : volet · / : rechercher · \
+         Tab : barre du haut · Échap : effacer la recherche",
+    "Arrow keys: choose a game · Enter: play · F: favorite · I: info · V: pane · /: search · Tab: top bar · \
+         Esc: clear the search",
 );
 
 pub const EMPTY_LIBRARY: Tr = Tr::new("Aucun jeu dans la bibliothèque.", "No game in the library.");
@@ -141,9 +142,10 @@ pub const LAUNCH_FIX: Tr = Tr::new(
     "Check that the file exists and that the core is installed (Cores screen), then try again.",
 );
 pub const NO_DAT: Tr = Tr::new(
-    "Aucune base de jeux (DAT) importée : les jeux portent le nom de leur fichier. Réglages › Mettre \
-         à jour la base (DAT).",
-    "No game database (DAT) imported: games are named after their files. Settings › Update the database (DAT).",
+    "Aucune base de jeux (DAT) importée : les jeux portent le nom de leur fichier. Réglages › \
+         Jeux › Mettre à jour la base (DAT).",
+    "No game database (DAT) imported: games are named after their files. Settings › Games › \
+         Update the database (DAT).",
 );
 pub const DB_UNAVAILABLE: Tr = Tr::new(
     "Bibliothèque indisponible : les jeux ne peuvent pas être listés. Relancez l'application ; si \
@@ -160,10 +162,11 @@ pub const COVERS_ENABLE: Tr = Tr::new(
     "Turn on the download of covers",
 );
 pub fn covers_offline(l: Lang) -> String {
+    let tab = crate::ui::tabs::SettingsTab::Covers.label().get(l);
     tr!(
         l,
-        "Jaquettes : hors ligne (cache seulement). Pour réessayer : Réglages › « {} ».",
-        "Covers: offline (cache only). To retry: Settings › \"{}\".",
+        "Jaquettes : hors ligne (cache seulement). Pour réessayer : Réglages › {tab} › « {} ».",
+        "Covers: offline (cache only). To retry: Settings › {tab} › \"{}\".",
         COVERS_RETRY.get(l)
     )
 }
@@ -289,10 +292,13 @@ pub const SS_USER: Tr = Tr::new("ScreenScraper : utilisateur", "ScreenScraper: u
 pub const SS_PASSWORD: Tr = Tr::new("ScreenScraper : mot de passe", "ScreenScraper: password");
 pub const IGDB_CLIENT_ID: Tr = Tr::new("IGDB : client id", "IGDB: client id");
 pub const IGDB_SECRET: Tr = Tr::new("IGDB : client secret", "IGDB: client secret");
+pub const TAB_GAMES: Tr = Tr::new("Jeux", "Games");
+pub const TAB_PADS: Tr = Tr::new("Manettes", "Controllers");
+pub const TAB_STORAGE: Tr = Tr::new("Stockage", "Storage");
 pub const CORES_LINK: Tr = Tr::new("Gestion des cores…", "Manage cores…");
 pub const SETTINGS_HINT: Tr = Tr::new(
-    "Tab / flèches : naviguer · Entrée ou Espace : valider · Échap : retour",
-    "Tab / arrow keys: move · Enter or Space: select · Esc: back",
+    "Tab / flèches : naviguer · Ctrl+Tab : onglet suivant · Entrée ou Espace : valider · Échap : retour",
+    "Tab / arrow keys: move · Ctrl+Tab: next tab · Enter or Space: select · Esc: back",
 );
 
 pub fn source_name(kind: &str) -> &str {
@@ -388,11 +394,12 @@ pub const SCAN_CAUTIOUS: Tr = Tr::new(
 );
 
 pub fn scan_failed(l: Lang, e: &str) -> String {
+    let tab = TAB_GAMES.get(l);
     tr!(
         l,
-        "Scan impossible : {e}. Vérifiez que le dossier existe et est lisible (Réglages › Dossiers de \
+        "Scan impossible : {e}. Vérifiez que le dossier existe et est lisible (Réglages › {tab} › Dossiers de \
          ROMs), puis rescannez.",
-        "Cannot scan: {e}. Check that the folder exists and can be read (Settings › ROM folders), then scan again."
+        "Cannot scan: {e}. Check that the folder exists and can be read (Settings › {tab} › ROM folders), then scan again."
     )
 }
 
@@ -425,10 +432,11 @@ pub fn dat_imported(l: Lang, system: &str, n: u64) -> String {
 
 pub fn dat_failed(l: Lang, e: &str) -> String {
     let e = clean(e);
+    let tab = TAB_GAMES.get(l);
     tr!(
         l,
-        "Import du DAT impossible : {e}. Vérifiez le fichier ou votre connexion, puis réessayez (Réglages › Bases d'identification).",
-        "Cannot import the DAT: {e}. Check the file or your connection, then try again (Settings › Identification databases)."
+        "Import du DAT impossible : {e}. Vérifiez le fichier ou votre connexion, puis réessayez (Réglages › {tab} › Bases d'identification).",
+        "Cannot import the DAT: {e}. Check the file or your connection, then try again (Settings › {tab} › Identification databases)."
     )
 }
 
@@ -542,10 +550,11 @@ pub fn save_failed(l: Lang, e: &str) -> String {
 }
 
 pub fn empty_hint(l: Lang, roms: &Path) -> String {
+    let tab = TAB_GAMES.get(l);
     tr!(
         l,
-        "Copiez vos ROMs dans {} (ou ajoutez un dossier dans les Réglages), puis lancez un scan.",
-        "Copy your ROMs into {} (or add a folder in Settings), then start a scan.",
+        "Copiez vos ROMs dans {} (ou ajoutez un dossier dans Réglages › {tab}), puis lancez un scan.",
+        "Copy your ROMs into {} (or add a folder in Settings › {tab}), then start a scan.",
         roms.display()
     )
 }
@@ -636,7 +645,7 @@ pub const AUTO_FAST_LOAD_NOTE: Tr = Tr::new(
 );
 pub const CPC_BASIC_BUTTON: Tr = Tr::same("Amstrad CPC (BASIC)");
 pub const C64_BASIC_BUTTON: Tr = Tr::same("Commodore 64 (BASIC)");
-pub const OPEN_ROM_FOLDER: Tr = Tr::new("Ouvrir le dossier des ROMs", "Open the ROM folder");
+pub const OPEN_ROM_FOLDER: Tr = Tr::new("Dossier des ROMs", "ROM folder");
 
 // ---- 3.0 : BIOS avant lancement, dossier des ROMs, fichiers non classés (design v3.0 §2) -------------------
 
@@ -712,11 +721,11 @@ pub fn game_options_failed(l: Lang, e: &str) -> String {
 }
 
 pub const FOLDER_OPENED: Tr = Tr::new(
-    "Dossier des ROMs ouvert dans le gestionnaire de fichiers.",
-    "ROM folder opened in the file manager.",
+    "Dossier ouvert dans le gestionnaire de fichiers.",
+    "Folder opened in the file manager.",
 );
 pub const FOLDER_CHOOSE: Tr = Tr::new("Quel dossier ouvrir ?", "Which folder do you want to open?");
-pub const FOLDER_TITLE: Tr = Tr::new("Dossier des ROMs", "ROM folder");
+pub const FOLDER_TITLE: Tr = Tr::new("Dossier", "Folder");
 pub const FOLDER_CONTAINER: Tr = Tr::new(
     "emu-rust tourne dans un conteneur Docker : le dossier ne peut pas s'ouvrir ici. Déposez vos \
          jeux dans ce dossier du conteneur (par exemple avec « docker cp »), ou montez un dossier de \
@@ -1279,12 +1288,13 @@ pub fn disc_will_be_over_limit(l: Lang, total: u64, limit: u64) -> String {
 
 /// The same, once the CD is extracted.
 pub fn disc_over_limit(l: Lang, total: u64, limit: u64) -> String {
+    let tab = TAB_STORAGE.get(l);
     tr!(
         l,
         "Le cache dépasse sa limite de {} ({} en tout) : les autres copies sont à garder. Vous pouvez \
-         l'augmenter dans les Réglages.",
+         l'augmenter dans les Réglages › {tab}.",
         "The cache exceeds its limit of {} ({} in total): the other copies have to be kept. You can \
-         increase it in Settings.",
+         increase it in Settings › {tab}.",
         megabytes(l, limit),
         megabytes(l, total)
     )

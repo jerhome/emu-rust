@@ -310,7 +310,7 @@ fn a_launch_that_extracts_is_refused_during_a_tidying() {
 #[test]
 fn the_room_of_the_copies_is_set_from_the_settings() {
     let mut r = rig();
-    r.h.ui.set_page(Page::Settings);
+    r.h.ui.open_settings(SettingsTab::Storage);
     let seen = r.drawn();
     assert!(
         seen.contains("Cache d'extraction (place maximale des copies de disquettes"),
@@ -338,7 +338,7 @@ fn the_room_of_the_copies_is_set_from_the_settings() {
     assert_eq!(r.h.ui.page, Page::Home);
     assert_eq!(room(&r), 1000, "saved when leaving");
 
-    r.h.ui.set_page(Page::Settings);
+    r.h.ui.open_settings(SettingsTab::Storage);
     r.press(more);
     let metroid = r.metroid();
     list(&metroid.path);

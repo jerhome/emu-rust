@@ -73,7 +73,10 @@ pub(crate) fn run(options: LibraryOptions) -> Result<(), UiError> {
     let mut library = LibraryUi::open(options.dirs, options.config, options.screen.is_some());
     match options.screen {
         Some(LibraryScreen::Settings) => library.set_page(Page::Settings),
+        Some(LibraryScreen::SettingsTab(tab)) => library.open_settings(tab),
         Some(LibraryScreen::Cores) => library.set_page(Page::Cores),
+        Some(LibraryScreen::CoresTab(tab)) => library.open_cores(tab),
+        Some(LibraryScreen::Infos) => library.open_infos(),
         Some(LibraryScreen::Help) => library.open_help(None),
         Some(LibraryScreen::Journal) => library.open_journal(),
         Some(LibraryScreen::Tidy) => library.open_tidy_on_first_frame(),
@@ -260,7 +263,7 @@ impl Host {
         // Game shortcuts mean nothing in the library.
         let _ = pad.take_hotkeys();
         redraw |= !pad.take_notices().is_empty();
-        let nav = pad.take_nav();
+        let nav = take_nav(pad, &mut self.library);
         let learned = pad.take_learned();
         let pads = pad.attached_names();
         self.library.set_pad_status(true, pads.clone());
@@ -274,8 +277,8 @@ impl Host {
         }
         redraw |= sync_pad_learning(&mut self.library, pad, &mut self.last_infos);
         if let Some(egui) = &mut self.egui {
-            for key in nav {
-                egui.inject_key(egui_key(key));
+            for (key, modifiers) in nav {
+                egui.inject_press(key, modifiers);
                 redraw = true;
             }
         }
@@ -541,16 +544,46 @@ impl ApplicationHandler<Wake> for Host {
     }
 }
 
-/// The key a pad button stands for in the library.
-pub(super) fn egui_key(key: NavKey) -> egui::Key {
-    match key {
-        NavKey::Up => egui::Key::ArrowUp,
-        NavKey::Down => egui::Key::ArrowDown,
-        NavKey::Left => egui::Key::ArrowLeft,
-        NavKey::Right => egui::Key::ArrowRight,
-        NavKey::Activate => egui::Key::Enter,
-        NavKey::Back => egui::Key::Escape,
+/// The navigation of the last `pump`, as keys for egui; the library is told when a held direction gave it.
+pub(super) fn take_nav<S: GamepadSource>(
+    pad: &mut GamepadInput<S>,
+    library: &mut LibraryUi,
+) -> Vec<(egui::Key, egui::Modifiers)> {
+    let nav = pad.take_nav();
+    if !nav.is_empty() {
+        library.set_nav_repeat(pad.nav_is_repeat());
     }
+    nav.into_iter().map(egui_press).collect()
+}
+
+/// The keys a pad button stands for in the library. `COMMAND`, as for the Ctrl of a keyboard but on a Mac: without it,
+/// egui takes Ctrl+Shift+Tab for Shift+Tab and moves the focus.
+pub(super) fn egui_press(key: NavKey) -> (egui::Key, egui::Modifiers) {
+    use egui::{Key, Modifiers};
+    let key = match key {
+        NavKey::Up => Key::ArrowUp,
+        NavKey::Down => Key::ArrowDown,
+        NavKey::Left => Key::ArrowLeft,
+        NavKey::Right => Key::ArrowRight,
+        NavKey::Activate => Key::Enter,
+        NavKey::Back => Key::Escape,
+        NavKey::PrevTab => {
+            return (
+                Key::Tab,
+                Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT,
+            );
+        }
+        NavKey::NextTab => return (Key::Tab, Modifiers::CTRL | Modifiers::COMMAND),
+        NavKey::Info => Key::I,
+        NavKey::Pane => Key::V,
+    };
+    (key, Modifiers::NONE)
+}
+
+/// The key alone of [`egui_press`].
+#[cfg(test)]
+pub(super) fn egui_key(key: NavKey) -> egui::Key {
+    egui_press(key).0
 }
 
 /// Opens only on a real attempt: a disabled pad is retried once it is enabled.

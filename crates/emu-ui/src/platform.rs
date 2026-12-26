@@ -64,10 +64,58 @@ pub(crate) fn plan_open_folder(
     }
 }
 
+/// Who opens a folder: each has its own way to take one for a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Desktop {
+    Windows,
+    Mac,
+    Linux,
+}
+
+const DESKTOP: Desktop = if cfg!(windows) {
+    Desktop::Windows
+} else if cfg!(target_os = "macos") {
+    Desktop::Mac
+} else {
+    Desktop::Linux
+};
+
+/// What is given to the opener, so that it opens a folder whatever its name.
+/// - Windows looks for `DOOM.EXE` or `DOOM.BAT` before the folder `DOOM`, unless the path ends with a separator. The
+///   same on Linux: under WSL2, `opener` gives the path to Windows.
+/// - macOS starts a folder `X.app`, and opens other packages with their application: a folder that may be one is shown
+///   in its parent.
+fn folder_to_open(folder: &Path, desktop: Desktop) -> PathBuf {
+    let (separators, separator): (&[u8], _) = match desktop {
+        Desktop::Windows => (br"\/", r"\"),
+        Desktop::Linux => (b"/", "/"),
+        Desktop::Mac => {
+            let plain = folder.ancestors().find(|f| !may_be_package(f));
+            return plain.unwrap_or(folder).to_owned();
+        }
+    };
+    let mut path = folder.as_os_str().to_owned();
+    let last = path.as_encoded_bytes().last();
+    if !last.is_some_and(|b| separators.contains(b)) {
+        path.push(separator);
+    }
+    path.into()
+}
+
+/// ASCII letters and digits after the last dot, a letter first: `X.app`, but neither `Dr. Mario` nor `Doom v1.9`.
+fn may_be_package(folder: &Path) -> bool {
+    let extension = folder.extension().and_then(|e| e.to_str());
+    extension.is_some_and(|e| {
+        e.starts_with(|c: char| c.is_ascii_alphabetic())
+            && e.chars().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 /// Opens `path` in the system file manager, or says where it is when that is impossible (container, no opener,
 /// failure). May wait for the opener process: call it off the UI thread ([`spawn_open_folder`]).
 pub fn open_folder(path: &Path) -> FolderOutcome {
-    open_folder_with(path, running_in_container(), host_roms_hint(), |p| {
+    let (container, hint) = (running_in_container(), host_roms_hint());
+    open_folder_with(path, DESKTOP, container, hint, |p| {
         opener::open(p).map_err(|e| e.to_string())
     })
 }
@@ -75,25 +123,32 @@ pub fn open_folder(path: &Path) -> FolderOutcome {
 /// [`open_folder`] with its inputs injected (tests): the opener is never called in a container.
 fn open_folder_with(
     path: &Path,
+    desktop: Desktop,
     in_container: bool,
     host_hint: Option<String>,
     open: impl FnOnce(&Path) -> Result<(), String>,
 ) -> FolderOutcome {
     match plan_open_folder(path, in_container, host_hint.clone()) {
         FolderPlan::ShowPath { path, host_hint } => FolderOutcome::ShowPath { path, host_hint },
-        FolderPlan::TryOpen => match open(path) {
-            Ok(()) => FolderOutcome::Opened,
-            Err(e) => {
-                // The opener may say the path again.
-                let name = crate::ui::text::shown_file_name(path);
-                let why = e.replace(&path.display().to_string(), &name);
-                tracing::warn!("cannot open the folder: {why}");
-                FolderOutcome::ShowPath {
-                    path: path.to_owned(),
-                    host_hint,
-                }
+        FolderPlan::TryOpen => {
+            // A link to an application starts it too.
+            let real = (desktop == Desktop::Mac).then(|| path.canonicalize().ok());
+            let real = real.flatten().unwrap_or_else(|| path.to_owned());
+            let opened = folder_to_open(&real, desktop);
+            let Err(mut why) = open(&opened) else {
+                return FolderOutcome::Opened;
+            };
+            // The opener may say the path again.
+            for said in [path, &opened] {
+                let name = crate::ui::text::shown_file_name(said);
+                why = why.replace(&said.display().to_string(), &name);
             }
-        },
+            tracing::warn!("cannot open the folder: {why}");
+            FolderOutcome::ShowPath {
+                path: path.to_owned(),
+                host_hint,
+            }
+        }
     }
 }
 
@@ -120,12 +175,6 @@ pub(crate) fn spawn_open_folder(path: PathBuf) -> std::sync::mpsc::Receiver<Fold
 /// Current OS as a core-catalog platform; `None` on unsupported targets.
 pub(crate) fn current_platform() -> Option<Platform> {
     Platform::current()
-}
-
-/// `recommended_on` of a core contains the running platform (« recommandé sur Mac » shows on every OS; this is
-/// for highlighting only, never for choosing the default core).
-pub(crate) fn recommended_here(recommended_on: &[Platform]) -> bool {
-    current_platform().is_some_and(|p| recommended_on.contains(&p))
 }
 
 #[cfg(test)]
@@ -184,9 +233,9 @@ mod tests {
     fn open_folder_outcomes() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path();
-        let ok = open_folder_with(p, false, None, |_| Ok(()));
+        let ok = open_folder_with(p, DESKTOP, false, None, |_| Ok(()));
         assert_eq!(ok, FolderOutcome::Opened);
-        let failed = open_folder_with(p, false, Some("h".into()), |_| Err("no".into()));
+        let failed = open_folder_with(p, DESKTOP, false, Some("h".into()), |_| Err("no".into()));
         assert_eq!(
             failed,
             FolderOutcome::ShowPath {
@@ -194,16 +243,95 @@ mod tests {
                 host_hint: Some("h".into())
             }
         );
-        let container = open_folder_with(p, true, None, |_| panic!("opener called in a container"));
+        let never = |_: &Path| panic!("opener called");
+        let container = open_folder_with(p, DESKTOP, true, None, never);
         assert!(matches!(container, FolderOutcome::ShowPath { .. }));
+        // Gone, or replaced by a file, since the button was drawn.
+        let gone = p.join("DOOM");
+        for file in [false, true] {
+            if file {
+                std::fs::write(&gone, "x").unwrap();
+            }
+            let outcome = open_folder_with(&gone, DESKTOP, false, None, never);
+            let path = gone.clone();
+            let host_hint = None;
+            assert_eq!(outcome, FolderOutcome::ShowPath { path, host_hint });
+        }
     }
 
     #[test]
-    fn recommended_here_matches_current_platform() {
-        let Some(cur) = current_platform() else {
-            return;
-        };
-        assert!(recommended_here(&[cur]));
-        assert!(!recommended_here(&[]));
+    fn a_folder_is_never_taken_for_the_program_next_to_it() {
+        use Desktop::{Linux, Mac, Windows};
+        for (desktop, folder, opened) in [
+            (Windows, r"C:\roms\dos\DOOM", r"C:\roms\dos\DOOM\"),
+            (Windows, r"C:\roms\dos\DOOM.EXE", r"C:\roms\dos\DOOM.EXE\"),
+            (Windows, r"C:\roms\", r"C:\roms\"),
+            (Windows, "C:/roms/", "C:/roms/"),
+            (Windows, r"C:\", r"C:\"),
+            (Windows, r"\\nas\roms\DOOM", r"\\nas\roms\DOOM\"),
+            // WSL2 gives it to Windows.
+            (Linux, "/mnt/c/roms/DOOM", "/mnt/c/roms/DOOM/"),
+            (Linux, "/roms/DOOM/", "/roms/DOOM/"),
+            (Linux, "/", "/"),
+            (Mac, "/roms/dos/DOOM", "/roms/dos/DOOM"),
+            (Mac, "/roms/dos/DOOM.app", "/roms/dos"),
+            (Mac, "/roms/dos/DOOM.APP/", "/roms/dos"),
+            (Mac, "/roms/Old.bundle/DOOM.app", "/roms"),
+            (Mac, "/roms/.hidden", "/roms/.hidden"),
+            (Mac, "/roms/DOOM.pkg", "/roms"),
+            (Mac, "/roms/DOOM.7z.x2", "/roms"),
+            // A dot is not always before an extension.
+            (Mac, "/roms/Dr. Mario", "/roms/Dr. Mario"),
+            (Mac, "/roms/Doom v1.9", "/roms/Doom v1.9"),
+            (Mac, "/roms v1.2/DOOM.app", "/roms v1.2"),
+            (Mac, "/roms/Doom.", "/roms/Doom."),
+            (Mac, "/roms/Doom.é", "/roms/Doom.é"),
+            (Mac, "/roms/Super.Mario World", "/roms/Super.Mario World"),
+            (Mac, "/", "/"),
+        ] {
+            let path = folder_to_open(Path::new(folder), desktop);
+            // As texts: two paths are equal with or without the last separator.
+            assert_eq!(path.to_str(), Some(opened), "{desktop:?} {folder}");
+        }
+    }
+
+    #[test]
+    fn the_opener_gets_the_prepared_folder_and_the_message_the_real_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("DOOM.app");
+        std::fs::create_dir(&game).unwrap();
+        for desktop in [Desktop::Windows, Desktop::Mac, Desktop::Linux] {
+            let mut given = None;
+            let outcome = open_folder_with(&game, desktop, false, None, |p| {
+                given = Some(p.as_os_str().to_owned());
+                Err("no".into())
+            });
+            let real = match desktop {
+                Desktop::Mac => game.canonicalize().unwrap(),
+                _ => game.clone(),
+            };
+            let expected = folder_to_open(&real, desktop);
+            assert_eq!(given.as_deref(), Some(expected.as_os_str()));
+            assert_ne!(expected.as_os_str(), game.as_os_str(), "{desktop:?}");
+            let path = game.clone();
+            let host_hint = None;
+            assert_eq!(outcome, FolderOutcome::ShowPath { path, host_hint });
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_mac_application_does_not_start_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("DOOM.app")).unwrap();
+        std::os::unix::fs::symlink(root.join("DOOM.app"), root.join("DOOM")).unwrap();
+        let mut given = None;
+        let link = root.join("DOOM");
+        open_folder_with(&link, Desktop::Mac, false, None, |p| {
+            given = Some(p.to_owned());
+            Ok(())
+        });
+        assert_eq!(given, Some(root));
     }
 }

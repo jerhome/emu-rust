@@ -96,3 +96,13 @@ Termes employés dans l'interface anglaise :
 | Copie de travail | Working copy |
 | Cache d'extraction | Extraction cache |
 | Touche hôte | Host key |
+
+## Confort au quotidien (8.3)
+
+| Terme | Sens |
+| --- | --- |
+| Volet | La zone du bas de la bibliothèque : actions attendues, état en cours, notes sur le jeu choisi, aide des touches. Repliable sur une seule ligne. À ne pas confondre avec le pied de page. |
+| Infos | La fenêtre qui décrit un jeu : système, core utilisé, façon dont il a été reconnu, région, marque 32X, fichiers. |
+| Signal | Le symbole ⚠ et son texte court, sur un onglet ou sur le volet replié : quelque chose attend une action. |
+| Nom de secours | Un nom plus court essayé quand une jaquette est absente sous le nom complet du jeu : sans les langues, puis sans la révision. |
+| Jaquette témoin | Une jaquette dont l'existence est connue, demandée à une source pour savoir si ses absences sont vraies ou si elle est en panne. |

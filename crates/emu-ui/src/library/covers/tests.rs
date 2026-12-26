@@ -9,7 +9,7 @@ use emu_assets::{CoverFound, ImageFormat};
 use emu_library::ScanOptions;
 
 use super::*;
-use crate::config_library::{IgdbConfig, ScreenScraperConfig};
+use crate::config_library::{COVERS_MISSING_RESET, IgdbConfig, ScreenScraperConfig};
 use crate::lang::Lang;
 
 type Answers = Arc<Mutex<VecDeque<Result<Option<CoverFound>, AssetError>>>>;
@@ -613,9 +613,9 @@ fn missing_purge_runs_once_from_generation_zero() {
     assert_eq!(config.library.covers_missing_reset, 0);
     crate::library::purge_missing_covers_once(&mut db, &mut config, &path);
     assert_eq!(db.cover(game.id, CoverKind::Boxart).unwrap(), None);
-    assert_eq!(config.library.covers_missing_reset, 2);
+    assert_eq!(config.library.covers_missing_reset, COVERS_MISSING_RESET);
     let saved = Config::load(&path).unwrap();
-    assert_eq!(saved.library.covers_missing_reset, 2);
+    assert_eq!(saved.library.covers_missing_reset, COVERS_MISSING_RESET);
     assert_eq!(saved.library.roots, vec![PathBuf::from("/keep")]);
     #[cfg(unix)]
     {
@@ -624,8 +624,41 @@ fn missing_purge_runs_once_from_generation_zero() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    // Generation 2: new Missing records are kept.
+    // Same generation: new Missing records are kept.
     db.set_cover(game.id, CoverKind::Boxart, &missing).unwrap();
+    crate::library::purge_missing_covers_once(&mut db, &mut config, &path);
+    assert!(db.cover(game.id, CoverKind::Boxart).unwrap().is_some());
+}
+
+/// Covers are now searched under fallback names too: what 7.x and 8.x recorded as missing is asked again, once.
+#[test]
+fn a_generation_two_config_is_purged_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("config.toml");
+    std::fs::write(&path, "[library]\ncovers_missing_reset = 2\n").unwrap();
+    let mut config = Config::load(&path).unwrap();
+    let mut db = library();
+    let mut games = db.games().unwrap();
+    let (game, with_cover) = (games.remove(0), games.remove(0));
+    let missing = CoverState::Missing { checked_unix: 1 };
+    db.set_cover(game.id, CoverKind::Boxart, &missing).unwrap();
+    let cached = CoverState::Cached {
+        path: PathBuf::from("found.png"),
+        source: "libretro".to_owned(),
+    };
+    db.set_cover(with_cover.id, CoverKind::Boxart, &cached)
+        .unwrap();
+
+    crate::library::purge_missing_covers_once(&mut db, &mut config, &path);
+    assert_eq!(db.cover(game.id, CoverKind::Boxart).unwrap(), None);
+    // A cover already found is not forgotten.
+    let kept = db.cover(with_cover.id, CoverKind::Boxart).unwrap();
+    assert_eq!(kept.map(|record| record.state), Some(cached));
+    assert_eq!(Config::load(&path).unwrap().library.covers_missing_reset, 3);
+
+    // At the next start, what was found missing since is kept.
+    db.set_cover(game.id, CoverKind::Boxart, &missing).unwrap();
+    let mut config = Config::load(&path).unwrap();
     crate::library::purge_missing_covers_once(&mut db, &mut config, &path);
     assert!(db.cover(game.id, CoverKind::Boxart).unwrap().is_some());
 }

@@ -865,10 +865,11 @@ pub fn switch_units(l: Lang, units: usize, files: usize) -> String {
 
 pub fn switch_frozen(l: Lang, n: usize, official: &str) -> String {
     let s = plural(l, n as u64);
+    let tab = crate::ui::tabs::SettingsTab::Custom.label().get(l);
     tr!(
         l,
-        "{n} jeu(x) que {official} ne reconnaît pas : gardés, masqués, jusqu'à « Oublier ses jeux » (Réglages).",
-        "{n} game{s} that {official} does not recognize: kept, hidden, until \"Forget its games\" (Settings)."
+        "{n} jeu(x) que {official} ne reconnaît pas : gardés, masqués, jusqu'à « Oublier ses jeux » (Réglages › {tab}).",
+        "{n} game{s} that {official} does not recognize: kept, hidden, until \"Forget its games\" (Settings › {tab})."
     )
 }
 

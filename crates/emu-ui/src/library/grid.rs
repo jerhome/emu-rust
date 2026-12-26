@@ -51,6 +51,16 @@ pub(crate) fn step(selected: usize, count: usize, columns: usize, page: usize, n
     }
 }
 
+/// Up from the first row or Down from the last one: the focus leaves the grid.
+pub(crate) fn leaves(selected: usize, count: usize, columns: usize, nav: Nav) -> bool {
+    let columns = columns.max(1);
+    match nav {
+        Nav::Up => selected < columns,
+        Nav::Down => selected / columns == count.saturating_sub(1) / columns,
+        _ => false,
+    }
+}
+
 /// Columns that fit in `width` for cards of `card` width separated by `gap`.
 pub(crate) fn columns_for(width: f32, card: f32, gap: f32) -> usize {
     if width <= card {

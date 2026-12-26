@@ -90,3 +90,25 @@ Constat : `thumbnails.libretro.com` répond 404 pour toutes les jaquettes (index
    publique, jamais d'URL ScreenScraper/IGDB) ; statut global « Jaquettes : X trouvées, Y introuvables[, source
    injoignable] » dans la bibliothèque. Reportés (7.1+) : texte par jeu, bouton « réessayer », recherche floue pour
    les noms TOSEC/redump.
+
+## Amendement 2026-12-25 (8.3 : noms de secours et jaquette témoin)
+
+Constat : de vraies absences pouvaient faire juger une source en panne (règle du §3 de l'amendement 7.0.2). La supprimer
+ferait de nouveau enregistrer de fausses absences : `thumbnails.libretro.com` répond encore 404 pour des jaquettes qui
+existent sur le miroir GitHub. Remplace ce §3 pour les sources libretro.
+
+1. **Jaquette témoin** : après 8 absences consécutives de jeux identifiés, la source reçoit une demande pour une jaquette
+   dont l'existence est connue. Trouvée : la source est saine, les absences sont vraies, le compteur repart à zéro. 404 :
+   la source est en panne pour la session et ses absences ne sont pas enregistrées. Autre réponse : rien n'est conclu.
+   Il y a plusieurs témoins, de systèmes différents : la source n'est en panne que si tous sont absents.
+   Si l'une des deux sources refuse de répondre (403 / 429) ou est jugée en panne, l'absence donnée par l'autre ne vaut
+   que si un témoin y a été trouvé pendant la session ; sinon ses témoins sont demandés tout de suite, sans attendre
+   8 absences. De même, une image inutilisable donnée par l'autre ne vaut pas une absence.
+   Après 3 vérifications de suite sans conclusion, les témoins d'une source ne sont plus demandés et ses absences
+   restent non conclues, jusqu'à une jaquette trouvée sur cette source ou une réinitialisation.
+   Un jeu non identifié n'est pas compté et ne déclenche pas cette vérification : tant que l'autre source est active, son
+   absence est enregistrée, même si les témoins laissent un doute.
+2. **Noms de secours** (sources libretro) : nom complet, puis sans les langues, puis sans la révision. Jamais une autre
+   région : la boîte pourrait être celle d'un autre pays. Un jeu compte pour une seule absence, quel que soit le nombre
+   de noms essayés.
+3. Les absences déjà enregistrées sont oubliées une fois (`covers_missing_reset` passe à 3).
