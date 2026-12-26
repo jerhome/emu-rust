@@ -7,14 +7,14 @@ Aucun core, BIOS ni jeu n'est fourni. Vous fournissez le core libretro et la ROM
 
 0. Cores depuis l'application
 -----------------------------
-Sans argument, emu-rust ouvre la bibliothèque de jeux : indiquez le dossier de vos ROMs dans les Réglages, lancez
+Sans argument, emu-rust ouvre la bibliothèque de jeux : indiquez le dossier de vos ROMs dans Réglages > Jeux, lancez
 le scan, puis installez les cores depuis l'écran Cores, ou en ligne de commande :
   emu-rust --install-core recommended      (aussi : --list-cores, --update-cores)
 Sous Windows, deux exécutables : emu-rust.exe (interface, sans console) et emu-rust-cli.exe (console : à utiliser pour
 les commandes en ligne, p. ex. emu-rust-cli --install-core recommended, --help, --version, afin de voir leur sortie).
 Les cores sont téléchargés depuis le buildbot libretro (HTTPS), vérifiés, et rangés dans le dossier de données
 (cores/). Les BIOS ne sont jamais téléchargés : l'écran Cores indique ceux qui manquent. Les jaquettes sont
-désactivées par défaut (activation dans les Réglages).
+désactivées par défaut (activation dans Réglages > Jaquettes).
 La méthode manuelle ci-dessous reste possible : --core accepte un chemin.
 Archives : les cartouches, disquettes et jeux DOS se lisent aussi dans un .zip ou un .7z (sans mot de passe). Un CD
 Mega CD, PlayStation ou 3DO en .zip ou .7z est extrait au premier lancement : un seul CD par archive, 2 Gio au plus.
@@ -22,8 +22,8 @@ Mega CD, PlayStation ou 3DO en .zip ou .7z est extrait au premier lancement : un
 0a. Journal et terminal (7.5)
 ---------------------------
 Journal : bouton « Journal » (pied de page de la fenêtre) : messages et erreurs récents de l'application, copiables.
-Terminal (Windows) : Réglages > « Afficher le terminal (après redémarrage) » ouvre une console avec emu-rust.exe, utile au
-diagnostic ; sans ce réglage emu-rust.exe n'ouvre aucune fenêtre de terminal.
+Terminal (Windows) : Réglages > Application > « Afficher le terminal (après redémarrage) » ouvre une console avec
+emu-rust.exe, utile au diagnostic ; sans ce réglage emu-rust.exe n'ouvre aucune fenêtre de terminal.
 
 0b. Atari ST (2.0)
 ------------------
@@ -54,7 +54,7 @@ par son empreinte et l'installe sous le nom attendu par le core (system/kick3400
 fichier remplacé est conservé (suffixe .user-<date>). Voir aussi docs/bios-utilisateur.md.
 Touches : Alt gauche / Alt droit = Amiga gauche / droite. Touche hôte : Ctrl droit (menu), comme pour l'Atari ST.
 Mode d'entrée par défaut : Clavier (souris capturée au premier clic) ; Hôte + J bascule en joystick.
-Le bouton « Ouvrir le dossier des ROMs » (bibliothèque) ouvre le dossier dans l'explorateur de fichiers ; sous Docker
+Le bouton « Dossier des ROMs » (bibliothèque) ouvre le dossier dans l'explorateur de fichiers ; sous Docker
 il affiche le chemin du volume (/data/roms) et, si EMU_HOST_ROMS_DIR est défini, le dossier de l'hôte monté dessus.
 Licences non embarquées dans le binaire : AROS (AROS Public License 1.1) est fourni par les cores puae et puae2021
 (GPL-2.0) ; les DAT d'identification (No-Intro, TOSEC, WHDLoad) sont téléchargés à la demande depuis leurs dépôts et
@@ -63,10 +63,10 @@ gardent leur propre licence. Aucune ROM, aucun Kickstart ni Workbench n'est dist
 0d. PC-DOS (4.0)
 ----------------
 Core : dosbox_pure (écran Cores). Jeux : un dossier par jeu, un .zip ou un .7z dans un dossier dos/ de la
-bibliothèque ; les dossiers sont copiés dans le cache (cache/dosbox_pure/, supprimable : Réglages > Vider le cache DOS), l'original
-reste intact. Aucun jeu ni système DOS commercial n'est fourni ou téléchargé.
-Musique MIDI (facultative) : SoundFont GeneralUser GS 2.0.3, téléchargé **seulement sur votre action** (Réglages DOS ou
-écran Cores) depuis https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2
+bibliothèque ; les dossiers sont copiés dans le cache (cache/dosbox_pure/, supprimable : Réglages > Stockage > Vider le cache DOS),
+l'original reste intact. Aucun jeu ni système DOS commercial n'est fourni ou téléchargé.
+Musique MIDI (facultative) : SoundFont GeneralUser GS 2.0.3, téléchargé **seulement sur votre action** (écran Cores,
+onglet BIOS) depuis https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2
 (HTTPS, SHA-256 vérifié), rangé dans system/GeneralUser-GS.sf2. Licence : « GeneralUser GS License v2.0 » (S. Christian
 Collins ; usage libre, redistribution et modification permises ; pas une licence OSI), https://github.com/mrbumpy409/GeneralUser-GS .
 Il n'est ni empaqueté ni redistribué avec emu-rust. MT-32 / CM-32L : ROM Roland commerciales, à importer vous-même.
@@ -113,7 +113,7 @@ Données de test libres (outils de développement seulement, jamais distribuées
 PlayStation et 3DO (7.0) : rendu logiciel seulement (pas d'OpenGL ni Vulkan).
   Cores (écran Cores, buildbot libretro, HTTPS, vérifiés) : PlayStation = pcsx_rearmed (GPL-2.0, par défaut, rapide),
   swanstation (GPL-3.0, rendu logiciel) et mednafen_psx / Beetle PSX (GPL-2.0, précis, plus lent), au choix dans
-  « Core utilisé par système » ; 3DO = opera (licence LGPL modifiée, usage NON COMMERCIAL ; téléchargé à la demande, jamais redistribué).
+  « Core par système » ; 3DO = opera (licence LGPL modifiée, usage NON COMMERCIAL ; téléchargé à la demande, jamais redistribué).
   Contenus : PlayStation .cue (+ pistes) .chd .iso .pbp .m3u ; 3DO .cue .chd .iso. Rangez vos CD dans roms/psx/ et roms/3do/
   (un titre existe souvent sur plusieurs machines : un .chd hors dossier peut rester « non classé »). CD en .zip ou .7z : voir
   « Archives » plus haut.
@@ -218,13 +218,13 @@ No core, BIOS or game is provided. You provide the libretro core and the ROM.
 
 0. Cores from the application
 -----------------------------
-With no argument, emu-rust opens the game library: set your ROM folder in Settings, start the scan, then install the
+With no argument, emu-rust opens the game library: set your ROM folder in Settings > Games, start the scan, then install the
 cores from the Cores screen, or from the command line:
   emu-rust --install-core recommended      (also: --list-cores, --update-cores)
 On Windows there are two executables: emu-rust.exe (interface, no console) and emu-rust-cli.exe (console: use it for
 command-line commands, e.g. emu-rust-cli --install-core recommended, --help, --version, to see their output).
 Cores are downloaded from the libretro buildbot (HTTPS), verified, and stored in the data folder (cores/). BIOS files
-are never downloaded: the Cores screen shows the missing ones. Covers are off by default (turn them on in Settings).
+are never downloaded: the Cores screen shows the missing ones. Covers are off by default (turn them on in Settings > Covers).
 The manual method below still works: --core accepts a path.
 Archives: cartridges, floppy disks and DOS games can also be read from a .zip or a .7z (without password). A Mega CD,
 PlayStation or 3DO CD in a .zip or .7z is extracted on first launch: a single CD per archive, 2 GiB at most.
@@ -232,8 +232,8 @@ PlayStation or 3DO CD in a .zip or .7z is extracted on first launch: a single CD
 0a. Log and terminal (7.5)
 --------------------------
 Log: "Log" button (window footer): recent messages and errors of the application, can be copied.
-Terminal (Windows): Settings > "Show the terminal (after restart)" opens a console with emu-rust.exe, useful for
-troubleshooting; without this setting emu-rust.exe opens no terminal window.
+Terminal (Windows): Settings > Application > "Show the terminal (after restart)" opens a console with emu-rust.exe,
+useful for troubleshooting; without this setting emu-rust.exe opens no terminal window.
 
 0b. Atari ST (2.0)
 ------------------
@@ -263,7 +263,7 @@ installs it under the name the core expects (system/kick34005.A500, kick40068.A1
 (suffix .user-<date>). See also docs/bios-utilisateur.md (in French).
 Keys: Left Alt / Right Alt = left / right Amiga. Host key: Right Ctrl (menu), as for the Atari ST.
 Default input mode: Keyboard (mouse captured on the first click); Host + J switches to joystick.
-The "Open the ROM folder" button (library) opens the folder in the file manager; under Docker it shows the path of the
+The "ROM folder" button (library) opens the folder in the file manager; under Docker it shows the path of the
 volume (/data/roms) and, if EMU_HOST_ROMS_DIR is set, the host folder mounted on it.
 Licenses not embedded in the binary: AROS (AROS Public License 1.1) is provided by the puae and puae2021 cores
 (GPL-2.0); the identification DATs (No-Intro, TOSEC, WHDLoad) are downloaded on demand from their repositories and
@@ -272,9 +272,10 @@ keep their own license. No ROM, Kickstart or Workbench is distributed with emu-r
 0d. PC-DOS (4.0)
 ----------------
 Core: dosbox_pure (Cores screen). Games: one folder per game, a .zip or a .7z in a dos/ folder of the library; folders
-are copied into the cache (cache/dosbox_pure/, can be deleted: Settings > Clear DOS cache), the original stays intact.
+are copied into the cache (cache/dosbox_pure/, can be deleted: Settings > Storage > Clear DOS cache), the original stays
+intact.
 No commercial game or DOS system is provided or downloaded.
-MIDI music (optional): GeneralUser GS 2.0.3 SoundFont, downloaded **only when you ask** (DOS settings or Cores screen)
+MIDI music (optional): GeneralUser GS 2.0.3 SoundFont, downloaded **only when you ask** (Cores screen, BIOS tab)
 from https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2
 (HTTPS, SHA-256 verified), stored as system/GeneralUser-GS.sf2. License: "GeneralUser GS License v2.0" (S. Christian
 Collins; free use, redistribution and modification allowed; not an OSI license),
@@ -324,7 +325,7 @@ Free test data (development tools only, never distributed): jsmolka's gba-tests 
 PlayStation and 3DO (7.0): software rendering only (no OpenGL or Vulkan).
   Cores (Cores screen, libretro buildbot, HTTPS, verified): PlayStation = pcsx_rearmed (GPL-2.0, default, fast),
   swanstation (GPL-3.0, software rendering) and mednafen_psx / Beetle PSX (GPL-2.0, accurate, slower), to choose in
-  "Core used for each system"; 3DO = opera (modified LGPL license, NON-COMMERCIAL use; downloaded on demand, never
+  "Core for each system"; 3DO = opera (modified LGPL license, NON-COMMERCIAL use; downloaded on demand, never
   redistributed).
   Content: PlayStation .cue (+ tracks) .chd .iso .pbp .m3u; 3DO .cue .chd .iso. Put your CDs in roms/psx/ and
   roms/3do/ (a title often exists on several machines: a .chd outside these folders may stay unclassified). CD in a
