@@ -618,7 +618,21 @@ impl App {
         let typed_id = CoreId::new(&core_id);
         let (prepared, resolved) = match prepared {
             Some(game) => (Some(game.launch), game.resolved),
-            None => (None, resolve_launch(&ContentInput::from(&options))?),
+            None => {
+                let naming = crate::content::spec_naming_the_game(
+                    options.game_system.as_deref(),
+                    options.spec.as_ref(),
+                    &options.content,
+                );
+                let mut resolved = resolve_launch(&ContentInput {
+                    spec: naming.as_ref().or(options.spec.as_ref()),
+                    ..ContentInput::from(&options)
+                })?;
+                if let (Some(_), Some(discs)) = (naming, &options.spec) {
+                    resolved.spec = discs.clone();
+                }
+                (None, resolved)
+            }
         };
         let ResolvedLaunch {
             spec,

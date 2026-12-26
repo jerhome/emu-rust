@@ -84,7 +84,7 @@ for them.
 
 - **Add**: on the **Cores** screen, after **Check for updates**, click **Add a custom system…**. The list shows the
   emulators that are not experimental (**Show all** adds the game engines and the experimental cores) and can be
-  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), unsupported CD formats,
+  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), CD formats not supported,
   arcade (planned for 8.5). A machine that emu-rust already supports is offered nowhere: not in the list, not in the
   sheet, not by the search. CD machines are described in "CD machines".
 - **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
@@ -98,8 +98,8 @@ for them.
   larger than 256 MiB is not tested, and only the warning appears, at each launch. A CD is tested too (see "CD
   machines"). **Works for me** removes the warning and the test for this system and this core (not the acceptance of the
   core).
-- **Settings > Custom systems**: name, extensions, cores (the order matters), ScreenScraper and IGDB numbers, system
-  files to stop reporting, **Recalculate from the core** (reads the extensions of the core again),
+- **Settings > Custom systems**: name, extensions, cores (the order matters), ScreenScraper and IGDB numbers,
+  **Stop warning about these system files**, **Recalculate from the core** (reads the extensions of the core again),
   **Find the identification database** (three requests at most, only one for a CD machine, by the libretro name of the
   machine; without a libretro name, no database or cover is searched for) and **Delete**.
 - **Delete** removes the definition (never erased: `systems/.retired/` folder); the files, the saves and the
@@ -145,7 +145,8 @@ formats are not supported: convert the CD to `.chd`. They are reported in the sk
 for it. Keep the tracks next to their `.cue`: a track on its own is not a game.
 
 **CD in a `.zip` or a `.7z`.** It is allowed, in the folder of the machine, with the rules of "CD in an archive": only
-one CD per archive, 2 GiB at most, extracted into the cache.
+one CD per archive, 2 GiB at most, extracted into the cache. For a game on several CDs, extract them yourself: each in
+its own archive, they are separate games with separate saves, and a `.m3u` playlist that lists them does not work.
 
 **Recognition.** The identification database is searched for as soon as you add the machine. If you are offline, or if
 nothing is found, start the search again in **Settings > Custom systems**. A `.cue` is recognized by the content of its
@@ -153,21 +154,24 @@ data track, then by its name. A `.chd` is recognized by its name only, and so is
 track larger than 512 MiB. A CD that is not recognized can still be played, under its file name.
 
 **Several discs.** A game on several CDs (names with "(Disc 1)", "(Disc 2)"…) has only one cover, and its discs share
-the same saves. Depending on the core, you change discs during the game (**CDs…** menu), or you choose the disc at
-launch.
+the same saves, save states included. Depending on the core, you change discs during the game (**CDs…** menu), or you
+choose the disc at launch ("Which disc to start?"). Keep all the discs together from the start: if you add the first one
+after playing the second, the game starts again with a new save, and the old one stays on your drive. A few cores also
+write files of their own, named after the disc that was started.
 
-**Missing BIOS.** If emu-rust finds none of the system files the core announces, it warns you before the launch and lists
-them, even those the core calls optional: no BIOS was found, and depending on the core the game may not start or may
-work less well. Import yours from the **Cores** screen, choose **Launch anyway**, or **Don't warn again**.
+**Missing BIOS.** If emu-rust finds none of the system files the core announces, it warns you before the launch and
+lists them, even those the core calls optional: "No BIOS found. Depending on the core, the game may not start or may not
+run as well." Import yours from the **Cores** screen, choose **Launch anyway**, or **Don't warn again**.
 
 **Amiga CD32 and CDTV.** The Amiga model (CD32 or CDTV) is forced at launch, even if you set another one for the whole
 core, unless you made a setting for that game. Your Amiga games on floppy disks do not change. The CD32 needs its two
 Kickstart files, `kick40060.CD32` and `kick40060.CD32.ext`, or the file that combines both, under the name
 `kick40060.CD32`. **With only one of the two files, emu-rust does not warn you**, and the game may stay on a black
-screen.
+screen. The CDTV needs `kick34005.CDTV` or `kick34005.A500`. The Kickstarts of other Amigas do not count for the
+warning.
 
-**Test before the launch.** It reads the CD where it is, without copying it. A CD in an archive is extracted first. For a
-game on several discs, only the first one, or the one you chose, is tested.
+**Test before the launch.** It reads the CD where it is, without copying it. A CD in an archive is extracted first. For
+a game on several discs, only the first one, or the one you chose, is tested.
 
 <!-- section: custom-transfer -->
 ### Export and import a machine
@@ -175,14 +179,18 @@ game on several discs, only the first one, or the one you chose, is tested.
 In **Settings > Custom systems**, you can move a machine you added from one computer to another.
 
 - **Export…**, next to a machine, writes a `<identifier>.emu-rust.toml` file into the folder you choose. It contains the
-  definition of the machine, the keys (keyboard and controller) and the options of its cores. It contains no game, core,
-  BIOS or path, no setting made for a single game and no controller you set up.
-- **Import…**, at the top of the tab, reads such a file. Nothing is written before you have answered the questions below.
-- If the machine already exists: **Replace** or **Cancel**. Games and saves are not touched.
+  definition of the machine, the keys (keyboard and controller) and the options of its cores. It contains no game, core
+  or BIOS, no setting made for a single game and no controller you set up. An option that holds a folder of your
+  computer is left out, and the screen says so; still, read the file again before you give it to someone.
+- **Import…**, at the top of the tab, reads such a file. Nothing is written before you have answered the questions
+  below.
+- If the machine already exists: **Replace** or **Cancel**. Games and saves are not touched: the machine
+  keeps its extensions and its cores, first, and those of the file are added. Replacing a cartridge machine with a CD
+  machine, or the other way around, is refused.
 - If you have set its keys or the options of one of its cores differently: **Keep mine** or
   **Use those of the file**. The options of a core also apply to the other machines that use it.
-- If a core is missing: **Install and import**, **Import without installing** or **Cancel**, with a new acceptance of
-  the "unverified content".
+- If no core of the machine is installed: **Install and import**, **Import without installing** or **Cancel**, with a
+  new acceptance of the "unverified content" if emu-rust has not examined that core.
 - A damaged file, or one with an unknown value, is rejected as a whole. It is also rejected if emu-rust supports the
   machine, or if it duplicates another machine you added.
 
@@ -193,6 +201,8 @@ The application downloads only:
 
 - the **cores** (from the official libretro site);
 - the **free BIOS files** (for example EmuTOS for the Atari ST);
+- the **identification databases** (libretro-database DATs): when you update or search for them, and automatically when
+  you add a CD machine;
 - the **covers** and the information about the games (if you turn them on);
 - the free SoundFont for PC DOS, **only if you ask for it**.
 

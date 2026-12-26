@@ -17,6 +17,27 @@ pub const UNSUPPORTED_DISC: Tr = Tr::new(
     "Unsupported CD format: convert the CD to .chd",
 );
 
+pub const WHICH_DISC: Tr = Tr::new("Quel disque lancer ?", "Which disc to start?");
+pub const NO_DISC_CHANGE: Tr = Tr::new(
+    "Ce core ne sait pas changer de disque pendant la partie.",
+    "This core cannot change discs during the game.",
+);
+
+/// `cause`: one line, in English.
+pub fn discs_refused(l: Lang, cause: &str) -> String {
+    tr!(
+        l,
+        "Le core n'a pas accepté tous les disques du jeu. Cause : {cause}",
+        "The core did not accept all the discs of the game. Cause: {cause}"
+    )
+}
+
+/// `n` starts at 1. The name is that of a file of the user.
+pub fn disc(l: Lang, n: usize, file: &str) -> String {
+    let file = sanitize_core_text(file);
+    tr!(l, "Disque {n} : {file}", "Disc {n}: {file}")
+}
+
 /// Goes on with the line of the end of a scan.
 pub fn unsupported_discs(l: Lang, n: usize) -> String {
     tr!(

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use emu_assets::cores::{
-    CoreId, CoreMediaPolicy, CorePreferences, M3uLaunchPref, MultiDiscPref, SaveScopePref,
+    CoreId, CoreInfo, CoreMediaPolicy, CorePreferences, M3uLaunchPref, MultiDiscPref, SaveScopePref,
 };
 use emu_runtime::{
     ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MediaPolicy, MediaRules, MediaSet,
@@ -11,6 +11,7 @@ use emu_runtime::{
 };
 
 use crate::lang::Tr;
+use crate::launch_firmware::is_added_disc_machine;
 
 /// What to boot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +306,110 @@ pub(crate) fn plan_disc_launch(
     Ok(ContentSpec::Media {
         set: MediaSet {
             name: media_set_name(&game.media),
+            images: game.media.clone(),
+            playlist: None,
+            launch: None,
+        },
+        rules,
+    })
+}
+
+/// `spec` with the file of the game in the library instead of the discs, when these start with another one (the disc
+/// chosen at the launch): the identity, hence the saves and the options, comes from the first file of a set and has to
+/// be the same whatever the disc. `None`: `spec` already names the game. Always `None` when `database` (library key) is
+/// not a machine with CDs added by the user: the games of the official systems keep their identity.
+pub(crate) fn spec_naming_the_game(
+    database: Option<&str>,
+    spec: Option<&ContentSpec>,
+    content: &GameContent,
+) -> Option<ContentSpec> {
+    let system = emu_library::systems()
+        .iter()
+        .find(|s| Some(s.core_key()) == database);
+    if !system.is_some_and(is_added_disc_machine) {
+        return None;
+    }
+    let (Some(ContentSpec::Media { set, rules }), Some(game)) = (spec, content.first()) else {
+        return None;
+    };
+    if set.playlist.is_some() || set.images.first().is_none_or(|i| i == game) {
+        return None;
+    }
+    Some(ContentSpec::Media {
+        set: MediaSet {
+            images: vec![game.to_owned()],
+            ..set.clone()
+        },
+        rules: rules.clone(),
+    })
+}
+
+/// How a core goes from one disc of a game to the next, on a machine with CDs added by the user (design v8.4 section 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiscChange {
+    /// It reads a `.m3u`.
+    Playlist,
+    /// It gets the discs through its disk control interface.
+    DiskControl,
+    /// It cannot: the player says which disc to start.
+    AskAtLaunch,
+}
+
+/// `info`: `None` when the core has no `.info` file; nothing but `cores.toml` then says that it changes discs.
+pub(crate) fn disc_change(
+    prefs: &CorePreferences,
+    core: &CoreId,
+    info: Option<&CoreInfo>,
+) -> DiscChange {
+    if prefs.multi_disc(core) == MultiDiscPref::DiskControl {
+        DiscChange::DiskControl
+    } else if info.is_some_and(|i| i.extensions.iter().any(|e| e == "m3u")) {
+        DiscChange::Playlist
+    } else if info.is_some_and(|i| i.disk_control == Some(true)) {
+        DiscChange::DiskControl
+    } else {
+        DiscChange::AskAtLaunch
+    }
+}
+
+/// [`plan_disc_launch`] for a machine with CDs added by the user: how the discs reach the core depends on its
+/// [`DiscChange`]. The user's `.m3u` is given as it is to a core that reads one, and replaced by its discs for the
+/// others; with an archive in it, it is refused to all of them.
+pub(crate) fn plan_added_disc_launch(
+    game: &emu_library::Game,
+    extracted: Option<&ExtractedDisc>,
+    core: &CoreId,
+    prefs: &CorePreferences,
+    info: Option<&CoreInfo>,
+) -> Result<ContentSpec, LaunchRefusal> {
+    let spec = plan_disc_launch(game, extracted, core, prefs)?;
+    let change = disc_change(prefs, core, info);
+    let playlist = is_m3u(&game.path);
+    if playlist && game.media.iter().any(|d| has_zip_ext(d) || has_7z_ext(d)) {
+        return Err(LaunchRefusal::ArchivedDisc);
+    }
+    let one_file = match &spec {
+        ContentSpec::File(_) => !playlist || change == DiscChange::Playlist,
+        ContentSpec::Media { .. } => false,
+        _ => true,
+    };
+    if one_file || game.media.is_empty() {
+        return Ok(spec);
+    }
+    let mut rules = MediaRules::new(MediaPolicy::Direct);
+    rules.media_direct = prefs.media_direct(core);
+    rules.m3u_launch = m3u_launch(prefs, core);
+    if change == DiscChange::DiskControl {
+        rules.multi_disc = MultiDisc::DiskControl;
+    }
+    Ok(ContentSpec::Media {
+        set: MediaSet {
+            // The saves of a playlist have its name, whatever is made of it.
+            name: if playlist {
+                stem(&game.path)
+            } else {
+                media_set_name(&game.media)
+            },
             images: game.media.clone(),
             playlist: None,
             launch: None,
@@ -939,6 +1044,56 @@ mod tests {
             is_dir: false,
             region: None,
             needs_32x: false,
+        }
+    }
+
+    /// Order of design v8.4 section 6: `cores.toml`, a playlist, the disk control of the `.info`, then the question.
+    #[test]
+    fn how_a_core_changes_discs() {
+        let prefs = CorePreferences::builtin();
+        let change = |core: &str, info: Option<&str>| {
+            let id = CoreId::new(core).unwrap();
+            let info = info.map(|text| {
+                let text = format!("display_name = \"X\"\n{text}\n");
+                emu_assets::cores::parse_info(id.clone(), &text).unwrap()
+            });
+            disc_change(&prefs, &id, info.as_ref())
+        };
+        let m3u = "supported_extensions = \"cue|m3u\"";
+        let control = "supported_extensions = \"cue\"\ndisk_control = \"true\"";
+        let both = "supported_extensions = \"cue|m3u\"\ndisk_control = \"true\"";
+        let none = "supported_extensions = \"cue\"\ndisk_control = \"false\"";
+        assert_eq!(
+            change("genesis_plus_gx", Some(m3u)),
+            DiscChange::DiskControl
+        );
+        assert_eq!(change("genesis_plus_gx", None), DiscChange::DiskControl);
+        assert_eq!(change("acme", Some(both)), DiscChange::Playlist);
+        assert_eq!(change("acme", Some(m3u)), DiscChange::Playlist);
+        assert_eq!(change("acme", Some(control)), DiscChange::DiskControl);
+        assert_eq!(change("acme", Some(none)), DiscChange::AskAtLaunch);
+        assert_eq!(change("acme", None), DiscChange::AskAtLaunch);
+    }
+
+    /// The scan puts such a playlist in the machine as soon as it lists one CD. Its discs are given in place: the archive
+    /// would reach the core as it is.
+    #[test]
+    fn a_playlist_with_an_archive_is_refused_whatever_the_core() {
+        let prefs = CorePreferences::builtin();
+        let core = CoreId::new("acme").unwrap();
+        let game = disc_game("/g/Dune.m3u", &["/g/a.zip", "/g/b.cue"], None);
+        assert_eq!(
+            plan_added_disc_launch(&game, None, &core, &prefs, None),
+            Err(LaunchRefusal::ArchivedDisc)
+        );
+        let text = "display_name = \"X\"\nsupported_extensions = \"cue|m3u\"\n";
+        let info = emu_assets::cores::parse_info(core.clone(), text).unwrap();
+        for media in [["/g/a.zip", "/g/b.cue"], ["/g/a.cue", "/g/b.7z"]] {
+            let game = disc_game("/g/Dune.m3u", &media, None);
+            assert_eq!(
+                plan_added_disc_launch(&game, None, &core, &prefs, Some(&info)),
+                Err(LaunchRefusal::ArchivedDisc)
+            );
         }
     }
 

@@ -1142,7 +1142,14 @@ impl LibraryUi {
         let spec = match (&args.disc, core) {
             (Some(game), Some(core)) => {
                 let extracted = extracted.map(|d| &d.disc);
-                match crate::content::plan_disc_launch(game, extracted, &core, &prefs) {
+                let planned = if machine.is_some() {
+                    let info = manager.info(&core);
+                    let info = info.as_ref();
+                    crate::content::plan_added_disc_launch(game, extracted, &core, &prefs, info)
+                } else {
+                    crate::content::plan_disc_launch(game, extracted, &core, &prefs)
+                };
+                match planned {
                     Ok(spec) => Some(spec),
                     Err(refusal) => {
                         if !matches!(check, LaunchCheck::NeedsInstall(_)) {

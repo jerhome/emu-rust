@@ -100,8 +100,8 @@ rien n'est garanti pour eux.
   fichiers, dans une archive ou de plus de 256 Mio n'est pas essayé, et seul l'avertissement s'affiche, à chaque
   lancement. Un CD est essayé aussi (voir « Machines à CD »). **Ça marche chez moi** supprime l'avertissement et
   l'essai pour ce système et ce core (pas l'acceptation du core).
-- **Réglages > Systèmes non testés** : nom, extensions, cores (l'ordre compte), numéros ScreenScraper et IGDB, fichiers
-  système à ne plus signaler, **Recalculer depuis le core** (relit les extensions du core),
+- **Réglages > Systèmes non testés** : nom, extensions, cores (l'ordre compte), numéros ScreenScraper et IGDB,
+  **Ne plus avertir pour ces fichiers système**, **Recalculer depuis le core** (relit les extensions du core),
   **Chercher la base d'identification** (au plus trois requêtes, une seule pour une machine à CD, par le nom libretro
   de la machine ; sans nom libretro, aucune base ni jaquette n'est cherchée) et **Supprimer**.
 - **Supprimer** retire la définition (jamais effacée : dossier `systems/.retired/`) ; les fichiers, les sauvegardes et
@@ -147,8 +147,10 @@ dossier.
 **Où ranger les CD.** Dans le dossier de la machine, `roms/<identifiant>/`. Un CD rangé ailleurs n'est pas reconnu
 pour elle. Gardez les pistes à côté de leur `.cue` : une piste seule n'est pas un jeu.
 
-**CD dans un `.zip` ou un `.7z`.** C'est permis, dans le dossier de la machine, avec les règles de « CD dans une
-archive » : un seul CD par archive, 2 Gio au plus, extrait dans le cache.
+**CD dans un `.zip` ou un `.7z`.** C'est permis, dans le dossier de la machine, avec les règles de « CD dans une archive
+» : un seul CD par archive, 2 Gio au plus, extrait dans le cache. Pour un jeu en plusieurs CD, décompressez-les : chacun
+dans son archive, ils forment des jeux séparés, avec des sauvegardes séparées, et une playlist `.m3u` qui les liste ne
+marche pas.
 
 **Reconnaissance.** La base d'identification est cherchée dès que vous ajoutez la machine. Hors ligne, ou si rien n'est
 trouvé, relancez la recherche dans **Réglages > Systèmes non testés**. Un `.cue` est reconnu par le contenu de sa piste
@@ -156,8 +158,10 @@ de données, puis par son nom. Un `.chd` est reconnu par son nom seulement, comm
 de plus de 512 Mio aussi. Un CD non reconnu reste jouable, sous son nom de fichier.
 
 **Plusieurs disques.** Un jeu en plusieurs CD (noms avec « (Disc 1) », « (Disc 2) »…) n'a qu'une vignette, et ses
-disques partagent les mêmes sauvegardes. Selon le core, vous changez de disque en cours de partie (menu **CD…**), ou
-vous choisissez le disque au lancement.
+disques partagent les mêmes sauvegardes, y compris les états. Selon le core, vous changez de disque en cours de partie
+(menu **CD…**), ou vous choisissez le disque au lancement (« Quel disque lancer ? »). Gardez tous les disques ensemble
+dès le début : si vous ajoutez le premier après avoir joué au deuxième, le jeu repart avec une nouvelle sauvegarde, et
+l'ancienne reste sur votre disque dur. Quelques cores écrivent aussi leurs propres fichiers, au nom du disque lancé.
 
 **BIOS absent.** Si emu-rust ne trouve aucun des fichiers système que le core annonce, il prévient avant le lancement et
 les liste, même ceux que le core dit facultatifs : « Aucun BIOS trouvé. Selon le core, le jeu peut ne pas démarrer ou
@@ -168,6 +172,8 @@ marcher moins bien. » Importez les vôtres depuis l'écran **Cores**, choisisse
 pour tout le core, sauf réglage fait pour ce jeu. Vos jeux Amiga sur disquettes ne changent pas. Le CD32 demande ses
 deux fichiers Kickstart, `kick40060.CD32` et `kick40060.CD32.ext`, ou le fichier qui combine les deux, sous le nom
 `kick40060.CD32`. **Avec un seul des deux fichiers, emu-rust n'avertit pas**, et le jeu peut rester sur un écran noir.
+Le CDTV demande `kick34005.CDTV` ou `kick34005.A500`. Les Kickstart des autres Amiga ne comptent pas pour
+l'avertissement.
 
 **Essai avant le lancement.** Il lit le CD à sa place, sans le copier. Un CD archivé est d'abord extrait. Pour un jeu en
 plusieurs disques, seul le premier, ou celui que vous avez choisi, est essayé.
@@ -179,13 +185,17 @@ Dans **Réglages > Systèmes non testés**, vous pouvez passer une machine ajout
 
 - **Exporter…**, à côté d'une machine, écrit un fichier `<identifiant>.emu-rust.toml` dans le dossier choisi. Il
   contient la définition de la machine, les touches (clavier et manette) et les options de ses cores. Il ne contient ni
-  jeu, ni core, ni BIOS, ni chemin, ni les réglages faits pour un seul jeu, ni les manettes apprises.
+  jeu, ni core, ni BIOS, ni les réglages faits pour un seul jeu, ni les manettes apprises. Une option qui contient un
+  dossier de votre ordinateur est laissée de côté, et l'écran le dit ; relisez tout de même le fichier avant de le
+  donner.
 - **Importer…**, en haut de l'onglet, lit un tel fichier. Rien n'est écrit avant vos réponses aux questions ci-dessous.
-- Si la machine existe déjà : **Remplacer** ou **Annuler**. Les jeux et les sauvegardes ne sont pas touchés.
+- Si la machine existe déjà : **Remplacer** ou **Annuler**. Les jeux et les sauvegardes ne sont pas touchés : la machine
+  garde ses extensions et ses cores, en premier, et ceux du fichier s'y ajoutent. Remplacer une machine à cartouches par
+  une machine à CD, ou l'inverse, est refusé.
 - Si vous avez réglé autrement ses touches ou les options d'un de ses cores : **Garder les miens** ou
   **Prendre ceux du fichier**. Les options d'un core valent aussi pour les autres machines qui l'utilisent.
-- Si un core manque : **Installer et importer**, **Importer sans installer** ou **Annuler**, avec une nouvelle
-  acceptation du « contenu non vérifié ».
+- Si aucun core de la machine n'est installé : **Installer et importer**, **Importer sans installer** ou **Annuler**,
+  avec une nouvelle acceptation du « contenu non vérifié » si emu-rust n'a pas examiné ce core.
 - Un fichier abîmé ou avec une valeur inconnue est refusé en entier. Il est aussi refusé si la machine est prise en
   charge par emu-rust, ou si elle fait double emploi avec une autre machine ajoutée.
 
@@ -196,6 +206,8 @@ L'application télécharge seulement :
 
 - les **cores** (depuis le site officiel de libretro) ;
 - les **BIOS libres** (par exemple EmuTOS pour l'Atari ST) ;
+- les **bases d'identification** (DAT de libretro-database) : quand vous les mettez à jour ou les cherchez, et
+  automatiquement quand vous ajoutez une machine à CD ;
 - les **jaquettes** et les informations sur les jeux (si vous les activez) ;
 - la SoundFont libre pour le PC DOS, **seulement si vous le demandez**.
 
