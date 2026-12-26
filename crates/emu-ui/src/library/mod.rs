@@ -2,6 +2,8 @@
 //! flow towards a game played in the same window (`host`). Drawing code never blocks: scan and DAT import run
 //! in `worker` threads; only quick SQLite reads/writes (game list, favorite, last played) happen here.
 
+mod arcade_lists;
+mod arcade_text;
 mod cd32x;
 mod covers;
 mod custom_launch;
@@ -720,6 +722,10 @@ impl LibraryUi {
         self.scan = Some(worker::spawn_scan(
             self.dirs.library_db.clone(),
             self.scan_roots(),
+            worker::ArcadeDirs {
+                lists: self.dirs.database.join("arcade"),
+                system: self.dirs.system.clone(),
+            },
             notify(ctx),
         ));
     }

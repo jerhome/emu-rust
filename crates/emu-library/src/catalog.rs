@@ -184,16 +184,23 @@ impl Catalog {
     }
 
     /// Systems accepting `extension` (case-insensitive, without the dot), in catalog order. Includes the systems
-    /// that restrict it to their folder (`SystemInfo::folder_extensions`).
+    /// that restrict it to their folder (`SystemInfo::folder_extensions`), never the arcade machine: a `.zip` in an
+    /// archive would otherwise change how the other systems are told apart.
     pub fn for_extension(&self, extension: &str) -> Vec<&SystemInfo> {
         self.systems
             .iter()
             .filter(|s| {
-                s.extensions
-                    .iter()
-                    .any(|e| e.eq_ignore_ascii_case(extension))
+                !s.is_arcade()
+                    && s.extensions
+                        .iter()
+                        .any(|e| e.eq_ignore_ascii_case(extension))
             })
             .collect()
+    }
+
+    /// The arcade machine (8.5), when the user added it.
+    pub(crate) fn arcade(&self) -> Option<&SystemInfo> {
+        self.systems.iter().find(|s| s.is_arcade())
     }
 
     pub fn custom(&self, id: &str) -> Option<&CustomSystem> {

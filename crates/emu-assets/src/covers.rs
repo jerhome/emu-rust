@@ -66,6 +66,8 @@ pub struct CoverQuery {
     pub database: String,
     pub screenscraper_system: Option<u32>,
     pub igdb_platform: Option<u32>,
+    /// libretro-thumbnails only: without a box, the title screen (arcade games).
+    pub title_screen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,6 +229,10 @@ const MAX_WITNESS_DOUBTS: u32 = 3;
 /// Simultaneous requests allowed on `raw.githubusercontent.com` (all `LibretroThumbnails` of the process).
 const RAW_MAX_CONCURRENT: u32 = 2;
 
+/// Folders of libretro-thumbnails.
+const BOXARTS: &str = "Named_Boxarts";
+const TITLES: &str = "Named_Titles";
+
 struct RawGate {
     busy: Mutex<u32>,
     freed: Condvar,
@@ -329,19 +335,19 @@ impl Mirror {
         }
     }
 
-    fn url(&self, base: &str, database: &str, title: &str) -> String {
+    fn url(&self, base: &str, database: &str, folder: &str, title: &str) -> String {
         let name = thumbnail_file_name(title);
         let file = utf8_percent_encode(&name, PATH_SEGMENT);
         if self.raw {
             // Repository name = libretro database with spaces turned into underscores.
             let repo = database.replace(' ', "_");
             format!(
-                "{base}{}/master/Named_Boxarts/{file}",
+                "{base}{}/master/{folder}/{file}",
                 utf8_percent_encode(&repo, PATH_SEGMENT)
             )
         } else {
             format!(
-                "{base}{}/Named_Boxarts/{file}",
+                "{base}{}/{folder}/{file}",
                 utf8_percent_encode(database, PATH_SEGMENT)
             )
         }
@@ -356,7 +362,14 @@ impl Mirror {
     }
 
     /// One request for one name; counts nothing (see [`Mirror::record_absence`]).
-    fn attempt(&mut self, client: &HttpClient, halt: Halt, database: &str, title: &str) -> Attempt {
+    fn attempt(
+        &mut self,
+        client: &HttpClient,
+        halt: Halt,
+        database: &str,
+        folder: &str,
+        title: &str,
+    ) -> Attempt {
         let Some(base) = self.base.clone() else {
             return Attempt::Inconclusive(AssetError::UrlRefused);
         };
@@ -365,7 +378,7 @@ impl Mirror {
             MirrorState::Stopped => return Attempt::Stopped,
             MirrorState::Active => {}
         }
-        let url = self.url(&base, database, title);
+        let url = self.url(&base, database, folder, title);
         let _permit = self.raw.then(RawPermit::acquire);
         // After the permit: the wait for it may be long.
         if let Some(e) = halt() {
@@ -433,7 +446,7 @@ impl Mirror {
         }
         let mut doubt = false;
         for (database, title) in WITNESSES {
-            match self.attempt(client, halt, database, title) {
+            match self.attempt(client, halt, database, BOXARTS, title) {
                 Attempt::Halted(e) => return Err(e),
                 Attempt::Found(_) => {
                     self.misses = 0;
@@ -481,8 +494,8 @@ impl Mirror {
 /// first, `https://thumbnails.libretro.com/<system>/Named_Boxarts/<name>.png` as a fallback. No account.
 ///
 /// Names tried, on both mirrors before the next name: the full title, without the language group, then without the
-/// revision too; never another region. A mirror answering anything but 200 or 404 is not asked the other names of
-/// that game.
+/// revision too; never another region. With [`CoverQuery::title_screen`], then the same names in `Named_Titles`. A
+/// mirror answering anything but 200 or 404 is not asked the other names of that game.
 ///
 /// Per mirror: a game counts for one absence when every name it was asked answered 404, even if the other mirror
 /// then had the cover; a found cover is returned whatever the witnesses say. After
@@ -534,6 +547,7 @@ impl LibretroThumbnails {
         mirror.url(
             mirror.base.as_deref().unwrap_or_default(),
             &query.database,
+            BOXARTS,
             &query.title,
         )
     }
@@ -576,12 +590,16 @@ impl CoverSource for LibretroThumbnails {
         let mut failed = [false; 2];
         let mut found = None;
         let titles = thumbnail_titles(&query.title);
-        'names: for title in &titles {
+        // Every name of the box first, then every name of the title screen.
+        let boxes = titles.iter().map(|t| (BOXARTS, t));
+        let title_screens = titles.iter().map(|t| (TITLES, t));
+        let names = boxes.chain(title_screens.filter(|_| query.title_screen));
+        'names: for (folder, title) in names {
             for (index, mirror) in self.mirrors.iter_mut().enumerate() {
                 if failed[index] {
                     continue;
                 }
-                match mirror.attempt(&self.client, &halt, &query.database, title) {
+                match mirror.attempt(&self.client, &halt, &query.database, folder, title) {
                     Attempt::Halted(e) => return Err(e),
                     Attempt::Found(cover) => {
                         mirror.misses = 0;

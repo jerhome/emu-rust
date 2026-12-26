@@ -1994,7 +1994,16 @@ fn the_dat_download_holds_the_catalog_like_a_scan() {
         notify(&ctx),
     );
     assert!(download.pins_catalog());
-    let scan = worker::spawn_scan(h.ui.dirs.library_db.clone(), Vec::new(), notify(&ctx));
+    let arcade = worker::ArcadeDirs {
+        lists: h.ui.dirs.database.join("arcade"),
+        system: h.ui.dirs.system.clone(),
+    };
+    let scan = worker::spawn_scan(
+        h.ui.dirs.library_db.clone(),
+        Vec::new(),
+        arcade,
+        notify(&ctx),
+    );
     assert!(scan.pins_catalog());
     // A plain DAT import reads one system only and never held the catalog.
     let import = worker::spawn_dat_import(
@@ -2441,6 +2450,8 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
 // The mock core only builds on Unix.
 #[cfg(unix)]
 mod added_discs;
+mod arcade_add;
+mod arcade_launch;
 mod archived_disc;
 #[cfg(unix)]
 mod e2e;

@@ -802,6 +802,7 @@ version = "8.4.0"
 dependencies = [
  "crc32fast",
  "libc",
+ "quick-xml",
  "rusqlite",
  "same-file",
  "serde",

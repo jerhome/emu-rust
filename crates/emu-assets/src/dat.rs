@@ -36,10 +36,15 @@ pub(crate) const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 
 /// `<base>/<dat name, percent-encoded>.dat`.
 pub fn dat_url(base: &str, dat_name: &str) -> String {
+    file_url(base, &format!("{dat_name}.dat"))
+}
+
+/// `<base>/<file name, percent-encoded>`, nothing added.
+pub fn file_url(base: &str, file_name: &str) -> String {
     let separator = if base.ends_with('/') { "" } else { "/" };
     format!(
-        "{base}{separator}{}.dat",
-        utf8_percent_encode(dat_name, PATH_SEGMENT)
+        "{base}{separator}{}",
+        utf8_percent_encode(file_name, PATH_SEGMENT)
     )
 }
 
@@ -121,6 +126,21 @@ pub(crate) fn write_atomic(dest: &Path, data: &[u8]) -> Result<(), AssetError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_url_keeps_the_name_as_it_is() {
+        assert_eq!(
+            file_url(
+                "https://x.test/metadat/fbneo-split/",
+                "FinalBurn Neo (ClrMame Pro XML, Arcade only).dat"
+            ),
+            "https://x.test/metadat/fbneo-split/FinalBurn%20Neo%20%28ClrMame%20Pro%20XML%2C%20Arcade%20only%29.dat"
+        );
+        assert_eq!(
+            file_url("https://x.test/mame", "MAME 2003-Plus XML.xml"),
+            "https://x.test/mame/MAME%202003-Plus%20XML.xml"
+        );
+    }
 
     #[test]
     fn url_encodes_the_name() {

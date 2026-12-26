@@ -146,12 +146,26 @@ pub(crate) fn decode_gate() -> Arc<Mutex<()>> {
     Arc::clone(&GATE)
 }
 
-pub(crate) fn spawn_scan(db: PathBuf, roots: Vec<PathBuf>, notify: Notify) -> ScanTask {
+/// Folders the scan reads for the arcade machine (8.5).
+pub(crate) struct ArcadeDirs {
+    /// `<core>.xml`.
+    pub lists: PathBuf,
+    pub system: PathBuf,
+}
+
+pub(crate) fn spawn_scan(
+    db: PathBuf,
+    roots: Vec<PathBuf>,
+    arcade: ArcadeDirs,
+    notify: Notify,
+) -> ScanTask {
     Task::spawn_pinning_catalog("scan", notify, move |cancel, progress| {
         let mut library = Library::open_existing(&db).map_err(|e| e.to_string())?;
         let options = ScanOptions {
             roots,
             decode_gate: Some(decode_gate()),
+            arcade_lists: Some(arcade.lists),
+            system_dir: Some(arcade.system),
             ..ScanOptions::default()
         };
         library
@@ -478,7 +492,11 @@ mod tests {
         let held = gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut scan = spawn_scan(db, vec![roms], Arc::new(|| {}));
+        let arcade = ArcadeDirs {
+            lists: tmp.path().join("arcade"),
+            system: tmp.path().join("system"),
+        };
+        let mut scan = spawn_scan(db, vec![roms], arcade, Arc::new(|| {}));
         assert!(
             !scan.wait_end(Duration::from_millis(500)),
             "decoded without the gate"

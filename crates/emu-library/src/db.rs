@@ -1,6 +1,6 @@
 //! `library.sqlite` (ADR 0014 §3). One `Library` per thread (WAL): the UI reads while a worker scans.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -10,11 +10,13 @@ use rusqlite::{
     Connection, DropBehavior, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params,
 };
 
+use crate::arcade::ARCADE_SOURCES;
 use crate::catalog::{Catalog, catalog};
+use crate::custom::ARCADE_ID;
 use crate::systems::{Attribution, attribute_in};
 use crate::{
-    Dat, DatSource, DiscRegion, LibraryError, RomHashes, ScanOptions, ScanProgress, ScanReport,
-    SystemInfo, normalize_title,
+    ArcadeCheck, ArcadeGame, ArcadeStatus, Dat, DatSource, DiscRegion, LibraryError, RomHashes,
+    ScanOptions, ScanProgress, ScanReport, SystemInfo, normalize_title,
 };
 
 /// `PRAGMA user_version` written by this code. v4 (3.0): `dat_info` / `dat_entry` keyed by `(system, source)`.
@@ -438,6 +440,25 @@ ALTER TABLE game ADD COLUMN scan_pending INTEGER;
 "#,
 ];
 
+/// Tables beside the schema (8.5), without a new version: an 8.4 opens the base, ignores them, and its deletions empty
+/// them through the foreign key. Created at every opening. `missing`: one name per line.
+const SIDE_TABLES: &str = r#"
+CREATE TABLE IF NOT EXISTS arcade_game (
+    game INTEGER PRIMARY KEY REFERENCES game(id) ON DELETE CASCADE,
+    core TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS arcade_check (
+    game INTEGER NOT NULL REFERENCES game(id) ON DELETE CASCADE,
+    core TEXT NOT NULL,
+    title TEXT,
+    status TEXT NOT NULL,
+    missing TEXT NOT NULL,
+    poor INTEGER NOT NULL,
+    samples TEXT,
+    PRIMARY KEY (game, core)
+);
+"#;
+
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
 
 const GAME_COLUMNS: &str = "id, path, entry, system, size, crc32, sha1, title, identification, favorite, \
@@ -657,6 +678,7 @@ fn try_open(path: &Path, create: bool) -> Result<Library, OpenError> {
     }
     configure(&conn)?;
     migrate(&mut conn, version)?;
+    conn.execute_batch(SIDE_TABLES)?;
     Ok(Library { conn })
 }
 
@@ -1261,6 +1283,7 @@ impl Library {
             let mut conn = Connection::open_in_memory()?;
             configure(&conn)?;
             migrate(&mut conn, 0)?;
+            conn.execute_batch(SIDE_TABLES)?;
             Ok(Library { conn })
         };
         setup().map_err(|e| match e {
@@ -1484,6 +1507,54 @@ impl Library {
         let mut media = load_media(&self.conn, None)?;
         for g in &mut games {
             g.media = media.remove(&g.id.0).unwrap_or_default();
+        }
+        Ok(games)
+    }
+
+    /// Every arcade game, even one no list knows.
+    pub fn arcade_games(&self) -> Result<BTreeMap<GameId, ArcadeGame>, LibraryError> {
+        let mut games = BTreeMap::new();
+        let mut kept = self
+            .conn
+            .prepare(
+                "SELECT g.id, a.core FROM game g LEFT JOIN arcade_game a ON a.game = g.id WHERE g.system = ?1",
+            )
+            .map_err(db_error)?;
+        let rows = kept
+            .query_map([ARCADE_ID], |r| Ok((GameId(r.get(0)?), r.get(1)?)))
+            .map_err(db_error)?;
+        for row in rows {
+            let (id, kept_core) = row.map_err(db_error)?;
+            let checks = Vec::new();
+            games.insert(id, ArcadeGame { kept_core, checks });
+        }
+        let mut checks = self
+            .conn
+            .prepare("SELECT game, core, title, status, missing, poor, samples FROM arcade_check")
+            .map_err(db_error)?;
+        let rows = checks
+            .query_map([], |r| {
+                let check = ArcadeCheck {
+                    core: r.get(1)?,
+                    title: r.get(2)?,
+                    status: ArcadeStatus::from_key(&r.get::<_, String>(3)?),
+                    missing: r.get::<_, String>(4)?.lines().map(str::to_owned).collect(),
+                    poor: r.get::<_, i64>(5)? != 0,
+                    samples: r.get(6)?,
+                };
+                Ok((GameId(r.get(0)?), check))
+            })
+            .map_err(db_error)?;
+        for row in rows {
+            let (id, check) = row.map_err(db_error)?;
+            // Left by a game that went to another system: ignored.
+            if let Some(game) = games.get_mut(&id) {
+                game.checks.push(check);
+            }
+        }
+        let rank = |c: &ArcadeCheck| ARCADE_SOURCES.iter().position(|s| s.core == c.core);
+        for game in games.values_mut() {
+            game.checks.sort_by_key(|c| rank(c).unwrap_or(usize::MAX));
         }
         Ok(games)
     }

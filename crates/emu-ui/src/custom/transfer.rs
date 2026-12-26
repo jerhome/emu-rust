@@ -833,8 +833,8 @@ handy_new = "on"
             ),
             (
                 "newer definition",
-                altered("format = 1\nrender", "format = 3\nrender"),
-                E::Definition(DefinitionError::NewerFormat(3)),
+                altered("format = 1\nrender", "format = 4\nrender"),
+                E::Definition(DefinitionError::NewerFormat(4)),
             ),
             (
                 "keys core",

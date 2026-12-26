@@ -143,7 +143,7 @@ fn a_newer_format_keeps_the_file_intact_and_a_pcengine_with_another_database_is_
     let dir = root.join("definitions").join("e-newer-format");
     let before = fs::read(dir.join("fmt3.toml")).unwrap();
     let loaded = Catalog::load(&dir);
-    assert_eq!(loaded.problems[0].error, DefinitionError::NewerFormat(3));
+    assert_eq!(loaded.problems[0].error, DefinitionError::NewerFormat(4));
     assert_eq!(fs::read(dir.join("fmt3.toml")).unwrap(), before);
 
     // A table id that no official system uses is reserved to its own database.
@@ -410,7 +410,7 @@ fn a_text_is_refused_like_the_file_of_a_definition() {
     };
     let nine = "[\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\"]";
     let cases = [
-        ("zzdemo", v1("format = 1", "format = 3"), E::NewerFormat(3)),
+        ("zzdemo", v1("format = 1", "format = 4"), E::NewerFormat(4)),
         (
             "zzdemo",
             v1("software", "hardware"),

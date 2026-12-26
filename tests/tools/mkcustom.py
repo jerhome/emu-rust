@@ -168,7 +168,7 @@ def definition_cases(special):
     err("e-unknown-field", {"unk.toml": d(id=q("unk")).replace("[origin]", "surprise = 1\n\n[origin]")},
         [dict(id="unk", error="Syntax", note="deny_unknown_fields: reported as a syntax error (to confirm in PB2)")])
     err("e-toolarge", {"big.toml": d(id=q("big")) + "# " + "x" * (64 * 1024) + "\n"}, [dict(id="big", error="TooLarge")])
-    err("e-newer-format", {"fmt3.toml": d(id=q("fmt3"), format="3")}, [dict(id="fmt3", error="NewerFormat")],
+    err("e-newer-format", {"fmt3.toml": d(id=q("fmt3"), format="4")}, [dict(id="fmt3", error="NewerFormat")],
         note="the file stays intact")
     one("e-render-hardware", "hw", "UnsupportedRender", id=q("hw"), render=q("hardware"))
     one("e-invalid-id-upper", "BAD", "InvalidId", id=q("BAD"))

@@ -326,6 +326,11 @@ impl SystemInfo {
         self.origin == SystemOrigin::Custom
     }
 
+    /// The arcade machine (8.5): custom, and its extensions are exactly those of the archives.
+    pub fn is_arcade(&self) -> bool {
+        self.is_custom() && crate::custom::all_archives(&self.extensions)
+    }
+
     /// libretro name: DAT file, thumbnails folder. `None` for a custom system without one.
     pub fn libretro_name(&self) -> Option<&str> {
         self.database.as_deref()
