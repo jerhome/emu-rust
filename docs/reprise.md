@@ -4,6 +4,25 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-26 03:21 — 8.3.0-rc.1 (#24, #29, #30), prête à fusionner
+
+- **8.2.0 publiée** le 2026-12-26 (`cae490c`). **8.3** : branche `wip-8.3`, worktree `../emu-rust-wt83`.
+- **#29, jaquettes** : code terminé et fusionné dans `wip-8.3` ; à fermer quand la CI est verte.
+- **#30, écrans** : lots 0 à 3 faits et relus : onglets des Réglages et des Cores, volet du bas repliable, menu
+  « Ordinateurs », fenêtre Infos. Contrat : `docs/design/v8.3-ecrans.md` ; ADR 0016 amendée (accord de l'utilisateur).
+- **Accords** : fusion dans `main` et tag `v8.3.0-rc.1` permis sans attendre l'essai réel, après les captures montrées à
+  l'utilisateur, la relecture, la vérification complète et la CI. **La version finale demande un nouvel accord.**
+- **Essai réel** : `docs/guide-essai-8.3.md`, 8.2 et 8.3 ensemble ; correctifs en 8.3.1.
+- **Limites connues** (CHANGELOG) : colonne des systèmes et pied de page hors d'atteinte de la croix depuis la grille ;
+  apprentissage de manette non enregistré perdu en quittant les Réglages ; CD `.bin`, `.img` et `.ccd` qui avertissent
+  encore pour les disquettes.
+- **Notés, non corrigés** :
+  - `app.rs`, appel de `finish_key` (touches relâchées pendant une partie) : aucun test ne garde le branchement ;
+    étapes 9 et 10 du guide ;
+  - « Ouvrir le dossier » : chemin testé pour Windows, macOS et Linux, ouverture jamais essayée en vrai ;
+  - écran Cores, onglet BIOS : cite le BIOS Mega CD américain par défaut, sans tenir compte des jeux présents ;
+  - focus visible perdu après la fermeture d'une fenêtre à la souris (`ui/tabs.rs`).
+
 ## État au 2026-12-26 — 8.2.0 (#23), interface en français et en anglais
 
 - **Les cinq étapes du #23 sont faites** sur `wip-8.2` : contrat (`docs/design/v8.2-langue.md`, ADR 0028), choix de la langue,
