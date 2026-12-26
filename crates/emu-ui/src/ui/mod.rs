@@ -14,6 +14,7 @@ pub(crate) mod log_panel;
 mod menu;
 mod options;
 mod osd;
+pub(crate) mod tabs;
 pub(crate) mod text;
 
 use std::collections::{BTreeMap, BTreeSet};

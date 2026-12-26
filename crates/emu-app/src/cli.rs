@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use emu_ui::lang::Message;
 use emu_ui::native_text;
-use emu_ui::{LibraryScreen, MAX_SCALE, MIN_SCALE, Screen};
+use emu_ui::{CoresTab, LibraryScreen, MAX_SCALE, MIN_SCALE, Screen, SettingsTab};
 
 pub const USAGE: &str = "Usage: emu-rust                         opens the game library\n\
                          \x20      emu-rust --core <ID|path> [--rom <file> [--rom <disk 2> ...] | --no-game]\n\
@@ -20,7 +20,9 @@ pub const USAGE: &str = "Usage: emu-rust                         opens the game 
                          \x20                [--screen library|library-settings|library-help|library-log|cores|\n\
                          \x20                          library-launch|library-tidy|library-tidy-report|\n\
                          \x20                          library-tidy-undo|wizard|custom-add|custom-sheet|\n\
-                         \x20                          custom-settings|switch-banner|switch-preview]\n\
+                         \x20                          custom-settings|switch-banner|switch-preview|library-infos|\n\
+                         \x20                          library-settings=games|covers|pads|computers|storage|custom|app|\n\
+                         \x20                          cores=cores|per-system|bios]\n\
                          \x20                [--dump-window output.png]\n\
                          \x20      emu-rust [--data-dir DIR] --list-cores | --refresh-cores | --update-cores\n\
                          \x20      emu-rust [--data-dir DIR] --install-core <ID|recommended> [--install-core ...]\n\
@@ -301,7 +303,22 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 launch = Some(t);
             }
             "--screen" => {
-                screen = Some(match value(&mut it)?.to_string_lossy().as_ref() {
+                let screen_name = value(&mut it)?;
+                let screen_name = screen_name.to_string_lossy();
+                if let Some(tab) = screen_name
+                    .split_once('=')
+                    .and_then(|(page, tab)| match page {
+                        "library-settings" => {
+                            SettingsTab::from_key(tab).map(LibraryScreen::SettingsTab)
+                        }
+                        "cores" => CoresTab::from_key(tab).map(LibraryScreen::CoresTab),
+                        _ => None,
+                    })
+                {
+                    screen = Some(ScreenArg::Library(tab));
+                    continue;
+                }
+                screen = Some(match screen_name.as_ref() {
                     "menu" => ScreenArg::Game(Screen::Menu),
                     "keys" => ScreenArg::Game(Screen::Keys),
                     "options" => ScreenArg::Game(Screen::CoreOptions),
@@ -312,6 +329,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                     "library" => ScreenArg::Library(LibraryScreen::Home),
                     "library-settings" => ScreenArg::Library(LibraryScreen::Settings),
                     "cores" => ScreenArg::Library(LibraryScreen::Cores),
+                    "library-infos" => ScreenArg::Library(LibraryScreen::Infos),
                     "library-help" => ScreenArg::Library(LibraryScreen::Help),
                     "library-log" => ScreenArg::Library(LibraryScreen::Journal),
                     "library-launch" => ScreenArg::Library(LibraryScreen::Launch),
@@ -329,7 +347,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                             "--screen expects menu, keys, options, disks, computer, vkbd, journal, library, \
                                     library-settings, library-help, library-log, library-launch, library-tidy, \
                                     library-tidy-report, library-tidy-undo, wizard, custom-add, custom-sheet, \
-                                    custom-settings, switch-banner, switch-preview or cores"
+                                    custom-settings, switch-banner, switch-preview, library-infos, cores, \
+                                    library-settings=<games|covers|pads|computers|storage|custom|app> or \
+                                    cores=<cores|per-system|bios>"
                                 .into(),
                         );
                     }
@@ -875,6 +895,52 @@ mod tests {
             panic!()
         };
         assert_eq!(l.screen, Some(LibraryScreen::Cores));
+        use {CoresTab as C, SettingsTab as S};
+        for (arg, screen) in [
+            ("library-infos", LibraryScreen::Infos),
+            (
+                "library-settings=games",
+                LibraryScreen::SettingsTab(S::Games),
+            ),
+            (
+                "library-settings=covers",
+                LibraryScreen::SettingsTab(S::Covers),
+            ),
+            ("library-settings=pads", LibraryScreen::SettingsTab(S::Pads)),
+            (
+                "library-settings=computers",
+                LibraryScreen::SettingsTab(S::Computers),
+            ),
+            (
+                "library-settings=storage",
+                LibraryScreen::SettingsTab(S::Storage),
+            ),
+            (
+                "library-settings=custom",
+                LibraryScreen::SettingsTab(S::Custom),
+            ),
+            ("library-settings=app", LibraryScreen::SettingsTab(S::App)),
+            ("cores=cores", LibraryScreen::CoresTab(C::Cores)),
+            ("cores=per-system", LibraryScreen::CoresTab(C::PerSystem)),
+            ("cores=bios", LibraryScreen::CoresTab(C::Bios)),
+        ] {
+            let Ok(Command::Library(l)) = p(&["--screen", arg]) else {
+                panic!("{arg}")
+            };
+            assert_eq!(l.screen, Some(screen));
+        }
+        for bad in [
+            "cores=covers",
+            "library-settings=bios",
+            "library=games",
+            "cores=",
+        ] {
+            let error = p(&["--screen", bad]).unwrap_err();
+            assert!(
+                error.contains("library-settings=") && error.contains("cores="),
+                "{error}"
+            );
+        }
         assert!(matches!(p(&["-psn_0_1"]).unwrap(), Command::Library(_)));
         assert!(p(&["--screen", "menu"]).is_err());
         assert!(p(&["--scale", "2"]).is_err());

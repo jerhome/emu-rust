@@ -38,7 +38,7 @@ use crate::sevenz_names;
 const EXIT_WAIT: Duration = Duration::from_secs(15);
 
 /// Files a launch hands over for a CD, those an archive may hold (not a `.m3u`).
-const DISC_CONTENTS: [&str; 4] = ["cue", "iso", "chd", "pbp"];
+pub(crate) const DISC_CONTENTS: [&str; 4] = ["cue", "iso", "chd", "pbp"];
 
 /// What waits for the list of an archive.
 pub(super) enum Next {

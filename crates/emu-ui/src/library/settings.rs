@@ -12,6 +12,7 @@ use super::{Level, LibraryUi, Page, text, weak};
 use crate::config_library::{IgdbConfig, MIN_ARCHIVE_CACHE_MB, ScreenScraperConfig};
 use crate::cores_ui::text::field_label;
 use crate::lang::{self, Message, Tr};
+use crate::ui::tabs::SettingsTab;
 
 const KNOWN_SOURCES: [&str; 3] = ["libretro", "screenscraper", "igdb"];
 
@@ -25,6 +26,8 @@ pub(super) enum SecretField {
 #[derive(Default)]
 pub(super) struct State {
     pub focus_first: bool,
+    /// Tab shown; kept while the program runs.
+    pub(super) tab: SettingsTab,
     new_root: String,
     dat_path: String,
     /// 0 = automatic detection, else `systems()[n - 1]`.

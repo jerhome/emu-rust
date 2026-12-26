@@ -13,8 +13,11 @@ mod firmware_banner;
 pub(crate) mod firmware_gate;
 mod grid;
 mod home;
+mod home_text;
 mod host;
+mod infos;
 mod pad_settings;
+mod pane;
 mod prepare;
 mod settings;
 #[doc(hidden)]
@@ -40,6 +43,7 @@ use emu_runtime::ContentSpec;
 
 use self::covers::{CoverProvider, Covers, Placeholder};
 pub(crate) use self::host::run;
+pub(crate) use self::prepare::DISC_CONTENTS;
 pub(crate) use self::worker::decode_gate;
 use self::worker::{DatDownloadTask, DatProgress, DatTask, Notify, ScanTask};
 use crate::GameContent;
@@ -55,6 +59,7 @@ use crate::launch_firmware::{
 use crate::launch_prepare::{PreparedGame, Preparer};
 use crate::platform::{FolderOutcome, FolderPlan, plan_open_folder, spawn_open_folder};
 use crate::ui::footer::FooterAction;
+use crate::ui::tabs::{CoresTab, SettingsTab};
 
 const WARNING: Color32 = crate::theme::WARN;
 const ERROR: Color32 = crate::theme::ERROR;
@@ -174,6 +179,8 @@ enum Dialog {
     Custom(custom_launch::CustomDialog),
     /// Confirmations of the custom systems (delete, forget) and the notice of an addition.
     CustomSystems(custom_systems::Confirm),
+    /// « Infos » of the selected game.
+    Infos(Box<infos::Infos>),
 }
 
 /// Files the last scan could not read, ready to show.
@@ -519,6 +526,18 @@ impl LibraryUi {
         if page == Page::Home {
             self.focus = Some(Focus::Grid);
         }
+    }
+
+    /// `set_page(Page::Settings)` keeps the last tab.
+    pub(crate) fn open_settings(&mut self, tab: SettingsTab) {
+        self.settings.tab = tab;
+        self.set_page(Page::Settings);
+    }
+
+    /// `set_page(Page::Cores)` keeps the last tab.
+    pub(crate) fn open_cores(&mut self, tab: CoresTab) {
+        self.cores.tab = tab;
+        self.set_page(Page::Cores);
     }
 
     /// Opens the manual at the section named by `section` (anchor or number; `None`: start).
@@ -1813,6 +1832,9 @@ impl LibraryUi {
         if matches!(self.dialog, Some(Dialog::CustomSystems(_))) {
             return self.custom_systems_dialog(ctx);
         }
+        if matches!(self.dialog, Some(Dialog::Infos(_))) {
+            return self.infos_dialog(ctx);
+        }
         if matches!(
             self.dialog,
             Some(
@@ -1875,6 +1897,7 @@ impl LibraryUi {
                 | Dialog::Firmware3 { .. }
                 | Dialog::Custom(_)
                 | Dialog::CustomSystems(_)
+                | Dialog::Infos(_)
                 | Dialog::ChooseFolder(_)
                 | Dialog::FolderPath { .. }
                 | Dialog::Unclassified(_)
@@ -1918,6 +1941,7 @@ impl LibraryUi {
                     | Dialog::Firmware3 { .. }
                     | Dialog::Custom(_)
                     | Dialog::CustomSystems(_)
+                    | Dialog::Infos(_)
                     | Dialog::ChooseFolder(_)
                     | Dialog::FolderPath { .. }
                     | Dialog::Unclassified(_)
@@ -1961,7 +1985,8 @@ impl LibraryUi {
             (Choice::Install(core, game), _) => {
                 self.awaiting_core = Some((core.clone(), game));
                 self.cores.request_install(core, ctx);
-                self.set_page(Page::Cores);
+                // The tab where the install shows.
+                self.open_cores(CoresTab::Cores);
             }
             (Choice::DownloadDat, _) => self.start_dat_download(ctx),
             (Choice::Launch, Some(Dialog::Firmware { request, .. })) => {

@@ -13,8 +13,8 @@ pub const INSTALL_RECOMMENDED: Tr = Tr::new(
     "Install the recommended cores",
 );
 pub const NAV_HINT: Tr = Tr::new(
-    "Flèches / Tab : naviguer · Entrée : valider · Échap : retour (ou fermer le détail)",
-    "Arrow keys / Tab: move · Enter: select · Esc: back (or close the details)",
+    "Flèches / Tab : naviguer · Ctrl+Tab : onglet suivant · Entrée : valider · Échap : retour (ou fermer le détail)",
+    "Arrow keys / Tab: move · Ctrl+Tab: next tab · Enter: select · Esc: back (or close the details)",
 );
 pub const NO_MANAGER: Tr = Tr::new(
     "Gestionnaire de cores indisponible",
@@ -454,6 +454,7 @@ pub fn import_unverified_as(l: Lang, name: &str) -> String {
 // ---- « Core utilisé » (design v3.0 §3.3) -------------------------------------------------------------------
 
 pub const CORE_CHOICE_TITLE: Tr = Tr::new("Core utilisé par système", "Core used for each system");
+pub const TAB_BIOS: Tr = Tr::same("BIOS");
 pub const CORE_NOT_INSTALLED: Tr = Tr::new("non installé", "not installed");
 
 /// What sets apart the cores of one system in « Core utilisé » (design v7.0 §3.5).

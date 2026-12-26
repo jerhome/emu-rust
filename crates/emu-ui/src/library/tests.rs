@@ -2443,8 +2443,11 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
 mod archived_disc;
 #[cfg(unix)]
 mod e2e;
+mod home_screen;
+mod infos;
 mod language;
 mod prepare;
+mod tabs;
 mod tidy_7z;
 
 // ---- « Fichiers d'origine » banner of an Amiga game (#21) ---------------------------------------------------

@@ -2175,6 +2175,10 @@ mod tests {
             ("ui/text.rs", include_str!("text.rs")),
             ("library/text.rs", include_str!("../library/text.rs")),
             (
+                "library/home_text.rs",
+                include_str!("../library/home_text.rs"),
+            ),
+            (
                 "library/wizard/text.rs",
                 include_str!("../library/wizard/text.rs"),
             ),

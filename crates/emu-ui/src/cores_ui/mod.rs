@@ -40,6 +40,7 @@ use crate::Config;
 use crate::config::DataDirs;
 use crate::config_library::CoresConfig;
 use crate::lang::{self, Lang, Message, Tr};
+use crate::ui::tabs::CoresTab;
 use crate::ui::text::sanitize_core_text;
 
 /// Core zips are large: the default 60 s of cover downloads is too short.
@@ -205,6 +206,8 @@ pub(crate) struct CoresUi {
     in_use: Option<CoreId>,
     focus_first: bool,
     focus_confirm: bool,
+    /// Tab shown; kept while the program runs.
+    pub(crate) tab: CoresTab,
     /// Free BIOS section (EmuTOS).
     pub(crate) bios: BiosUi,
     /// « Importer un BIOS… » dialog; drawn by the library over any page.
@@ -272,6 +275,7 @@ impl CoresUi {
             in_use: None,
             focus_first: true,
             focus_confirm: false,
+            tab: CoresTab::default(),
             bios: BiosUi::new(None, None),
             import: ImportUi::new(system_dir_for_import, manager_for_import, lang),
             add: add::AddUi::default(),

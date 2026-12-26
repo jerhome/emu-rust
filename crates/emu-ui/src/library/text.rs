@@ -23,9 +23,9 @@ pub const SEARCH_HINT: Tr = Tr::new("Rechercher (/ ou Ctrl+F)", "Search (/ or Ct
 pub const ALL_SYSTEMS: Tr = Tr::new("Tous", "All");
 pub const VIEW_ALL: Tr = Tr::new("Tous les jeux", "All games");
 pub const VIEW_FAVORITES: Tr = Tr::new("Favoris", "Favorites");
-pub const VIEW_RECENT: Tr = Tr::new("Récemment joués", "Recently played");
+pub const VIEW_RECENT: Tr = Tr::new("Récents", "Recent");
 pub const SORT_TITLE: Tr = Tr::new("Tri : titre", "Sort: title");
-pub const SORT_LAST_PLAYED: Tr = Tr::new("Tri : dernière partie", "Sort: last played");
+pub const SORT_LAST_PLAYED: Tr = Tr::new("Tri : récents", "Sort: recent");
 
 pub const FIRMWARE_IMPORT: Tr = Tr::new("Importer…", "Import…");
 pub const FIRMWARE_STATE_MISSING: Tr = Tr::new("absent", "missing");
@@ -90,9 +90,10 @@ pub const NOTE_32X: Tr = Tr::new(
     "Mega CD 32X disc: launched with the picodrive core (Mega CD BIOS required, 32X BIOS files built into the core).",
 );
 pub const HOME_HINT: Tr = Tr::new(
-    "Flèches : choisir un jeu · Entrée : jouer · F : favori · / : rechercher · Tab : barre du haut · \
-         Échap : effacer la recherche",
-    "Arrow keys: choose a game · Enter: play · F: favorite · /: search · Tab: top bar · Esc: clear the search",
+    "Flèches : choisir un jeu · Entrée : jouer · F : favori · I : infos · V : volet · / : rechercher · \
+         Tab : barre du haut · Échap : effacer la recherche",
+    "Arrow keys: choose a game · Enter: play · F: favorite · I: info · V: pane · /: search · Tab: top bar · \
+         Esc: clear the search",
 );
 
 pub const EMPTY_LIBRARY: Tr = Tr::new("Aucun jeu dans la bibliothèque.", "No game in the library.");
@@ -289,10 +290,13 @@ pub const SS_USER: Tr = Tr::new("ScreenScraper : utilisateur", "ScreenScraper: u
 pub const SS_PASSWORD: Tr = Tr::new("ScreenScraper : mot de passe", "ScreenScraper: password");
 pub const IGDB_CLIENT_ID: Tr = Tr::new("IGDB : client id", "IGDB: client id");
 pub const IGDB_SECRET: Tr = Tr::new("IGDB : client secret", "IGDB: client secret");
+pub const TAB_GAMES: Tr = Tr::new("Jeux", "Games");
+pub const TAB_PADS: Tr = Tr::new("Manettes", "Controllers");
+pub const TAB_STORAGE: Tr = Tr::new("Stockage", "Storage");
 pub const CORES_LINK: Tr = Tr::new("Gestion des cores…", "Manage cores…");
 pub const SETTINGS_HINT: Tr = Tr::new(
-    "Tab / flèches : naviguer · Entrée ou Espace : valider · Échap : retour",
-    "Tab / arrow keys: move · Enter or Space: select · Esc: back",
+    "Tab / flèches : naviguer · Ctrl+Tab : onglet suivant · Entrée ou Espace : valider · Échap : retour",
+    "Tab / arrow keys: move · Ctrl+Tab: next tab · Enter or Space: select · Esc: back",
 );
 
 pub fn source_name(kind: &str) -> &str {
@@ -636,7 +640,7 @@ pub const AUTO_FAST_LOAD_NOTE: Tr = Tr::new(
 );
 pub const CPC_BASIC_BUTTON: Tr = Tr::same("Amstrad CPC (BASIC)");
 pub const C64_BASIC_BUTTON: Tr = Tr::same("Commodore 64 (BASIC)");
-pub const OPEN_ROM_FOLDER: Tr = Tr::new("Ouvrir le dossier des ROMs", "Open the ROM folder");
+pub const OPEN_ROM_FOLDER: Tr = Tr::new("Dossier des ROMs", "ROM folder");
 
 // ---- 3.0 : BIOS avant lancement, dossier des ROMs, fichiers non classés (design v3.0 §2) -------------------
 

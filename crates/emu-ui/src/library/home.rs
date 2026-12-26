@@ -4,6 +4,7 @@
 
 use crate::lang::{self, Tr};
 use crate::theme;
+use crate::ui::tabs::{CoresTab, SettingsTab};
 use egui::{
     Align2, Color32, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, Rect, RichText,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
@@ -397,13 +398,13 @@ impl LibraryUi {
             self.refilter(None);
         }
         if settings {
-            self.set_page(Page::Settings);
+            self.open_settings(SettingsTab::Games);
         }
         if scan {
             self.start_scan(ui.ctx());
         }
         if cores {
-            self.set_page(Page::Cores);
+            self.open_cores(CoresTab::Cores);
         }
     }
 

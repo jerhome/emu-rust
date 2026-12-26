@@ -935,6 +935,75 @@ fn the_notices_of_a_cd_are_said_in_the_game_and_the_cache_once() {
     }
 }
 
+/// How many times the save and load keys said that a state does not hold the disks, in the language `l`: as launched,
+/// then once `added` came from the menu.
+fn disk_warnings(bench: &Bench, files: &[PathBuf], added: Option<&Path>, l: Lang) -> Vec<usize> {
+    let mut options = LaunchOptions {
+        content: GameContent::Files(files.to_vec()),
+        ..options(&bench.dirs, &bench.core, &files[0])
+    };
+    options.config.ui.language = Some(l);
+    let prepared = match prepare_game(&options, &mut |_, _| {}).unwrap() {
+        GamePreparation::Ready(game) => Some(*game),
+        GamePreparation::NotNeeded => None,
+        GamePreparation::Cancelled => panic!("canceled"),
+    };
+    let mut app = build(options, prepared);
+    let count = |app: &mut App| {
+        app.try_states();
+        let said = app.try_states();
+        let loaded = crate::ui::text::state_loaded(l, 0);
+        assert!(said.contains(&loaded), "{said:?}");
+        let warning = crate::ui::text::STATES_DISKS_WARNING.get(l);
+        said.iter().filter(|m| *m == warning).count()
+    };
+    assert_eq!(images(app.emulator()).len(), files.len());
+    let mut warnings = vec![count(&mut app)];
+    if let Some(added) = added {
+        app.add_disk_from_menu(added.to_owned());
+        assert_eq!(images(app.emulator()).len(), files.len() + 1);
+        warnings.push(count(&mut app));
+    }
+    warnings
+}
+
+/// Said once, unless every image is a CD at that time; always for DOS, whose changed files no state holds.
+#[test]
+fn a_state_warns_about_the_disks_unless_they_are_all_cds() {
+    if in_child(
+        "a_state_warns_about_the_disks_unless_they_are_all_cds",
+        "st|dsk|adf|ipf|zip|iso|chd|pbp|m3u",
+    ) {
+        for (id, launched, added, expected) in [
+            ("pcsx_rearmed", &["a.chd", "b.CHD"][..], None, &[0][..]),
+            ("pcsx_rearmed", &["a.pbp", "b.pbp"], None, &[0]),
+            ("pcsx_rearmed", &["a.chd", "b.chd"], Some("c.st"), &[0, 1]),
+            ("hatari", &["a.st", "b.st"], None, &[1]),
+            ("cap32", &["a.dsk", "b.dsk"], None, &[1]),
+            // Read in place: no working copy at the launch, nor in `PreparedMedia::work_dir` afterwards.
+            ("puae", &["a.ipf"], Some("b.adf"), &[1, 1]),
+            ("dosbox_pure", &["a.zip"], None, &[1]),
+            ("dosbox_pure", &["a.iso"], None, &[1]),
+        ] {
+            for l in Lang::ALL {
+                let bench = Bench::new(id, "st|dsk|adf|ipf|zip|iso|chd|pbp|m3u");
+                let write = |name: &str| {
+                    let file = bench.root.join(name);
+                    std::fs::write(&file, name).unwrap();
+                    file
+                };
+                let files: Vec<_> = launched.iter().map(|n| write(n)).collect();
+                let added = added.map(write);
+                assert_eq!(
+                    disk_warnings(&bench, &files, added.as_deref(), l),
+                    expected,
+                    "{id} {launched:?} {l:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Changes the header of the state of slot 0; its file.
 fn edit_state(emu: &Emulator, edit: impl FnOnce(&mut emu_runtime::StateHeader)) -> PathBuf {
     let path = emu.state_path(0).unwrap();

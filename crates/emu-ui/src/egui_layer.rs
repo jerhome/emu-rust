@@ -70,13 +70,18 @@ impl EguiLayer {
 
     /// Queues a press and release of `key` for the next pass (gamepad navigation: arrows, Enter).
     pub fn inject_key(&mut self, key: egui::Key) {
+        self.inject_press(key, egui::Modifiers::NONE);
+    }
+
+    /// [`Self::inject_key`] with modifiers (gamepad: Ctrl+Tab for the next tab).
+    pub fn inject_press(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
         for pressed in [true, false] {
             self.injected.push(egui::Event::Key {
                 key,
                 physical_key: None,
                 pressed,
                 repeat: false,
-                modifiers: egui::Modifiers::NONE,
+                modifiers,
             });
         }
     }

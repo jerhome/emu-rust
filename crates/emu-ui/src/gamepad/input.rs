@@ -157,6 +157,14 @@ pub enum NavKey {
     Activate,
     /// Circle (East): back / close.
     Back,
+    /// L1: previous tab.
+    PrevTab,
+    /// R1: next tab.
+    NextTab,
+    /// Triangle (North): « Infos » of the selected game.
+    Info,
+    /// Square (West): folds or unfolds the bottom pane of the library.
+    Pane,
 }
 
 impl NavKey {
@@ -172,6 +180,10 @@ impl NavKey {
             PadButton::DPadRight => Some(Self::Right),
             PadButton::South => Some(Self::Activate),
             PadButton::East => Some(Self::Back),
+            PadButton::L1 => Some(Self::PrevTab),
+            PadButton::R1 => Some(Self::NextTab),
+            PadButton::North => Some(Self::Info),
+            PadButton::West => Some(Self::Pane),
             _ => None,
         }
     }
@@ -544,7 +556,7 @@ impl<S: GamepadSource> GamepadInput<S> {
     }
 
     /// While `true` (menu or virtual keyboard open), no pad button reaches the core; presses of the D-pad, the
-    /// left stick, Cross and Circle become `NavKey`s (`take_nav`). Hotkeys keep working.
+    /// left stick, Cross, Circle, Square, Triangle, L1 and R1 become `NavKey`s (`take_nav`). Hotkeys keep working.
     pub fn set_ui_capture(&mut self, capture: bool) {
         if capture != self.ui_capture {
             self.ui_capture = capture;
@@ -1463,6 +1475,48 @@ mod tests {
         assert_eq!(i.take_hotkeys(), vec![HotkeyAction::ToggleVirtualKeyboard]);
         i.set_ui_capture(false);
         assert!(i.take_nav().is_empty());
+    }
+
+    #[test]
+    fn tabs_infos_and_pane_are_sent_once_and_never_as_shortcuts() {
+        let t0 = Instant::now();
+        let buttons = [
+            PadButton::L1,
+            PadButton::R1,
+            PadButton::North,
+            PadButton::West,
+        ];
+        let press = |on| buttons.map(|b| btn(A, b, on)).to_vec();
+        let mut with_ps = vec![btn(A, PadButton::Mode, true)];
+        with_ps.extend(press(true));
+        let mut i = nav_input(vec![
+            vec![connected(A, "g")],
+            press(true),
+            vec![],
+            press(false),
+            with_ps,
+        ]);
+        i.pump_at(t0);
+        i.pump_at(t0);
+        assert_eq!(
+            i.take_nav(),
+            [NavKey::PrevTab, NavKey::NextTab, NavKey::Info, NavKey::Pane]
+        );
+        i.pump_at(t0 + REPEAT_DELAY * 2);
+        assert!(i.take_nav().is_empty(), "held: no repeat");
+        i.pump_at(t0 + REPEAT_DELAY * 3);
+        assert!(i.take_hotkeys().is_empty());
+        i.pump_at(t0 + REPEAT_DELAY * 4);
+        assert!(i.take_nav().is_empty(), "PS held: shortcuts of the game");
+        assert_eq!(
+            i.take_hotkeys(),
+            [
+                HotkeyAction::LoadState,
+                HotkeyAction::SaveState,
+                HotkeyAction::ToggleFullscreen,
+                HotkeyAction::Reset
+            ]
+        );
     }
 
     #[test]

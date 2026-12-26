@@ -298,6 +298,15 @@ impl InputBackend for WithPad<'_> {
 /// Mouse wheel: pixels per notch for touchpads reporting pixel deltas.
 const WHEEL_PIXELS_PER_NOTCH: f64 = 40.0;
 
+/// By its extension, one that only a CD has.
+fn is_cd(image: &Path) -> bool {
+    image.extension().is_some_and(|ext| {
+        crate::library::DISC_CONTENTS
+            .iter()
+            .any(|cd| ext.eq_ignore_ascii_case(cd))
+    })
+}
+
 /// Most images listed by « ajouter une image du même dossier ».
 const MAX_ADDABLE: usize = 64;
 
@@ -1654,7 +1663,13 @@ impl App {
     }
 
     fn warn_states_once(&mut self) {
-        if self.emulator.prepared_media().is_some()
+        // Nothing writes to a CD, except DOS: its changed files are outside the state (ADR 0018 §3). `images` has the
+        // disks added from the menu; `work_dir` ignores them, and is `None` for a DOS `.zip`.
+        let dos = self.dos;
+        let may_change = |p: &emu_runtime::PreparedMedia| {
+            dos || p.images.is_empty() || !p.images.iter().all(|i| is_cd(i))
+        };
+        if self.emulator.prepared_media().is_some_and(may_change)
             && !self.emulator.is_unprotected()
             && !std::mem::replace(&mut self.states_warned, true)
         {
@@ -2400,6 +2415,8 @@ impl App {
                     }
                     continue;
                 }
+                // Only the library has tabs, « Infos » and a pane.
+                NavKey::PrevTab | NavKey::NextTab | NavKey::Info | NavKey::Pane => continue,
             };
             if let Some(egui) = &mut self.egui {
                 egui.inject_key(egui_key);

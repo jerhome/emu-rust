@@ -106,6 +106,7 @@ pub use crate::launch_prepare::{
 pub use crate::library::test_support;
 pub use crate::platform::{FolderOutcome, open_folder};
 pub use crate::shutdown::request_shutdown;
+pub use crate::ui::tabs::{CoresTab, SettingsTab};
 pub use crate::ui::text::sanitize_core_line;
 pub use crate::window_icon::window_icon;
 /// The asset crate, re-exported so `emu-app` reaches the core manager through `emu-ui`.
@@ -304,8 +305,14 @@ impl UiError {
 pub enum LibraryScreen {
     Home,
     Settings,
+    /// One tab of the settings (`--screen library-settings=covers`).
+    SettingsTab(SettingsTab),
     /// Core manager screen (`--screen cores`, no network).
     Cores,
+    /// One tab of the core manager (`--screen cores=bios`).
+    CoresTab(CoresTab),
+    /// « Infos » window of the first game (`--screen library-infos`).
+    Infos,
     /// Built-in manual (`--screen library-help`).
     Help,
     /// « Journal » page (`--screen library-log`).
@@ -354,7 +361,9 @@ pub struct LibraryOptions {
 /// Runs the library until the window is closed. Must be called on the main thread.
 pub fn run_library(options: LibraryOptions) -> Result<(), UiError> {
     match options.screen {
-        Some(LibraryScreen::Cores) if options.dump_window.is_some() => {
+        Some(LibraryScreen::Cores | LibraryScreen::CoresTab(_))
+            if options.dump_window.is_some() =>
+        {
             cores_ui::run_capture(options)
         }
         _ => library::run(options),

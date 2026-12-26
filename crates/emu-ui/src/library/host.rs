@@ -73,7 +73,10 @@ pub(crate) fn run(options: LibraryOptions) -> Result<(), UiError> {
     let mut library = LibraryUi::open(options.dirs, options.config, options.screen.is_some());
     match options.screen {
         Some(LibraryScreen::Settings) => library.set_page(Page::Settings),
+        Some(LibraryScreen::SettingsTab(tab)) => library.open_settings(tab),
         Some(LibraryScreen::Cores) => library.set_page(Page::Cores),
+        Some(LibraryScreen::CoresTab(tab)) => library.open_cores(tab),
+        Some(LibraryScreen::Infos) => library.open_infos(),
         Some(LibraryScreen::Help) => library.open_help(None),
         Some(LibraryScreen::Journal) => library.open_journal(),
         Some(LibraryScreen::Tidy) => library.open_tidy_on_first_frame(),
@@ -275,7 +278,8 @@ impl Host {
         redraw |= sync_pad_learning(&mut self.library, pad, &mut self.last_infos);
         if let Some(egui) = &mut self.egui {
             for key in nav {
-                egui.inject_key(egui_key(key));
+                let (key, modifiers) = egui_press(key);
+                egui.inject_press(key, modifiers);
                 redraw = true;
             }
         }
@@ -541,16 +545,28 @@ impl ApplicationHandler<Wake> for Host {
     }
 }
 
-/// The key a pad button stands for in the library.
+/// The keys a pad button stands for in the library.
+pub(super) fn egui_press(key: NavKey) -> (egui::Key, egui::Modifiers) {
+    use egui::{Key, Modifiers};
+    let key = match key {
+        NavKey::Up => Key::ArrowUp,
+        NavKey::Down => Key::ArrowDown,
+        NavKey::Left => Key::ArrowLeft,
+        NavKey::Right => Key::ArrowRight,
+        NavKey::Activate => Key::Enter,
+        NavKey::Back => Key::Escape,
+        NavKey::PrevTab => return (Key::Tab, Modifiers::CTRL | Modifiers::SHIFT),
+        NavKey::NextTab => return (Key::Tab, Modifiers::CTRL),
+        NavKey::Info => Key::I,
+        NavKey::Pane => Key::V,
+    };
+    (key, Modifiers::NONE)
+}
+
+/// The key alone of [`egui_press`].
+#[cfg(test)]
 pub(super) fn egui_key(key: NavKey) -> egui::Key {
-    match key {
-        NavKey::Up => egui::Key::ArrowUp,
-        NavKey::Down => egui::Key::ArrowDown,
-        NavKey::Left => egui::Key::ArrowLeft,
-        NavKey::Right => egui::Key::ArrowRight,
-        NavKey::Activate => egui::Key::Enter,
-        NavKey::Back => egui::Key::Escape,
-    }
+    egui_press(key).0
 }
 
 /// Opens only on a real attempt: a disabled pad is retried once it is enabled.
