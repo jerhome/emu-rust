@@ -803,3 +803,36 @@ fn escape_held_goes_back_one_step() {
     assert_eq!(h.ui.page, Page::Home);
     assert_eq!(focused(&mut h), GRID);
 }
+
+/// The same messages serve for the folder of a game, of the ROMs or of the definitions of systems.
+#[test]
+fn the_messages_of_an_opened_folder_are_true_for_any_folder() {
+    let messages = [
+        [
+            "Dossier ouvert dans le gestionnaire de fichiers.",
+            "Folder opened in the file manager.",
+        ],
+        ["Dossier", "Folder"],
+    ];
+    for (i, l) in Lang::ALL.into_iter().enumerate() {
+        let mut h = harness(false);
+        h.ui.config.ui.language = Some(l);
+        let path = rom(&h, &["dos", "Dune"]);
+        let host_hint = None;
+        for (outcome, [fr, en]) in [
+            crate::platform::FolderOutcome::Opened,
+            crate::platform::FolderOutcome::ShowPath { path, host_hint },
+        ]
+        .into_iter()
+        .zip(messages)
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(outcome).unwrap();
+            h.ui.folder_task = Some(rx);
+            let texts = settled(&mut h);
+            let expected = [fr, en][i];
+            assert!(texts.iter().any(|(t, _)| t == expected), "{expected}");
+        }
+        assert!(matches!(h.ui.dialog, Some(Dialog::FolderPath { .. })));
+    }
+}

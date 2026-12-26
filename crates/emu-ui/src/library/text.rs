@@ -721,11 +721,11 @@ pub fn game_options_failed(l: Lang, e: &str) -> String {
 }
 
 pub const FOLDER_OPENED: Tr = Tr::new(
-    "Dossier des ROMs ouvert dans le gestionnaire de fichiers.",
-    "ROM folder opened in the file manager.",
+    "Dossier ouvert dans le gestionnaire de fichiers.",
+    "Folder opened in the file manager.",
 );
 pub const FOLDER_CHOOSE: Tr = Tr::new("Quel dossier ouvrir ?", "Which folder do you want to open?");
-pub const FOLDER_TITLE: Tr = Tr::new("Dossier des ROMs", "ROM folder");
+pub const FOLDER_TITLE: Tr = Tr::new("Dossier", "Folder");
 pub const FOLDER_CONTAINER: Tr = Tr::new(
     "emu-rust tourne dans un conteneur Docker : le dossier ne peut pas s'ouvrir ici. Déposez vos \
          jeux dans ce dossier du conteneur (par exemple avec « docker cp »), ou montez un dossier de \
