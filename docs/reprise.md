@@ -4,27 +4,21 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-26 — 8.4.0-rc.1 publiée, essai réel à faire (#25)
+## État au 2026-12-26 — 8.4.0 prête, publication sous conditions (#25)
 
-- **Code fini** sur `wip-8.4`, version `8.4.0-rc.1` : machines à CD ajoutées par l'utilisateur (PC Engine CD, Amiga CD32,
+- **Code fini** sur `wip-8.4`, version `8.4.0` : machines à CD ajoutées par l'utilisateur (PC Engine CD, Amiga CD32,
   Neo Geo CD…), base Redump cherchée dès l'ajout, plusieurs disques, BIOS absent signalé, export et import d'une machine.
   Contrat : `docs/design/v8.4-cd.md` ; ADR 0025 amendée, acceptée par l'utilisateur ; grill : `docs/specs/v8.4-cd-grill.md`.
 - **Relectures** : opus pour les lots 2, 3, 4, 5, 8 et 9, puis revue finale (règles et ticket), corrections faites.
 - **Règles posées** : l'ajout d'une machine ne supprime jamais un jeu déjà en base ; « Remplacer » à l'import garde les
   extensions, les cores (en tête) et les bases en place ; un choix fait pour un ordinateur (« Ne plus avertir ») n'est pas
   exporté.
-- **Publiée** le 2026-12-26 : fusion dans `main` et tag `v8.4.0-rc.1` (`1548b33`), avec l'accord de l'utilisateur ;
-  paquets et empreintes contrôlés.
-- **Test instable** : `a_configuration_not_read_again_after_a_switch_is_never_written_over` a dépassé ses 20 s une fois
-  en CI Linux (run 51982694388), cause non prouvée. Avant la 8.4.0 : délai de 60 s et étape affichée à l'échec.
-- **Défaut trouvé à l'essai** : la recherche « Amiga CD32 » ne trouve pas « Commodore - CD32 » ; à corriger avant la 8.4.0.
-- **Défaut trouvé à l'essai** : l'import de BIOS ne compare que des md5 (`FirmwareCatalogue`, emu-assets), alors que le `.info` de
-  `neocd` donne des sha1 : de bons BIOS Neo Geo CD sont « Fichier inconnu ». À corriger avant la 8.4.0.
-- **Message faux au Journal** : « AROS (built into the core) » au lancement d'un jeu CD32 (`launch_firmware.rs`), alors que le core
-  charge bien `kick40060.CD32` et `.ext`. Sans effet sur le jeu.
-- **Suite** : essai réel sur le Mac (`docs/guide-essai-8.4.md`, fiche en lecture seule pour Claude :
-  <https://claude.ai/artifact/R2dV63Ebd5DsGr2zZVuLNp>), sans export ni import (demande de l'utilisateur) ; correctifs, puis
-  8.4.0 et ligne 8.4 de la feuille de route des deux `README` (accord à demander).
+- **8.4.0-rc.1 publiée** le 2026-12-26 (tag `v8.4.0-rc.1` sur `1548b33`), paquets et empreintes contrôlés.
+- **Corrigé depuis la rc.1**, relu : recherche mot par mot (« Amiga CD32 »), BIOS Neo Geo CD reconnus par sha1, message AROS faux
+  au Journal, délai de 60 s et étape affichée pour le test instable du changement de langue (cause non prouvée).
+- **Publication** : accord de l'utilisateur le 2026-12-26 pour pousser, fusionner dans `main`, taguer `v8.4.0`, passer la ligne
+  8.4 des `README` à « livrée » et fermer le #25, si la vérification complète, la CI des trois systèmes et l'essai à blanc des
+  paquets sont verts. Sinon, s'arrêter et le prévenir. Elle est faite si le tag `v8.4.0` existe.
 - **Essai réel du 2026-12-26 sur le Mac** : étapes 1 à 8 OK avec de vrais jeux PC Engine CD (`.zip`), CD32 (`.iso`) et Neo Geo CD
   (pistes MP3). Pas essayé, à voir plus tard : sauvegardes faites dans les jeux, `.chd`, jeu en plusieurs CD ; étape 9 (Amiga sur
   disquettes) OK. L'utilisateur valide la 8.4 (« la 8.4 me va », 21:02).
@@ -38,7 +32,9 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
   - la raison d'un essai raté reste en anglais dans la boîte française ;
   - import : définition modifiée à la main pendant les questions, sans nouvel avertissement ; avertissement inexact si le
     core préféré n'est pas dans la définition ; `.dat.new` laissé par un arrêt brutal, écrasé à la recherche suivante ;
-  - Kickstart CD32 combiné (1 Mio) absent de `firmware.toml` : « md5 inattendu » possible.
+  - Kickstart CD32 combiné (1 Mio) absent de `firmware.toml` : « empreinte inattendue » possible ;
+  - mauvais BIOS Neo Geo CD : l'empreinte n'est pas affichée (`FirmwareState::WrongHash` ne porte que le md5) ;
+  - tests encore longs : `sevenz_scan.rs` (30 s), `two_processes.rs` (14 s), `prepare_mock.rs` (10 s).
 
 ## État au 2026-12-26 — 8.3.0 publiée (#24, #29, #30)
 
