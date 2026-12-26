@@ -38,6 +38,9 @@ au schéma v8 (aucune migration).
   dur. Un état fait sur un disque se charge aussi avec un autre.
 - Export : un dossier écrit de façon incomplète dans une option (`Users/nom/x`) n'est pas reconnu et peut y figurer. Une
   coupure pendant l'export peut laisser un fichier vide, refusé à l'import.
+- Quelques cores 3D ne disent pas dans leur fiche qu'ils demandent le rendu matériel (`play`, PlayStation 2) : ils
+  peuvent s'ajouter, puis sont refusés plus tard.
+- Un CD d'un format non accepté dans une archive est signalé sans le conseil de le convertir en `.chd`.
 - `--core`, en ligne de commande, ignore les machines à CD ajoutées.
 - Un système ajouté qui reprend à la main l'identifiant d'un système officiel, avec un dossier parent de `roms` du même
   nom, n'est pas protégé comme les autres.
