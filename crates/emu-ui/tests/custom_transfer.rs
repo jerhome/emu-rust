@@ -1204,11 +1204,16 @@ fn an_installation_given_up_is_followed_to_its_end() {
     h.set_buildbot(&bot.server.uri());
     import(&mut h, FILE);
     h.click("Installer et importer");
-    h.wait_text("Installation du core");
+    // Given up once the server holds the core: the task cannot stop before its answer.
+    let deadline = std::time::Instant::now() + WAIT;
+    while bot.cores_asked().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "never asked");
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     h.key(egui::Key::Escape);
     assert_eq!(h.dialog(), DialogKind::None);
     assert!(h.install_ending());
-    let deadline = std::time::Instant::now() + WAIT;
     while h.install_ending() {
         assert!(std::time::Instant::now() < deadline, "never over");
         h.frame();
@@ -1292,4 +1297,87 @@ fn a_database_taken_during_the_questions_is_refused() {
     h.click("Importer sans installer");
     h.wait_text("double emploi avec une machine déjà ajoutée : System zzother");
     assert_eq!(snapshot(&root.dirs.root), before);
+}
+
+#[test]
+fn a_replaced_machine_keeps_its_first_core_which_has_the_saves() {
+    let _guard = lock();
+    // The file knows only another core, and no identification database.
+    let text = exported(&draft("zzfic", FIC, &["fic"], &["zz_b"]), Config::default());
+    let root = root();
+    if !install(&root, "zz_a") || !install(&root, "zz_b") {
+        return;
+    }
+    let mut mine = draft("zzfic", FIC, &["fic"], &["zz_a"]);
+    mine.dats = vec![DatSource::NoIntro];
+    add(&root, &mine);
+    let games = root.dirs.root.join("roms").join("zzfic");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::write(games.join("Fic Game.fic"), b"rom").unwrap();
+    let save = root.dirs.saves.join("zz_a").join("Fic Game.srm");
+    std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+    std::fs::write(&save, b"progress").unwrap();
+    offer(&root, FILE, &text);
+    let mut config = Config::default();
+    for core in ["zz_a", "zz_b"] {
+        let mine = &mut config.custom_systems;
+        mine.content_accepted.insert(core.into());
+        mine.works_for_me.insert(format!("{core}@zzfic"));
+    }
+    let mut h = harness(&root, config);
+    import(&mut h, FILE);
+    h.wait_text("Remplacer");
+    let shown = drawn(&h);
+    assert!(shown.contains("Ses cores restent les premiers"), "{shown}");
+    h.click("Remplacer");
+    h.wait_text("Système ajouté");
+    wait_games(&mut h, &["Fic Game"]);
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert_eq!(catalog.custom("zzfic").unwrap().cores, ["zz_a", "zz_b"]);
+    assert_eq!(catalog.system("zzfic").unwrap().dats, [DatSource::NoIntro]);
+    drop(h);
+
+    // The library again, on its games: Enter plays the selected one.
+    let mut h = LibraryHarness::open(root.dirs.clone(), saved(&root));
+    h.frame();
+    let mut launched = h.key(egui::Key::Enter);
+    let deadline = std::time::Instant::now() + WAIT;
+    while launched.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "{}", drawn(&h));
+        launched = h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(launched[0].core, "zz_a");
+    assert_eq!(std::fs::read(&save).unwrap(), b"progress");
+}
+
+#[test]
+fn the_question_about_a_missing_core_looks_at_the_cores_kept_too() {
+    let _guard = lock();
+    let text = exported(&draft("zzfic", FIC, &["fic"], &["zz_b"]), Config::default());
+    let root = root();
+    if !install(&root, "zz_a") {
+        return;
+    }
+    add(&root, &draft("zzfic", FIC, &["fic"], &["zz_a"]));
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    import(&mut h, FILE);
+    h.click("Remplacer");
+    h.wait_text("Système ajouté");
+}
+
+#[test]
+fn a_machine_that_would_have_too_many_cores_is_refused() {
+    let _guard = lock();
+    let eight = |p: &str| (0..8).map(|i| format!("{p}{i}")).collect::<Vec<_>>();
+    let mut theirs = fic();
+    theirs.cores = eight("zz_t");
+    let text = exported(&theirs, Config::default());
+    let root = root();
+    let mut mine = fic();
+    mine.cores = eight("zz_m");
+    add(&root, &mine);
+    let mut h = harness(&root, Config::default());
+    refused(&root, &mut h, &text, "ou de cores");
 }

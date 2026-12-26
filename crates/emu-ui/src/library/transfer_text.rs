@@ -166,14 +166,14 @@ pub const OTHER_KIND: Tr = Tr::new(
      The games already there would be lost. Nothing was imported.",
 );
 
-/// The formats of both machines do not fit in one definition.
-pub fn extensions_not_kept(l: Lang, cause: &str) -> String {
+/// The formats or the cores of both machines do not fit in one definition.
+pub fn not_all_kept(l: Lang, cause: &str) -> String {
     tr!(
         l,
-        "La machine aurait trop de formats de fichiers, les siens et ceux du fichier ({cause}). Rien n'a été importé, \
-         pour ne perdre aucun jeu.",
-        "The machine would have too many file formats, its own and those of the file ({cause}). Nothing was imported, \
-         so that no game is lost."
+        "La machine aurait trop de formats de fichiers ou de cores, les siens et ceux du fichier ({cause}). Rien n'a été importé, \
+         pour ne perdre aucun jeu ni aucune sauvegarde.",
+        "The machine would have too many file formats or cores, its own and those of the file ({cause}). Nothing was imported, \
+         so that no game and no save is lost."
     )
 }
 
@@ -202,9 +202,11 @@ pub fn replace_body(l: Lang, name: &str) -> String {
     tr!(
         l,
         "La machine « {} » est déjà là. La remplacer par celle du fichier ? Ses jeux et leurs sauvegardes ne sont pas \
-         touchés. Les formats de fichiers qu'elle accepte déjà sont gardés, en plus de ceux du fichier.",
+         touchés. Les formats de fichiers qu'elle accepte déjà sont gardés, en plus de ceux du fichier. Ses cores restent les \
+         premiers, dans leur ordre ; ceux du fichier viennent à la suite.",
         "The machine \"{}\" is already there. Replace it with the one from the file? Its games and their saves are not \
-         affected. The file formats it already accepts are kept, in addition to those of the file.",
+         affected. The file formats it already accepts are kept, in addition to those of the file. Its cores stay \
+         first, in their order; those of the file come after them.",
         sanitize_core_line(name)
     )
 }

@@ -1975,8 +1975,9 @@ impl LibraryUi {
         self.read_unread_config()
     }
 
-    /// The machines as they are now, and the definition to write among them: the one of the file, with the extensions
-    /// of the machine it replaces (the scan would remove the games of an extension that goes away).
+    /// The machines as they are now, and the definition to write among them: the one of the file, with what
+    /// the machine it replaces has more: extensions (the scan would remove the games of one that goes away), cores and
+    /// databases.
     fn import_catalog(
         &mut self,
         draft: &CustomSystemDraft,
@@ -2032,17 +2033,34 @@ impl LibraryUi {
                 draft.extensions.push(extension);
             }
         }
+        // First and in their order: the saves are in the folder of the core, the titles come from the first database.
+        let theirs = std::mem::replace(&mut draft.cores, mine.cores);
+        draft.cores.extend(theirs);
+        let theirs = std::mem::replace(&mut draft.dats, mine.dats);
+        draft.dats.extend(theirs);
+        let mut seen = BTreeSet::new();
+        draft.cores.retain(|core| seen.insert(core.clone()));
+        let mut seen = Vec::new();
+        draft.dats.retain(|dat| {
+            let new = !seen.contains(dat);
+            seen.push(*dat);
+            new
+        });
         if let Err(e) = validate_custom(&draft, &catalog, false) {
             let e = e.to_string();
-            return Err(Message::new(|l| transfer_text::extensions_not_kept(l, &e)));
+            return Err(Message::new(|l| transfer_text::not_all_kept(l, &e)));
         }
         Ok((catalog, draft))
     }
 
     /// The file was read: the questions, then the writing.
-    fn import_read(&mut self, file: MachineFile) {
+    fn import_read(&mut self, mut file: MachineFile) {
         let catalog = match self.import_catalog(&file.draft) {
-            Ok((catalog, _)) => catalog,
+            Ok((catalog, draft)) => {
+                // The questions are about the machine as it will be.
+                file.draft = draft;
+                catalog
+            }
             Err(why) => return self.import_failed(why),
         };
         let there = catalog.custom(&file.draft.id).is_some();
