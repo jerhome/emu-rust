@@ -27,6 +27,6 @@ pub use crate::keyboard::{KeyEvent, KeyModifiers, RetroKey, mouse_id};
 pub use crate::types::{
     AvInfo, ControllerType, CoreMessage, CoreOption, CoreOptionCategory, CoreOptionValue,
     FastForwardOverride, GameGeometry, GameSource, InputDevice, InputQuery, JOYPAD_ID_MASK,
-    JoypadButton, LogLevel, MemoryKind, PixelFormat, SerializationQuirks, SystemInfo, SystemTiming,
-    VideoFrame,
+    JoypadButton, LogLevel, MemoryKind, PixelFormat, Rotation, SerializationQuirks, SystemInfo,
+    SystemTiming, VideoFrame,
 };

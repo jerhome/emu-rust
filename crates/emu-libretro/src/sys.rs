@@ -40,6 +40,8 @@ pub const RETRO_MESSAGE_TARGET_LOG: c_int = 2;
 
 pub const RETRO_NUM_CORE_OPTION_VALUES_MAX: usize = 128;
 
+/// `const unsigned *`: quarter turns counter-clockwise, 0 to 3.
+pub const RETRO_ENVIRONMENT_SET_ROTATION: c_uint = 1;
 pub const RETRO_ENVIRONMENT_GET_OVERSCAN: c_uint = 2;
 pub const RETRO_ENVIRONMENT_GET_CAN_DUPE: c_uint = 3;
 pub const RETRO_ENVIRONMENT_SET_MESSAGE: c_uint = 6;

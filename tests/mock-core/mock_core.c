@@ -117,6 +117,23 @@
  *   MOCK_WRITE_CONTENT set -> retro_load_game appends "mock-wrote\n" to the content file (game->path, when given):
  *                   a frontend that must not change the game (dry run on a copy) is caught by a changed file.
  *
+ * v8.5 protocol (arcade, vertical screens; all OFF unless set, default behaviour and image unchanged). Read with
+ * getenv() at every retro_load_game (MOCK_ROTATION_RESET at retro_reset), so two games of one loaded core may differ:
+ *   MOCK_ROTATION=<list>  comma list handled in order by retro_load_game, like a real arcade core: a number sends
+ *                   SET_ROTATION (1) with it (quarter turns counter-clockwise; "4" is out of range on purpose), "null"
+ *                   sends a NULL pointer, "fail" makes retro_load_game return false after what precedes.
+ *                   E.g. "1", "0,1" (mame2003_plus tries 0 first), "1,4", "2,null", "3,fail".
+ *   MOCK_ROTATION_RUN=<frame>,<list>  the same list, sent once by the first retro_run whose counter is >= <frame>,
+ *                   before that run's image.
+ *   MOCK_ROTATION_RESET=<list>  the same list, sent by every retro_reset.
+ *                   Each answer is APPENDED to `mock-rotation.txt`: "load 1=1", "run 4=0", "reset null=0" (1 = true).
+ *   MOCK_GEOMETRY=<w>x<h>[,<aspect>]  size (1..320 x 1..256) and announced aspect ratio (strtod; w/h when missing, "0"
+ *                   = left to the frontend). The image is then a fixed coordinate chart: the pixel sent at column x of
+ *                   row y is 0x00RRGGBB with RR = x & 255, GG = y, BB = x >> 8, identical at every frame, whatever the
+ *                   pad, the options and the content. No symmetry, every pixel unique (exact in XRGB8888 only).
+ *                   The core never turns it: like a real one, it announces its rotation and sends the image as is.
+ *   MOCK_DUPE_AT_FRAME=<n>  retro_run repeats the previous image, video_cb(NULL, w, h, 0), when the counter is >= n.
+ *
  * Behaviour (documented in docs/design/phase2-frontend.md, "Core factice"):
  *  - 64x48 XRGB8888 image computed from a frame counter, a seed (FNV-1a of the content file), the option
  *    `mock_color` and the pad state of port 0. 735 audio frames per run (44100 Hz / 60 fps).
@@ -175,6 +192,7 @@
 
 #define RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS 11
 #define RETRO_ENVIRONMENT_SET_HW_RENDER 14
+#define RETRO_ENVIRONMENT_SET_ROTATION 1
 #define RETRO_ENVIRONMENT_GET_CAN_DUPE 3
 #define RETRO_ENVIRONMENT_SET_MESSAGE 6
 #define RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE 13
@@ -332,6 +350,9 @@ typedef int16_t (*retro_input_state_t)(unsigned port, unsigned device, unsigned 
 /* ---- mock state ---- */
 #define WIDTH 64u
 #define HEIGHT 48u
+/* Largest image of MOCK_GEOMETRY. */
+#define MAX_WIDTH 320u
+#define MAX_HEIGHT 256u
 #define AUDIO_FRAMES_DEFAULT 735u
 #define AUDIO_FRAMES_MAX 1024u
 #define SRAM_SIZE 2048u
@@ -348,7 +369,9 @@ static uint32_t counter;
 static uint32_t seed;
 static bool game_loaded;
 static uint8_t sram[SRAM_SIZE];
-static uint32_t frame_pixels[WIDTH * HEIGHT];
+static unsigned img_w = WIDTH, img_h = HEIGHT;
+static float img_aspect = (float)WIDTH / (float)HEIGHT;
+static uint32_t frame_pixels[MAX_WIDTH * MAX_HEIGHT];
 static int16_t audio_buf[AUDIO_FRAMES_MAX * 2];
 static unsigned audio_frames = AUDIO_FRAMES_DEFAULT;
 
@@ -364,7 +387,7 @@ static unsigned audio_frames = AUDIO_FRAMES_DEFAULT;
 #endif
 #ifdef PIXEL_16
 #define ROW_PAD_U16 4u
-static uint16_t frame_pixels16[(WIDTH + ROW_PAD_U16) * HEIGHT];
+static uint16_t frame_pixels16[(MAX_WIDTH + ROW_PAD_U16) * MAX_HEIGHT];
 #endif
 
 /* -DMOCK_DYNAMIC_OPTIONS: once the counter reaches 20 the core sets mock_color=blue itself (SET_VARIABLE);
@@ -1041,9 +1064,9 @@ static void future_run_hooks(void) {
         struct retro_system_av_info av;
         av_change_done = true;
         memset(&av, 0, sizeof av);
-        av.geometry.base_width = av.geometry.max_width = WIDTH;
-        av.geometry.base_height = av.geometry.max_height = HEIGHT;
-        av.geometry.aspect_ratio = (float)WIDTH / (float)HEIGHT;
+        av.geometry.base_width = av.geometry.max_width = img_w;
+        av.geometry.base_height = av.geometry.max_height = img_h;
+        av.geometry.aspect_ratio = img_aspect;
         av.timing.fps = av_change_fps;
         av.timing.sample_rate = 44100.0;
         audio_frames = (unsigned)(44100.0 / av_change_fps + 0.5);
@@ -1245,6 +1268,70 @@ static void v8_run_hooks(void) {
     if (flood_on) flood(1000);
 }
 
+/* ---- v8.5 protocol (see header): rotation, geometry, repeated image ---- */
+static bool chart_on, rotation_run_pending;
+static long rotation_run_at = -1, dupe_at = -1;
+
+/* Sends the requests of `list` and appends the answers to mock-rotation.txt; false when it contains "fail". */
+static bool send_rotations(const char *when, const char *list) {
+    char path[1100];
+    FILE *f;
+    bool go_on = true;
+    if (!list || !list[0]) return true;
+    f = save_file_path("mock-rotation.txt", path, sizeof path) ? fopen(path, "a") : NULL;
+    while (*list && go_on) {
+        size_t len = strcspn(list, ",");
+        if (len == 4 && !strncmp(list, "fail", 4)) {
+            go_on = false;
+        } else if (len == 4 && !strncmp(list, "null", 4)) {
+            bool ok = env_cb(RETRO_ENVIRONMENT_SET_ROTATION, NULL);
+            if (f) fprintf(f, "%s null=%d\n", when, ok ? 1 : 0);
+        } else {
+            unsigned turns = (unsigned)strtoul(list, NULL, 10);
+            bool ok = env_cb(RETRO_ENVIRONMENT_SET_ROTATION, &turns);
+            if (f) fprintf(f, "%s %u=%d\n", when, turns, ok ? 1 : 0);
+        }
+        list += len;
+        if (*list == ',') list++;
+    }
+    if (f) fclose(f);
+    return go_on;
+}
+
+static void read_geometry(void) {
+    const char *v = getenv("MOCK_GEOMETRY");
+    unsigned w = 0, h = 0;
+    chart_on = v && sscanf(v, "%ux%u", &w, &h) == 2 && w >= 1 && w <= MAX_WIDTH && h >= 1 && h <= MAX_HEIGHT;
+    img_w = chart_on ? w : WIDTH;
+    img_h = chart_on ? h : HEIGHT;
+    img_aspect = (float)img_w / (float)img_h;
+    if (chart_on && (v = strchr(v, ',')) != NULL) img_aspect = (float)strtod(v + 1, NULL);
+}
+
+/* Returns false when the load must fail. */
+static bool v85_on_load(void) {
+    read_geometry();
+    dupe_at = env_long("MOCK_DUPE_AT_FRAME");
+    rotation_run_at = env_long("MOCK_ROTATION_RUN");
+    rotation_run_pending = rotation_run_at >= 0;
+    return send_rotations("load", getenv("MOCK_ROTATION"));
+}
+
+static void v85_run_hooks(void) {
+    const char *list;
+    if (!rotation_run_pending || (long)counter < rotation_run_at) return;
+    rotation_run_pending = false;
+    list = getenv("MOCK_ROTATION_RUN");
+    list = list ? strchr(list, ',') : NULL;
+    if (list) send_rotations("run", list + 1);
+}
+
+static void draw_chart(void) {
+    unsigned x, y;
+    for (y = 0; y < img_h; y++)
+        for (x = 0; x < img_w; x++) frame_pixels[y * img_w + x] = ((x & 0xFFu) << 16) | (y << 8) | (x >> 8);
+}
+
 /* ---- libretro entry points ---- */
 MOCK_API unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 
@@ -1317,11 +1404,11 @@ MOCK_API void retro_get_system_info(struct retro_system_info *info) {
 
 MOCK_API void retro_get_system_av_info(struct retro_system_av_info *info) {
     memset(info, 0, sizeof *info);
-    info->geometry.base_width = WIDTH;
-    info->geometry.base_height = HEIGHT;
-    info->geometry.max_width = WIDTH;
-    info->geometry.max_height = HEIGHT;
-    info->geometry.aspect_ratio = (float)WIDTH / (float)HEIGHT;
+    info->geometry.base_width = img_w;
+    info->geometry.base_height = img_h;
+    info->geometry.max_width = img_w;
+    info->geometry.max_height = img_h;
+    info->geometry.aspect_ratio = img_aspect;
     info->timing.fps = mock_fps;
     info->timing.sample_rate = 44100.0;
 }
@@ -1352,6 +1439,7 @@ MOCK_API bool retro_load_game(const struct retro_game_info *game) {
     }
     if (!env_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt)) return false;
     if (!hw_request()) return false;
+    if (!v85_on_load()) return false;
 
     if (path_only_on) {
         uint8_t buf[4096];
@@ -1438,6 +1526,7 @@ MOCK_API void retro_unload_game(void) {
 MOCK_API void retro_reset(void) {
     counter = 0;
     reset_poll_keys();
+    send_rotations("reset", getenv("MOCK_ROTATION_RESET"));
 }
 
 MOCK_API void retro_run(void) {
@@ -1459,6 +1548,7 @@ MOCK_API void retro_run(void) {
     poll_analog();
     future_run_hooks();
     v8_run_hooks();
+    v85_run_hooks();
     start = (mask >> RETRO_DEVICE_ID_JOYPAD_START) & 1u;
 
     if (counter == 10) {
@@ -1500,28 +1590,36 @@ MOCK_API void retro_run(void) {
             frame_pixels[y * WIDTH + x] = px;
         }
     }
-    if (mock_visible) draw_registers(frame_pixels);
-    if (savedir_on) draw_dirs(frame_pixels);
+    if (chart_on) {
+        draw_chart(); /* no register display: its cells assume the 64x48 image */
+    } else {
+        if (mock_visible) draw_registers(frame_pixels);
+        if (savedir_on) draw_dirs(frame_pixels);
+    }
     if (no_frame_on) goto frame_done;
+    if (dupe_at >= 0 && (long)counter >= dupe_at) {
+        video_cb(NULL, img_w, img_h, 0);
+        goto frame_done;
+    }
     if (hw_frame_on) {
-        video_cb((const void *)(intptr_t)-1, WIDTH, HEIGHT, 0);
+        video_cb((const void *)(intptr_t)-1, img_w, img_h, 0);
         goto frame_done;
     }
 #ifdef PIXEL_16
-    for (y = 0; y < HEIGHT; y++) {
-        for (x = 0; x < WIDTH; x++) {
-            uint32_t px = frame_pixels[y * WIDTH + x];
+    for (y = 0; y < img_h; y++) {
+        for (x = 0; x < img_w; x++) {
+            uint32_t px = frame_pixels[y * img_w + x];
             uint32_t r = (px >> 16) & 0xFFu, g = (px >> 8) & 0xFFu, b = px & 0xFFu;
 #ifdef MOCK_PIXEL_RGB565
-            frame_pixels16[y * (WIDTH + ROW_PAD_U16) + x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+            frame_pixels16[y * (img_w + ROW_PAD_U16) + x] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 #else
-            frame_pixels16[y * (WIDTH + ROW_PAD_U16) + x] = (uint16_t)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+            frame_pixels16[y * (img_w + ROW_PAD_U16) + x] = (uint16_t)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
 #endif
         }
     }
-    video_cb(frame_pixels16, WIDTH, HEIGHT, (WIDTH + ROW_PAD_U16) * sizeof(uint16_t));
+    video_cb(frame_pixels16, img_w, img_h, (img_w + ROW_PAD_U16) * sizeof(uint16_t));
 #else
-    video_cb(frame_pixels, WIDTH, HEIGHT, WIDTH * sizeof(uint32_t));
+    video_cb(frame_pixels, img_w, img_h, img_w * sizeof(uint32_t));
 #endif
 frame_done:
 

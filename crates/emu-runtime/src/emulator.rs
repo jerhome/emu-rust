@@ -8,14 +8,14 @@ use emu_libretro::{
     AvInfo, ControllerType, Core, CoreConfig, CoreMessage, CoreOption, CoreOptionCategory,
     FastForwardOverride, FrameKind, FrontendHandler, GameSource, HwContextKind, HwRenderRequest,
     InputDevice, InputQuery, JOYPAD_ID_MASK, JoypadButton, KeyEvent, KeyModifiers, MemoryKind,
-    RetroKey, SystemInfo, VideoFrame, mouse_id,
+    RetroKey, Rotation, SystemInfo, VideoFrame, mouse_id,
 };
 
 use crate::audio::{AudioSink, NullSink};
 use crate::content::{self, Limits};
 use crate::error::{RuntimeError, file_name};
 use crate::eviction::Room;
-use crate::frame::{FrameRgba, convert_frame};
+use crate::frame::{FrameRgba, convert_frame, upright_geometry};
 use std::collections::VecDeque;
 
 use crate::content_dir::ContentDir;
@@ -650,6 +650,7 @@ impl Emulator {
             .as_ref()
             .and_then(|p| p.work_dir.as_deref())
             .map_or_else(WorkNote::none, WorkNote::of);
+        let av_info = upright_av_info(av_info, core.rotation());
         let mut emulator = Self {
             core,
             av_info,
@@ -754,8 +755,23 @@ impl Emulator {
         self.core.system_info()
     }
 
+    /// The geometry is that of [`Self::frame`], upright: see [`crate::upright_geometry`]. A new rotation therefore
+    /// shows here with the first image sent with it, not before (repeated image, reset).
     pub fn av_info(&self) -> &AvInfo {
         &self.av_info
+    }
+
+    /// Rotation of the image on screen; the core's one as long as there is no image.
+    fn shown_rotation(&self) -> Rotation {
+        self.frame
+            .rotation()
+            .unwrap_or_else(|| self.core.rotation())
+    }
+
+    fn refresh_av_info(&mut self) {
+        if let Some(sent) = self.core.av_info() {
+            self.av_info = upright_av_info(*sent, self.shown_rotation());
+        }
     }
 
     /// The core accepts `retro_load_game(NULL)` (`Core::supports_no_game`).
@@ -791,6 +807,7 @@ impl Emulator {
             self.core.send_key_event(*event);
         }
 
+        let shown = self.shown_rotation();
         let mut bridge = Bridge {
             input: &self.input,
             audio,
@@ -812,15 +829,18 @@ impl Emulator {
         self.frame_count += 1;
         self.check_video_kind()?;
 
-        if events.av_info_changed
-            && let Some(av_info) = self.core.av_info()
-        {
-            self.av_info = *av_info;
+        let mut av_info_changed = events.av_info_changed;
+        // The image of a new rotation may come runs after the core's event: reported again when it does.
+        let turned = self.shown_rotation() != shown;
+        if av_info_changed || turned {
+            let before = self.av_info.geometry;
+            self.refresh_av_info();
+            av_info_changed |= turned && self.av_info.geometry != before;
         }
         let fastforward_changed = update_fastforward(&mut self.fastforward, events.fastforward);
         Ok(FrameStatus {
             video_updated,
-            av_info_changed: events.av_info_changed,
+            av_info_changed,
             shutdown_requested: events.shutdown_requested,
             options_changed: events.options_changed,
             fastforward_changed,
@@ -869,8 +889,13 @@ impl Emulator {
     }
 
     /// Resets the emulated machine; `frame_count` keeps increasing (it indexes frames of this session).
+    ///
+    /// Events raised by the core during `retro_reset` are reported by the next [`Self::run_frame`], a shutdown
+    /// request included (which then closes the game).
     pub fn reset(&mut self) {
-        self.core.reset();
+        // `reset_with` rather than `Core::reset`: only it reads back a rotation asked for during `retro_reset`.
+        self.core.reset_with(&mut Muted);
+        self.refresh_av_info();
     }
 
     /// Resets through `Core::reset_with`: exactly the `held` keys read as pressed by `input_state(KEYBOARD)`
@@ -897,6 +922,7 @@ impl Emulator {
         self.core.reset_with(&mut bridge);
         self.keyboard_polled |= bridge.polled.keyboard;
         self.mouse_polled |= bridge.polled.mouse;
+        self.refresh_av_info();
     }
 
     // ---- Phase 2 (docs/design/phase2-frontend.md §2.2). Contract for `Emulator::load` from phase 2:
@@ -1181,6 +1207,26 @@ impl Drop for Emulator {
     }
 }
 
+/// Reads as no handler at all: nothing pressed, video and audio dropped.
+struct Muted;
+
+impl FrontendHandler for Muted {
+    fn video_refresh(&mut self, _frame: Option<VideoFrame<'_>>) {}
+    fn audio_samples(&mut self, _samples: &[i16]) {}
+    fn input_poll(&mut self) {}
+    fn input_state(&mut self, _query: InputQuery) -> i16 {
+        0
+    }
+}
+
+/// `sent` as announced by the core, with the geometry of the image turned by `rotation`.
+fn upright_av_info(sent: AvInfo, rotation: Rotation) -> AvInfo {
+    AvInfo {
+        geometry: upright_geometry(sent.geometry, rotation),
+        ..sent
+    }
+}
+
 /// Per-`run_frame` callback target; borrows everything so nothing is allocated.
 struct Bridge<'a> {
     input: &'a InputFrame,
@@ -1314,6 +1360,7 @@ mod tests {
     use crate::audio::CollectSink;
     use crate::input::ScriptedInput;
     use emu_libretro::PixelFormat;
+    use emu_libretro::Rotation;
 
     fn query(port: u32, device: InputDevice, id: u32) -> InputQuery {
         InputQuery {
@@ -1452,6 +1499,7 @@ mod tests {
             height: 1,
             pitch: 4,
             format: PixelFormat::Xrgb8888,
+            rotation: Rotation::None,
         }));
         assert!(bridge.video_updated);
         bridge.audio_samples(&[5, 6]);
