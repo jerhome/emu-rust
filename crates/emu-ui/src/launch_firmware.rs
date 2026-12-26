@@ -104,6 +104,26 @@ pub(crate) fn firmware_system_for(
     }
 }
 
+/// Core options a custom disc machine needs whatever the settings of the core say; only those of the game win. Empty
+/// unless puae or puae2021 plays a custom CD32 or CDTV: a model set for the Amiga (A500) would start its CDs too.
+/// Never written anywhere.
+pub(crate) fn imposed_options(
+    core: &CoreId,
+    system: Option<&emu_library::SystemInfo>,
+) -> Vec<(String, String)> {
+    let model = system
+        .filter(|s| s.is_custom() && s.disc && matches!(core.as_str(), "puae" | "puae2021"))
+        .and_then(|s| match s.libretro_name() {
+            Some("Commodore - CD32") => Some("CD32"),
+            Some("Commodore - CDTV") => Some("CDTV"),
+            _ => None,
+        });
+    model
+        .map(|m| ("puae_model".to_owned(), m.to_owned()))
+        .into_iter()
+        .collect()
+}
+
 /// Upper bound of the zip entries examined.
 const MAX_ZIP_ENTRIES: usize = 4096;
 
@@ -572,6 +592,46 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_custom_cd32_or_cdtv_imposes_its_model_on_puae_only() {
+        use emu_library::{Catalog, SystemInfo};
+        // Only a definition gives a custom system its database.
+        let machine = |id: &str, database: &str, disc| {
+            let dir = tempfile::tempdir().unwrap();
+            let definition = format!(
+                "format = 1\nrender = \"software\"\n[system]\nid = \"{id}\"\nname = \"Machine\"\n\
+                 database = \"{database}\"\nextensions = [\"xyz\"]\n[cores]\nlist = [\"puae\"]\n\
+                 [origin]\ncore = \"puae\"\ncreated_by = \"t\"\ncreated_unix = 1\n"
+            );
+            std::fs::write(dir.path().join(format!("{id}.toml")), definition).unwrap();
+            let catalog = Catalog::load(dir.path()).catalog;
+            let mut system = catalog.system(id).expect(database).clone();
+            assert!(system.is_custom());
+            system.disc = disc;
+            system
+        };
+        let imposed = |core: &str, system: Option<&SystemInfo>| {
+            imposed_options(&CoreId::new(core).unwrap(), system)
+        };
+        let model = |value: &str| vec![("puae_model".to_owned(), value.to_owned())];
+        let cd32 = machine("cd32", "Commodore - CD32", true);
+        let cdtv = machine("cdtv", "Commodore - CDTV", true);
+        for core in ["puae", "puae2021"] {
+            assert_eq!(imposed(core, Some(&cd32)), model("CD32"), "{core}");
+            assert_eq!(imposed(core, Some(&cdtv)), model("CDTV"), "{core}");
+        }
+        let nothing = Vec::<(String, String)>::new();
+        assert_eq!(imposed("uae4arm", Some(&cd32)), nothing);
+        assert_eq!(imposed("puae", None), nothing);
+        let official = Catalog::official();
+        let amiga = official.system("amiga").unwrap();
+        let pce = machine("pcenginecd", "NEC - PC Engine CD - TurboGrafx-CD", true);
+        let cartridges = machine("cd32", "Commodore - CD32", false);
+        for system in [amiga, &pce, &cartridges] {
+            assert_eq!(imposed("puae", Some(system)), nothing, "{system:?}");
+        }
     }
 
     #[test]

@@ -40,7 +40,7 @@ use crate::gamepad::{GamepadNotice, GamepadSettings, NavKey, PadBackend, PadMap,
 use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
 use crate::lang::{self, Lang, Message, Tr};
-use crate::launch_firmware::{GameFacts, firmware_setup_for};
+use crate::launch_firmware::{GameFacts, firmware_setup_for, imposed_options};
 use crate::launch_prepare::{
     ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, resolve_launch,
 };
@@ -457,6 +457,18 @@ fn initial_scale(base_height: u32, aspect: f32, wanted: u32) -> u32 {
     scale
 }
 
+/// Whether the game opens a computer session (keyboard, mouse, virtual keyboard): asked for, or played by the core
+/// of a computer.
+fn opens_computer_session(
+    asked: bool,
+    core_id: &str,
+    system: Option<&emu_library::SystemInfo>,
+) -> bool {
+    // A CD32 shares its core with the Amiga, but it is a console.
+    let disc_machine = system.is_some_and(|s| s.is_custom() && s.disc);
+    !disc_machine && (asked || is_computer_profile(core_id))
+}
+
 /// What the launch witness records: core, system, the game's file name (never a full path), and whether the pair
 /// is an untried one (a custom system whose « Ça marche chez moi » was not said).
 fn launch_what(
@@ -656,11 +668,22 @@ impl App {
             &mut game_options.options,
         );
         let game_options_dirty = firmware.acknowledged_now;
+        let table_system = typed_id.as_ref().and_then(|id| {
+            crate::launch_firmware::firmware_system_for(&prefs, id, game_database.as_deref())
+        });
+        let system_info = table_system
+            .as_deref()
+            .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
+        let imposed = typed_id
+            .as_ref()
+            .map(|id| imposed_options(id, system_info))
+            .unwrap_or_default();
         let core_variables = effective_core_options_with(
             &[],
             &frontend_options,
             &firmware.computed,
             &global_options,
+            &imposed,
             &game_options.options.core_options,
         );
         let core_variables_for_legend = core_variables.clone();
@@ -691,12 +714,6 @@ impl App {
         if options.pad_device.is_some() && launch_pad.is_none() {
             tracing::warn!("--pad-device has no effect: {core_id} declares no controller type");
         }
-        let table_system = typed_id.as_ref().and_then(|id| {
-            crate::launch_firmware::firmware_system_for(&prefs, id, game_database.as_deref())
-        });
-        let system_info = table_system
-            .as_deref()
-            .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
         // The witness of the launch (ADR 0025 §5) exists from here to the clean end of the game: a crash in
         // `retro_load_game` or later leaves it behind, and the next start reports it. Never blocks a launch.
         let launch_marker = crate::crash_guard::begin_launch(
@@ -827,7 +844,7 @@ impl App {
         let mut overlay = Overlay::default();
         let system_input = system_info.map_or(InputDefault::Keyboard, |s| s.default_input);
         let disc = system_info.is_some_and(|s| s.disc);
-        let computer = (options.computer || is_computer_profile(&core_id)).then(|| {
+        let computer = opens_computer_session(options.computer, &core_id, system_info).then(|| {
             let input = &game_options.options.input;
             let mode = initial_keyboard_mode(
                 input.keyboard_mode,
@@ -3095,6 +3112,36 @@ fn cache_advice(given: &mut bool, total: Option<u64>, limit: u64) -> Option<Mess
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_custom_disc_machine_never_opens_a_computer_session() {
+        use emu_library::{SystemInfo, SystemOrigin};
+        let system = |disc, origin| {
+            let mut s = SystemInfo::synthetic("cd32", "Amiga CD32", "cue", origin);
+            s.disc = disc;
+            s
+        };
+        let cd32 = system(true, SystemOrigin::Custom);
+        for core in ["puae", "puae2021"] {
+            assert!(!opens_computer_session(false, core, Some(&cd32)), "{core}");
+            assert!(!opens_computer_session(true, core, Some(&cd32)), "{core}");
+        }
+        // The floppies of the Amiga, a custom cartridge machine and a core without system stay as they were.
+        let floppies = system(false, SystemOrigin::Official);
+        let cartridges = system(false, SystemOrigin::Custom);
+        for s in [Some(&floppies), Some(&cartridges), None] {
+            assert!(opens_computer_session(false, "puae", s));
+            assert!(!opens_computer_session(false, "genesis_plus_gx", s));
+            assert!(opens_computer_session(true, "genesis_plus_gx", s));
+        }
+        // An official CD system keeps its rule.
+        let official = system(true, SystemOrigin::Official);
+        assert!(opens_computer_session(
+            true,
+            "genesis_plus_gx",
+            Some(&official)
+        ));
+    }
 
     #[test]
     fn a_cache_too_small_is_said_once() {

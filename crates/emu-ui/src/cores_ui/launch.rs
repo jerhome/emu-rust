@@ -4,7 +4,7 @@
 //! files are only checked, never fetched.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use emu_assets::cores::{
     CoreChoice, CoreError, CoreId, CoreInfo, CoreManager, CorePreferences, FirmwareState,
@@ -135,6 +135,56 @@ pub(crate) fn without_ignored(check: LaunchCheck, ignored: &[String]) -> LaunchC
         },
         other => other,
     }
+}
+
+/// Files to list when a custom disc machine finds no BIOS: `Some` when the core announces files that count for
+/// `database`, none of them is present and at least one is not ignored. Optional files count, and so does a present
+/// file of any content.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "wired to the launch once the catalog has custom disc machines"
+    )
+)]
+pub(crate) fn missing_disc_bios(
+    info: &CoreInfo,
+    database: Option<&str>,
+    ignored: &[String],
+    system_dir: &Path,
+) -> Option<Vec<String>> {
+    // puae announces the Kickstarts of every Amiga: that of an A500 starts no CD32.
+    let own: Option<&[&str]> = match (info.id.as_str(), database) {
+        ("puae" | "puae2021", Some("Commodore - CD32")) => {
+            Some(&["kick40060.CD32", "kick40060.CD32.ext"])
+        }
+        ("puae" | "puae2021", Some("Commodore - CDTV")) => {
+            Some(&["kick34005.CDTV", "kick34005.A500"])
+        }
+        _ => None,
+    };
+    let files: Vec<&str> = info
+        .firmware
+        .iter()
+        .map(|f| f.path.as_str())
+        .filter(|f| own.is_none_or(|own| own.contains(f)))
+        .filter(|f| emu_library::is_safe_relative_path(f))
+        .collect();
+    let present = |file: &&str| {
+        let path = file
+            .split('/')
+            .fold(system_dir.to_owned(), |dir, part| dir.join(part));
+        std::fs::metadata(path).is_ok_and(|m| m.is_file())
+    };
+    if files.iter().any(present) {
+        return None;
+    }
+    let listed: Vec<String> = files
+        .into_iter()
+        .map(str::to_owned)
+        .filter(|f| !ignored.contains(f))
+        .collect();
+    (!listed.is_empty()).then_some(listed)
 }
 
 fn is_problem(f: &FirmwareStatus) -> bool {
@@ -410,5 +460,122 @@ mod steps_tests {
         }]);
         let check = hardware_check(Some(&info), &core()).unwrap();
         assert!(check.blocking_message().unwrap().log().contains("9.0"));
+    }
+}
+
+#[cfg(test)]
+mod disc_bios_tests {
+    use super::*;
+
+    const PCE_CD: &str = "NEC - PC Engine CD - TurboGrafx-CD";
+    const CD32: &str = "Commodore - CD32";
+    const CDTV: &str = "Commodore - CDTV";
+
+    /// The `.info` of `core` announcing `files`, all optional as those of the real CD cores.
+    fn info(core: &str, files: &[&str]) -> CoreInfo {
+        let mut text = format!(
+            "display_name = \"Acme\"\nfirmware_count = {}\n",
+            files.len()
+        );
+        for (i, file) in files.iter().enumerate() {
+            text.push_str(&format!(
+                "firmware{i}_desc = \"{file}\"\nfirmware{i}_path = \"{file}\"\nfirmware{i}_opt = \"true\"\n"
+            ));
+        }
+        emu_assets::cores::parse_info(CoreId::new(core).unwrap(), &text).unwrap()
+    }
+
+    fn system_dir(present: &[&str]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for file in present {
+            let path = file
+                .split('/')
+                .fold(dir.path().to_owned(), |p, c| p.join(c));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"unknown content").unwrap();
+        }
+        dir
+    }
+
+    fn missing(
+        info: &CoreInfo,
+        database: &str,
+        ignored: &[&str],
+        present: &[&str],
+    ) -> Option<Vec<String>> {
+        let ignored: Vec<String> = ignored.iter().map(|f| (*f).to_owned()).collect();
+        missing_disc_bios(info, Some(database), &ignored, system_dir(present).path())
+    }
+
+    fn listed(files: &[&str]) -> Option<Vec<String>> {
+        Some(files.iter().map(|f| (*f).to_owned()).collect())
+    }
+
+    #[test]
+    fn a_disc_machine_without_any_bios_lists_its_optional_files() {
+        let pce = info("mednafen_pce_fast", &["syscard3.pce", "sub/gexpress.pce"]);
+        assert_eq!(
+            missing(&pce, PCE_CD, &[], &[]),
+            listed(&["syscard3.pce", "sub/gexpress.pce"])
+        );
+    }
+
+    #[test]
+    fn one_file_of_any_content_is_enough() {
+        let pce = info("mednafen_pce_fast", &["syscard3.pce", "sub/gexpress.pce"]);
+        assert_eq!(missing(&pce, PCE_CD, &[], &["syscard3.pce"]), None);
+        assert_eq!(missing(&pce, PCE_CD, &[], &["sub/gexpress.pce"]), None);
+        // A folder of that name is no file, and another file is not one of the core.
+        assert!(missing(&pce, PCE_CD, &[], &["syscard3.pce/x", "other.pce"]).is_some());
+        // Nothing to ask for.
+        let none = info("mednafen_pce_fast", &[]);
+        assert_eq!(missing(&none, PCE_CD, &[], &[]), None);
+    }
+
+    #[test]
+    fn ignored_files_are_neither_listed_nor_asked_for() {
+        let pce = info("mednafen_pce_fast", &["syscard3.pce", "gexpress.pce"]);
+        assert_eq!(
+            missing(&pce, PCE_CD, &["gexpress.pce"], &[]),
+            listed(&["syscard3.pce"])
+        );
+        assert_eq!(
+            missing(&pce, PCE_CD, &["syscard3.pce", "gexpress.pce"], &[]),
+            None
+        );
+        // An ignored file that is there still serves the core.
+        assert_eq!(
+            missing(&pce, PCE_CD, &["gexpress.pce"], &["gexpress.pce"]),
+            None
+        );
+    }
+
+    #[test]
+    fn only_the_kickstarts_of_the_cd32_and_the_cdtv_count_under_puae() {
+        let files = [
+            "kick34005.A500",
+            "kick40068.A1200",
+            "kick34005.CDTV",
+            "kick40060.CD32",
+            "kick40060.CD32.ext",
+        ];
+        let cd32 = listed(&["kick40060.CD32", "kick40060.CD32.ext"]);
+        let cdtv = listed(&["kick34005.A500", "kick34005.CDTV"]);
+        for core in ["puae", "puae2021"] {
+            let puae = info(core, &files);
+            assert_eq!(missing(&puae, CD32, &[], &[]), cd32, "{core}");
+            assert_eq!(missing(&puae, CDTV, &[], &[]), cdtv, "{core}");
+            // The Kickstart of the Amiga 500 starts no CD32; it is half of the CDTV.
+            let a500 = &["kick34005.A500"][..];
+            assert_eq!(missing(&puae, CD32, &[], a500), cd32, "{core}");
+            assert_eq!(missing(&puae, CDTV, &[], a500), None, "{core}");
+            assert_eq!(missing(&puae, CD32, &[], &["kick40060.CD32"]), None);
+        }
+        // Another core of the same machine, or another machine: every file counts.
+        let other = info("uae4arm", &files);
+        assert_eq!(missing(&other, CD32, &[], &["kick34005.A500"]), None);
+        assert_eq!(missing(&other, CD32, &[], &[]), listed(&files));
+        let puae = info("puae", &files);
+        assert_eq!(missing(&puae, "Acme - Disc", &[], &[]), listed(&files));
     }
 }
