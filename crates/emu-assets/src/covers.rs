@@ -82,7 +82,8 @@ pub trait CoverSource: Send {
     fn fetch(&mut self, query: &CoverQuery) -> Result<Option<CoverFound>, AssetError>;
     /// [`Self::fetch`] within the bounds of [`CoverChain::fetch_with_deadline`], for a source making several
     /// requests: none is started once `cancel` is set (`Err(Cancelled)`) or `deadline` is past
-    /// (`Err(Inconclusive)`). The default, for sources that need no such check, ignores both.
+    /// (`Err(Inconclusive)`). The default ignores both: once started, the source makes all its requests
+    /// (ScreenScraper, IGDB).
     fn fetch_until(
         &mut self,
         query: &CoverQuery,
@@ -221,6 +222,8 @@ const WITNESSES: [(&str, &str); 3] = [
     ),
     ("Nintendo - Game Boy", "Tetris (World) (Rev 1)"),
 ];
+/// Witness checks in a row without a conclusion after which a mirror's witnesses are no longer asked.
+const MAX_WITNESS_DOUBTS: u32 = 3;
 /// Simultaneous requests allowed on `raw.githubusercontent.com` (all `LibretroThumbnails` of the process).
 const RAW_MAX_CONCURRENT: u32 = 2;
 
@@ -307,6 +310,8 @@ struct Mirror {
     raw: bool,
     /// Absent identified games since the last success.
     misses: u32,
+    /// Witness checks in a row that concluded nothing, since the last cover or witness found.
+    doubts: u32,
     /// A witness cover was found during the session.
     proven: bool,
     state: MirrorState,
@@ -318,6 +323,7 @@ impl Mirror {
             base: mirror_base_allowed(base).then(|| with_slash(base)),
             raw,
             misses: 0,
+            doubts: 0,
             proven: false,
             state: MirrorState::Active,
         }
@@ -415,18 +421,23 @@ impl Mirror {
     }
 
     /// The witness covers tell a mirror that lacks some games from a broken one (ADR 0014, 8.3). Their requests are
-    /// never counted. `Err`: nothing proven, no absence must be recorded; the next one checks again.
+    /// never counted. `Err`: nothing proven, no absence must be recorded; the next one checks again, but after
+    /// [`MAX_WITNESS_DOUBTS`] in a row the witnesses are not asked any more and the answer stays `Err`.
     fn check_witnesses(
         &mut self,
         client: &HttpClient,
         halt: Halt,
     ) -> Result<MirrorState, AssetError> {
+        if self.doubts >= MAX_WITNESS_DOUBTS {
+            return Err(halt().unwrap_or(AssetError::Inconclusive));
+        }
         let mut doubt = false;
         for (database, title) in WITNESSES {
             match self.attempt(client, halt, database, title) {
                 Attempt::Halted(e) => return Err(e),
                 Attempt::Found(_) => {
                     self.misses = 0;
+                    self.doubts = 0;
                     self.proven = true;
                     return Ok(MirrorState::Active);
                 }
@@ -439,6 +450,13 @@ impl Mirror {
             }
         }
         if doubt {
+            self.doubts += 1;
+            if self.doubts == MAX_WITNESS_DOUBTS {
+                tracing::warn!(
+                    "covers: {}: no usable answer for the witness covers, no longer asked until a cover is found",
+                    self.name()
+                );
+            }
             return Err(AssetError::Inconclusive);
         }
         if self.misses < BROKEN_AFTER_404 {
@@ -470,9 +488,11 @@ impl Mirror {
 /// then had the cover; a found cover is returned whatever the witnesses say. After
 /// [`BROKEN_AFTER_404`] absent identified games without a success, the witness covers are asked: one found, the
 /// absences are true; all absent, the mirror is "broken" for the session (`AssetError::SourceBroken`, nothing
-/// conclusive); anything else concludes nothing (`AssetError::Inconclusive`). 403/429 stop it, and the other
-/// mirror's absences then count only once a witness was found there during the session, asked at once if need be.
-/// While a mirror refuses, a bad image from the other concludes nothing either. 3xx is inconclusive; at most 2 simultaneous requests on the GitHub host.
+/// conclusive); anything else concludes nothing (`AssetError::Inconclusive`), and after [`MAX_WITNESS_DOUBTS`]
+/// such checks in a row the witnesses are left alone until a cover is found or [`CoverSource::reset`]. 403/429
+/// stop the mirror. Once a mirror is stopped or broken, the other's absences count only if a witness was found
+/// there during the session, asked at once if need be, and a bad image from it concludes nothing either.
+/// 3xx is inconclusive; at most 2 simultaneous requests on the GitHub host.
 pub struct LibretroThumbnails {
     client: HttpClient,
     mirrors: [Mirror; 2],
@@ -565,6 +585,7 @@ impl CoverSource for LibretroThumbnails {
                     Attempt::Halted(e) => return Err(e),
                     Attempt::Found(cover) => {
                         mirror.misses = 0;
+                        mirror.doubts = 0;
                         answered[index] = true;
                         found = Some(cover);
                         break 'names;
@@ -621,10 +642,10 @@ impl CoverSource for LibretroThumbnails {
         if let Some(cover) = found {
             return Ok(Some(cover));
         }
-        // With one mirror refusing, the other's absence only counts once a witness proved it healthy.
+        // With one mirror stopped or broken, the other's absence only counts once a witness proved it healthy.
         for (index, verdict) in verdicts.iter_mut().enumerate() {
             if *verdict != Some(MirrorState::Active)
-                || self.mirrors[1 - index].state != MirrorState::Stopped
+                || self.mirrors[1 - index].state == MirrorState::Active
                 || self.mirrors[index].proven
             {
                 continue;
@@ -645,8 +666,8 @@ impl CoverSource for LibretroThumbnails {
                 MirrorState::Stopped => stopped = true,
             }
         }
-        // With a mirror refusing, a bad image from the other must not end up as "not found" in the chain.
-        if self.mirrors.iter().any(|m| m.state == MirrorState::Stopped) {
+        // With a mirror stopped or broken, a bad image from the other must not end up as "not found" in the chain.
+        if self.mirrors.iter().any(|m| m.state != MirrorState::Active) {
             unusable = unusable.map(|_| AssetError::Inconclusive);
         }
         // An unproven absence outweighs what the other mirror says.
@@ -666,6 +687,7 @@ impl CoverSource for LibretroThumbnails {
     fn reset(&mut self) {
         for mirror in &mut self.mirrors {
             mirror.misses = 0;
+            mirror.doubts = 0;
             mirror.proven = false;
             mirror.state = MirrorState::Active;
         }
@@ -1251,17 +1273,20 @@ impl CoverChain {
         self.fetch_bounded(query, None, None)
     }
 
-    /// Same as [`Self::fetch`], bounded for the UI: nothing new is started once `budget` (counted from this
-    /// call, whole chain) has elapsed or `cancel` is set.
+    /// Same as [`Self::fetch`], bounded for the UI: no source is started once `budget` (counted from this call,
+    /// whole chain) has elapsed or `cancel` is set. Within a source, only libretro checks both before each request.
     ///
     /// - `cancel` set: `Err(Cancelled)`, nothing recorded.
-    /// - Budget spent before every source was asked: `Err(Network("délai dépassé"))`, never `Ok(None)` (the
+    /// - Budget spent before every source was asked: `Err(Network("timed out"))`, never `Ok(None)` (the
     ///   unasked sources might know the cover), and it does not count toward a source's 3-error shutdown.
     /// - Budget spent while a source still had requests to make ([`CoverSource::fetch_until`]):
     ///   `Err(Inconclusive)`, under the same rules.
     ///
-    /// A request already in flight is not interrupted: the real worst case is `budget` plus one request
-    /// (`HttpConfig::timeout`), so lower that timeout (e.g. 10 s) to hold a ~30 s total.
+    /// This is not a bound on the duration of the call. A request in flight is not interrupted
+    /// (`HttpConfig::timeout` each), and a source started just before the end makes all its requests: up to 2 for
+    /// ScreenScraper, 5 for IGDB (token and search, both again after a 401, then the image), so about 80 s with a
+    /// budget of 30 s and a timeout of 10 s. The wait for a free slot on the GitHub mirror (2 requests at a time in
+    /// the process) has no limit of its own; `budget` and `cancel` are checked again after it.
     pub fn fetch_with_deadline(
         &mut self,
         query: &CoverQuery,

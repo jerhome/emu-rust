@@ -5,8 +5,9 @@
 //!
 //! Network: only when `covers.download` is on (off by default, an explicit user setting) and never in `--screen`
 //! captures. `CoverChain::fetch` → `Ok(None)` is conclusive (recorded `Missing`); `Err` records nothing.
-//! The worker is never joined: a request in flight is bounded by [`COVER_TIMEOUT`] and the thread dies with the
-//! process when the library closes. A shared `CancelToken` is set on close or when downloads are switched off.
+//! The worker is never joined: nothing waits for a search in progress, which may outlast [`COVER_BUDGET`]; the
+//! thread ends after it once the library is closed, or with the process. A shared `CancelToken` is set on close or
+//! when downloads are switched off.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
@@ -37,10 +38,10 @@ use crate::lang::Message;
 pub(crate) const COVER_SIDE: u32 = 320;
 /// Textures kept on the GPU (~400 KiB each at most).
 pub(crate) const MAX_TEXTURES: usize = 128;
-/// Total budget for one cover (whole chain, `CoverChain::fetch_with_deadline`).
+/// Time after which no other source is asked for one cover (whole chain, `CoverChain::fetch_with_deadline`).
 pub(crate) const COVER_BUDGET: Duration = Duration::from_secs(30);
-/// Per HTTP request: a request in flight is not interrupted, so the worst case for one cover is
-/// [`COVER_BUDGET`] plus one request (~40 s).
+/// Per HTTP request, never interrupted. A source started within [`COVER_BUDGET`] may still make several of them (up
+/// to 5 for IGDB): about 80 s at worst for one cover, not counting the wait for a slot on the GitHub mirror.
 pub(crate) const COVER_TIMEOUT: Duration = Duration::from_secs(10);
 const COVER_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// Token shared with the UI side; replaced by a fresh one when downloads are switched back on.

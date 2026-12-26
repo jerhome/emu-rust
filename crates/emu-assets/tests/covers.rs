@@ -587,6 +587,39 @@ fn libretro_a_broken_mirror_lets_the_other_answer() {
     assert_eq!(s.hits(&format!("{RAW_SNES}/Late.png")), 0);
 }
 
+#[test]
+fn libretro_a_broken_mirror_needs_the_other_proven_healthy() {
+    for healthy in [true, false] {
+        let s = Server::start();
+        // One error on the fallback: its counter is one behind when the GitHub mirror is judged broken.
+        s.mount(
+            Mock::given(path(format!("{SNES}/Game%203.png").as_str()))
+                .respond_with(ResponseTemplate::new(500)),
+        );
+        if healthy {
+            mount_png(&s, THUMBS_MD);
+        }
+        let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+        for n in 0..7 {
+            let got = chain.fetch(&titled(n));
+            assert_eq!(matches!(got, Ok(None)), n != 3, "{n}: {got:?}");
+        }
+        assert_eq!(s.hits(THUMBS_MD), 0);
+        let got = chain.fetch(&titled(7));
+        assert_eq!(s.hits(&raw_witness(WITNESS_GB)), 1);
+        if healthy {
+            assert!(matches!(got, Ok(None)), "{got:?}");
+            // Proven once for the session.
+            assert!(matches!(chain.fetch(&titled(8)), Ok(None)));
+            assert!(!chain.stats().source_broken);
+        } else {
+            assert!(matches!(got, Err(AssetError::SourceBroken)), "{got:?}");
+            assert_eq!(chain.stats().missing, 6);
+        }
+        assert_eq!(s.hits(THUMBS_MD), 1);
+    }
+}
+
 /// The GitHub mirror refuses every request.
 fn mount_refusing_raw(s: &Server) {
     s.mount(
@@ -674,6 +707,92 @@ fn libretro_a_witness_doubt_never_suspends_the_source() {
     }
     assert!(chain.fetch(&query("Late")).unwrap().is_some());
     assert!(!chain.offline());
+}
+
+/// One short of the check: no witness is asked.
+fn seven_absences(chain: &mut CoverChain) {
+    for n in 0..7 {
+        let got = chain.fetch(&titled(n));
+        assert!(matches!(got, Ok(None)), "{n}: {got:?}");
+    }
+}
+
+fn inconclusive_absences(chain: &mut CoverChain, count: u32) {
+    for n in 0..count {
+        let got = chain.fetch(&titled(100 + n));
+        assert!(matches!(got, Err(AssetError::Inconclusive)), "{n}: {got:?}");
+    }
+}
+
+#[test]
+fn libretro_stops_asking_the_witnesses_after_three_doubts() {
+    for status in [500, 302] {
+        let s = Server::start();
+        s.mount(
+            Mock::given(path(raw_witness(WITNESS_MD).as_str()))
+                .respond_with(ResponseTemplate::new(status)),
+        );
+        mount_png(&s, THUMBS_MD);
+        mount_png(&s, &format!("{RAW_SNES}/Good.png"));
+        let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+        seven_absences(&mut chain);
+        inconclusive_absences(&mut chain, 6);
+        for witness in [WITNESS_MD, WITNESS_NES, WITNESS_GB] {
+            assert_eq!(s.hits(&raw_witness(witness)), 3, "{status}");
+        }
+        assert_eq!(chain.stats().missing, 7);
+        assert!(!chain.stats().source_broken);
+        assert!(!chain.offline());
+
+        // A cover found, then a reset: asked again, 3 times at most.
+        assert!(chain.fetch(&query("Good")).unwrap().is_some());
+        seven_absences(&mut chain);
+        inconclusive_absences(&mut chain, 5);
+        assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 6, "{status}");
+        chain.reset();
+        seven_absences(&mut chain);
+        inconclusive_absences(&mut chain, 5);
+        assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 9, "{status}");
+    }
+}
+
+#[test]
+fn libretro_a_witness_found_forgets_the_doubts() {
+    let s = Server::start();
+    let witness = raw_witness(WITNESS_MD);
+    // Two doubts, one success, then doubts again.
+    s.mount(
+        Mock::given(path(witness.as_str()))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(2),
+    );
+    s.mount(
+        Mock::given(path(witness.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(png()))
+            .up_to_n_times(1),
+    );
+    s.mount(Mock::given(path(witness.as_str())).respond_with(ResponseTemplate::new(500)));
+    mount_png(&s, THUMBS_MD);
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    seven_absences(&mut chain);
+    inconclusive_absences(&mut chain, 2);
+    assert!(matches!(chain.fetch(&titled(9)), Ok(None)));
+    seven_absences(&mut chain);
+    inconclusive_absences(&mut chain, 5);
+    assert_eq!(s.hits(&witness), 6);
+}
+
+#[test]
+fn libretro_stops_asking_for_the_proof_after_three_doubts() {
+    let s = Server::start();
+    mount_refusing_raw(&s);
+    s.mount(Mock::given(path(THUMBS_MD)).respond_with(ResponseTemplate::new(500)));
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    // Past the 8th absence too, where both checks could ask.
+    inconclusive_absences(&mut chain, 10);
+    assert_eq!(s.hits(THUMBS_MD), 3);
+    assert_eq!(chain.stats().missing, 0);
+    assert!(!chain.stats().source_broken);
 }
 
 /// Answers 404 and cancels `token` while doing so.
@@ -816,6 +935,28 @@ fn libretro_a_bad_image_is_no_absence_when_a_mirror_refuses() {
 }
 
 #[test]
+fn libretro_a_bad_image_is_no_absence_when_a_mirror_is_broken() {
+    for answer in [
+        ResponseTemplate::new(200).set_body_string("not an image"),
+        ResponseTemplate::new(400),
+    ] {
+        let s = Server::start();
+        mount_png(&s, THUMBS_MD);
+        s.mount(Mock::given(path(format!("{SNES}/M.png").as_str())).respond_with(answer.clone()));
+        let mut source = mirrors(&s);
+        // The GitHub mirror is broken at the 8th game.
+        assert!(!eighth_absence(&s, &mut source).unwrap());
+        let mut chain = CoverChain::new(vec![Box::new(source)]);
+        let got = chain.fetch(&query("M"));
+        assert!(
+            matches!(got, Err(AssetError::Inconclusive)),
+            "{answer:?}: {got:?}"
+        );
+        assert_eq!(chain.stats().missing, 0);
+    }
+}
+
+#[test]
 fn libretro_an_error_outweighs_the_bad_image_of_the_other_mirror() {
     for status in [500, 302] {
         let s = Server::start();
@@ -909,6 +1050,8 @@ fn libretro_a_success_resets_the_404_counter() {
         Mock::given(path(format!("{RAW_SNES}/Good.png").as_str()))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(png())),
     );
+    // The fallback, never successful, must stay healthy: broken, it would call for a proof of the GitHub mirror.
+    mount_png(&s, THUMBS_MD);
     let mut source = mirrors(&s);
     for round in 0..3 {
         for n in 0..7 {
@@ -916,6 +1059,7 @@ fn libretro_a_success_resets_the_404_counter() {
         }
         assert!(source.fetch(&query("Good")).unwrap().is_some());
     }
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 0);
 }
 
 // ----------------------------------------------------------------------------------------------------------------
