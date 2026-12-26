@@ -593,22 +593,6 @@ fn a_file_the_machine_does_not_take_is_never_a_game_of_another_one() {
     assert_eq!(report.unclassified, 4, "{report:?}");
 }
 
-#[test]
-fn a_row_stored_before_the_machine_was_added_leaves_the_other_system() {
-    let mut env = Env::new();
-    let program = zip_bytes(&[("GAME.EXE", &noise(500, 1))]);
-    let rom = zip_bytes(&[("game.bin", &noise(500, 2))]);
-    env.put(&["pcenginecd", "lost.bin"], &noise(5000, 3));
-    env.put(&["pcenginecd", "dos.zip"], &program);
-    env.put(&["pcenginecd", "rom.zip"], &rom);
-    env.put(&["pcenginecd", "disc.pbp"], &noise(5000, 4));
-    env.scan();
-    assert_eq!(env.games().len(), 4);
-    env.add(&pcecd());
-    env.scan();
-    assert_eq!(env.listed(), []);
-}
-
 /// `Tracks` in both formats, the `.cue` listed between them.
 fn archives(cue: &[u8], tracks: &[(&str, &[u8])]) -> [(&'static str, Vec<u8>); 2] {
     let mut files = tracks.to_vec();
@@ -1003,4 +987,366 @@ fn a_machine_that_took_the_id_of_an_official_system_gets_nothing_outside_its_fol
     let mine = ("3do/c.iso".to_owned(), "3do".to_owned(), "c".to_owned());
     assert_eq!(env.listed(), [mine]);
     assert_eq!(report.unclassified, 2, "{report:?}");
+}
+
+// ---- a library already in use when the machine is added ----
+
+fn cd32() -> CustomSystemDraft {
+    let redump = &[DatSource::Redump];
+    draft("cd32", "Commodore - CD32", &["cue", "iso"], redump)
+}
+
+/// `len` bytes of a raw PlayStation track: the volume descriptor of sector 16.
+fn psx_track(len: usize, seed: u32) -> Vec<u8> {
+    let mut track = noise(len, seed);
+    let at = 16 * SECTOR + 24;
+    track[at..at + 8].copy_from_slice(b"\x01CD001\x01\0");
+    track[at + 8..at + 40].copy_from_slice(b"PLAYSTATION                     ");
+    track
+}
+
+fn opera_iso(seed: u32) -> Vec<u8> {
+    let mut iso = noise(40 * 2048, seed);
+    iso[..7].copy_from_slice(b"\x01ZZZZZ\x01");
+    iso
+}
+
+impl Env {
+    fn database(&self) -> PathBuf {
+        self.roms.parent().unwrap().join("library.sqlite")
+    }
+
+    /// Same as [`Env::new`], with a library whose columns can be read by [`dump`].
+    fn on_disk() -> Self {
+        let mut env = Env::new();
+        env.lib = Library::open(&env.database()).unwrap().0;
+        env
+    }
+
+    /// Every game becomes a favourite that was played.
+    fn play_all(&mut self) {
+        for (i, game) in self.games().iter().enumerate() {
+            self.lib.set_favorite(game.id, true).unwrap();
+            let unix = 1_700_000_000 + i64::try_from(i).unwrap();
+            self.lib.record_played(game.id, unix).unwrap();
+        }
+    }
+
+    /// `(path, system)` of every game, sorted.
+    fn systems_of(&self) -> Vec<(String, String)> {
+        let all = self.listed().into_iter();
+        all.map(|(path, system, _)| (path, system)).collect()
+    }
+}
+
+/// The real order of events: a library scanned and played, then the machines and their DATs added, then other scans.
+/// Not a column of a row changes.
+#[test]
+fn adding_machines_with_cds_keeps_every_row_as_it_is() {
+    let mut env = Env::on_disk();
+    let mut bin_32x = noise(5000, 1);
+    bin_32x[0x100..0x108].copy_from_slice(b"SEGA 32X");
+    let psx = psx_track(20 * SECTOR, 2);
+    let cue = "FILE \"t.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n".as_bytes();
+    let rom = |seed: u32| noise(5000, seed);
+    let zip = |name: &str, seed: u32| zip_bytes(&[(name, &rom(seed))]);
+    let expected = [
+        // The folder of a machine inside the one of an official system.
+        ("3do/pcenginecd/o.iso", "3do", opera_iso(3)),
+        ("amiga/cd32/Game.adf", "amiga", rom(4)),
+        ("amiga/cd32/Game.lha", "amiga", rom(5)),
+        ("amiga/cd32/floppy.zip", "amiga", zip("Game.adf", 6)),
+        ("amiga/cd32/program.zip", "dos", zip("GAME.EXE", 7)),
+        ("megadrive/pcenginecd/rom.bin", "megadrive", rom(8)),
+        // Outside any folder.
+        ("misc/Named (USA).chd", "psx", rom(9)),
+        ("misc/cd/disc.cue", "psx", cue.to_vec()),
+        ("misc/opera.iso", "3do", opera_iso(10)),
+        ("misc/track.bin", "psx", psx_track(18 * SECTOR, 11)),
+        // In the folder of the machine, before it was one.
+        ("pcenginecd/32x.bin", "32x", bin_32x),
+        ("pcenginecd/Set (Disc 1).pbp", "psx", rom(12)),
+        ("pcenginecd/Side (Disk 1 of 2).adf", "amiga", rom(14)),
+        ("pcenginecd/alone.bin", "psx", psx_track(19 * SECTOR, 16)),
+        ("pcenginecd/disc.pbp", "psx", rom(17)),
+        ("pcenginecd/dos.dosz", "dos", zip("GAME.EXE", 18)),
+        ("pcenginecd/dos.zip", "dos", zip("GAME.EXE", 19)),
+        ("pcenginecd/floppy.d64", "c64", rom(20)),
+        (
+            "pcenginecd/list.m3u",
+            "amiga",
+            b"list/a.adf\nlist/b.adf\n".to_vec(),
+        ),
+        ("pcenginecd/lost.bin", "megadrive", rom(21)),
+        ("pcenginecd/rom.7z", "megadrive", {
+            let files = [("game.bin", &rom(22)[..])];
+            sevenz::write(sevenz::Method::Lzma2, true, &files, &[])
+        }),
+        ("pcenginecd/rom.zip", "megadrive", zip("game.bin", 23)),
+        // The folder of an official system inside the one of a machine.
+        ("pcenginecd/megadrive/rom.bin", "megadrive", rom(24)),
+        ("pcenginecd/psx/disc.cue", "psx", cue.to_vec()),
+        ("psx/pcenginecd/disc.cue", "psx", cue.to_vec()),
+        (
+            "psx/pcenginecd/track.bin",
+            "psx",
+            psx_track(17 * SECTOR, 25),
+        ),
+    ];
+    let split = |path: &str| path.split('/').map(str::to_owned).collect::<Vec<_>>();
+    let put = |path: &str, data: &[u8]| {
+        let parts = split(path);
+        env.put(&parts.iter().map(String::as_str).collect::<Vec<_>>(), data);
+    };
+    for (path, _, data) in &expected {
+        put(path, data);
+    }
+    for folder in ["misc/cd", "pcenginecd/psx", "psx/pcenginecd"] {
+        put(&format!("{folder}/t.bin"), &psx);
+    }
+    put("pcenginecd/Set (Disc 2).pbp", &rom(13));
+    put("pcenginecd/Side (Disk 2 of 2).adf", &rom(15));
+    put("pcenginecd/list/a.adf", &rom(26));
+    put("pcenginecd/list/b.adf", &rom(27));
+    put("dos/pcenginecd/GAME/GAME.EXE", &rom(28));
+    let program = [("d.cue", cue), ("t.bin", &psx), ("SETUP.EXE", b"MZ")];
+    put("dos/pcenginecd/game.zip", &zip_bytes(&program));
+
+    let official = |lib: &mut Library| {
+        let named = line("Named (USA)", &sectors(1, 40), None);
+        import(lib, "psx", vec![named]);
+        let other = line("Other (USA)", &opera_iso(41), None);
+        import(lib, "3do", vec![other]);
+    };
+    official(&mut env.lib);
+    env.scan();
+    let mut found = env.systems_of();
+    found.retain(|(path, _)| !path.starts_with("dos/"));
+    let mut wanted: Vec<(String, String)> = expected
+        .iter()
+        .map(|(path, system, _)| ((*path).to_owned(), (*system).to_owned()))
+        .collect();
+    wanted.sort();
+    assert_eq!(found, wanted);
+    let dos = env.games().len() - expected.len();
+    assert!(dos >= 1, "{:?}", env.systems_of());
+    env.play_all();
+    env.scan();
+    let before = dump(&env.database());
+
+    env.add(&pcecd());
+    env.add(&cd32());
+    for system in ["pcenginecd", "cd32"] {
+        let line = line("Named (USA)", &sectors(1, 42), None);
+        import(&mut env.lib, system, vec![line]);
+    }
+    for what in ["machines added", "again", "official DATs imported again"] {
+        if what.starts_with("official") {
+            official(&mut env.lib);
+        }
+        let report = env.scan();
+        assert_eq!(dump(&env.database()), before, "{what}: {report:?}");
+        assert_eq!((report.added, report.removed), (0, 0), "{what}: {report:?}");
+        assert_eq!(report.unclassified, 0, "{what}: {report:?}");
+        assert_eq!(report.errors, [], "{what}");
+        if what == "again" {
+            assert_eq!(report.updated, 0, "nothing is read again: {report:?}");
+        }
+    }
+}
+
+/// The same files dropped once the machine is there.
+#[test]
+fn a_new_file_that_the_official_folder_around_takes_stays_its_game() {
+    let mut env = Env::new();
+    env.add(&pcecd());
+    env.add(&cd32());
+    env.put(&["amiga", "cd32", "a.adf"], &noise(5000, 1));
+    env.put(&["amiga", "cd32", "b.lha"], &noise(5000, 2));
+    env.put(
+        &["amiga", "cd32", "c.zip"],
+        &zip_bytes(&[("c.adf", &noise(5000, 3))]),
+    );
+    env.put(&["amiga", "cd32", "d.cue"], ONE_TRACK.as_bytes());
+    env.put(&["amiga", "cd32", "t.bin"], &sectors(3, 4));
+    env.put(&["amiga", "cd32", "stray.bin"], &noise(5000, 5));
+    env.put(&["psx", "pcenginecd", "e.bin"], &psx_track(17 * SECTOR, 6));
+    let report = env.scan();
+    let of = |path: &str, system: &str| (path.to_owned(), system.to_owned());
+    assert_eq!(
+        env.systems_of(),
+        [
+            of("amiga/cd32/a.adf", "amiga"),
+            of("amiga/cd32/b.lha", "amiga"),
+            of("amiga/cd32/c.zip", "amiga"),
+            of("amiga/cd32/d.cue", "cd32"),
+            of("psx/pcenginecd/e.bin", "psx"),
+        ]
+    );
+    assert_eq!(report.unclassified, 1, "{report:?}");
+}
+
+#[test]
+fn a_cd_archive_in_the_official_folder_inside_the_one_of_the_machine_is_read() {
+    let data = psx_track(17 * SECTOR, 1);
+    let cue = b"FILE \"t.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n";
+    for (ext, bytes) in archives(cue, &[("Disc/t.bin", &data)]) {
+        let mut env = Env::with_pcecd();
+        env.put(&["pcenginecd", "psx", &format!("cd.{ext}")], &bytes);
+        let report = env.scan();
+        assert_eq!(report.errors, [], "{ext}");
+        assert_eq!(env.only_game().system, "psx", "{ext}");
+    }
+}
+
+/// As for an official system: the error is reported and the game stays, with its user data.
+#[test]
+fn an_archive_of_the_machine_packed_again_without_its_cue_keeps_its_game() {
+    let mut env = Env::with_pcecd();
+    let data = sectors(7, 2);
+    let whole = zip_bytes(&[("d.cue", ONE_TRACK.as_bytes()), ("t.bin", &data)]);
+    let path = env.put(&["pcenginecd", "Game.zip"], &whole);
+    env.scan();
+    env.play_all();
+    let before = env.only_game();
+    assert_eq!(
+        (before.system.as_str(), before.favorite),
+        ("pcenginecd", true)
+    );
+    write(&path, &zip_bytes(&[("t.bin", &data)]));
+    for scan in ["first", "second"] {
+        let report = env.scan();
+        assert_eq!(env.only_game(), before, "{scan} scan");
+        let error = "no game recognized in the archive".to_owned();
+        assert_eq!(report.errors, [(path.clone(), error)], "{scan} scan");
+    }
+}
+
+#[test]
+fn a_changed_file_of_another_system_is_reported_and_its_game_stays() {
+    let mut env = Env::new();
+    let path = env.put(&["pcenginecd", "lost.bin"], &noise(5000, 1));
+    env.scan();
+    env.play_all();
+    let before = env.only_game();
+    env.add(&pcecd());
+    write(&path, &noise(6000, 2));
+    let report = env.scan();
+    assert_eq!(env.only_game(), before);
+    assert_eq!(report.unclassified_paths, [path]);
+}
+
+/// What was taken for the game of another system before the machine was there: the same row, with its user data.
+#[test]
+fn a_cd_of_the_machine_comes_back_to_it_from_another_system() {
+    let mut env = Env::new();
+    let data = psx_track(17 * SECTOR, 1);
+    let cue = b"FILE \"t.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n";
+    env.put(&["pcenginecd", "loose.cue"], cue);
+    env.put(&["pcenginecd", "t.bin"], &data);
+    let packed = psx_track(18 * SECTOR, 2);
+    env.redump("psx", &[("Packed (USA)", &packed)]);
+    let files = [("d.cue", &cue[..]), ("t.bin", &packed)];
+    env.put(&["pcenginecd", "packed.zip"], &zip_bytes(&files));
+    env.put(&["pcenginecd", "list.m3u"], b"sub/l.cue\n");
+    env.put(&["pcenginecd", "sub", "l.cue"], cue);
+    env.put(&["pcenginecd", "sub", "t.bin"], &data);
+    env.scan();
+    env.play_all();
+    let of = |path: &str, system: &str| (path.to_owned(), system.to_owned());
+    assert_eq!(
+        env.systems_of(),
+        [
+            of("pcenginecd/list.m3u", "psx"),
+            of("pcenginecd/loose.cue", "psx"),
+            of("pcenginecd/packed.zip", "psx"),
+        ]
+    );
+    let kept = |env: &Env| {
+        let mut all: Vec<_> = env
+            .games()
+            .iter()
+            .map(|g| (g.path.clone(), g.id, g.favorite, g.play_count))
+            .collect();
+        all.sort();
+        all
+    };
+    let before = kept(&env);
+    env.add(&pcecd());
+    env.scan();
+    assert_eq!(kept(&env), before);
+    for (path, system) in env.systems_of() {
+        assert_eq!(system, "pcenginecd", "{path}");
+    }
+}
+
+/// ADR 0025 §13: a row that the definition cannot have written is neither shown nor lost.
+#[test]
+fn a_game_of_the_official_system_whose_id_was_taken_is_frozen_outside_the_folder() {
+    let mut env = Env::on_disk();
+    env.put(&["misc", "a.iso"], &opera_iso(1));
+    env.scan();
+    env.play_all();
+    let before = env.only_game();
+    assert_eq!(before.system, "3do");
+    let rows = dump(&env.database());
+
+    let elsewhere = env.systems.with_file_name("elsewhere");
+    let written = write_custom(&elsewhere, &pcecd(), &Catalog::official()).unwrap();
+    let mut text = fs::read_to_string(written).unwrap();
+    text = text
+        .replace("pcenginecd", "3do")
+        .replace(PCECD, "Demo - Not A 3DO");
+    write(&env.systems.join("3do.toml"), text.as_bytes());
+    let loaded = Catalog::load(&env.systems);
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    install_catalog(loaded.catalog);
+    env.put(&["3do", "mine.iso"], &opera_iso(2));
+    env.scan();
+    assert_eq!(env.only_game().path, env.roms.join("3do").join("mine.iso"));
+    assert!(
+        dump(&env.database()).contains(&rows[0]),
+        "the row is intact"
+    );
+
+    // Without the definition, the game is back.
+    install_catalog(Catalog::official());
+    env.scan();
+    assert_eq!(env.game("a.iso"), before);
+}
+
+#[test]
+fn a_data_track_of_mode_2_or_cd_i_is_recognised() {
+    let (audio, data) = (sectors(5, 1), sectors(7, 2));
+    for mode in ["MODE2/2352", "CDI/2352"] {
+        let mut env = Env::with_pcecd();
+        env.redump("pcenginecd", &[("Real Name (Japan)", &data)]);
+        env.put_split("renamed", &[("AUDIO", &audio), (mode, &data)]);
+        let real = ("Real Name (Japan)".to_owned(), Identification::Crc32Size);
+        assert_eq!(env.identified(), real, "{mode}");
+    }
+}
+
+/// A download that stopped: the sheet no longer fits its file, then the file is not the track of the DAT.
+#[test]
+fn a_file_cut_short_is_not_recognised_by_its_content() {
+    let (data, last) = (sectors(8, 1), sectors(8, 2));
+    let whole = [data.clone(), last].concat();
+    let cue = "FILE \"image.bin\" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00\n\
+               TRACK 02 AUDIO\nINDEX 01 00:00:08\n";
+    let unknown = ("renamed".to_owned(), Identification::Unknown);
+    let real = ("Real Name (Japan)".to_owned(), Identification::Crc32Size);
+    for (len, expected) in [
+        (whole.len(), &real),
+        // The data track is whole.
+        (data.len() + 100, &real),
+        (data.len() - 1, &unknown),
+        (10, &unknown),
+    ] {
+        let mut env = Env::with_pcecd();
+        env.redump("pcenginecd", &[("Real Name (Japan)", &data)]);
+        env.put(&["pcenginecd", "renamed.cue"], cue.as_bytes());
+        env.put(&["pcenginecd", "image.bin"], &whole[..len]);
+        assert_eq!(&env.identified(), expected, "{len} bytes");
+    }
 }

@@ -785,11 +785,71 @@ fn cd_machine(cat: &'static Catalog, folders: &[String]) -> Option<&'static Syst
         .filter(|s| s.is_custom() && s.disc)
 }
 
-/// A file in the folder of a [`cd_machine`] that does not take its extension (a track without its `.cue`): never the
-/// game of another system. A playlist goes with its entries.
+fn takes(system: &SystemInfo, ext: &str) -> bool {
+    system.extensions.iter().any(|e| e == ext)
+}
+
+/// A new file in the folder of a [`cd_machine`] that does not take its extension (a track without its `.cue`): never
+/// the game of another system, unless the folder of an official one around takes it (`amiga/cd32/Game.adf`). A
+/// playlist goes with its entries.
 fn is_stray(cat: &'static Catalog, ext: &str, folders: &[String]) -> bool {
     !is_m3u(ext)
-        && cd_machine(cat, folders).is_some_and(|s| !s.extensions.iter().any(|e| e.as_str() == ext))
+        && cd_machine(cat, folders).is_some_and(|s| !takes(s, ext))
+        && !in_official_folder(cat, ext, folders)
+}
+
+/// The folder of an official system gives it this file (a PlayStation / 3DO track included).
+fn in_official_folder(cat: &'static Catalog, ext: &str, folders: &[String]) -> bool {
+    let track = || track_folder(folders).filter(|_| ext == "bin");
+    matches!(attribute_in(cat, ext, folders), Attribution::Folder(s) if !s.is_custom())
+        || track()
+            .and_then(|id| cat.system(id))
+            .is_some_and(|s| !s.is_custom())
+}
+
+/// `mtime_unix` of the rows that an import of a DAT sends to a new analysis; their files did not change.
+const REANALYSE: i64 = -1;
+
+/// Adding a machine with CDs takes no game from another system (favourite, history, covers): while a file is the one
+/// stored under another system and is no CD of the machine, the folder of the machine does not count for it.
+fn keep_other_systems(
+    cat: &'static Catalog,
+    existing: &HashMap<String, Existing>,
+    found: &mut [Found],
+) {
+    let mut kept: HashSet<&str> = HashSet::new();
+    for f in found.iter().filter(|f| !f.is_dir) {
+        let (Some(machine), Some((key, old))) =
+            (cd_machine(cat, &f.folders), existing.get_key_value(&f.key))
+        else {
+            continue;
+        };
+        if old.system == machine.id
+            || old.file_size != to_i64(f.file_size)
+            || (old.mtime != f.mtime && old.mtime != REANALYSE)
+        {
+            continue;
+        }
+        let taken = |name: &str| lower_ext(Path::new(name)).is_some_and(|e| takes(machine, &e));
+        let playlist = lower_ext(&f.path).is_some_and(|e| is_m3u(&e));
+        let is_cd = match &old.entry {
+            Some(entry) => taken(entry),
+            None if playlist => old.media.iter().any(|m| taken(m)),
+            // An archive without a launched entry is a DOS game, never a CD.
+            None => taken(&f.key),
+        };
+        if !is_cd {
+            kept.insert(key);
+            if !playlist {
+                kept.extend(old.media.iter().map(String::as_str));
+            }
+        }
+    }
+    for f in found.iter_mut().filter(|f| kept.contains(f.key.as_str())) {
+        while let Some(machine) = cd_machine(cat, &f.folders) {
+            f.folders.retain(|name| *name != machine.id);
+        }
+    }
 }
 
 /// The system that takes the discs of `format` outside its folder: never a machine added by the user.
@@ -1034,10 +1094,6 @@ fn pin_agrees(cat: &'static Catalog, old: &Existing, found: &Found) -> bool {
     {
         return true;
     }
-    // Stored before the machine of its folder was added.
-    if is_stray(cat, &ext, &found.folders) {
-        return false;
-    }
     if is_archive_ext(&ext) {
         // A DOS archive (no launched entry): only the folder rule can have changed.
         return cat.system(&old.system).is_some_and(|s| s.folder_games)
@@ -1237,11 +1293,19 @@ fn analyze_archive(
             chosen = Some((index, name, entry.size, candidates));
         }
     }
-    let machine = cd_machine(cat, &found.folders);
+    let machine = cd_machine(cat, &found.folders).filter(|_| {
+        !useful
+            .iter()
+            .any(|(_, _, _, ext)| in_official_folder(cat, ext, &found.folders))
+    });
     let program = machine.is_none() && (dosz || saw_program);
     let dos = folder_dos.or_else(|| program.then(|| dos_system(cat)).flatten());
     // No CD in an archive for a machine with cartridges (design v8.1 §9.3.1).
-    let custom = machine.is_none() && cat.customs().any(|s| found.folders.contains(&s.id));
+    let custom = machine.is_none()
+        && cat
+            .customs()
+            .filter(|c| cat.system(&c.id).is_some_and(|s| !s.disc))
+            .any(|c| found.folders.contains(&c.id));
     let console_cd = (dos.is_none() && !custom)
         .then(|| {
             let entries: Vec<_> = archive.entries.iter().map(|e| e.info.clone()).collect();
@@ -2985,7 +3049,14 @@ pub(crate) fn row_is_frozen(
     let Some(system) = cat.system(system) else {
         return true;
     };
-    cat.is_conflicted(&system.id) && !accepts_row(system, path, entry, is_dir)
+    // A machine with CDs takes nothing outside its folder: such a row is the other half's, whatever its extension.
+    let outside = || {
+        let folders = Path::new(path).parent().map(Path::components);
+        !folders.is_some_and(|mut f| f.any(|c| c.as_os_str() == system.id.as_str()))
+    };
+    cat.is_conflicted(&system.id)
+        && (!accepts_row(system, path, entry, is_dir)
+            || (system.is_custom() && system.disc && outside()))
 }
 
 /// Whether `system` would have attributed the stored row (path, recorded zip entry, game folder) to itself, read
@@ -3072,8 +3143,9 @@ fn run_scan(
         }
     }
 
-    resolve_media(cat, &mut found, &mut seen, &mut report);
     let mut existing = load_existing(conn)?;
+    keep_other_systems(cat, &existing, &mut found);
+    resolve_media(cat, &mut found, &mut seen, &mut report);
     // Rows of a system absent from the snapshot (definition retired, in error or unreadable, official masked) are
     // neither modified nor purged, whatever the files say (ADR 0025 §13): they are out of this scan altogether.
     // Same for the rows of an id in conflict that the active system does not accept (see `is_frozen`).
@@ -3168,7 +3240,10 @@ fn run_scan(
                 }
                 Err(Failure::Unclassified | Failure::UnknownDisc) => {
                     unclassified.push((index, f.path.clone()));
-                    seen.remove(&f.key);
+                    // The folder of a machine with CDs never costs a stored game.
+                    if old.is_none() || cd_machine(cat, &f.folders).is_none() {
+                        seen.remove(&f.key);
+                    }
                 }
                 Err(Failure::MixedArchive) => {
                     report.ignored_mixed_archives += 1;
@@ -3186,10 +3261,6 @@ fn run_scan(
                 }
                 Err(Failure::Message(message)) => {
                     tracing::debug!("cannot scan {}: {message}", f.path.display());
-                    // The row of another system, stored before the machine of the folder was added.
-                    if message == NO_GAME && cd_machine(cat, &f.folders).is_some() {
-                        seen.remove(&f.key);
-                    }
                     report.errors.push((f.path.clone(), message));
                 }
             }
@@ -4186,6 +4257,33 @@ mod tests {
                 )
                 .is_ok()
             );
+        }
+
+        #[test]
+        fn the_track_of_a_machine_with_cds_can_be_cancelled_while_it_is_read() {
+            let tmp = tempfile::tempdir().unwrap();
+            let data = vec![7u8; 3 * 2352];
+            write(&tmp.path().join("t.bin"), &data);
+            let text = b"FILE \"t.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n\
+                         TRACK 02 MODE1/2352\nINDEX 01 00:00:01\n";
+            let cue = tmp.path().join("G.cue");
+            write(&cue, text);
+            let mut lib = Library::open_in_memory().unwrap();
+            let slice = &data[2352..];
+            let crc = crc32fast::hash(slice);
+            let listed = entry("Real (Japan)", slice.len() as u64, crc, None);
+            // The set of any system will do.
+            import(&mut lib, "megacd", vec![listed]);
+            let index = DiscIndex::load(&lib.conn).unwrap();
+            let facts = |cancel: bool| {
+                let cancel = AtomicBool::new(cancel);
+                let set = index.get("megacd");
+                custom_disc_facts(&cue, "cue", "G", set, MAX_HASH_SIZE, &cancel)
+            };
+            let (matched, _) = facts(false).ok().unwrap();
+            let real = ("Real (Japan)".to_owned(), Identification::Crc32Size);
+            assert_eq!(matched, Some(real));
+            assert!(matches!(facts(true), Err(Failure::Cancelled)));
         }
 
         #[test]
