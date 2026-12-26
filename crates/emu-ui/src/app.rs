@@ -365,9 +365,11 @@ pub(crate) struct App {
     game_options_path: PathBuf,
     game_options_dirty: bool,
     /// Core option changes go to this game's options.
-    game_scope: bool,
+    pub(crate) game_scope: bool,
     /// Global overrides + frontend defaults: what a game override is compared with.
     frontend_options: Vec<(String, String)>,
+    /// Options of this machine above the global overrides ([`crate::launch_firmware::imposed_options`]).
+    pub(crate) imposed_options: Vec<(String, String)>,
     disks_view: Option<DisksView>,
     working_copy: bool,
     /// The files the game was launched with (disk menu: « ajouter une image du même dossier »).
@@ -656,6 +658,7 @@ impl App {
             table_system,
             system: system_info,
             firmware,
+            imposed: imposed_options,
             options: core_variables,
         } = launch_variables(
             &core_id,
@@ -1026,6 +1029,7 @@ impl App {
             game_options_dirty,
             game_scope: false,
             frontend_options,
+            imposed_options,
             disks_view: None,
             working_copy,
             content_files,
@@ -2025,14 +2029,21 @@ impl App {
         }
     }
 
-    /// Value an option has without this game's override: global setting, else frontend default, else core default.
+    /// Value an option has without this game's override: imposed, else global setting, else frontend default, else core
+    /// default.
     fn value_without_game(&self, key: &str) -> Option<String> {
-        self.options
-            .config
-            .core_options
-            .get(&self.core_id)
-            .and_then(|m| m.get(key))
-            .cloned()
+        self.imposed_options
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .or_else(|| {
+                self.options
+                    .config
+                    .core_options
+                    .get(&self.core_id)
+                    .and_then(|m| m.get(key))
+                    .cloned()
+            })
             .or_else(|| {
                 self.frontend_options
                     .iter()
@@ -2047,7 +2058,33 @@ impl App {
             })
     }
 
-    fn set_option(&mut self, key: &str, value: &str) {
+    /// « Réglages par défaut » for this game: no value of its own any more.
+    pub(crate) fn default_game_options(&mut self) {
+        let keys: Vec<String> = self
+            .game_options
+            .options
+            .core_options
+            .keys()
+            .cloned()
+            .collect();
+        for k in keys {
+            if let Some(v) = self.value_without_game(&k) {
+                self.set_option(&k, &v);
+            }
+        }
+        self.game_options.options.core_options.clear();
+        self.game_options_dirty = true;
+        self.refresh_options();
+    }
+
+    /// The options of this game, as they will be saved.
+    // For the tests with the mock core, which only builds on Unix.
+    #[cfg(all(test, unix))]
+    pub(crate) fn own_options(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.game_options.options.core_options
+    }
+
+    pub(crate) fn set_option(&mut self, key: &str, value: &str) {
         if let Err(e) = self.emulator.set_option(key, value) {
             let shown = self.for_user(&Message::new(|l| text::option_failed(l, &e)));
             self.overlay.osd.error(shown, Instant::now());
@@ -2128,23 +2165,7 @@ impl App {
                     self.set_option(&key, &value);
                     self.refresh_options();
                 }
-                UiAction::DefaultOptions if self.game_scope => {
-                    let keys: Vec<String> = self
-                        .game_options
-                        .options
-                        .core_options
-                        .keys()
-                        .cloned()
-                        .collect();
-                    for k in keys {
-                        if let Some(v) = self.value_without_game(&k) {
-                            self.set_option(&k, &v);
-                        }
-                    }
-                    self.game_options.options.core_options.clear();
-                    self.game_options_dirty = true;
-                    self.refresh_options();
-                }
+                UiAction::DefaultOptions if self.game_scope => self.default_game_options(),
                 UiAction::DefaultOptions => {
                     let changes: Vec<(String, String)> = self
                         .core_options

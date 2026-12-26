@@ -238,8 +238,8 @@ pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreference
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LaunchRefusal {
-    /// A CD image inside a `.zip` or `.7z` that was not extracted: a custom system, or an archive that no longer holds
-    /// the CD of a console.
+    /// A CD image inside a `.zip` or `.7z` that was not extracted: the scan recorded no CD in it, or it holds none any
+    /// more. Consoles and machines added by the user alike.
     ArchivedDisc,
     /// The disc header names an other known system than the game's (a PlayStation disc under `3do/`): the core
     /// would stay on its start screen without an error (7.0, design §3.5; produced by PU1).

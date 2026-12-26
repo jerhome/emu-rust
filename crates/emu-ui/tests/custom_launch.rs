@@ -391,6 +391,125 @@ fn a_warning_that_cannot_be_refused_for_good_does_not_stop_the_game() {
     );
 }
 
+/// A switch of the machine whose end is due holds its definition: the game starts, the definition stays as it is.
+#[test]
+fn a_warning_is_not_refused_for_good_during_a_switch() {
+    use emu_ui::library_db::{KeysChoice, Library, SwitchChoices, SwitchMove, TidyOptions};
+
+    let _guard = lock();
+    let m = pc_engine_cd();
+    m.cd("Zz Moved");
+    drop(m.open());
+    let (mut db, _) = Library::open(&m.dirs.library_db).unwrap();
+    let options = TidyOptions::new(&m.dirs.root.join("roms"), &m.dirs.tidy_journals)
+        .unwrap()
+        .with_systems_dir(&m.dirs.custom_systems);
+    let switch = SwitchMove {
+        custom_id: m.id.into(),
+        official_id: "megacd".into(),
+    };
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let official = Catalog::official();
+    let plan = db
+        .plan_switch(&options, &official, &switch, &cancel, &mut |_| {})
+        .unwrap();
+    let choices = SwitchChoices {
+        keys: KeysChoice::KeepUser,
+        prior_preference: None,
+        prior_profile: None,
+    };
+    db.apply_switch(&options, &plan, &choices, &cancel, &mut |_| {})
+        .unwrap();
+    drop(db);
+
+    m.cd("Game");
+    let mut config = Config::default();
+    config
+        .custom_systems
+        .works_for_me
+        .insert(format!("{}@{}", m.core, m.id));
+    let mut h = m.open_with(config);
+    // The game that was there before the scan is selected: « Game » is on its left.
+    h.key(Key::ArrowLeft);
+    play(&mut h);
+    assert!(shown(&h).contains(STOP_WARNING), "{}", shown(&h));
+    let launched = h.answer(Answer::Secondary);
+    assert_eq!(launched.len(), 1, "{launched:?}");
+    let warnings = &launched[0].warnings;
+    assert!(
+        warnings.iter().any(|w| w.contains("bascule")),
+        "{warnings:?}"
+    );
+    assert!(definition(&m).ignored_firmware.is_empty());
+}
+
+/// The definition is read again when the player answers: what changed meanwhile stays.
+#[test]
+fn a_warning_refused_for_good_keeps_what_changed_in_the_definition() {
+    let _guard = lock();
+    let m = pc_engine_cd();
+    m.cd("Game");
+    let mut h = m.open();
+    play(&mut h);
+    assert!(shown(&h).contains(STOP_WARNING));
+    let mut changed = definition(&m);
+    changed.name = "Renamed".into();
+    changed.igdb = Some(150);
+    changed.dats = vec![DatSource::Redump];
+    changed.extensions = vec!["cue".into()];
+    let on_disk = Catalog::load(&m.dirs.custom_systems).catalog;
+    write_custom(&m.dirs.custom_systems, &changed, &on_disk).unwrap();
+    h.answer(Answer::Secondary);
+    changed.ignored_firmware = vec!["syscard3.pce".into(), "gexpress.pce".into()];
+    assert_eq!(definition(&m), changed);
+}
+
+/// The form of the settings, open since before the answer, is saved after it (here by the end of its search).
+#[test]
+fn a_form_left_open_does_not_bring_the_warning_back() {
+    let _guard = lock();
+    let m = pc_engine_cd();
+    m.cd("Game");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let dat = "clrmamepro (\n\tname \"PC Engine CD\"\n)\n\ngame (\n\tname \"Zz (Japan)\"\n\
+               \trom ( name \"Zz (Japan).bin\" size 9408 crc 389c2d3c )\n)\n";
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(dat))
+            .mount(&server),
+    );
+    let mut h = m.open();
+    h.set_dat_source(&format!("{}/", server.uri()));
+    play(&mut h);
+    assert!(shown(&h).contains(STOP_WARNING));
+    h.search_database(m.id);
+    h.answer(Answer::Secondary);
+    h.wait_dat_work(WAIT);
+    let saved = definition(&m);
+    assert_eq!(saved.dats, [DatSource::Redump], "the form was saved");
+    assert_eq!(saved.ignored_firmware, ["syscard3.pce", "gexpress.pce"]);
+}
+
+#[test]
+fn a_missing_bios_then_the_core_then_the_machine_are_asked_about_in_that_order() {
+    let _guard = lock();
+    let m = pc_engine_cd();
+    m.cd("Game");
+    let mut h = LibraryHarness::open(m.dirs.clone(), Config::default());
+    h.scan(WAIT);
+    play(&mut h);
+    assert!(shown(&h).contains(STOP_WARNING));
+    assert!(h.answer(Answer::Primary).is_empty());
+    assert_eq!(h.dialog(), DialogKind::Accept);
+    assert!(h.answer(Answer::Primary).is_empty());
+    assert_eq!(h.dialog(), DialogKind::Untested { can_try: true });
+}
+
 #[test]
 fn the_library_shows_the_missing_bios_of_a_cd_only_when_there_is_none() {
     let _guard = lock();

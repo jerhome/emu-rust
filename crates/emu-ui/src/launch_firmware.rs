@@ -555,6 +555,8 @@ pub(crate) struct LaunchVariables {
     /// That system, in the catalog.
     pub system: Option<&'static emu_library::SystemInfo>,
     pub firmware: FirmwareSetup,
+    /// [`imposed_options`]: what the game goes back to without a value of its own, whatever the settings of the core.
+    pub imposed: Vec<(String, String)>,
     /// Every layer applied, sorted by key.
     pub options: Vec<(String, String)>,
 }
@@ -578,6 +580,10 @@ pub(crate) fn launch_variables(
     let system = table_system
         .as_deref()
         .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
+    let imposed = core
+        .as_ref()
+        .map(|id| imposed_options(id, system))
+        .unwrap_or_default();
     let none = BTreeMap::new();
     let options = effective_core_options_with(
         &[],
@@ -587,16 +593,14 @@ pub(crate) fn launch_variables(
             .unwrap_or_default(),
         &firmware.computed,
         config.core_options.get(core_id).unwrap_or(&none),
-        &core
-            .as_ref()
-            .map(|id| imposed_options(id, system))
-            .unwrap_or_default(),
+        &imposed,
         &game.core_options,
     );
     LaunchVariables {
         table_system,
         system,
         firmware,
+        imposed,
         options,
     }
 }

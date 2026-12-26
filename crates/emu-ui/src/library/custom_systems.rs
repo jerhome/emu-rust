@@ -305,7 +305,7 @@ enum EditJob {
 }
 
 pub(super) struct Edit {
-    draft: CustomSystemDraft,
+    pub(super) draft: CustomSystemDraft,
     pub(super) name: String,
     pub(super) extensions: String,
     screenscraper: String,

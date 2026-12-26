@@ -735,13 +735,22 @@ impl LibraryUi {
         let Some(mut draft) = CustomSystemDraft::from_custom(&catalog, &system.id) else {
             return Err(disc_text::DEFINITION_GONE.into());
         };
-        for file in files {
-            if !draft.ignored_firmware.contains(&file) {
-                draft.ignored_firmware.push(file);
+        let ignore = |ignored: &mut Vec<String>| {
+            for file in &files {
+                if !ignored.contains(file) {
+                    ignored.push(file.clone());
+                }
             }
-        }
+        };
+        ignore(&mut draft.ignored_firmware);
         write_custom(&self.dirs.custom_systems, &draft, &catalog)
             .map_err(|e| Message::new(|l| text::custom_write_failed(l, &e.to_string())))?;
+        // An open form would otherwise write its old list back; its other choices stay.
+        if let Some(edit) = &mut self.custom_systems.edit
+            && edit.draft.id == system.id
+        {
+            ignore(&mut edit.draft.ignored_firmware);
+        }
         self.request_catalog_publication(None);
         self.forget_firmware_banner();
         Ok(())
