@@ -123,15 +123,15 @@ Core `dosbox_pure` (GPL-2.0, installé depuis l'écran Cores, buildbot libretro)
 commercial n'est fourni. Rangez chaque jeu **en dossier** (`/data/roms/dos/<jeu>/` contenant ses `.exe`) ou **en `.zip`**
 dans `/data/roms/dos/` (les `.exe` posés directement dans `roms/dos/` sont ignorés) ; images de disquette `.ima`/`.img`
 et CD `.cue`/`.iso` acceptés. Un dossier est d'abord copié dans `/data/cache/dosbox_pure/` (« Préparation du jeu... ») :
-ce cache se supprime sans perte (Réglages > Vider le cache DOS). Le dossier d'origine n'est jamais modifié ; les
+ce cache se supprime sans perte (Réglages > Stockage > Vider le cache DOS). Le dossier d'origine n'est jamais modifié ; les
 modifications d'un jeu zip vont dans `/data/saves/dosbox_pure/<jeu>.pure.zip`.
 
 **Musique MIDI** : facultative. Le SoundFont libre **GeneralUser GS 2.0.3** (32 Mo, « GeneralUser GS License v2.0 ») est
-téléchargé **uniquement sur votre action** (Réglages DOS > MIDI, ou écran Cores ; HTTPS depuis `raw.githubusercontent.com`,
+téléchargé **uniquement sur votre action** (Réglages DOS > MIDI, ou écran Cores, onglet BIOS ; HTTPS depuis `raw.githubusercontent.com`,
 URL épinglée au commit `684543d` de `mrbumpy409/GeneralUser-GS`, SHA-256 vérifié) dans `/data/system/GeneralUser-GS.sf2`.
 Il n'est jamais dans l'image. MT-32 / CM-32L : ROM Roland commerciales, jamais téléchargées ; importez les vôtres
 (`/data/system/MT32_CONTROL.ROM`, `MT32_PCM.ROM`, ...). Le DAT `DOS.dat` (libretro-database, CC-BY-SA-4.0) est téléchargé
-à la demande (Réglages > Mettre à jour la base) pour identifier les jeux ; il n'est pas redistribué.
+à la demande (Réglages > Jeux > Mettre à jour la base) pour identifier les jeux ; il n'est pas redistribué.
 
 ```sh
 docker compose -f docker/compose.yaml run --rm --no-deps -v "$PWD/dos:/in:ro" --entrypoint bash emu-wslg \
@@ -179,7 +179,7 @@ téléchargés à la demande et gardent leur licence. Aucune ROM de jeu n'est da
 ## PlayStation et 3DO (7.0, en développement)
 
 Rendu logiciel seulement. Cores installés depuis l'écran Cores (buildbot libretro) : `pcsx_rearmed` (GPL-2.0, par
-défaut), `swanstation` (GPL-3.0) et `mednafen_psx` (GPL-2.0) pour la PlayStation, au choix dans « Core utilisé » ; `opera`
+défaut), `swanstation` (GPL-3.0) et `mednafen_psx` (GPL-2.0) pour la PlayStation, au choix dans « Core par système » (écran Cores) ; `opera`
 pour la 3DO (licence LGPL modifiée, **usage non commercial**). Aucun core, jeu ni BIOS n'est dans l'image.
 Contenus : PlayStation `.cue` (+ pistes), `.chd`, `.iso`, `.pbp`, `.m3u` dans `/data/roms/psx/` ; 3DO `.cue`, `.chd`, `.iso`
 dans `/data/roms/3do/` (rangez-les dans ces dossiers : un titre existe souvent sur plusieurs machines).

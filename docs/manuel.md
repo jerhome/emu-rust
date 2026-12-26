@@ -397,7 +397,8 @@ Hors d'une partie, la croix, Croix et Rond servent à vous déplacer, valider et
 | Triangle | Infos du jeu choisi (bibliothèque) |
 | Carré | Replier ou déplier le volet (bibliothèque) |
 
-Une manette sans ces boutons peut tout faire avec la croix. En partie, menu compris, rien de cela ne s'applique.
+Sans ces boutons, la croix mène aux onglets, au volet et à son bouton « Infos ». En partie, menu compris, rien de cela
+ne s'applique.
 
 <!-- section: dualshock-4 -->
 ### DualShock 4 (manette PlayStation 4)

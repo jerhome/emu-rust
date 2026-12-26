@@ -389,7 +389,8 @@ Outside a game, the D-pad, Cross and Circle move, select and go back. In additio
 | Triangle | Information about the selected game (library) |
 | Square | Collapse or expand the pane (library) |
 
-A controller without these buttons can do everything with the D-pad. In a game, menu included, none of this applies.
+Without these buttons, the D-pad reaches the tabs, the pane and its "Info" button. In a game, menu included, none
+of this applies.
 
 <!-- section: dualshock-4 -->
 ### DualShock 4 (PlayStation 4 controller)
