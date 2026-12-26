@@ -1,8 +1,14 @@
 //! Archives of the arcade folder (design v8.5 §4): known by the name of the file, never by its content. They leave the
 //! scan before any other rule sees them, so that the machine changes nothing for the other systems.
 
+use std::rc::Rc;
+
 use super::*;
-use crate::arcade::{ARCADE_SOURCES, ArcadeList, ArcadeSource, ArcadeStatus};
+use crate::ArcadeCheck;
+use crate::arcade::check::{Content, check};
+use crate::arcade::{ARCADE_SOURCES, ArcadeList, ArcadeSource};
+use crate::archive::EntryAccess;
+use crate::db::load_arcade_checks;
 
 /// Whether the folders of a file give it to the arcade machine: the first folder below the root named after a system
 /// decides, then the root itself. Under a root named after another system, never.
@@ -17,16 +23,24 @@ fn in_folder(cat: &Catalog, folders: &[String]) -> bool {
     below.iter().find(|name| is_system(name)).unwrap_or(root) == ARCADE_ID
 }
 
+/// The archives of the arcade folder.
+#[derive(Default)]
+pub(super) struct Files {
+    archives: Vec<Found>,
+    /// Kept as games of another system: a core finds them beside the others all the same.
+    others: Vec<PathBuf>,
+}
+
 /// Takes the archives of the arcade folder out of `found`. The other files of this folder are no games, unless the
 /// library already has them. An archive recognised by its content in another system stays there.
 pub(super) fn split(
     cat: &'static Catalog,
     existing: &HashMap<String, Existing>,
     found: &mut Vec<Found>,
-) -> Vec<Found> {
-    let mut archives = Vec::new();
+) -> Files {
+    let mut files = Files::default();
     if cat.arcade().is_none() {
-        return archives;
+        return files;
     }
     let disks: HashSet<&String> = existing.values().flat_map(|old| &old.media).collect();
     found.retain_mut(|f| {
@@ -38,12 +52,13 @@ pub(super) fn split(
             return old.is_some() || disks.contains(&f.key);
         }
         if old.is_some_and(|old| is_frozen(cat, &f.key, old) || known_by_content(old, f)) {
+            files.others.push(f.path.clone());
             return true;
         }
-        archives.push(std::mem::take(f));
+        files.archives.push(std::mem::take(f));
         false
     });
-    archives
+    files
 }
 
 /// A date alone changes when a library is copied: only another size tells another content.
@@ -81,28 +96,145 @@ fn load_lists(dir: Option<&Path>, report: &mut ScanReport) -> Lists {
     lists
 }
 
-/// `(core, title)` for each list that knows an archive as a game, in the order of [`ARCADE_SOURCES`].
-type Titles = Vec<(&'static str, String)>;
+/// Archives by their name without extension, in lower case.
+type Shelf = HashMap<String, Vec<PathBuf>>;
 
-/// What the lists say of an archive, by its name; `None`: it is a BIOS, not a game.
-fn titles_of(lists: &Lists, stem: &str) -> Option<Titles> {
-    let name = stem.to_ascii_lowercase();
-    let titles: Titles = lists
-        .iter()
-        .filter(|(_, list)| !list.is_bios(&name))
-        .filter_map(|(source, list)| Some((source.core, list.title(&name)?.to_owned())))
-        .collect();
-    let bios = titles.is_empty() && lists.iter().any(|(_, list)| list.is_bios(&name));
-    (!bios).then_some(titles)
+fn put_away(shelf: &mut Shelf, path: &Path) {
+    let name = stem_of(path).to_ascii_lowercase();
+    shelf.entry(name).or_default().push(path.to_path_buf());
 }
 
-/// Whether the archive holds anything, told from its header; `Err`: the message to report.
-fn has_content(found: &Found, cancel: &AtomicBool) -> Result<bool, String> {
-    let format = format_of(&found.path).ok_or_else(|| NO_GAME.to_owned())?;
-    let archive = ArchiveReader::open(&found.path, format, u64::MAX, cancel)
-        .map_err(|fault| fault.message())?;
-    let mut files = archive.entries.iter().map(|e| &e.info);
-    Ok(files.any(|e| e.is_file && e.size > 0))
+/// The archives a core may open, each one read once per scan.
+struct Archives<'a> {
+    cancel: &'a AtomicBool,
+    folders: HashMap<PathBuf, Shelf>,
+    /// By [`ArcadeSource::system_folders`].
+    system: HashMap<&'static str, Shelf>,
+    read: HashMap<PathBuf, Rc<Content>>,
+    /// Unreadable archives, to report.
+    failures: Vec<(PathBuf, String)>,
+}
+
+impl<'a> Archives<'a> {
+    fn new(files: &Files, lists: &Lists, options: &ScanOptions, cancel: &'a AtomicBool) -> Self {
+        let mut folders: HashMap<PathBuf, Shelf> = HashMap::new();
+        let archives = files.archives.iter().map(|f| f.path.as_path());
+        for path in archives.chain(files.others.iter().map(PathBuf::as_path)) {
+            if let Some(folder) = path.parent() {
+                put_away(folders.entry(folder.to_path_buf()).or_default(), path);
+            }
+        }
+        let mut system = HashMap::new();
+        for folder in lists.iter().flat_map(|(source, _)| source.system_folders) {
+            let Some(dir) = &options.system_dir else {
+                break;
+            };
+            let mut shelf = Shelf::new();
+            for entry in fs::read_dir(dir.join(folder))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let path = entry.path();
+                if lower_ext(&path).is_some_and(|e| is_archive_ext(&e)) && path.is_file() {
+                    put_away(&mut shelf, &path);
+                }
+            }
+            system.insert(*folder, shelf);
+        }
+        Archives {
+            cancel,
+            folders,
+            system,
+            read: HashMap::new(),
+            failures: Vec::new(),
+        }
+    }
+
+    fn content(&mut self, path: &Path) -> Rc<Content> {
+        if let Some(content) = self.read.get(path) {
+            return Rc::clone(content);
+        }
+        let content = Rc::new(match read_header(path, self.cancel) {
+            Ok(content) => content,
+            Err(message) => {
+                tracing::debug!("cannot scan {}: {message}", path.display());
+                self.failures.push((path.to_path_buf(), message));
+                Content::default()
+            }
+        });
+        self.read.insert(path.to_path_buf(), Rc::clone(&content));
+        content
+    }
+
+    /// The archives of a parent that a core finds: in the folder of the game, then in its own folders.
+    fn of_parent(&mut self, source: &ArcadeSource, folder: &Path, name: &str) -> Vec<Rc<Content>> {
+        let beside = self.folders.get(folder).and_then(|shelf| shelf.get(name));
+        let mut paths = beside.cloned().unwrap_or_default();
+        paths.extend(self.in_system(source, name));
+        paths.retain(|path| opens(source, path));
+        paths.iter().map(|path| self.content(path)).collect()
+    }
+
+    fn in_system(&self, source: &ArcadeSource, name: &str) -> Vec<PathBuf> {
+        let shelves = source
+            .system_folders
+            .iter()
+            .filter_map(|f| self.system.get(f));
+        shelves
+            .filter_map(|s| s.get(name))
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    fn check(
+        &mut self,
+        source: &ArcadeSource,
+        list: &ArcadeList,
+        path: &Path,
+        name: &str,
+    ) -> ArcadeCheck {
+        let mut own = Vec::new();
+        if opens(source, path) {
+            own.push(self.content(path));
+            for path in self.in_system(source, name) {
+                own.push(self.content(&path));
+            }
+        }
+        let folder = path.parent().unwrap_or(path);
+        check(list, source, name, &own, &mut |parent| {
+            self.of_parent(source, folder, parent)
+        })
+    }
+}
+
+fn opens(source: &ArcadeSource, path: &Path) -> bool {
+    source.reads_7z || format_of(path) != Some(Format::SevenZ)
+}
+
+/// `Err`: the message to report. Nothing is decompressed.
+fn read_header(path: &Path, cancel: &AtomicBool) -> Result<Content, String> {
+    let format = format_of(path).ok_or_else(|| NO_GAME.to_owned())?;
+    let archive =
+        ArchiveReader::open(path, format, u64::MAX, cancel).map_err(|fault| fault.message())?;
+    let mut content = Content {
+        files: HashSet::new(),
+        readable: true,
+        whole: true,
+    };
+    for file in archive.entries.iter().map(|e| &e.info) {
+        if !file.is_file || file.size == 0 {
+            continue;
+        }
+        match file.crc32 {
+            Some(crc32) if file.access == EntryAccess::Readable => {
+                content.files.insert((crc32, file.size));
+            }
+            _ => content.whole = false,
+        }
+    }
+    Ok(content)
 }
 
 struct Row<'f> {
@@ -155,8 +287,8 @@ impl Row<'_> {
 pub(super) struct Outcome {
     /// Paths of the new rows.
     pub(super) inserted: Vec<String>,
-    /// Path of each game and its titles.
-    games: Vec<(String, Titles)>,
+    /// Path of each game and what the lists say of it.
+    games: Vec<(String, Vec<ArcadeCheck>)>,
     pub(super) cancelled: bool,
 }
 
@@ -170,39 +302,49 @@ pub(super) struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// Titles are worked out again for every archive; a row is written only if it changes.
+    /// Titles and checks are worked out again for every archive: a list or a BIOS may have come. A row is written only
+    /// if it changes.
     pub(super) fn run(
         mut self,
         conn: &mut Connection,
-        archives: &[Found],
+        files: &Files,
         progress: &mut dyn FnMut(&ScanProgress),
     ) -> Result<Outcome, LibraryError> {
         let mut out = Outcome::default();
-        if archives.is_empty() {
+        if files.archives.is_empty() {
             return Ok(out);
         }
         let lists = load_lists(self.options.arcade_lists.as_deref(), self.report);
+        let mut archives = Archives::new(files, &lists, self.options, self.cancel);
         let mut pending = Vec::new();
-        let mut last_emit = Instant::now();
-        for found in archives {
+        let mut last_emit: Option<Instant> = None;
+        for found in &files.archives {
             if is_cancelled(self.cancel) {
                 out.cancelled = true;
                 break;
             }
             self.state.files_seen += 1;
             self.state.current = Some(found.path.clone());
-            if let Some((row, titles)) = self.examine(found, &lists) {
-                match self.existing.get(&found.key) {
-                    Some(old) if row.is_stored(old) => self.report.unchanged += 1,
-                    _ => pending.push(row),
+            let examined = self.examine(found, &lists, &mut archives);
+            // Stopped in the middle of an archive: what was read of it says nothing.
+            if is_cancelled(self.cancel) {
+                out.cancelled = true;
+                break;
+            }
+            self.report.errors.append(&mut archives.failures);
+            if let Some((row, checks)) = examined {
+                match (row, self.existing.get(&found.key)) {
+                    (Some(row), Some(old)) if row.is_stored(old) => self.report.unchanged += 1,
+                    (Some(row), _) => pending.push(row),
+                    (None, _) => {}
                 }
-                out.games.push((found.key.clone(), titles));
+                out.games.push((found.key.clone(), checks));
             }
             if pending.len() >= BATCH {
                 self.store(conn, &mut pending, &mut out)?;
             }
-            if last_emit.elapsed() >= PROGRESS_INTERVAL {
-                last_emit = Instant::now();
+            if last_emit.is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL) {
+                last_emit = Some(Instant::now());
                 progress(self.state);
             }
         }
@@ -210,40 +352,47 @@ impl Pass<'_> {
         Ok(out)
     }
 
-    /// `None`: no game (BIOS, nothing inside), or an archive that cannot be read, whose row stays as it is.
-    fn examine<'f>(&mut self, found: &'f Found, lists: &Lists) -> Option<(Row<'f>, Titles)> {
+    /// `None`: no game (BIOS, nothing inside). Without a row, the archive cannot be read: a game already listed stays as
+    /// it is, no longer checked.
+    fn examine<'f>(
+        &mut self,
+        found: &'f Found,
+        lists: &Lists,
+        archives: &mut Archives<'_>,
+    ) -> Option<(Option<Row<'f>>, Vec<ArcadeCheck>)> {
         let stem = stem_of(&found.path);
-        let Some(titles) = titles_of(lists, &stem) else {
+        let name = stem.to_ascii_lowercase();
+        let is_game = |list: &ArcadeList| list.title(&name).is_some() && !list.is_bios(&name);
+        if lists.iter().any(|(_, list)| list.is_bios(&name))
+            && !lists.iter().any(|(_, l)| is_game(l))
+        {
             self.seen.remove(&found.key);
             return None;
-        };
-        let read = self.existing.get(&found.key).is_some_and(|old| {
+        }
+        let known = self.existing.get(&found.key).is_some_and(|old| {
             old.system == ARCADE_ID
                 && old.file_size == to_i64(found.file_size)
                 && old.mtime == found.mtime
         });
-        if !read {
-            match has_content(found, self.cancel) {
-                Ok(true) => {}
-                Ok(false) => {
-                    self.report.ignored_empty += 1;
-                    self.seen.remove(&found.key);
-                    return None;
-                }
-                // The loop stops at the next file.
-                Err(_) if is_cancelled(self.cancel) => return None,
-                Err(message) => {
-                    tracing::debug!("cannot scan {}: {message}", found.path.display());
-                    self.report.errors.push((found.path.clone(), message));
-                    return None;
-                }
+        let mut readable = true;
+        if !known || !lists.is_empty() {
+            let content = archives.content(&found.path);
+            readable = content.readable;
+            if content.whole && content.files.is_empty() {
+                self.report.ignored_empty += 1;
+                self.seen.remove(&found.key);
+                return None;
             }
         }
-        let (title, how) = match titles.first() {
-            Some((_, title)) => (title.clone(), Identification::Name),
+        let checks: Vec<ArcadeCheck> = lists
+            .iter()
+            .map(|(source, list)| archives.check(source, list, &found.path, &name))
+            .collect();
+        let (title, how) = match checks.iter().find_map(|c| c.title.clone()) {
+            Some(title) => (title, Identification::Name),
             None => (stem, Identification::Unknown),
         };
-        Some((Row { found, title, how }, titles))
+        Some((readable.then_some(Row { found, title, how }), checks))
     }
 
     /// Writes `pending` in one short transaction, then empties it.
@@ -276,22 +425,12 @@ impl Pass<'_> {
     }
 }
 
-/// Keeps the title each list gives to each game. Run once the rows of moved files are merged: their ids are final.
-pub(super) fn store_titles(tx: &Connection, outcome: &Outcome) -> Result<(), LibraryError> {
+/// Keeps what each list says of each game. Run once the rows of moved files are merged: their ids are final.
+pub(super) fn store_checks(tx: &Connection, outcome: &Outcome) -> Result<(), LibraryError> {
     if outcome.games.is_empty() {
         return Ok(());
     }
-    let mut stored: HashMap<i64, Vec<(String, Option<String>)>> = HashMap::new();
-    let mut select = tx
-        .prepare("SELECT game, core, title FROM arcade_check")
-        .map_err(db_error)?;
-    let rows = select
-        .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))
-        .map_err(db_error)?;
-    for row in rows {
-        let (game, title) = row.map_err(db_error)?;
-        stored.entry(game).or_default().push(title);
-    }
+    let mut stored = load_arcade_checks(tx)?;
     let mut id_of = tx
         .prepare("SELECT id FROM game WHERE path = ?1")
         .map_err(db_error)?;
@@ -300,28 +439,33 @@ pub(super) fn store_titles(tx: &Connection, outcome: &Outcome) -> Result<(), Lib
         .map_err(db_error)?;
     let mut insert = tx
         .prepare(
-            "INSERT INTO arcade_check (game, core, title, status, missing, poor) VALUES (?1, ?2, ?3, ?4, '', 0)",
+            "INSERT INTO arcade_check (game, core, title, status, missing, poor, samples)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )
         .map_err(db_error)?;
-    for (path, titles) in &outcome.games {
+    for (path, checks) in &outcome.games {
         let id: Option<i64> = id_of
             .query_row([path], |r| r.get(0))
             .optional()
             .map_err(db_error)?;
+        // An unreadable archive that was not listed.
         let Some(id) = id else { continue };
-        let old = stored.remove(&id).unwrap_or_default();
-        let same = old.len() == titles.len()
-            && titles.iter().all(|(core, title)| {
-                old.iter()
-                    .any(|(c, t)| c == core && t.as_deref() == Some(title))
-            });
-        if same {
+        if stored.remove(&id).unwrap_or_default() == *checks {
             continue;
         }
         delete.execute([id]).map_err(db_error)?;
-        for (core, title) in titles {
+        for c in checks {
+            let missing = c.missing.join("\n");
             insert
-                .execute(params![id, core, title, ArcadeStatus::Unchecked.key()])
+                .execute(params![
+                    id,
+                    c.core,
+                    c.title,
+                    c.status.key(),
+                    missing,
+                    c.poor,
+                    c.samples
+                ])
                 .map_err(db_error)?;
         }
     }

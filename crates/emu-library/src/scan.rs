@@ -2910,21 +2910,31 @@ fn heirs_of(
 }
 
 /// Carries the user data of row `old` to row `new` (same game): favourite if either has it, play counts added,
-/// latest play date, and the covers `new` does not have. `old` is deleted by the caller (its other covers go
-/// with it). Saves and states live in files named after the game, not in the database.
+/// latest play date, the core kept for an arcade game if `new` has none, and the covers `new` does not have, unless
+/// only one of the two is an arcade game: a cover belongs to the system it was searched in. `old` is deleted by the
+/// caller (its other covers go with it). Saves and states live in files named after the game, not in the database.
 fn give_data(tx: &Connection, old: i64, new: i64) -> Result<Vec<String>, LibraryError> {
+    let other_system: bool = tx
+        .prepare_cached(
+            "SELECT o.system <> n.system AND ?3 IN (o.system, n.system) FROM game o, game n WHERE o.id = ?1 AND n.id = ?2",
+        )
+        .and_then(|mut stmt| stmt.query_row(params![old, new, ARCADE_ID], |r| r.get(0)))
+        .optional()
+        .map_err(db_error)?
+        .unwrap_or(false);
     // Both rows have a cached cover of one kind: the staying row's is kept (below), so the file of the other one
     // loses its last row when `old` is deleted. Collected here, removed by the caller once the transaction is
     // committed.
     let orphans: Vec<String> = {
         let mut stmt = tx
             .prepare_cached(
-                "SELECT o.path FROM cover o JOIN cover n ON n.game = ?2 AND n.kind = o.kind
-                 WHERE o.game = ?1 AND o.state = 'cached' AND n.state = 'cached'
+                "SELECT o.path FROM cover o LEFT JOIN cover n
+                     ON n.game = ?2 AND n.kind = o.kind AND n.state = 'cached'
+                 WHERE o.game = ?1 AND o.state = 'cached' AND (?3 OR n.game IS NOT NULL)
                    AND o.path IS NOT NULL AND o.path IS NOT n.path",
             )
             .map_err(db_error)?;
-        stmt.query_map(params![old, new], |r| r.get(0))
+        stmt.query_map(params![old, new, other_system], |r| r.get(0))
             .map_err(db_error)?
             .collect::<Result<_, _>>()
             .map_err(db_error)?
@@ -2941,6 +2951,14 @@ fn give_data(tx: &Connection, old: i64, new: i64) -> Result<Vec<String>, Library
         params![old, new],
     )
     .map_err(db_error)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO arcade_game (game, core) SELECT ?2, core FROM arcade_game WHERE game = ?1",
+        params![old, new],
+    )
+    .map_err(db_error)?;
+    if other_system {
+        return Ok(orphans);
+    }
     // A "missing" answer of the staying row gives way to a cached cover of the old one (a cached cover never does).
     tx.execute(
         "DELETE FROM cover WHERE game = ?2 AND state = 'missing'
@@ -3019,8 +3037,8 @@ struct Leftovers {
 }
 
 /// Sorts the rows marked at the start (and, in a cautious scan, every found row) into rows that can be absorbed
-/// (no user data) and rows that must stay (a favourite, a play, a cover). `has_gone`: without a vanished row there
-/// is nothing to merge, only the marks to keep are computed.
+/// (no user data) and rows that must stay (a favourite, a play, a cover, a kept core). `has_gone`: without a vanished
+/// row there is nothing to merge, only the marks to keep are computed.
 fn select_candidates(
     conn: &Connection,
     existing: &HashMap<String, Existing>,
@@ -3032,7 +3050,8 @@ fn select_candidates(
     let mut pristine = conn
         .prepare_cached(
             "SELECT 1 FROM game g WHERE id = ?1 AND favorite = 0 AND play_count = 0
-             AND last_played_unix IS NULL AND NOT EXISTS (SELECT 1 FROM cover WHERE game = g.id)",
+             AND last_played_unix IS NULL AND NOT EXISTS (SELECT 1 FROM cover WHERE game = g.id)
+             AND NOT EXISTS (SELECT 1 FROM arcade_game WHERE game = g.id)",
         )
         .map_err(db_error)?;
     let mut out = Leftovers::default();
@@ -3219,7 +3238,7 @@ fn run_scan(
     }
 
     let mut existing = load_existing(conn)?;
-    let archives = arcade::split(cat, &existing, &mut found);
+    let arcade_files = arcade::split(cat, &existing, &mut found);
     keep_other_systems(cat, &existing, &mut found);
     resolve_media(cat, &mut found, &mut seen, &mut report);
     // Rows of a system absent from the snapshot (definition retired, in error or unreadable, official masked) are
@@ -3383,7 +3402,7 @@ fn run_scan(
             state: &mut state,
             report: &mut report,
         };
-        arcade_games = pass.run(conn, &archives, progress)?;
+        arcade_games = pass.run(conn, &arcade_files, progress)?;
         cancelled = arcade_games.cancelled;
         inserted.append(&mut arcade_games.inserted);
     }
@@ -3491,7 +3510,7 @@ fn run_scan(
             report.removed += deleted;
         }
     }
-    arcade::store_titles(&tx, &arcade_games)?;
+    arcade::store_checks(&tx, &arcade_games)?;
     // Same transaction as the purge: the scan has reached its end. A cautious scan merged nothing: the rows with
     // data keep their mark for the next one.
     lift_marks(&tx, if prudent { &data_marks } else { &[] })?;

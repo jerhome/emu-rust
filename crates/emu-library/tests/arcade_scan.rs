@@ -91,6 +91,30 @@ impl Env {
             .unwrap()
     }
 
+    /// A box found and kept for a game.
+    fn give_cover(&mut self, id: GameId, path: &str) {
+        let state = CoverState::Cached {
+            path: path.into(),
+            source: "libretro".into(),
+        };
+        self.lib.set_cover(id, CoverKind::Boxart, &state).unwrap();
+    }
+
+    fn has_cover(&self, id: GameId) -> bool {
+        self.lib.cover(id, CoverKind::Boxart).unwrap().is_some()
+    }
+
+    fn sql(&self, sql: &str) {
+        let db = self.systems.with_file_name("library.sqlite");
+        Connection::open(db).unwrap().execute_batch(sql).unwrap();
+    }
+
+    fn rename(&self, from: &[&str], to: &[&str]) {
+        let path = |p: &[&str]| p.iter().fold(self.roms.clone(), |r, c| r.join(c));
+        fs::create_dir_all(path(to).parent().unwrap()).unwrap();
+        fs::rename(path(from), path(to)).unwrap();
+    }
+
     fn games(&self) -> Vec<Game> {
         self.lib.games().unwrap()
     }
@@ -634,18 +658,13 @@ fn a_list_that_cannot_be_used_never_stops_the_scan() {
 
 // ---- titles by list ----
 
-/// `(core, title)` of a game.
+/// `(core, title)` of a game, for the lists that know it.
 fn titles(env: &Env, id: GameId) -> Vec<(String, String)> {
     let games = env.lib.arcade_games().unwrap();
-    let checks = &games[&id].checks;
-    assert!(checks.iter().all(|c| {
-        c.status == ArcadeStatus::Unchecked
-            && c.missing.is_empty()
-            && !c.poor
-            && c.samples.is_none()
-    }));
-    let title = |c: &ArcadeCheck| (c.core.clone(), c.title.clone().unwrap());
-    checks.iter().map(title).collect()
+    let checks = games[&id].checks.iter();
+    checks
+        .filter_map(|c| Some((c.core.clone(), c.title.clone()?)))
+        .collect()
 }
 
 #[test]
@@ -671,7 +690,8 @@ fn each_list_that_knows_a_game_leaves_its_title() {
         [pair("mame2003_plus", "Robots (Japan set 1)")]
     );
     let games = env.lib.arcade_games().unwrap();
-    assert_eq!(games[&homemade], ArcadeGame::default());
+    assert!(titles(&env, homemade).is_empty());
+    assert_eq!(games[&homemade].kept_core, None);
     assert!(!games.contains_key(&other));
 
     env.list("mame2003_plus", &MAME.replace("Tanks and", "Tanks or"));
@@ -718,12 +738,7 @@ fn a_game_already_listed_becomes_an_arcade_game_with_its_favourite_and_history()
     assert_eq!(before.system, "gb");
     env.lib.set_favorite(before.id, true).unwrap();
     env.lib.record_played(before.id, 1_800_000_000).unwrap();
-    let missing = CoverState::Missing {
-        checked_unix: i64::MAX,
-    };
-    env.lib
-        .set_cover(before.id, CoverKind::Boxart, &missing)
-        .unwrap();
+    env.give_cover(before.id, "gb/boxart/tanks.png");
     let files = common::tree(&env.roms);
 
     env.add(&arcade());
@@ -797,7 +812,9 @@ fn a_moved_archive_keeps_its_favourite() {
     env.scan();
     let id = env.game("tanks.zip").id;
     env.lib.set_favorite(id, true).unwrap();
+    env.give_cover(id, "gb/boxart/tanks.png");
     let mut from = from;
+    let mut before = "gb";
     // Into the folder, inside it, and out of it.
     for (to, system) in [
         (["arcade", "tanks.zip"].as_slice(), "arcade"),
@@ -818,6 +835,10 @@ fn a_moved_archive_keeps_its_favourite() {
         if system == "arcade" {
             assert_eq!(titles(&env, id).len(), 2);
         }
+        // The box of another system is searched again; the one of the same system stays.
+        assert_eq!(env.has_cover(id), system == before, "{before} -> {system}");
+        env.give_cover(id, "x/boxart/tanks.png");
+        before = system;
         from = to;
     }
 }
@@ -860,6 +881,157 @@ fn a_cancelled_scan_loses_nothing() {
     });
     assert!(matches!(result, Err(LibraryError::Cancelled)));
     assert!(before.iter().all(|g| env.games().contains(g)));
+}
+
+/// Cancelled between two archives of the folder: the move already written is merged, and the next scan ends the work.
+#[test]
+fn a_scan_cancelled_among_the_arcade_games_loses_nothing() {
+    let mut env = Env::with_arcade();
+    env.put_set(&["arcade", "b", "robots.zip"]);
+    env.scan();
+    let id = env.game("robots.zip").id;
+    env.lib.set_favorite(id, true).unwrap();
+    env.rename(
+        &["arcade", "b", "robots.zip"],
+        &["arcade", "a", "robots.zip"],
+    );
+    env.put_set(&["arcade", "c", "tanks.zip"]);
+    let options = ScanOptions {
+        roots: vec![env.roms.clone()],
+        arcade_lists: Some(env.lists.clone()),
+        ..ScanOptions::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let result = env.lib.scan(&options, &cancel, &mut |state| {
+        if state.current.is_some() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
+    assert!(matches!(result, Err(LibraryError::Cancelled)));
+    let games = env.games();
+    assert_eq!(games.len(), 1, "{games:#?}");
+    assert_eq!((games[0].id, games[0].favorite), (id, true));
+
+    let report = env.scan();
+    assert_eq!((report.added, report.removed), (1, 0), "{report:?}");
+    let game = env.game("robots.zip");
+    assert_eq!((game.id, game.favorite), (id, true));
+    assert_eq!(rel(&env.roms, &game.path), "arcade/a/robots.zip");
+}
+
+/// Leaves the library as a scan killed after it wrote the moved archive and before it merged the two rows.
+/// Returns the old row and the new one.
+fn killed_before_the_merge(env: &mut Env, from: &[&str], to: &[&str]) -> [GameId; 2] {
+    let old = env.game(to[to.len() - 1]).id;
+    let path = |p: &[&str]| p.iter().fold(env.roms.clone(), |r, c| r.join(c));
+    let (from, data) = (path(from), fs::read(path(from)).unwrap());
+    let copy = env.put(to, &data);
+    for file in [&from, &copy] {
+        common::set_mtime(file, 1_000_000_000);
+    }
+    env.scan();
+    fs::remove_file(from).unwrap();
+    let new = env.games().iter().find(|g| g.path == copy).unwrap().id;
+    env.sql(&format!(
+        "UPDATE game SET scan_pending = 1 WHERE id = {}",
+        new.0
+    ));
+    [old, new]
+}
+
+#[test]
+fn a_move_cut_before_its_merge_is_merged_by_the_next_scan() {
+    let mut env = Env::with_arcade();
+    let gb = zip_bytes(&[("prog.gb", &noise(4096, 1))]);
+    env.put(&["gb", "tanks.zip"], &gb);
+    env.scan();
+    let id = env.game("tanks.zip").id;
+    env.lib.set_favorite(id, true).unwrap();
+    let from = ["gb", "tanks.zip"];
+    let [old, _] = killed_before_the_merge(&mut env, &from, &["arcade", "tanks.zip"]);
+    let report = env.scan();
+    assert_eq!((report.moved, report.removed), (1, 0), "{report:?}");
+    let game = env.game("tanks.zip");
+    assert_eq!((game.id, game.favorite), (old, true));
+    assert_eq!(game.system, "arcade");
+    assert_eq!(titles(&env, old).len(), 2);
+}
+
+/// Played meanwhile, the new row stays and takes over the data of the old one, but not the box of another system.
+#[test]
+fn the_box_of_another_system_is_not_given_to_the_arcade_game() {
+    for (from, same) in [
+        (["gb", "tanks.zip"], false),
+        (["arcade", "tanks.zip"], true),
+    ] {
+        let mut env = Env::with_arcade();
+        env.put(&from, &zip_bytes(&[("prog.gb", &noise(4096, 1))]));
+        env.scan();
+        let id = env.game("tanks.zip").id;
+        env.lib.set_favorite(id, true).unwrap();
+        env.give_cover(id, "gb/boxart/tanks.png");
+        let file = env
+            .systems
+            .with_file_name("covers")
+            .join("gb")
+            .join("boxart")
+            .join("tanks.png");
+        common::write(&file, b"png");
+        let root = if same { "sets" } else { "arcade" };
+        let to = if same {
+            vec!["arcade", "sets", "tanks.zip"]
+        } else {
+            vec![root, "tanks.zip"]
+        };
+        let [_, new] = killed_before_the_merge(&mut env, &from, &to);
+        env.lib.record_played(new, 1_800_000_000).unwrap();
+        env.scan();
+        let game = env.game("tanks.zip");
+        assert_eq!((game.id, game.favorite, game.play_count), (new, true, 1));
+        assert_eq!(env.has_cover(new), same);
+        // No row points to it any more.
+        assert_eq!(file.exists(), same);
+    }
+}
+
+/// The rule of moved files, where the arcade has no part.
+#[test]
+fn a_moved_file_of_another_machine_is_still_told_by_its_content() {
+    let mut env = Env::with_arcade();
+    let moves: [(&[&str], &[&str]); 2] = [
+        (&["gb", "a.gb"], &["sets", "renamed.gb"]),
+        (&["snes", "b.zip"], &["sets", "b.zip"]),
+    ];
+    env.put(moves[0].0, &noise(4096, 1));
+    env.put(moves[1].0, &zip_bytes(&[("b.sfc", &noise(4096, 2))]));
+    env.scan();
+    let ids: Vec<GameId> = ["a.gb", "b.zip"].map(|n| env.game(n).id).to_vec();
+    for id in &ids {
+        env.lib.set_favorite(*id, true).unwrap();
+        env.give_cover(*id, "x/boxart/y.png");
+    }
+    for (from, to) in moves {
+        env.rename(from, to);
+    }
+    let report = env.scan();
+    assert_eq!((report.moved, report.removed), (2, 0), "{report:?}");
+    for (id, name) in ids.iter().zip(["renamed.gb", "b.zip"]) {
+        assert_eq!(env.game(name).id, *id);
+        assert!(env.has_cover(*id));
+    }
+    // Same name, size and date, but another content or another system: another game.
+    let [other, system] =
+        [&["sets", "x.gb"], &["sets", "y.bin"]].map(|p| env.put(p, &noise(4096, 3)));
+    common::set_mtime(&other, 1_000_000_000);
+    common::set_mtime(&system, 1_000_000_000);
+    env.scan();
+    let id = env.game("x.gb").id;
+    fs::remove_file(other).unwrap();
+    let copy = env.put(&["gb", "x.gb"], &noise(4096, 4));
+    common::set_mtime(&copy, 1_000_000_000);
+    let report = env.scan();
+    assert_eq!((report.moved, report.added, report.removed), (0, 1, 1));
+    assert_ne!(env.game("x.gb").id, id);
 }
 
 // ---- the other systems ----
@@ -1045,7 +1217,8 @@ fn the_side_tables_are_read_back() {
     Connection::open(&db)
         .unwrap()
         .execute_batch(&format!(
-            "INSERT INTO arcade_game VALUES ({0}, 'mame2010');
+            "DELETE FROM arcade_check;
+             INSERT INTO arcade_game VALUES ({0}, 'mame2010');
              INSERT INTO arcade_check VALUES ({0}, 'mame2003_plus', 'B', 'bios_missing',
                  'demobios.zip' || char(10) || 'tanks.zip', 1, 'bang');
              INSERT INTO arcade_check VALUES ({0}, 'fbneo', NULL, 'from the future', '', 0, NULL);",

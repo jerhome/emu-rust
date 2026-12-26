@@ -440,6 +440,38 @@ ALTER TABLE game ADD COLUMN scan_pending INTEGER;
 "#,
 ];
 
+/// By row, in the order of [`ARCADE_SOURCES`].
+pub(crate) fn load_arcade_checks(
+    conn: &Connection,
+) -> Result<HashMap<i64, Vec<ArcadeCheck>>, LibraryError> {
+    let mut stmt = conn
+        .prepare("SELECT game, core, title, status, missing, poor, samples FROM arcade_check")
+        .map_err(db_error)?;
+    let rows = stmt
+        .query_map([], |r| {
+            let check = ArcadeCheck {
+                core: r.get(1)?,
+                title: r.get(2)?,
+                status: ArcadeStatus::from_key(&r.get::<_, String>(3)?),
+                missing: r.get::<_, String>(4)?.lines().map(str::to_owned).collect(),
+                poor: r.get::<_, i64>(5)? != 0,
+                samples: r.get(6)?,
+            };
+            Ok((r.get(0)?, check))
+        })
+        .map_err(db_error)?;
+    let mut checks: HashMap<i64, Vec<ArcadeCheck>> = HashMap::new();
+    for row in rows {
+        let (id, check) = row.map_err(db_error)?;
+        checks.entry(id).or_default().push(check);
+    }
+    let rank = |c: &ArcadeCheck| ARCADE_SOURCES.iter().position(|s| s.core == c.core);
+    for of_game in checks.values_mut() {
+        of_game.sort_by_key(|c| rank(c).unwrap_or(usize::MAX));
+    }
+    Ok(checks)
+}
+
 /// Tables beside the schema (8.5), without a new version: an 8.4 opens the base, ignores them, and its deletions empty
 /// them through the foreign key. Created at every opening. `missing`: one name per line.
 const SIDE_TABLES: &str = r#"
@@ -1528,33 +1560,11 @@ impl Library {
             let checks = Vec::new();
             games.insert(id, ArcadeGame { kept_core, checks });
         }
-        let mut checks = self
-            .conn
-            .prepare("SELECT game, core, title, status, missing, poor, samples FROM arcade_check")
-            .map_err(db_error)?;
-        let rows = checks
-            .query_map([], |r| {
-                let check = ArcadeCheck {
-                    core: r.get(1)?,
-                    title: r.get(2)?,
-                    status: ArcadeStatus::from_key(&r.get::<_, String>(3)?),
-                    missing: r.get::<_, String>(4)?.lines().map(str::to_owned).collect(),
-                    poor: r.get::<_, i64>(5)? != 0,
-                    samples: r.get(6)?,
-                };
-                Ok((GameId(r.get(0)?), check))
-            })
-            .map_err(db_error)?;
-        for row in rows {
-            let (id, check) = row.map_err(db_error)?;
+        for (id, checks) in load_arcade_checks(&self.conn)? {
             // Left by a game that went to another system: ignored.
-            if let Some(game) = games.get_mut(&id) {
-                game.checks.push(check);
+            if let Some(game) = games.get_mut(&GameId(id)) {
+                game.checks = checks;
             }
-        }
-        let rank = |c: &ArcadeCheck| ARCADE_SOURCES.iter().position(|s| s.core == c.core);
-        for game in games.values_mut() {
-            game.checks.sort_by_key(|c| rank(c).unwrap_or(usize::MAX));
         }
         Ok(games)
     }
@@ -1624,6 +1634,21 @@ impl Library {
             )
             .map_err(db_error)?;
         Ok(())
+    }
+
+    /// Core to always use for an arcade game; `None`: automatic. Unknown id: no-op.
+    pub fn set_arcade_core(&mut self, id: GameId, core: Option<&str>) -> Result<(), LibraryError> {
+        let written = match core {
+            Some(core) => self.conn.execute(
+                "INSERT INTO arcade_game (game, core) SELECT id, ?2 FROM game WHERE id = ?1
+                 ON CONFLICT(game) DO UPDATE SET core = excluded.core",
+                params![id.0, core],
+            ),
+            None => self
+                .conn
+                .execute("DELETE FROM arcade_game WHERE game = ?1", [id.0]),
+        };
+        written.map(drop).map_err(db_error)
     }
 
     pub fn cover(&self, id: GameId, kind: CoverKind) -> Result<Option<CoverRecord>, LibraryError> {

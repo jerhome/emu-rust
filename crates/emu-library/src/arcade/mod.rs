@@ -1,5 +1,6 @@
 //! Arcade games (design v8.5): the cores whose list emu-rust reads, and these lists.
 
+pub(crate) mod check;
 mod list;
 
 pub use list::ArcadeList;
@@ -15,6 +16,10 @@ pub struct ArcadeSource {
     /// Folder of libretro-thumbnails.
     pub thumbnails: &'static str,
     pub reads_7z: bool,
+    /// Folders of `system/` where the core also looks for archives; "" is `system/` itself.
+    pub(crate) system_folders: &'static [&'static str],
+    /// The list tells the revisions of a BIOS, only one of which is needed, from its other files.
+    pub(crate) marks_bios_revisions: bool,
 }
 
 /// In the order that decides the title of a game and the first core of the machine.
@@ -25,6 +30,8 @@ pub const ARCADE_SOURCES: &[ArcadeSource] = &[
         file: "FinalBurn Neo (ClrMame Pro XML, Arcade only).dat",
         thumbnails: "FBNeo - Arcade Games",
         reads_7z: true,
+        system_folders: &["fbneo", ""],
+        marks_bios_revisions: false,
     },
     ArcadeSource {
         core: "mame2003_plus",
@@ -32,6 +39,8 @@ pub const ARCADE_SOURCES: &[ArcadeSource] = &[
         file: "MAME 2003-Plus XML.xml",
         thumbnails: "MAME",
         reads_7z: false,
+        system_folders: &[],
+        marks_bios_revisions: true,
     },
 ];
 

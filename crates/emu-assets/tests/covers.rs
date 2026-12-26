@@ -1150,6 +1150,22 @@ fn a_breakdown_during_the_title_screens_concludes_nothing() {
     assert_eq!(s.paths(), ARCADE_NAMES[..6]);
 }
 
+/// The box may be on the mirror that is down: a title screen kept now would hide it for good.
+#[test]
+fn a_breakdown_during_the_boxes_asks_for_no_title_screen() {
+    for down in [0, 1] {
+        let s = Server::start();
+        s.mount(Mock::given(path(ARCADE_NAMES[down])).respond_with(ResponseTemplate::new(503)));
+        mount_png(&s, ARCADE_NAMES[4]);
+        mount_png(&s, ARCADE_NAMES[5]);
+        let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+        assert!(chain.fetch(&arcade_query("Tanks (World) (Rev B)")).is_err());
+        assert_eq!(chain.stats().missing, 0);
+        let asked = [ARCADE_NAMES[0], ARCADE_NAMES[1], ARCADE_NAMES[3 - down]];
+        assert_eq!(s.paths(), asked);
+    }
+}
+
 /// 4 answers 404 per mirror and per game, but one absence: the witnesses are asked at the 8th game.
 #[test]
 fn a_game_without_box_nor_title_screen_is_one_absence() {

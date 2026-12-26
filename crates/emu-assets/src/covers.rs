@@ -494,8 +494,9 @@ impl Mirror {
 /// first, `https://thumbnails.libretro.com/<system>/Named_Boxarts/<name>.png` as a fallback. No account.
 ///
 /// Names tried, on both mirrors before the next name: the full title, without the language group, then without the
-/// revision too; never another region. With [`CoverQuery::title_screen`], then the same names in `Named_Titles`. A
-/// mirror answering anything but 200 or 404 is not asked the other names of that game.
+/// revision too; never another region. With [`CoverQuery::title_screen`], then the same names in `Named_Titles`,
+/// unless a mirror gave no usable answer about the box. A mirror answering anything but 200 or 404 is not asked the
+/// other names of that game.
 ///
 /// Per mirror: a game counts for one absence when every name it was asked answered 404, even if the other mirror
 /// then had the cover; a found cover is returned whatever the witnesses say. After
@@ -595,6 +596,10 @@ impl CoverSource for LibretroThumbnails {
         let title_screens = titles.iter().map(|t| (TITLES, t));
         let names = boxes.chain(title_screens.filter(|_| query.title_screen));
         'names: for (folder, title) in names {
+            // The box may be on the mirror that is down: a title screen kept now would hide it for good.
+            if folder == TITLES && inconclusive.is_some() {
+                break;
+            }
             for (index, mirror) in self.mirrors.iter_mut().enumerate() {
                 if failed[index] {
                     continue;
