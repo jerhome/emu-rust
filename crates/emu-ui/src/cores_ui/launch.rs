@@ -140,13 +140,6 @@ pub(crate) fn without_ignored(check: LaunchCheck, ignored: &[String]) -> LaunchC
 /// Files to list when a custom disc machine finds no BIOS: `Some` when the core announces files that count for
 /// `database`, none of them is present and at least one is not ignored. Optional files count, and so does a present
 /// file of any content.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "wired to the launch once the catalog has custom disc machines"
-    )
-)]
 pub(crate) fn missing_disc_bios(
     info: &CoreInfo,
     database: Option<&str>,

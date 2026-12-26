@@ -33,7 +33,7 @@ pub(crate) use self::import::ImportUi;
 use self::launch::prepare_launch;
 pub(crate) use self::launch::{
     CustomLaunchState, CustomStep, GameNeeds, LaunchCheck, choose_game_core, custom_launch_steps,
-    hardware_check, plan_launch, release, without_ignored,
+    hardware_check, missing_disc_bios, plan_launch, release, without_ignored,
 };
 use self::rows::{
     Checks, CoreRow, CoreState, MissingBios, RowFilter, Scope, better_core_systems,

@@ -35,12 +35,12 @@ use crate::config_computer::KeyboardModeChoice;
 use crate::cores_ui::text::labeled;
 use crate::egui_layer::EguiLayer;
 use crate::game_identity::{StateLoad, state_load_plan};
-use crate::game_options::{GameOptions, LoadedGameOptions, effective_core_options_with};
+use crate::game_options::{GameOptions, LoadedGameOptions};
 use crate::gamepad::{GamepadNotice, GamepadSettings, NavKey, PadBackend, PadMap, UnrecognizedPad};
 use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
 use crate::lang::{self, Lang, Message, Tr};
-use crate::launch_firmware::{GameFacts, firmware_setup_for, imposed_options};
+use crate::launch_firmware::{GameFacts, LaunchVariables, is_added_disc_machine, launch_variables};
 use crate::launch_prepare::{
     ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, resolve_launch,
 };
@@ -465,7 +465,7 @@ fn opens_computer_session(
     system: Option<&emu_library::SystemInfo>,
 ) -> bool {
     // A CD32 shares its core with the Amiga, but it is a console.
-    let disc_machine = system.is_some_and(|s| s.is_custom() && s.disc);
+    let disc_machine = system.is_some_and(is_added_disc_machine);
     !disc_machine && (asked || is_computer_profile(core_id))
 }
 
@@ -652,13 +652,12 @@ impl App {
             .as_ref()
             .map(|id| prefs.frontend_options(id))
             .unwrap_or_default();
-        let global_options = options
-            .config
-            .core_options
-            .get(&core_id)
-            .cloned()
-            .unwrap_or_default();
-        let firmware = firmware_setup_for(
+        let LaunchVariables {
+            table_system,
+            system: system_info,
+            firmware,
+            options: core_variables,
+        } = launch_variables(
             &core_id,
             options.content.first(),
             facts,
@@ -668,24 +667,6 @@ impl App {
             &mut game_options.options,
         );
         let game_options_dirty = firmware.acknowledged_now;
-        let table_system = typed_id.as_ref().and_then(|id| {
-            crate::launch_firmware::firmware_system_for(&prefs, id, game_database.as_deref())
-        });
-        let system_info = table_system
-            .as_deref()
-            .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
-        let imposed = typed_id
-            .as_ref()
-            .map(|id| imposed_options(id, system_info))
-            .unwrap_or_default();
-        let core_variables = effective_core_options_with(
-            &[],
-            &frontend_options,
-            &firmware.computed,
-            &global_options,
-            &imposed,
-            &game_options.options.core_options,
-        );
         let core_variables_for_legend = core_variables.clone();
         let identity_banners =
             identity_banners(&identity, &core_id, options_inherited, resolution_failed);

@@ -152,23 +152,19 @@ fn plays_7z(content: &GameContent) -> bool {
         .any(|f| has_7z_ext(f) || playlist_lists_7z(f))
 }
 
-/// The archive of a game that has to be the CD of a console (design v8.1 §9.3.7), not extracted yet. Nothing is opened.
+/// The archive of a game that has to be the CD of a machine (design v8.1 §9.3.7), not extracted yet. Nothing is opened.
 fn archived_disc(args: &LaunchArgs) -> Option<&PathBuf> {
     let game = args.disc.as_ref()?;
     let [archive] = files_of(&args.content) else {
         return None;
     };
-    let built_in = emu_library::system(&args.system_id).is_some_and(|s| !s.is_custom());
     let holds_disc = game.entry.is_some()
         && args
             .ext
             .as_deref()
             .is_some_and(|e| DISC_CONTENTS.contains(&e));
-    (args.extracted.is_none()
-        && built_in
-        && holds_disc
-        && (has_zip_ext(archive) || has_7z_ext(archive)))
-    .then_some(archive)
+    (args.extracted.is_none() && holds_disc && (has_zip_ext(archive) || has_7z_ext(archive)))
+        .then_some(archive)
 }
 
 impl LibraryUi {

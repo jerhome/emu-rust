@@ -7,6 +7,7 @@ mod covers;
 mod custom_launch;
 mod custom_systems;
 mod demo;
+mod disc_text;
 mod dos;
 mod extracted_discs;
 mod firmware_banner;
@@ -37,11 +38,12 @@ use emu_assets::cores::FirmwareVariant;
 use emu_assets::cores::{CoreId, FirmwareStatus, KnownFirmware};
 use emu_library::{
     DiscRegion, Game, GameFilter, GameId, Library, OpenOutcome, ScanProgress, SortOrder,
-    SystemKind, filter_games, systems,
+    SystemInfo, SystemKind, filter_games, systems,
 };
 use emu_runtime::ContentSpec;
 
 use self::covers::{CoverProvider, Covers, Placeholder};
+use self::custom_launch::CustomDialog;
 pub(crate) use self::host::run;
 pub(crate) use self::prepare::DISC_CONTENTS;
 pub(crate) use self::worker::decode_gate;
@@ -54,7 +56,7 @@ use crate::cores_ui::{self, CoresEvent, CoresUi, LaunchCheck};
 use crate::lang::{self, Lang, Message};
 use crate::launch_firmware::{
     FirmwareDecision, GameFacts, LaunchFirmware, check_launch_firmware, decide_launch,
-    fallback_option,
+    fallback_option, is_added_disc_machine,
 };
 use crate::launch_prepare::{PreparedGame, Preparer};
 use crate::platform::{FolderOutcome, FolderPlan, plan_open_folder, spawn_open_folder};
@@ -176,7 +178,7 @@ enum Dialog {
     /// Files the last scan could not read, with the reasons.
     ScanErrors(ScanErrors),
     /// Launch of a custom system (« non testé », dry run) or the notice of an interrupted launch.
-    Custom(custom_launch::CustomDialog),
+    Custom(CustomDialog),
     /// Confirmations of the custom systems (delete, forget) and the notice of an addition.
     CustomSystems(custom_systems::Confirm),
     /// « Infos » of the selected game.
@@ -675,19 +677,29 @@ impl LibraryUi {
 
     /// The reasons go to the Journal and to « Voir les fichiers non lus ».
     fn report_scan_errors(&mut self, errors: &[(PathBuf, String)]) {
-        let hidden = crate::ui::text::HiddenFolders::of(&self.dirs, &self.config);
-        self.scan_errors = ScanErrors {
-            total: errors.len(),
-            lines: Vec::new(),
-        };
+        self.scan_errors = ScanErrors::default();
         for (path, reason) in errors {
-            let path = path.display();
-            let line = Message::new(|l| lang::tr!(l, "{path} : {reason}", "{path}: {reason}"))
-                .map(|line| crate::ui::text::display_message(line, &hidden));
-            tracing::info!("scan: {}", line.log());
-            if self.scan_errors.lines.len() < MAX_SCAN_ERRORS_SHOWN {
-                self.scan_errors.lines.push(line);
-            }
+            self.add_scan_error(path, &Message::same(reason.clone()));
+        }
+    }
+
+    /// The CDs of the last scan in a format no core reads here: with the unread files, and what to do.
+    fn report_unsupported_discs(&mut self, discs: &[PathBuf]) {
+        for disc in discs {
+            self.add_scan_error(disc, &disc_text::UNSUPPORTED_DISC.into());
+        }
+    }
+
+    fn add_scan_error(&mut self, path: &Path, reason: &Message) {
+        let path = path.display();
+        let line = self.for_user(&Message::new(|l| {
+            let reason = reason.shown(l);
+            lang::tr!(l, "{path} : {reason}", "{path}: {reason}")
+        }));
+        tracing::info!("scan: {}", line.log());
+        self.scan_errors.total += 1;
+        if self.scan_errors.lines.len() < MAX_SCAN_ERRORS_SHOWN {
+            self.scan_errors.lines.push(line);
         }
     }
 
@@ -766,13 +778,22 @@ impl LibraryUi {
                 match result {
                     Some(Ok(report)) => {
                         self.report_scan_errors(&report.errors);
+                        self.report_unsupported_discs(&report.unsupported_discs);
                         if report.cautious {
                             tracing::info!("{}", Message::from(text::SCAN_CAUTIOUS).log());
                         }
                         if report.marker_failed {
                             tracing::info!("{}", Message::from(text::SCAN_MARKER_FAILED).log());
                         }
-                        self.set_status(Message::new(|l| text::scan_done(l, &report)), Level::Info);
+                        let unsupported = report.unsupported_discs.len();
+                        let done = Message::new(|l| {
+                            let mut line = text::scan_done(l, &report);
+                            if unsupported > 0 {
+                                line.push_str(&disc_text::unsupported_discs(l, unsupported));
+                            }
+                            line
+                        });
+                        self.set_status(done, Level::Info);
                         self.unclassified = report.unclassified_paths.clone();
                         if report.unclassified > 0 {
                             tracing::info!("scan: {} unclassified files", report.unclassified);
@@ -1102,6 +1123,11 @@ impl LibraryUi {
             Some(custom) => cores_ui::without_ignored(check, &custom.ignored_firmware),
             None => check,
         };
+        let machine = emu_library::system(&args.system_id).filter(|s| is_added_disc_machine(s));
+        let (check, missing_bios) = match machine {
+            Some(machine) => self.disc_machine_bios(check, machine),
+            None => (check, None),
+        };
         // Disc systems (design v6.0 §2.1): the discs of the game for this core; an archive whose CD was not extracted is
         // refused before anything.
         let core = match &check {
@@ -1144,8 +1170,17 @@ impl LibraryUi {
             region: args.region,
             spec: spec.clone(),
         };
-        let Some(check) = self.gate_firmware(&prefs, check, &args, spec.as_ref(), &request) else {
-            return;
+        let check = match (missing_bios, check) {
+            (Some(files), LaunchCheck::Ready { id, path, .. }) => {
+                let request = request(id, path, Vec::new());
+                self.open_dialog(Dialog::Custom(CustomDialog::NoBios { request, files }));
+                return;
+            }
+            (_, check) if machine.is_some() => check,
+            (_, check) => match self.gate_firmware(&prefs, check, &args, spec.as_ref(), &request) {
+                Some(check) => check,
+                None => return,
+            },
         };
         if let LaunchCheck::NeedsInstall(_) | LaunchCheck::Failed(_) = &check {
             self.kept_disc = game_id.zip(args.extracted.clone());
@@ -1205,6 +1240,23 @@ impl LibraryUi {
                     text::game_failed(l, &title, msg.shown(l))
                 })));
             }
+        }
+    }
+
+    /// The BIOS files to announce before a game of a machine with CDs added by the user. For these machines this rule
+    /// replaces the two other checks: `check` keeps nothing to say about the BIOS.
+    fn disc_machine_bios(
+        &self,
+        check: LaunchCheck,
+        machine: &SystemInfo,
+    ) -> (LaunchCheck, Option<Vec<String>>) {
+        match check {
+            LaunchCheck::Ready { id, path, .. } | LaunchCheck::FirmwareMissing { id, path, .. } => {
+                let missing = self.missing_disc_bios(&id, machine);
+                let warnings = Vec::new();
+                (LaunchCheck::Ready { id, path, warnings }, missing)
+            }
+            check => (check, None),
         }
     }
 
