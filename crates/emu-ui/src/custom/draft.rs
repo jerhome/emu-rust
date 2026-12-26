@@ -243,6 +243,7 @@ mod tests {
             needs_fullpath: None,
             keyboard_focus: None,
             savestate: None,
+            disk_control: None,
         }
     }
 

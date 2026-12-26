@@ -444,6 +444,7 @@ mod steps_tests {
             needs_fullpath: None,
             keyboard_focus: None,
             savestate: None,
+            disk_control: None,
         };
         assert!(hardware_check(Some(&info), &core()).is_none());
         assert!(hardware_check(None, &core()).is_none());

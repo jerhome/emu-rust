@@ -4,6 +4,7 @@
 mod addability;
 mod draft;
 mod probe;
+mod transfer;
 
 pub use self::addability::{AddWarning, Addability, addability, addability_with};
 pub(crate) use self::draft::{AddRow, Machine, MachineState, add_rows, drafts_for};
