@@ -7,7 +7,7 @@ use emu_assets::Secret;
 use serde::{Deserialize, Serialize};
 
 /// Current purge generation: a config below it (a missing field reads 0) is purged once at start.
-pub const COVERS_MISSING_RESET: u32 = 2;
+pub const COVERS_MISSING_RESET: u32 = 3;
 
 /// `[library] archive_cache_mb` when absent.
 pub const DEFAULT_ARCHIVE_CACHE_MB: u64 = 2000;
