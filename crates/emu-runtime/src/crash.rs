@@ -4,6 +4,7 @@ use std::any::Any;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 /// A point where a killed process could stop.
 #[cfg(not(test))]
@@ -17,6 +18,18 @@ pub(crate) fn go_on(_: Box<dyn Any + Send>) {}
 #[cfg(not(test))]
 pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
+}
+
+/// Between two tries of a rename that was refused.
+#[cfg(not(test))]
+pub(crate) fn pause(wait: Duration) {
+    std::thread::sleep(wait);
+}
+
+/// How long a lock held elsewhere is waited for before giving up.
+#[cfg(not(test))]
+pub(crate) fn patience(wait: Duration) -> Duration {
+    wait
 }
 
 /// The moment another process may take a lock that goes from exclusive to shared.
@@ -42,6 +55,13 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     /// Renames still to refuse.
     pub(crate) static REFUSED_RENAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Whether the last [`rename`] was refused by [`REFUSED_RENAMES`]: waiting then changes nothing.
+    static SIMULATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The pauses skipped after simulated refusals, added up.
+    pub(crate) static SKIPPED_PAUSES: std::cell::Cell<Duration> =
+        const { std::cell::Cell::new(Duration::ZERO) };
+    /// Replaces the waits given to [`patience`], for a test whose lock is never released while it waits.
+    pub(crate) static PATIENCE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -64,11 +84,27 @@ pub(crate) fn go_on(payload: Box<dyn Any + Send>) {
 #[cfg(test)]
 pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     step();
-    if REFUSED_RENAMES.get() > 0 {
+    SIMULATED.set(REFUSED_RENAMES.get() > 0);
+    if SIMULATED.get() {
         REFUSED_RENAMES.set(REFUSED_RENAMES.get() - 1);
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     fs::rename(from, to)
+}
+
+/// A refusal of the system (an antivirus on Windows) is still waited for.
+#[cfg(test)]
+pub(crate) fn pause(wait: Duration) {
+    if SIMULATED.get() {
+        SKIPPED_PAUSES.set(SKIPPED_PAUSES.get() + wait);
+    } else {
+        std::thread::sleep(wait);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn patience(wait: Duration) -> Duration {
+    PATIENCE.get().unwrap_or(wait)
 }
 
 /// Runs `f`, killed at its `at`-th step (0: never). `None` when it was; then the steps reached.

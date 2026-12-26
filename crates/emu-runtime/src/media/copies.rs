@@ -638,7 +638,7 @@ fn place(
                 if refusals >= RENAME_TRIES {
                     return Err(io_error(&dir, e));
                 }
-                std::thread::sleep(RENAME_PAUSE);
+                crash::pause(RENAME_PAUSE);
             }
         }
     }
@@ -979,7 +979,7 @@ pub fn reset_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, Ru
 fn reset(saves_core_dir: &Path, dir: &Path) -> Result<bool, RuntimeError> {
     let gate = Mutex::new(());
     let means = Means::direct(saves_core_dir, &gate);
-    let deadline = Instant::now() + means.copies_wait;
+    let deadline = Instant::now() + crash::patience(means.copies_wait);
     let folder = copy_name(dir);
     let stem = folder.strip_suffix(".disks").unwrap_or(&folder);
     loop {
