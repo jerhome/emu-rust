@@ -842,6 +842,8 @@ pub(crate) fn validate_fields(
     if !is_valid_core_id(&origin.core)
         || !info_ok
         || clean_text(&origin.created_by).chars().count() > MAX_CREATED_BY
+        // A TOML integer is signed: the file could not be read back.
+        || i64::try_from(origin.created_unix).is_err()
     {
         return Err(DefinitionError::InvalidOrigin);
     }
@@ -868,25 +870,35 @@ pub fn validate_custom(
     validate_fields(draft, &ctx)
 }
 
-/// Validates, then writes `<dir>/<id>.toml` atomically (a temporary file of the same folder, synced, renamed). A
-/// definition the catalog already has is replaced (an edit); a new one never overwrites an existing file, even one
-/// the catalog could not read. Text shown to the user (`info_name`, `created_by`) is cleaned of control and
-/// bidirectional characters.
-pub fn write_custom(
-    dir: &Path,
-    draft: &CustomSystemDraft,
-    catalog: &Catalog,
-) -> Result<PathBuf, LibraryError> {
-    write_custom_inner(dir, draft, catalog).map_err(|e| e.relative_to(dir))
+/// The text of a definition (format 1 or 2) that is not a file of `systems/`, such as an import: bounded, read and
+/// validated like one ([`Catalog::load`]), without the user's catalog. **Not checked**: that the identifier is free (an
+/// official system or a machine already added may have it), that no other machine has the same `database`, that the
+/// identifier is the name of a file, that the cores are installed. Before using the draft, the caller must go through
+/// [`validate_custom`] or [`write_custom`] with the current catalog.
+pub fn parse_custom(text: &str) -> Result<CustomSystemDraft, DefinitionError> {
+    if text.len() as u64 > MAX_DEFINITION_SIZE {
+        return Err(DefinitionError::TooLarge);
+    }
+    let draft = parse_definition(text.as_bytes())?;
+    validate_alone(&draft)?;
+    Ok(draft)
 }
 
-fn write_custom_inner(
-    dir: &Path,
-    draft: &CustomSystemDraft,
-    catalog: &Catalog,
-) -> Result<PathBuf, LibraryError> {
-    let creating = catalog.custom(&draft.id).is_none();
-    validate_custom(draft, catalog, creating).map_err(LibraryError::Definition)?;
+/// Exactly the text [`write_custom`] writes for this draft; refused when [`parse_custom`] would refuse it.
+pub fn custom_text(draft: &CustomSystemDraft) -> Result<String, DefinitionError> {
+    validate_alone(draft)?;
+    definition_text(draft)
+}
+
+/// Validation of a definition that already exists, against the embedded official systems only.
+fn validate_alone(draft: &CustomSystemDraft) -> Result<(), DefinitionError> {
+    let ctx = Context::of(&Catalog::official());
+    validate_id(draft, &ctx, false)?;
+    validate_fields(draft, &ctx)
+}
+
+/// The file of a definition already validated: the only writer of the format. Refuses what no reader would take back.
+fn definition_text(draft: &CustomSystemDraft) -> Result<String, DefinitionError> {
     let raw = RawDefinition {
         format: if draft.is_disc() {
             CUSTOM_DISC_FORMAT
@@ -914,7 +926,33 @@ fn write_custom_inner(
             created_unix: draft.origin.created_unix,
         },
     };
-    let text = toml::to_string(&raw).map_err(|e| invalid(dir, &e.to_string()))?;
+    let text = toml::to_string(&raw).map_err(syntax)?;
+    if text.len() as u64 > MAX_DEFINITION_SIZE {
+        return Err(DefinitionError::TooLarge);
+    }
+    Ok(text)
+}
+
+/// Validates, then writes `<dir>/<id>.toml` atomically (a temporary file of the same folder, synced, renamed). A
+/// definition the catalog already has is replaced (an edit); a new one never overwrites an existing file, even one
+/// the catalog could not read. Text shown to the user (`info_name`, `created_by`) is cleaned of control and
+/// bidirectional characters.
+pub fn write_custom(
+    dir: &Path,
+    draft: &CustomSystemDraft,
+    catalog: &Catalog,
+) -> Result<PathBuf, LibraryError> {
+    write_custom_inner(dir, draft, catalog).map_err(|e| e.relative_to(dir))
+}
+
+fn write_custom_inner(
+    dir: &Path,
+    draft: &CustomSystemDraft,
+    catalog: &Catalog,
+) -> Result<PathBuf, LibraryError> {
+    let creating = catalog.custom(&draft.id).is_none();
+    validate_custom(draft, catalog, creating).map_err(LibraryError::Definition)?;
+    let text = definition_text(draft).map_err(LibraryError::Definition)?;
     if creating && crate::catalog::definition_count(dir) >= MAX_DEFINITION_FILES {
         return Err(LibraryError::Definition(
             DefinitionError::TooManyDefinitions,
