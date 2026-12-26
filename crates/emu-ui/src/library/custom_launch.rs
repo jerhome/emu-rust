@@ -10,18 +10,17 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use egui::{Key, ProgressBar, RichText};
+use egui::{Key, ProgressBar, RichText, ScrollArea};
 use emu_assets::cores::CoreId;
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{Catalog, CustomSystemDraft, SystemInfo, TidyOptions, open_switch, write_custom};
-use emu_runtime::{ContentSpec, DryRunRequest};
+use emu_runtime::{ContentSpec, DryRunRequest, LibretroError, MultiDisc, RuntimeError};
 
 use super::custom_systems::switch_refusal;
 use super::{
     Dialog, Focus, LaunchRequest, Level, LibraryEvent, LibraryUi, disc_text, notify, text,
 };
-use crate::GameContent;
-use crate::content::content_spec;
+use crate::content::{DiscChange, content_spec, disc_change, spec_naming_the_game};
 use crate::cores_ui::{self, CustomLaunchState, CustomStep, custom_launch_steps};
 use crate::crash_guard::CrashNotice;
 use crate::dry_run::{
@@ -32,6 +31,7 @@ use crate::dry_run_log::{DryRunKey, DryRunLog, core_sha256};
 use crate::lang::{self, Message, Tr};
 use crate::launch_firmware::{GameFacts, is_added_disc_machine, launch_variables};
 use crate::ui::tabs::CoresTab;
+use crate::{GameContent, UiError};
 
 /// What a dry run came to.
 #[derive(Debug)]
@@ -92,6 +92,12 @@ pub(super) enum CustomDialog {
     },
     /// « Contenu non vérifié » (the core is not in `cores.toml`).
     Accept { request: LaunchRequest },
+    /// The core changes no disc during the game: which one to start.
+    /// `cleared`: every other question was already answered.
+    Disc {
+        request: LaunchRequest,
+        cleared: bool,
+    },
     /// « Système non testé »: `tried` is the key of the dry run, or why the game cannot be tried.
     Untested {
         request: LaunchRequest,
@@ -112,6 +118,14 @@ fn custom_system(key: &str) -> Option<&'static SystemInfo> {
         .iter()
         .find(|s| s.core_key() == key)
         .filter(|s| s.is_custom())
+}
+
+/// The discs of a game given to the core as a set, in order; empty for any other content.
+fn discs(request: &LaunchRequest) -> &[PathBuf] {
+    match &request.spec {
+        Some(ContentSpec::Media { set, .. }) => &set.images,
+        _ => &[],
+    }
 }
 
 /// The folder of one try, removed with the value.
@@ -289,6 +303,16 @@ impl LibraryUi {
             works_for_me,
             dry_run_passed: !works_for_me && self.dry_run_passed(&request, &tried),
         };
+        // Before the warning, which is about what is going to be tried. A disc already chosen is alone in its set.
+        let choose = state.content_accepted
+            && is_added_disc_machine(system)
+            && discs(&request).len() > 1
+            && disc_change(&prefs, &request.core, info.as_ref()) == DiscChange::AskAtLaunch;
+        if choose {
+            let cleared = false;
+            self.open_dialog(Dialog::Custom(CustomDialog::Disc { request, cleared }));
+            return None;
+        }
         for step in custom_launch_steps(system, &request.core, &state) {
             match step {
                 CustomStep::AcceptContent => {
@@ -386,7 +410,9 @@ impl LibraryUi {
             ContentSpec::Media { set, .. } => set.images.first().map_or(first, PathBuf::as_path),
             _ => first,
         };
-        let mut game = self.unregistered_game_options(&request.core, &spec);
+        let naming = spec_naming_the_game(Some(&spec), &request.content);
+        let mut game =
+            self.unregistered_game_options(&request.core, naming.as_ref().unwrap_or(&spec));
         let facts = GameFacts {
             database: Some(system.core_key()),
             region: request.region,
@@ -534,12 +560,110 @@ impl LibraryUi {
         }
     }
 
+    /// « Quel disque lancer ? »: one button for each disc, the first one with the focus.
+    fn disc_dialog(&mut self, ctx: &egui::Context) {
+        let l = lang::of(ctx);
+        let Some(Dialog::Custom(CustomDialog::Disc { request, .. })) = &self.dialog else {
+            return;
+        };
+        let focus = std::mem::take(&mut self.focus_dialog);
+        let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
+        let mut chosen = None;
+        egui::Modal::new(egui::Id::unique("library-disc-choice")).show(ctx, |ui| {
+            ui.set_max_width(560.0);
+            ui.heading(disc_text::WHICH_DISC.get(l));
+            ui.label(&request.title);
+            ui.label(disc_text::NO_DISC_CHANGE.get(l));
+            ui.add_space(8.0);
+            ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                for (i, disc) in discs(request).iter().enumerate() {
+                    let file = disc.file_name().unwrap_or_default().to_string_lossy();
+                    let button = ui.button(disc_text::disc(l, i + 1, &file));
+                    if focus && i == 0 {
+                        button.request_focus();
+                    }
+                    if button.gained_focus() {
+                        button.scroll_to_me(None);
+                    }
+                    if button.clicked() {
+                        chosen = Some(i);
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            cancel |= ui.button(text::LAUNCH_CANCEL.get(l)).clicked();
+        });
+        if cancel {
+            self.resolve_custom(Pick::Cancel, ctx);
+        } else if let Some(i) = chosen
+            && let Some(Dialog::Custom(CustomDialog::Disc { request, cleared })) =
+                self.dialog.take()
+        {
+            self.focus = Some(Focus::Grid);
+            self.start_with_disc(request, cleared, i);
+        }
+    }
+
+    /// The launch goes on with the disc `index` alone.
+    fn start_with_disc(&mut self, mut request: LaunchRequest, cleared: bool, index: usize) {
+        if let Some(ContentSpec::Media { set, .. }) = &mut request.spec
+            && let Some(disc) = set.images.get(index).cloned()
+        {
+            set.images = vec![disc];
+        }
+        if cleared {
+            self.clear_and_launch(request);
+        } else {
+            self.events.push(LibraryEvent::Launch(Box::new(request)));
+        }
+    }
+
+    /// The launch of `request` failed with `error`. `true`: the core does not take the discs its `.info` announces, and
+    /// which one to start is asked for instead of showing the error; the core stays marked in use.
+    pub(super) fn ask_disc_after(&mut self, request: &LaunchRequest, error: &UiError) -> bool {
+        let refused = matches!(
+            error,
+            UiError::Runtime(
+                RuntimeError::NoDiskControl
+                    | RuntimeError::InvalidMediaSet(_)
+                    | RuntimeError::Libretro(
+                        LibretroError::DiskControlUnsupported | LibretroError::DiskControlFailed(_)
+                    )
+            )
+        );
+        let system = request.system.as_deref().and_then(custom_system);
+        let one_after_the_other = matches!(
+            &request.spec,
+            Some(ContentSpec::Media { rules, .. }) if rules.multi_disc == MultiDisc::DiskControl
+        );
+        if !refused
+            || !one_after_the_other
+            || discs(request).len() < 2
+            || !system.is_some_and(is_added_disc_machine)
+        {
+            return false;
+        }
+        tracing::warn!(
+            "\"{}\": {} does not take several discs ({error}), one has to be chosen",
+            request.title,
+            request.core
+        );
+        self.open_dialog(Dialog::Custom(CustomDialog::Disc {
+            request: request.clone(),
+            cleared: true,
+        }));
+        true
+    }
+
     /// Dialogs of [`CustomDialog`]. The safe choice has the focus: the try, « Changer de core », « Annuler ».
     pub(super) fn custom_dialog(&mut self, ctx: &egui::Context) {
         let l = lang::of(ctx);
         let Some(Dialog::Custom(dialog)) = &self.dialog else {
             return;
         };
+        if matches!(dialog, CustomDialog::Disc { .. }) {
+            return self.disc_dialog(ctx);
+        }
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let focus = std::mem::take(&mut self.focus_dialog);
         let mut pick = escape.then_some(Pick::Cancel);
@@ -555,6 +679,7 @@ impl LibraryUi {
                         text::FIRMWARE_NOTE.get(l)
                     ),
                 ),
+                CustomDialog::Disc { .. } => (disc_text::WHICH_DISC.get(l), String::new()),
                 CustomDialog::Accept { request } => (
                     text::CUSTOM_ACCEPT_TITLE.get(l),
                     text::custom_accept_body(l, request.core.as_str()),
@@ -601,6 +726,7 @@ impl LibraryUi {
                         Some(disc_text::STOP_WARNING.get(l)),
                         text::LAUNCH_CANCEL.get(l),
                     ),
+                    CustomDialog::Disc { .. } => (None, None, text::LAUNCH_CANCEL.get(l)),
                     CustomDialog::Accept { .. } => (
                         Some(text::CUSTOM_ACCEPT_YES.get(l)),
                         None,
@@ -683,6 +809,9 @@ impl LibraryUi {
                     .set_content_accepted(self.config.custom_systems.content_accepted.clone());
                 self.events.push(LibraryEvent::Launch(Box::new(request)));
             }
+            (CustomDialog::Disc { request, cleared }, Pick::Primary) => {
+                self.start_with_disc(request, cleared, 0);
+            }
             (CustomDialog::Untested { request, tried }, Pick::Primary) => match tried {
                 Ok(key) => self.start_try(request, key, ctx),
                 Err(why) => {
@@ -714,7 +843,12 @@ impl LibraryUi {
             (CustomDialog::Crash { untested: true, .. }, Pick::Primary) => self.change_core(),
             (CustomDialog::Crash { .. }, _) => {}
             // « Annuler »: the launch stops, the core marked in use is released.
-            (CustomDialog::Accept { .. } | CustomDialog::Untested { .. }, _)
+            (
+                CustomDialog::Accept { .. }
+                | CustomDialog::Disc { .. }
+                | CustomDialog::Untested { .. },
+                _,
+            )
             | (CustomDialog::Failed { .. } | CustomDialog::NoBios { .. }, Pick::Cancel) => {
                 self.release_core()
             }

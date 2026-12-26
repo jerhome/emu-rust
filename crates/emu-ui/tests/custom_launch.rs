@@ -217,6 +217,17 @@ impl Machine {
         path
     }
 
+    /// The `.info` of the core lists one more extension.
+    #[cfg(unix)]
+    fn core_reads(&self, extension: &str) {
+        let info = self.dirs.cores.join("info");
+        let info = info.join(format!("{}_libretro.info", self.core));
+        let text = std::fs::read_to_string(&info).unwrap();
+        let more = text.replace("chd|iso", &format!("chd|{extension}|iso"));
+        assert_ne!(more, text);
+        std::fs::write(info, more).unwrap();
+    }
+
     fn bios(&self, file: &str) {
         std::fs::write(self.dirs.system.join(file), b"of an unknown version").unwrap();
     }
@@ -510,6 +521,56 @@ fn a_missing_bios_then_the_core_then_the_machine_are_asked_about_in_that_order()
     assert_eq!(h.dialog(), DialogKind::Untested { can_try: true });
 }
 
+/// The disc comes after the questions about the BIOS and the core, before what is tried; none of them comes twice.
+#[cfg(unix)]
+#[test]
+fn the_disc_is_asked_for_after_the_bios_and_the_core_and_before_the_try() {
+    let _guard = lock();
+    let m = pc_engine_cd();
+    m.cd("Game (Disc 1)");
+    let second = m.cd("Game (Disc 2)");
+    let mut h = LibraryHarness::open(m.dirs.clone(), Config::default());
+    h.scan(WAIT);
+    let copy = m.dirs.root.join("asked.toml");
+    h.set_dry_run_command(recording(&copy));
+    play(&mut h);
+    assert!(shown(&h).contains(STOP_WARNING));
+    assert!(h.answer(Answer::Primary).is_empty());
+    assert_eq!(h.dialog(), DialogKind::Accept);
+    assert!(h.answer(Answer::Primary).is_empty());
+    // The first frame of a window only measures it.
+    h.frame();
+    h.frame();
+    assert!(shown(&h).contains(WHICH_DISC), "{}", shown(&h));
+    h.key(Key::ArrowDown);
+    assert!(h.key(Key::Enter).is_empty());
+    assert_eq!(h.dialog(), DialogKind::Untested { can_try: true });
+    assert!(h.answer(Answer::Primary).is_empty());
+    assert_eq!(h.wait_try(WAIT).len(), 1);
+    assert_eq!(asked(&copy).0, second);
+}
+
+/// Several archives are not grouped: each CD stays a game, and no disc is asked for.
+#[test]
+fn the_discs_of_a_game_in_archives_stay_separate_games() {
+    use std::io::Write as _;
+
+    let _guard = lock();
+    let m = pc_engine_cd();
+    for n in [1, 2] {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let sheet = b"FILE \"disc.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n";
+        for (name, bytes) in [("disc.cue", &sheet[..]), ("disc.bin", &[7; 4704])] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        let bytes = zip.finish().unwrap().into_inner();
+        m.put(&format!("Game (Disc {n}).zip"), &bytes);
+    }
+    assert_eq!(m.open().games().len(), 2);
+}
+
 #[test]
 fn the_library_shows_the_missing_bios_of_a_cd_only_when_there_is_none() {
     let _guard = lock();
@@ -647,6 +708,7 @@ fn a_cd_larger_than_what_is_copied_is_tried() {
 fn a_game_on_two_cds_is_tried_with_the_first_one() {
     let _guard = lock();
     let m = pc_engine_cd();
+    m.core_reads("m3u");
     let first = m.cd("Game (Disc 1)");
     m.cd("Game (Disc 2)");
     m.bios("syscard3.pce");
@@ -656,6 +718,55 @@ fn a_game_on_two_cds_is_tried_with_the_first_one() {
     assert_eq!(content, first);
     assert_eq!(launched.len(), 1, "{launched:?}");
     assert_eq!(play(&mut h).len(), 1);
+}
+
+#[cfg(unix)]
+const WHICH_DISC: &str = "Quel disque lancer ?";
+
+/// The core changes no disc: the player says which one first, and the try and the game are about that one.
+#[cfg(unix)]
+#[test]
+fn a_core_that_changes_no_disc_asks_which_one_to_start() {
+    let _guard = lock();
+    let m = pc_engine_cd();
+    let first = m.cd("Game (Disc 1)");
+    let second = m.cd("Game (Disc 2)");
+    m.bios("syscard3.pce");
+    let mut h = m.open();
+    let copy = m.dirs.root.join("asked.toml");
+    h.set_dry_run_command(recording(&copy));
+    assert_eq!(h.games(), ["Game"]);
+
+    play(&mut h);
+    let text = shown(&h);
+    assert!(text.contains(WHICH_DISC), "{text}");
+    assert!(text.contains("Disque 1 : Game (Disc 1).cue"), "{text}");
+    assert!(text.contains("Disque 2 : Game (Disc 2).cue"), "{text}");
+    // Échap: nothing starts.
+    h.key(Key::Escape);
+    h.frame();
+    assert_eq!(h.dialog(), DialogKind::None);
+
+    // The first disc has the focus.
+    play(&mut h);
+    h.key(Key::Enter);
+    assert_eq!(h.dialog(), DialogKind::Untested { can_try: true });
+    h.answer(Answer::Cancel);
+
+    play(&mut h);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(h.dialog(), DialogKind::Untested { can_try: true });
+    h.answer(Answer::Primary);
+    assert_eq!(h.wait_try(WAIT).len(), 1);
+    assert_eq!(asked(&copy).0, second);
+
+    // The game is known to run: only the disc is asked for.
+    assert!(play(&mut h).is_empty());
+    assert!(shown(&h).contains(WHICH_DISC));
+    assert_eq!(h.key(Key::Enter).len(), 1);
+    assert_eq!(h.dialog(), DialogKind::None);
+    assert!(first.is_file());
 }
 
 /// The model set for the Amiga does not start the CDs of the CD32; the one of the game does.
@@ -695,6 +806,52 @@ fn a_cd32_is_tried_with_the_options_of_its_launch() {
     std::fs::remove_file(m.dirs.cache_dir().join("dry-runs.toml")).unwrap();
     let ((_, options), _) = tried(&m, &mut m.open_with(config));
     assert_eq!(value(&options, "puae_model").as_deref(), Some("A1200"));
+}
+
+/// The options of the game are those of all its discs, even when another game took its name first.
+#[cfg(unix)]
+#[test]
+fn a_disc_chosen_is_tried_with_the_options_of_the_game() {
+    const CORE: &str = "mednafen_pce_fast";
+    let _guard = lock();
+    let m = pc_engine_cd();
+    let first = m.cd("Game (Disc 1)");
+    let second = m.cd("Game (Disc 2)");
+    m.bios("syscard3.pce");
+    let other = m.dirs.root.join("Game.cue");
+    std::fs::write(&other, b"another game").unwrap();
+    let (saves, states) = (m.dirs.saves.join(CORE), m.dirs.states.join(CORE));
+    let own = m.dirs.game_options.join(CORE);
+    std::fs::create_dir_all(&own).unwrap();
+    for (disc, name, speed) in [(&other, "Game", "1"), (&first, "Game (2)", "4")] {
+        let spec = emu_runtime::ContentSpec::Media {
+            set: emu_runtime::MediaSet {
+                name: "Game".into(),
+                images: vec![disc.clone()],
+                playlist: None,
+                launch: None,
+            },
+            rules: emu_runtime::MediaRules::new(emu_runtime::MediaPolicy::Direct),
+        };
+        let request = emu_runtime::identity_request_for(&spec, &saves, &states);
+        let identity = emu_runtime::resolve_game_identity(&request).unwrap();
+        assert_eq!(identity.save_name, name);
+        let text = format!("[core_options]\npce_fast_cdspeed = \"{speed}\"\n");
+        std::fs::write(own.join(format!("{name}.toml")), text).unwrap();
+    }
+
+    let mut h = m.open();
+    let copy = m.dirs.root.join("asked.toml");
+    h.set_dry_run_command(recording(&copy));
+    play(&mut h);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    h.answer(Answer::Primary);
+    assert_eq!(h.wait_try(WAIT).len(), 1);
+    let (file, options) = asked(&copy);
+    assert_eq!(file, second);
+    let speed = ("pce_fast_cdspeed".to_owned(), "4".to_owned());
+    assert!(options.contains(&speed), "{options:?}");
 }
 
 #[cfg(unix)]
