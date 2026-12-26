@@ -4,15 +4,16 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-26 — 8.3.0-rc.1 (#24, #29, #30), fusionnée dans `main`
+## État au 2026-12-26 — 8.3.0-rc.1 (#24, #29, #30), pré-release publiée
 
 - **8.2.0 publiée** le 2026-12-26 (`cae490c`). **8.3** : branche `wip-8.3`, worktree `../emu-rust-wt83`.
 - **#29, jaquettes** : terminé, fermé par la fusion.
 - **#30, écrans** : lots 0 à 3 faits et relus : onglets des Réglages et des Cores, volet du bas repliable, menu
   « Ordinateurs », fenêtre Infos. Contrat : `docs/design/v8.3-ecrans.md` ; ADR 0016 amendée (accord de l'utilisateur).
-- **Accord de l'utilisateur** le 2026-12-26, captures vues : fusion dans `main` et tag `v8.3.0-rc.1` (posé quand la CI de
-  `main` est verte). **La version finale demande un nouvel accord**, après l'essai réel.
+- **Accord de l'utilisateur** le 2026-12-26, captures vues : fusion dans `main` et tag `v8.3.0-rc.1`, faits
+  (`67d6590`), paquets et empreintes contrôlés. **La version finale demande un nouvel accord**, après l'essai réel.
 - **Essai réel** : `docs/guide-essai-8.3.md`, 8.2 et 8.3 ensemble ; correctifs en 8.3.1.
+  Fiche à remplir par l'utilisateur (lecture seule pour Claude) : <https://claude.ai/artifact/Eupz7HBVuWNz41aESnMozs>.
 - **Limites connues** (CHANGELOG) : colonne des systèmes et pied de page hors d'atteinte de la croix depuis la grille ;
   apprentissage de manette non enregistré perdu en quittant les Réglages ; CD `.bin`, `.img` et `.ccd` qui avertissent
   encore pour les disquettes.
