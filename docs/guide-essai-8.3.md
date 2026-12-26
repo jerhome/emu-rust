@@ -72,5 +72,6 @@ autre chose, notez le texte réel.
 
 ## Après l'essai
 
-Notez dans votre retour les étapes en échec avec le texte exact et, si possible, le contenu du « Journal ». La 8.3 garde
-la même bibliothèque : vous pouvez revenir à la 8.1.1 sans restaurer la copie.
+Notez dans votre retour les étapes en échec avec le texte exact et, si possible, le contenu du « Journal » : relisez-le
+avant de le partager, il peut contenir un chemin complet avec votre nom d'utilisateur. La 8.3 garde la même
+bibliothèque : vous pouvez revenir à la 8.1.1 sans restaurer la copie.

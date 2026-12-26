@@ -2,7 +2,7 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.3.0-rc.1] - Non publié
+## [8.3.0-rc.1] - 2026-12-26
 
 Confort au quotidien (#24) : jaquettes (#29) et écrans (#30). La base de la bibliothèque reste au schéma v8 (aucune
 migration).
@@ -47,6 +47,8 @@ migration).
 - À la manette, la colonne des systèmes et les boutons du pied de page ne s'atteignent pas depuis la grille.
 - Quitter les Réglages perd un apprentissage de manette non enregistré.
 - Un jeu en plusieurs CD `.bin`, `.img` ou `.ccd` avertit encore pour les disquettes.
+- Quelques lignes techniques du Journal (préparation d'un jeu, disquettes) contiennent encore un chemin complet : à relire
+  avant de le partager.
 
 ## [8.2.0] - 2026-12-26
 
