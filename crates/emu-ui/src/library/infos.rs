@@ -276,6 +276,8 @@ impl LibraryUi {
         if close || open.is_some() {
             self.dialog = None;
             self.focus = Some(Focus::Grid);
+            // A game may wait for the end of this window.
+            ctx.request_repaint();
         }
         if let Some(folder) = open {
             self.open_folder(folder);

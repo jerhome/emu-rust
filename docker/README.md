@@ -127,7 +127,7 @@ ce cache se supprime sans perte (Réglages > Stockage > Vider le cache DOS). Le 
 modifications d'un jeu zip vont dans `/data/saves/dosbox_pure/<jeu>.pure.zip`.
 
 **Musique MIDI** : facultative. Le SoundFont libre **GeneralUser GS 2.0.3** (32 Mo, « GeneralUser GS License v2.0 ») est
-téléchargé **uniquement sur votre action** (Réglages DOS > MIDI, ou écran Cores, onglet BIOS ; HTTPS depuis `raw.githubusercontent.com`,
+téléchargé **uniquement sur votre action** (écran Cores, onglet BIOS ; HTTPS depuis `raw.githubusercontent.com`,
 URL épinglée au commit `684543d` de `mrbumpy409/GeneralUser-GS`, SHA-256 vérifié) dans `/data/system/GeneralUser-GS.sf2`.
 Il n'est jamais dans l'image. MT-32 / CM-32L : ROM Roland commerciales, jamais téléchargées ; importez les vôtres
 (`/data/system/MT32_CONTROL.ROM`, `MT32_PCM.ROM`, ...). Le DAT `DOS.dat` (libretro-database, CC-BY-SA-4.0) est téléchargé

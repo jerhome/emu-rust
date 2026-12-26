@@ -1461,6 +1461,10 @@ impl LibraryUi {
 
     /// An install requested by a launch dialog finished: relaunch that game (success) or forget it.
     fn relaunch_after_install(&mut self) {
+        // The player reads « Infos »: the end of the install waits, and the game starts when the window closes.
+        if matches!(self.dialog, Some(Dialog::Infos(_))) {
+            return;
+        }
         for (core, ok) in self.cores.take_completed() {
             let Some((wanted, game_id)) = self.awaiting_core.clone() else {
                 continue;

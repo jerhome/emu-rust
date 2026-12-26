@@ -836,3 +836,80 @@ fn the_messages_of_an_opened_folder_are_true_for_any_folder() {
         assert!(matches!(h.ui.dialog, Some(Dialog::FolderPath { .. })));
     }
 }
+
+/// A game waits for its core, and the player reads `window` of another game when the install ends.
+fn install_ends_under(window: fn(&mut Harness), ok: bool) -> (Harness, GameId) {
+    let mut h = harness(false);
+    settled(&mut h);
+    let game = h.ui.selected_game().unwrap().id;
+    let core = CoreId::new("other").unwrap();
+    h.ui.awaiting_core = Some((core.clone(), game));
+    h.key(Key::ArrowRight);
+    window(&mut h);
+    settled(&mut h);
+    h.ui.cores.push_completed(core, ok);
+    settled(&mut h);
+    (h, game)
+}
+
+/// Here no core is installed: a launch asks to install one.
+fn asked_for(h: &Harness) -> Option<GameId> {
+    match &h.ui.dialog {
+        Some(Dialog::Install { game_id, .. }) => Some(*game_id),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_game_whose_core_is_ready_starts_when_the_window_closes() {
+    for nav in [NavKey::Back, NavKey::Activate] {
+        for by in DEVICES {
+            let (mut h, game) = install_ends_under(|h| h.ui.open_infos(), true);
+            assert!(matches!(h.ui.dialog, Some(Dialog::Infos(_))), "still read");
+            press(&mut h, by, nav);
+            h.frame(Vec::new());
+            assert_eq!(asked_for(&h), Some(game), "{by:?} {nav:?}");
+            // Once.
+            h.ui.dialog = None;
+            settled(&mut h);
+            assert!(h.ui.dialog.is_none());
+        }
+    }
+}
+
+#[test]
+fn nothing_starts_after_the_window_when_the_wait_is_over() {
+    // The install failed.
+    let (mut h, _) = install_ends_under(|h| h.ui.open_infos(), false);
+    press(&mut h, By::Pad, NavKey::Back);
+    settled(&mut h);
+    assert!(h.ui.dialog.is_none());
+    assert!(h.ui.awaiting_core.is_none());
+
+    // Another game was started.
+    let (mut h, _) = install_ends_under(|h| h.ui.open_infos(), true);
+    let other = h.ui.selected_game().unwrap().clone();
+    h.ui.game_started(&LaunchRequest {
+        game: Some(other.id),
+        title: other.title,
+        core: CoreId::new("gambatte").unwrap(),
+        core_path: PathBuf::from("core"),
+        content: GameContent::Files(vec![other.path]),
+        computer: false,
+        warnings: Vec::new(),
+        system: None,
+        region: None,
+        spec: None,
+    });
+    press(&mut h, By::Pad, NavKey::Back);
+    settled(&mut h);
+    assert!(h.ui.dialog.is_none());
+
+    // Under any other window, the game is forgotten, as before.
+    let notice = |h: &mut Harness| h.ui.open_dialog(Dialog::Notice(Message::same("a window")));
+    let (mut h, _) = install_ends_under(notice, true);
+    assert!(h.ui.awaiting_core.is_none());
+    press(&mut h, By::Pad, NavKey::Back);
+    settled(&mut h);
+    assert!(h.ui.dialog.is_none());
+}
