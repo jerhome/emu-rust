@@ -5,6 +5,7 @@ use std::fs;
 use emu_assets::cores::{CoreChoice, CoreId, Platform};
 
 use super::*;
+use crate::lang::Lang;
 
 fn id(s: &str) -> CoreId {
     CoreId::new(s).unwrap()
@@ -60,7 +61,13 @@ fn altered_core_is_never_loaded() {
     let LaunchCheck::Failed(CoreError::Tampered { .. }) = &check else {
         panic!("{check:?}");
     };
-    assert!(check.blocking_message().unwrap().contains("Réinstaller"));
+    assert!(
+        check
+            .blocking_message()
+            .unwrap()
+            .shown(crate::lang::Lang::Fr)
+            .contains("Réinstaller")
+    );
     // Not held in use: the user may reinstall it.
     assert!(manager.remove(&id("gambatte")).is_ok());
 }
@@ -115,7 +122,13 @@ fn plan_launch_picks_installed_proposes_or_gives_up() {
         GameNeeds::default(),
     );
     assert!(matches!(check, LaunchCheck::NoCore));
-    assert!(check.blocking_message().unwrap().contains("Aucun core"));
+    assert!(
+        check
+            .blocking_message()
+            .unwrap()
+            .shown(crate::lang::Lang::Fr)
+            .contains("Aucun core")
+    );
     // Game Boy: gambatte is installed but altered → refused, never silently replaced by another core.
     let check = plan_launch(
         manager,
@@ -380,7 +393,11 @@ fn remove_and_pin_run_in_jobs() {
     cores.manager().unwrap().set_in_use(Some(id("gambatte")));
     cores.apply(RowAction::Remove(id("gambatte")), &ctx);
     settle(&ctx, &mut cores);
-    assert!(cores.errors[&id("gambatte")].contains("utilisation"));
+    assert!(
+        cores.errors[&id("gambatte")]
+            .shown(crate::lang::Lang::Fr)
+            .contains("utilisation")
+    );
 }
 
 #[test]
@@ -402,7 +419,11 @@ fn rollback_of_altered_core_offers_reinstall() {
     cores.apply(RowAction::Rollback(id("gambatte")), &ctx);
     settle(&ctx, &mut cores);
     assert!(cores.offer_reinstall.contains(&id("gambatte")));
-    assert!(cores.errors[&id("gambatte")].contains("Réinstaller"));
+    assert!(
+        cores.errors[&id("gambatte")]
+            .shown(crate::lang::Lang::Fr)
+            .contains("Réinstaller")
+    );
     // The row renders with the button; starting an install clears the offer.
     let _ = pass(&ctx, &mut cores);
     cores.apply(RowAction::Install(id("gambatte")), &ctx);
@@ -482,4 +503,124 @@ fn core_choice_lists_single_core_systems_too() {
         .expect("3DO listed");
     assert_eq!(three_do.1, [id("opera")]);
     assert!(systems.iter().any(|(_, c)| c.len() > 1), "choices kept");
+}
+
+/// Everything the screen shows in `lang`, one text per line.
+fn drawn(ui: &mut CoresUi, lang: Lang) -> String {
+    fn collect(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.push_str(t.galley.text());
+                out.push('\n');
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    lang::set(&ctx, lang);
+    let mut texts = String::new();
+    // The first frame of a window only measures it.
+    for _ in 0..2 {
+        texts.clear();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 4000.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(raw, |root| {
+            ui.show(root);
+        });
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .for_each(|s| collect(&s.shape, &mut texts));
+    }
+    texts
+}
+
+#[test]
+fn a_useless_line_of_the_preferred_cores_is_shown_in_the_language() {
+    let Some((_tmp, dirs)) = fixture() else {
+        return;
+    };
+    let mut config = Config::default();
+    let preferred = &mut config.cores.preferred;
+    preferred.insert("gb".into(), "sameboy".into());
+    preferred.insert("nope".into(), "mgba".into());
+    preferred.insert("snes".into(), "../evil".into());
+    let mut cores = CoresUi::open(&dirs, &config);
+    for (lang, system, core) in [
+        (
+            Lang::Fr,
+            "système inconnu « nope »",
+            "core invalide « ../evil » pour « snes »",
+        ),
+        (
+            Lang::En,
+            "unknown system \"nope\"",
+            "invalid core name \"../evil\" for \"snes\"",
+        ),
+    ] {
+        let texts = drawn(&mut cores, lang);
+        assert!(texts.contains(system) && texts.contains(core), "{texts}");
+        assert_eq!(texts.matches("[cores.preferred]").count(), 2, "{texts}");
+    }
+    // Corrected in the settings: said no more.
+    cores.set_preferences(&Config::default().cores);
+    assert!(!drawn(&mut cores, Lang::Fr).contains("[cores.preferred]"));
+}
+
+#[test]
+fn the_states_of_a_bios_have_both_languages() {
+    let label = emu_assets::LocalizedText::same("X");
+    let states = [
+        (FirmwareState::Ok, "présent", "present"),
+        (FirmwareState::Missing, "manquant", "missing"),
+        (
+            FirmwareState::Unverified,
+            "présent (non vérifiable)",
+            "present (cannot be verified)",
+        ),
+        (
+            FirmwareState::Unreadable("denied".into()),
+            "illisible : denied",
+            "unreadable: denied",
+        ),
+        (
+            FirmwareState::Free {
+                label: label.clone(),
+            },
+            "BIOS libre installé (X)",
+            "free BIOS installed (X)",
+        ),
+        (
+            FirmwareState::CoreFallback {
+                label: label.clone(),
+            },
+            "absent : X utilisé à la place (original recommandé)",
+            "missing: X used instead (original recommended)",
+        ),
+        (
+            FirmwareState::Builtin { label },
+            "intégré au core (X)",
+            "built into the core (X)",
+        ),
+    ];
+    for (state, fr, en) in states {
+        assert_eq!(text::firmware_state(Lang::Fr, &state), fr);
+        assert_eq!(text::firmware_state(Lang::En, &state), en);
+    }
+    let wrong = FirmwareState::WrongHash { md5: [0xab; 16] };
+    let hex = "ab".repeat(16);
+    assert_eq!(
+        text::required_problem(Lang::Fr, "a.rom", &wrong),
+        format!("a.rom : hash incorrect (md5 {hex})")
+    );
+    assert_eq!(
+        text::required_problem(Lang::En, "a.rom", &wrong),
+        format!("a.rom: wrong hash (md5 {hex})")
+    );
 }

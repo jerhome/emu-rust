@@ -9,6 +9,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::keyboard::PadStyle;
+use crate::lang::{Lang, Message};
 use emu_runtime::{InputDescriptor, JoypadButton, MAX_INPUT_DESCRIPTORS};
 use serde::{Deserialize, Serialize};
 
@@ -166,7 +167,7 @@ pub(crate) struct KeyRow {
 
 /// The rows of the control screen, in display order: the buttons the core named first (pad order), then the others.
 /// With no name at all every row is « used » and the order is the pad's own.
-pub(crate) fn key_rows(style: PadStyle, names: &[(JoypadButton, String)]) -> Vec<KeyRow> {
+pub(crate) fn key_rows(l: Lang, style: PadStyle, names: &[(JoypadButton, String)]) -> Vec<KeyRow> {
     let rows: Vec<KeyRow> = style
         .buttons()
         .iter()
@@ -174,7 +175,7 @@ pub(crate) fn key_rows(style: PadStyle, names: &[(JoypadButton, String)]) -> Vec
             let name = name_of(names, button);
             KeyRow {
                 button,
-                label: crate::ui::text::button_with_name(style.button_name(button), name),
+                label: crate::ui::text::button_with_name(style.button_name(l, button), name),
                 used_by_core: names.is_empty() || name.is_some(),
             }
         })
@@ -186,12 +187,14 @@ pub(crate) fn key_rows(style: PadStyle, names: &[(JoypadButton, String)]) -> Vec
 
 /// Journal line for the names of `style`'s pad (cleaned and bounded already; never a path).
 pub(crate) fn names_log_line(style: PadStyle, names: &[(JoypadButton, String)]) -> String {
-    let list = names
-        .iter()
-        .map(|(b, n)| format!("{}={n}", style.button_name(*b)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    crate::ui::text::core_button_names_line(names.len(), &list)
+    let list = Message::new(|l| {
+        names
+            .iter()
+            .map(|(b, n)| format!("{}={n}", style.button_name(l, *b)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+    crate::ui::text::core_button_names_line(names.len(), list.log())
 }
 
 /// The names of the buttons for the game being launched, and the Journal line that reports them. Only a custom
@@ -364,7 +367,7 @@ mod tests {
 
     #[test]
     fn handy_names_come_first_and_the_unused_buttons_follow() {
-        let rows = key_rows(PadStyle::Generic, &handy_names());
+        let rows = key_rows(Lang::Fr, PadStyle::Generic, &handy_names());
         let used = labels(&rows, true);
         assert_eq!(used.len(), 10);
         for expected in [
@@ -389,7 +392,7 @@ mod tests {
 
     #[test]
     fn no_name_at_all_leaves_the_screen_as_it_was() {
-        let rows = key_rows(PadStyle::Generic, &[]);
+        let rows = key_rows(Lang::Fr, PadStyle::Generic, &[]);
         assert!(rows.iter().all(|r| r.used_by_core));
         let order: Vec<JoypadButton> = rows.iter().map(|r| r.button).collect();
         assert_eq!(order, PadStyle::Generic.buttons());
@@ -405,7 +408,7 @@ mod tests {
             d(1, 1, 10, "Autre joueur"),
             d(0, 1, 8, "Doublon"),
         ]);
-        let rows = key_rows(PadStyle::Generic, &names);
+        let rows = key_rows(Lang::Fr, PadStyle::Generic, &names);
         let used = labels(&rows, true);
         assert_eq!(used.len(), 2, "{used:?}");
         assert!(used.contains(&"A") && used.contains(&"B"), "{used:?}");
@@ -418,13 +421,13 @@ mod tests {
     fn the_journal_line_counts_and_lists_the_names_or_says_none() {
         let line = names_log_line(PadStyle::Generic, &handy_names());
         assert!(
-            line.starts_with("noms des boutons reçus du core : 10 ("),
+            line.starts_with("button names from the core: 10 ("),
             "{line}"
         );
         assert!(line.contains("L=Option 1"), "{line}");
         assert_eq!(
             names_log_line(PadStyle::Generic, &[]),
-            "noms des boutons reçus du core : aucun"
+            "button names from the core: none"
         );
     }
 
@@ -437,7 +440,7 @@ mod tests {
         ]);
         assert_eq!(name_of(&names, JoypadButton::X), None);
         assert_eq!(name_of(&names, JoypadButton::L), None);
-        let rows = key_rows(PadStyle::Generic, &names);
+        let rows = key_rows(Lang::Fr, PadStyle::Generic, &names);
         assert!(labels(&rows, false).contains(&"X"), "not named: greyed");
         assert!(labels(&rows, false).contains(&"L"), "not named: greyed");
         assert_eq!(labels(&rows, true), ["A — Tir"]);
@@ -445,7 +448,7 @@ mod tests {
         let blank = vec![(JoypadButton::X, "   ".to_owned())];
         assert_eq!(name_of(&blank, JoypadButton::X), None);
         assert!(
-            key_rows(PadStyle::Generic, &blank)
+            key_rows(Lang::Fr, PadStyle::Generic, &blank)
                 .iter()
                 .all(|r| !r.used_by_core && !r.label.contains('—')),
             "no « X —    »"
@@ -472,15 +475,12 @@ mod tests {
         let line = line.expect("a custom system writes the line");
         assert_eq!(
             line,
-            "noms des boutons reçus du core : 2 (L=Option 1, Start=Pause)"
+            "button names from the core: 2 (L=Option 1, Start=Pause)"
         );
         let (names, line) =
             names_at_launch(true, PadStyle::Generic, &[], dir.path(), "handy", &hidden());
         assert!(names.is_empty());
-        assert_eq!(
-            line.as_deref(),
-            Some("noms des boutons reçus du core : aucun")
-        );
+        assert_eq!(line.as_deref(), Some("button names from the core: none"));
     }
 
     #[test]
@@ -499,7 +499,7 @@ mod tests {
             );
             assert!(names.is_empty(), "{names:?}");
             assert_eq!(line, None);
-            let rows = key_rows(PadStyle::Generic, &names);
+            let rows = key_rows(Lang::Fr, PadStyle::Generic, &names);
             let order: Vec<JoypadButton> = rows.iter().map(|r| r.button).collect();
             assert_eq!(order, PadStyle::Generic.buttons(), "order of before");
             assert!(
@@ -535,7 +535,9 @@ mod tests {
                 .buttons()
                 .iter()
                 .map(|b| {
-                    PadStyle::Generic.button_name(*b).chars().count() + "=, ".len() + MAX_NAME_CHARS
+                    PadStyle::Generic.button_name(Lang::Fr, *b).chars().count()
+                        + "=, ".len()
+                        + MAX_NAME_CHARS
                 })
                 .sum::<usize>();
         assert!(

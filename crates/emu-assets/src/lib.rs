@@ -12,6 +12,7 @@ pub mod http;
 mod image;
 /// Background jobs polled by the UI (ADR 0013).
 pub mod jobs;
+mod localized;
 mod secret;
 
 pub use crate::covers::{
@@ -27,4 +28,5 @@ pub use crate::error::AssetError;
 pub use crate::image::{
     CoverImage, ImageFormat, MAX_COVER_BYTES, MAX_COVER_SIDE, decode_cover, sniff_format,
 };
+pub use crate::localized::LocalizedText;
 pub use crate::secret::Secret;

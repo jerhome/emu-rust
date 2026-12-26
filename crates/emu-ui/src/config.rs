@@ -17,6 +17,7 @@ use crate::config_library::{
     CoresConfig, CoversConfig, CredentialsConfig, LibraryConfig, MIN_ARCHIVE_CACHE_MB,
 };
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile};
+use crate::lang::Lang;
 
 /// Profile used when a core has no profile of its own.
 pub const DEFAULT_PROFILE: &str = "default";
@@ -122,13 +123,13 @@ pub enum ConfigError {
     #[error("{}: {source}", shown_name(path))]
     Io { path: PathBuf, source: io::Error },
     /// Only the parser's message and position: the offending line is never copied (it may hold a secret).
-    #[error("configuration invalide : {0}")]
+    #[error("invalid configuration: {0}")]
     Parse(String),
-    #[error("sérialisation impossible : {0}")]
+    #[error("cannot serialize: {0}")]
     Serialize(String),
-    #[error("{} est invalide : il n'est pas réécrit", shown_name(path))]
+    #[error("{} is invalid: it is not rewritten", shown_name(path))]
     Locked { path: PathBuf },
-    #[error("{} dépasse {MAX_CONFIG_SIZE} octets", shown_name(path))]
+    #[error("{} is larger than {MAX_CONFIG_SIZE} bytes", shown_name(path))]
     TooLarge { path: PathBuf },
 }
 
@@ -334,13 +335,13 @@ pub struct Config {
     locked: bool,
 }
 
-/// `message (ligne L, colonne C)` from a TOML error, without the source excerpt its `Display` includes.
+/// `message (line L, column C)` from a TOML error, without the source excerpt its `Display` includes.
 fn parse_error(text: &str, e: &toml::de::Error) -> ConfigError {
     let position = e.span().map(|span| {
         let before = &text.as_bytes()[..span.start.min(text.len())];
         let line = before.iter().filter(|b| **b == b'\n').count() + 1;
         let column = before.iter().rev().take_while(|b| **b != b'\n').count() + 1;
-        format!(" (ligne {line}, colonne {column})")
+        format!(" (line {line}, column {column})")
     });
     ConfigError::Parse(format!(
         "{}{}",
@@ -361,7 +362,7 @@ fn safe_message(message: &str) -> &str {
         "duplicate field",
     ];
     if SERDE_PREFIXES.iter().any(|p| message.starts_with(p)) {
-        "type invalide"
+        "invalid type"
     } else {
         message
     }
@@ -376,11 +377,11 @@ fn enforce_private(path: &Path, file: &std::fs::File) {
     };
     if meta.permissions().mode() & 0o077 != 0 {
         tracing::warn!(
-            "{} était lisible par d'autres : droits ramenés à 600",
-            path.display()
+            "{} could be read by others: permissions set back to 600",
+            shown_name(path)
         );
         if let Err(e) = file.set_permissions(std::fs::Permissions::from_mode(0o600)) {
-            tracing::warn!("{} : droits non modifiables : {e}", path.display());
+            tracing::warn!("{}: cannot change the permissions: {e}", shown_name(path));
         }
     }
 }
@@ -409,7 +410,7 @@ impl Config {
             });
         }
         let text = String::from_utf8(bytes)
-            .map_err(|_| ConfigError::Parse("le fichier n'est pas en UTF-8".into()))?;
+            .map_err(|_| ConfigError::Parse("the file is not UTF-8".into()))?;
         let mut config: Self = toml::from_str(&text).map_err(|e| parse_error(&text, &e))?;
         config.apply_legacy_aliases();
         config.sanitize();
@@ -438,8 +439,8 @@ impl Config {
     pub fn load_or_default(path: &Path) -> Self {
         Self::load(path).unwrap_or_else(|e| {
             tracing::warn!(
-                "{} ignoré, valeurs par défaut (fichier conservé) : {e}",
-                path.display()
+                "{} ignored, default values used (file kept): {e}",
+                shown_name(path)
             );
             Self {
                 locked: true,
@@ -453,7 +454,7 @@ impl Config {
         let scale = self.video.scale.clamp(MIN_SCALE, MAX_SCALE);
         if scale != self.video.scale {
             tracing::warn!(
-                "video.scale = {} hors de {MIN_SCALE}..={MAX_SCALE} : {scale}",
+                "video.scale = {} outside {MIN_SCALE}..={MAX_SCALE}: {scale}",
                 self.video.scale
             );
             self.video.scale = scale;
@@ -461,14 +462,14 @@ impl Config {
         let latency = self.audio.latency_ms.clamp(MIN_LATENCY_MS, MAX_LATENCY_MS);
         if latency != self.audio.latency_ms {
             tracing::warn!(
-                "audio.latency_ms = {} hors de {MIN_LATENCY_MS}..={MAX_LATENCY_MS} : {latency}",
+                "audio.latency_ms = {} outside {MIN_LATENCY_MS}..={MAX_LATENCY_MS}: {latency}",
                 self.audio.latency_ms
             );
             self.audio.latency_ms = latency;
         }
         let mb = self.library.archive_cache_mb;
         if mb < MIN_ARCHIVE_CACHE_MB {
-            tracing::warn!("library.archive_cache_mb trop bas : {MIN_ARCHIVE_CACHE_MB}");
+            tracing::warn!("library.archive_cache_mb too low: {MIN_ARCHIVE_CACHE_MB}");
             self.library.archive_cache_mb = MIN_ARCHIVE_CACHE_MB;
         }
         let r = self.speed.fast_forward_ratio;
@@ -478,7 +479,7 @@ impl Config {
             emu_runtime::DEFAULT_FAST_FORWARD_RATIO
         };
         if ratio.to_bits() != r.to_bits() {
-            tracing::warn!("speed.fast_forward_ratio = {r} invalide : {ratio}");
+            tracing::warn!("speed.fast_forward_ratio = {r} invalid: {ratio}");
             self.speed.fast_forward_ratio = ratio;
         }
     }
@@ -496,6 +497,11 @@ impl Config {
             path: path.to_path_buf(),
             source,
         })
+    }
+
+    /// Language of the interface: the only source, for the screens as for what is made between two frames.
+    pub fn language(&self) -> Lang {
+        self.ui.language.unwrap_or_default()
     }
 
     pub fn is_locked(&self) -> bool {
@@ -571,7 +577,7 @@ impl From<KeyMap> for KeyMapRepr {
             .filter_map(|(key, port, button)| {
                 let name = key_name(*key);
                 if parse_key(&name) != Some(*key) {
-                    tracing::warn!("touche {name} non sauvegardable, liaison ignorée");
+                    tracing::warn!("key {name} cannot be saved, binding ignored");
                     return None;
                 }
                 Some(BindingRepr {
@@ -592,14 +598,14 @@ impl From<KeyMapRepr> for KeyMap {
             let (Some(key), Some(button)) = (parse_key(&b.key), JoypadButton::from_name(&b.button))
             else {
                 tracing::warn!(
-                    "liaison ignorée : touche « {} », bouton « {} »",
+                    "binding ignored: key \"{}\", button \"{}\"",
                     b.key,
                     b.button
                 );
                 continue;
             };
             if b.port >= MAX_PORTS {
-                tracing::warn!("liaison ignorée : port {} hors limites", b.port);
+                tracing::warn!("binding ignored: port {} out of range", b.port);
                 continue;
             }
             map.bind(key, b.port, button);
@@ -936,7 +942,7 @@ button = "a"
             panic!("parse error expected");
         };
         assert!(!msg.contains("hunter2"), "{msg}");
-        assert!(msg.contains("ligne 3"), "{msg}");
+        assert!(msg.contains("line 3"), "{msg}");
     }
 
     #[test]
@@ -949,7 +955,7 @@ button = "a"
         };
         assert!(!msg.contains("hunter2"), "{msg}");
         assert!(
-            msg.contains("type invalide") && msg.contains("ligne 2"),
+            msg.contains("invalid type") && msg.contains("line 2"),
             "{msg}"
         );
     }

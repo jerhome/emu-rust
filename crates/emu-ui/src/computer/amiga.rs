@@ -156,6 +156,7 @@ pub(crate) fn plan_kickstart(check: &FirmwareCheck, aros_acknowledged: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use emu_assets::LocalizedText;
 
     fn model(path: &str, media: AmigaMedia, m: &str) -> String {
         resolve_amiga_model(Path::new(path), media, m, "A500", "A1200")
@@ -283,7 +284,7 @@ mod tests {
             KickstartPlan::Original
         );
         let fallback = FirmwareState::CoreFallback {
-            label: "AROS".into(),
+            label: LocalizedText::same("AROS"),
         };
         assert_eq!(
             plan_kickstart(&check(fallback.clone()), false),

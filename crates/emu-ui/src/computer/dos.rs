@@ -14,10 +14,14 @@ use emu_runtime::{
 };
 
 use crate::content::{GameContent, content_spec};
+use crate::lang::Message;
 use crate::ui::text;
 
 /// Option of dosbox_pure listing the MIDI devices found in `system/` (SoundFont, MT-32).
 pub(crate) const MIDI_OPTION: &str = "dosbox_pure_midi";
+/// Error of [`clear_cache`].
+pub(crate) const CACHE_LINK: &str =
+    "the from-7z folder of the cache is a link or a file: nothing was deleted in it";
 /// Free SoundFont of the catalogue (`free_bios.toml`), installed on request only.
 pub(crate) const SOUNDFONT_FILE: &str = "GeneralUser-GS.sf2";
 
@@ -59,7 +63,7 @@ pub(crate) fn plan_dos_launch(
     prefs: &CorePreferences,
     core: &CoreId,
     start: Option<&str>,
-) -> Result<ContentSpec, String> {
+) -> Result<ContentSpec, Message> {
     let computer = emu_library::system(&game.system)
         .is_some_and(|s| s.kind == emu_library::SystemKind::Computer);
     spec_for_content(&game_content(game, computer, start), prefs, core)
@@ -70,7 +74,7 @@ pub(crate) fn spec_for_content(
     content: &GameContent,
     prefs: &CorePreferences,
     core: &CoreId,
-) -> Result<ContentSpec, String> {
+) -> Result<ContentSpec, Message> {
     match content {
         GameContent::Folder { dir, start } => {
             if prefs.folder_policy(core).is_none() {
@@ -81,7 +85,7 @@ pub(crate) fn spec_for_content(
                     .iter()
                     .any(|e| e.eq_ignore_ascii_case(start))
             {
-                return Err(text::dos_start_invalid(start));
+                return Err(Message::new(|l| text::dos_start_invalid(l, start)));
             }
             Ok(ContentSpec::Folder {
                 dir: dir.clone(),
@@ -93,7 +97,7 @@ pub(crate) fn spec_for_content(
             if prefs.folder_policy(core).is_some()
                 && files.iter().any(|f| has_ext(f, &["conf"])) =>
         {
-            Err(text::DOS_CONF_REFUSED.to_owned())
+            Err(text::DOS_CONF_REFUSED.into())
         }
         // Converted by the preparation, unless [`zip_copy_plan`] hands it over as it is.
         GameContent::Files(files)
@@ -115,7 +119,7 @@ pub(crate) fn snapshot_plan(
     save_name: &str,
     cache_dir: &Path,
     core: &CoreId,
-) -> Result<DosPlan, String> {
+) -> Result<DosPlan, Message> {
     let ContentSpec::Folder { dir, .. } = &spec else {
         return Ok(DosPlan::Ready(spec));
     };
@@ -155,9 +159,9 @@ pub(crate) fn cli_content(
     path: &Path,
     prefs: &CorePreferences,
     core: Option<&CoreId>,
-) -> Option<Result<GameContent, String>> {
+) -> Option<Result<GameContent, Message>> {
     if has_ext(path, &["conf"]) {
-        return Some(Err(text::DOS_CONF_REFUSED.to_owned()));
+        return Some(Err(text::DOS_CONF_REFUSED.into()));
     }
     let reads_folders = core.is_some_and(|c| prefs.folder_policy(c).is_some());
     if path.is_dir() {
@@ -174,7 +178,7 @@ pub(crate) fn cli_content(
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty())?;
         let name = path.file_name()?.to_str()?;
         if !is_valid_start(name) {
-            return Some(Err(text::dos_start_invalid(name)));
+            return Some(Err(Message::new(|l| text::dos_start_invalid(l, name))));
         }
         return Some(Ok(GameContent::Folder {
             dir: dir.to_path_buf(),
@@ -299,7 +303,7 @@ pub(crate) fn clear_cache(dir: &Path) -> io::Result<u64> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
         Err(e) => return Err(e),
         Ok(m) if m.is_dir() => clear_zip_copies(dir)?.in_use,
-        Ok(_) => return Err(io::Error::other(text::DOS_CACHE_LINK)),
+        Ok(_) => return Err(io::Error::other(CACHE_LINK)),
     };
     // Only succeeds once empty.
     let _ = std::fs::remove_dir(dir);

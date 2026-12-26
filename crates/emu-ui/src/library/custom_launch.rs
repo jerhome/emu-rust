@@ -24,13 +24,14 @@ use crate::dry_run::{
     run_dry_run_until,
 };
 use crate::dry_run_log::{DryRunKey, DryRunLog, core_sha256};
+use crate::lang::{self, Message, Tr};
 
 /// What a dry run came to.
 #[derive(Debug)]
 pub(super) enum Tried {
     Verdict(DryRunVerdict),
     /// The game was not tried (the reason is shown); the launch goes on after the warning.
-    NotTried(&'static str),
+    NotTried(Tr),
 }
 
 pub(super) struct TryTask {
@@ -82,15 +83,15 @@ pub(super) enum CustomDialog {
     /// « Système non testé »: `tried` is the key of the dry run, or why the game cannot be tried.
     Untested {
         request: LaunchRequest,
-        tried: Result<DryRunKey, &'static str>,
+        tried: Result<DryRunKey, Tr>,
     },
     /// The dry run failed: another core (default) or the launch anyway.
     Failed {
         request: LaunchRequest,
-        reason: String,
+        reason: Message,
     },
     /// The previous run stopped during a launch.
-    Crash { text: String, untested: bool },
+    Crash { text: Message, untested: bool },
 }
 
 /// The custom system of a library key (libretro name, else id); `None` for an official one.
@@ -114,7 +115,7 @@ pub(super) fn try_game(
     let dir = match DryRunDir::create(cache) {
         Ok(dir) => dir,
         Err(e) => {
-            tracing::warn!("dossier d'essai non créé : {e}");
+            tracing::warn!("dry run folder not created: {e}");
             return Tried::NotTried(text::NOT_TRIED_FAILED);
         }
     };
@@ -122,7 +123,7 @@ pub(super) fn try_game(
         Ok(copy) => copy,
         Err(GameCopyError::TooBig(_)) => return Tried::NotTried(text::NOT_TRIED_TOO_BIG),
         Err(e) => {
-            tracing::warn!("copie du jeu pour l'essai impossible : {e:?}");
+            tracing::warn!("cannot copy the game for the dry run: {e:?}");
             return Tried::NotTried(text::NOT_TRIED_FAILED);
         }
     };
@@ -145,7 +146,7 @@ pub(super) fn try_game(
 
 /// Key of the dry run of `request` (its `core_sha256` empty: the try fills it in, off the interface thread), or why the game cannot be tried (an archive may need extracting, several
 /// files or a folder are not one file to copy).
-fn try_key(request: &LaunchRequest, system: &SystemInfo) -> Result<DryRunKey, &'static str> {
+fn try_key(request: &LaunchRequest, system: &SystemInfo) -> Result<DryRunKey, Tr> {
     let game = match &request.content {
         GameContent::Files(files) if files.len() == 1 => &files[0],
         _ => return Err(text::NOT_TRIED_SEVERAL_FILES),
@@ -196,12 +197,14 @@ impl LibraryUi {
             return Some(request);
         }
         if self.custom.task.is_some() {
-            self.abort_launch(text::CUSTOM_BUSY.to_owned());
+            self.abort_launch(text::CUSTOM_BUSY);
             return None;
         }
         let info = self.cores.manager().and_then(|m| m.info(&request.core));
         if let Some(check) = cores_ui::hardware_check(info.as_ref(), &request.core) {
-            let message = check.blocking_message().unwrap_or_default();
+            let message = check
+                .blocking_message()
+                .unwrap_or_else(|| text::LAUNCH_FAILED_TITLE.into());
             self.abort_launch(message);
             return None;
         }
@@ -237,11 +240,7 @@ impl LibraryUi {
 
     /// Whether the game already passed with this very core file. The core is hashed (once, see [`State`]) only
     /// when a pass of this game and core is remembered; otherwise the hash is made by the try itself.
-    fn dry_run_passed(
-        &mut self,
-        request: &LaunchRequest,
-        tried: &Result<DryRunKey, &'static str>,
-    ) -> bool {
+    fn dry_run_passed(&mut self, request: &LaunchRequest, tried: &Result<DryRunKey, Tr>) -> bool {
         let Ok(key) = tried else {
             return false;
         };
@@ -302,6 +301,7 @@ impl LibraryUi {
 
     /// « Essai du jeu » window while the child runs; the result is handled as soon as it arrives.
     pub(super) fn try_dialog(&mut self, ctx: &egui::Context) {
+        let l = lang::of(ctx);
         let Some(task) = &mut self.custom.task else {
             return;
         };
@@ -326,15 +326,15 @@ impl LibraryUi {
         let mut cancel = escape;
         egui::Modal::new(egui::Id::unique("library-custom-try")).show(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.heading(text::CUSTOM_TRY_TITLE);
-            ui.label(text::custom_try_body(&task.request.title));
+            ui.heading(text::CUSTOM_TRY_TITLE.get(l));
+            ui.label(text::custom_try_body(l, &task.request.title));
             ui.add(ProgressBar::new(0.0).animate(true));
-            let c = ui.button(text::LAUNCH_CANCEL);
+            let c = ui.button(text::LAUNCH_CANCEL.get(l));
             if focus {
                 c.request_focus();
             }
             cancel |= c.clicked();
-            ui.label(RichText::new(text::CUSTOM_TRY_NOTE).small().weak());
+            ui.label(RichText::new(text::CUSTOM_TRY_NOTE.get(l)).small().weak());
         });
         if cancel {
             task.job.cancel();
@@ -347,18 +347,23 @@ impl LibraryUi {
             mut key,
             ..
         } = task;
-        let failed = |request: LaunchRequest, reason: String| {
+        let failed = |request: LaunchRequest, reason: Message| {
             Dialog::Custom(CustomDialog::Failed { request, reason })
         };
         let Some((tried, sha)) = result else {
-            let dialog = failed(request, text::custom_failed_crashed(None));
+            let dialog = failed(
+                request,
+                Message::new(|l| text::custom_failed_crashed(l, None)),
+            );
             self.open_dialog(dialog);
             return;
         };
         key.core_sha256 = sha;
         match tried {
             Tried::NotTried(why) => {
-                request.warnings.push(text::custom_not_tried(why));
+                request
+                    .warnings
+                    .push(Message::new(|l| text::custom_not_tried(l, why)));
                 self.clear_and_launch(request);
             }
             Tried::Verdict(DryRunVerdict::Passed(report)) => {
@@ -369,28 +374,33 @@ impl LibraryUi {
                         request.core.as_str(),
                         &report.descriptors,
                     ) {
-                        tracing::warn!("noms des boutons non gardés : {e}");
+                        tracing::warn!("button names not kept: {e}");
                     }
                     let mut log = DryRunLog::load(&self.dirs.cache_dir());
                     if let Err(e) = log.record(key, super::now_unix().try_into().unwrap_or(0)) {
-                        tracing::warn!("essai à blanc non mémorisé : {e}");
+                        tracing::warn!("dry run not remembered: {e}");
                     }
                 }
                 self.clear_and_launch(request);
             }
             Tried::Verdict(DryRunVerdict::HardwareRender(_)) => {
-                self.abort_launch(cores_ui::text::hardware_render(request.core.as_str()));
+                let core = request.core.as_str();
+                self.abort_launch(Message::new(|l| cores_ui::text::hardware_render(l, core)));
             }
             Tried::Verdict(DryRunVerdict::Crashed { code }) => {
-                let dialog = failed(request, text::custom_failed_crashed(code));
+                let dialog = failed(
+                    request,
+                    Message::new(|l| text::custom_failed_crashed(l, code)),
+                );
                 self.open_dialog(dialog);
             }
             Tried::Verdict(DryRunVerdict::TimedOut) => {
-                let dialog = failed(request, text::CUSTOM_FAILED_TIMEOUT.to_owned());
+                let dialog = failed(request, text::CUSTOM_FAILED_TIMEOUT.into());
                 self.open_dialog(dialog);
             }
             Tried::Verdict(DryRunVerdict::LoadFailed(message)) => {
-                let reason = text::custom_failed_load(&self.for_user(&message));
+                let message = self.for_user(&Message::same(message));
+                let reason = Message::new(|l| text::custom_failed_load(l, message.shown(l)));
                 let dialog = failed(request, reason);
                 self.open_dialog(dialog);
             }
@@ -398,16 +408,16 @@ impl LibraryUi {
                 if let Some(m) = self.cores.manager() {
                     cores_ui::release(m);
                 }
-                self.set_status(text::CUSTOM_TRY_CANCELLED.to_owned(), Level::Info);
+                self.set_status(text::CUSTOM_TRY_CANCELLED, Level::Info);
                 self.focus = Some(Focus::Grid);
             }
             // The child could not even start, or the verdict is one this version does not know: the warning was
             // given, the game is not tried.
             Tried::Verdict(other) => {
-                tracing::warn!("essai à blanc sans résultat : {other:?}");
-                request
-                    .warnings
-                    .push(text::custom_not_tried(text::NOT_TRIED_FAILED));
+                tracing::warn!("dry run without a result: {other:?}");
+                request.warnings.push(Message::new(|l| {
+                    text::custom_not_tried(l, text::NOT_TRIED_FAILED)
+                }));
                 self.clear_and_launch(request);
             }
         }
@@ -415,6 +425,7 @@ impl LibraryUi {
 
     /// Dialogs of [`CustomDialog`]. The safe choice has the focus: the try, « Changer de core », « Annuler ».
     pub(super) fn custom_dialog(&mut self, ctx: &egui::Context) {
+        let l = lang::of(ctx);
         let Some(Dialog::Custom(dialog)) = &self.dialog else {
             return;
         };
@@ -425,8 +436,8 @@ impl LibraryUi {
             ui.set_max_width(560.0);
             let (title, body) = match dialog {
                 CustomDialog::Accept { request } => (
-                    text::CUSTOM_ACCEPT_TITLE,
-                    text::custom_accept_body(request.core.as_str()),
+                    text::CUSTOM_ACCEPT_TITLE.get(l),
+                    text::custom_accept_body(l, request.core.as_str()),
                 ),
                 CustomDialog::Untested { request, tried } => {
                     let system = request
@@ -434,22 +445,30 @@ impl LibraryUi {
                         .as_deref()
                         .and_then(custom_system)
                         .map_or_else(String::new, |s| s.name.clone());
-                    let mut body =
-                        text::custom_untested_body(&request.title, &system, request.core.as_str());
+                    let mut body = text::custom_untested_body(
+                        l,
+                        &request.title,
+                        &system,
+                        request.core.as_str(),
+                    );
                     match tried {
                         Ok(_) => {
                             body.push(' ');
-                            body.push_str(text::CUSTOM_TRY_NOTE);
+                            body.push_str(text::CUSTOM_TRY_NOTE.get(l));
                         }
                         Err(why) => {
                             body.push(' ');
-                            body.push_str(&text::custom_not_tried(why));
+                            body.push_str(&text::custom_not_tried(l, *why));
                         }
                     }
-                    (text::CUSTOM_UNTESTED_TITLE, body)
+                    (text::CUSTOM_UNTESTED_TITLE.get(l), body)
                 }
-                CustomDialog::Failed { reason, .. } => (text::CUSTOM_FAILED_TITLE, reason.clone()),
-                CustomDialog::Crash { text, .. } => (text::CRASH_NOTICE_TITLE, text.clone()),
+                CustomDialog::Failed { reason, .. } => {
+                    (text::CUSTOM_FAILED_TITLE.get(l), reason.shown(l).to_owned())
+                }
+                CustomDialog::Crash { text, .. } => {
+                    (text::CRASH_NOTICE_TITLE.get(l), text.shown(l).to_owned())
+                }
             };
             ui.heading(title);
             // Selectable: a message can be copied into a report.
@@ -457,26 +476,30 @@ impl LibraryUi {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let (primary, secondary, cancel_label) = match dialog {
-                    CustomDialog::Accept { .. } => {
-                        (Some(text::CUSTOM_ACCEPT_YES), None, text::LAUNCH_CANCEL)
-                    }
+                    CustomDialog::Accept { .. } => (
+                        Some(text::CUSTOM_ACCEPT_YES.get(l)),
+                        None,
+                        text::LAUNCH_CANCEL.get(l),
+                    ),
                     CustomDialog::Untested { tried, .. } => (
                         Some(if tried.is_ok() {
-                            text::CUSTOM_TRY_AND_LAUNCH
+                            text::CUSTOM_TRY_AND_LAUNCH.get(l)
                         } else {
-                            text::CUSTOM_LAUNCH
+                            text::CUSTOM_LAUNCH.get(l)
                         }),
-                        Some(text::CUSTOM_WORKS_FOR_ME),
-                        text::LAUNCH_CANCEL,
+                        Some(text::CUSTOM_WORKS_FOR_ME.get(l)),
+                        text::LAUNCH_CANCEL.get(l),
                     ),
                     CustomDialog::Failed { .. } => (
-                        Some(text::CUSTOM_CHANGE_CORE),
-                        Some(text::LAUNCH_ANYWAY),
-                        text::LAUNCH_CANCEL,
+                        Some(text::CUSTOM_CHANGE_CORE.get(l)),
+                        Some(text::LAUNCH_ANYWAY.get(l)),
+                        text::LAUNCH_CANCEL.get(l),
                     ),
-                    CustomDialog::Crash { untested, .. } => {
-                        (untested.then_some(text::CUSTOM_CHANGE_CORE), None, text::OK)
-                    }
+                    CustomDialog::Crash { untested, .. } => (
+                        untested.then_some(text::CUSTOM_CHANGE_CORE.get(l)),
+                        None,
+                        text::OK.get(l),
+                    ),
                 };
                 let first = primary.map(|label| {
                     let r = ui.button(label);
@@ -525,7 +548,9 @@ impl LibraryUi {
                 Ok(key) => self.start_try(request, key, ctx),
                 Err(why) => {
                     let mut request = request;
-                    request.warnings.push(text::custom_not_tried(why));
+                    request
+                        .warnings
+                        .push(Message::new(|l| text::custom_not_tried(l, why)));
                     self.clear_and_launch(request);
                 }
             },
@@ -564,7 +589,7 @@ impl LibraryUi {
     /// « Changer de core »: the cores screen, where « Core utilisé » is chosen per system.
     fn change_core(&mut self) {
         self.set_page(super::Page::Cores);
-        self.set_status(text::CUSTOM_CHANGE_CORE_HINT.to_owned(), Level::Info);
+        self.set_status(Message::new(text::custom_change_core_hint), Level::Info);
     }
 
     /// At start-up: the notice of a previous run that stopped during a launch (the most recent one).
@@ -574,7 +599,9 @@ impl LibraryUi {
         }
         let notices: Vec<CrashNotice> = crate::crash_guard::take_crash_notices();
         if let Some(last) = notices.last() {
-            let text = text::crash_notice(&last.what.game, &last.what.core, last.what.untested);
+            let text = Message::new(|l| {
+                text::crash_notice(l, &last.what.game, &last.what.core, last.what.untested)
+            });
             self.open_dialog(Dialog::Custom(CustomDialog::Crash {
                 text,
                 untested: last.what.untested,

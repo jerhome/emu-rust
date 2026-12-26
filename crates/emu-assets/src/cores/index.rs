@@ -67,11 +67,11 @@ pub fn parse_index_extended(text: &str, platform: Platform) -> Vec<RemoteCore> {
                 by_id.insert(core.id.clone(), core);
             }
             Some(_) => skipped += 1,
-            None => tracing::debug!("index : ligne ignorée"),
+            None => tracing::debug!("index: line ignored"),
         }
     }
     if skipped > 0 {
-        tracing::warn!("index : {skipped} entrées ignorées au-delà de {MAX_INDEX_ENTRIES}");
+        tracing::warn!("index: {skipped} entries beyond {MAX_INDEX_ENTRIES} ignored");
     }
     by_id.into_values().collect()
 }

@@ -463,7 +463,7 @@ fn error_of(error: sevenz_rust2::Error) -> ArchiveError {
         }
         // An unknown method comes as the `Debug` text of its id.
         Error::UnsupportedCompressionMethod(m) if m.starts_with('[') => {
-            ArchiveError::UnsupportedMethod("méthode inconnue".to_owned())
+            ArchiveError::UnsupportedMethod("unknown method".to_owned())
         }
         Error::UnsupportedCompressionMethod(m) => ArchiveError::UnsupportedMethod(m),
         Error::Io(e, _) | Error::FileOpen(e, _) => error_of_io(e),
@@ -546,7 +546,7 @@ fn method_name(coder: &Coder) -> String {
     EncoderMethod::by_id(id).map_or_else(
         || {
             let hex: String = id.iter().map(|b| format!("{b:02X}")).collect();
-            format!("méthode inconnue {hex}")
+            format!("unknown method {hex}")
         },
         |m| m.name().to_owned(),
     )
@@ -564,7 +564,7 @@ fn check_block(block: &Block) -> Result<(), ArchiveError> {
         return Err(ArchiveError::Encrypted);
     }
     if coders.len() > MAX_7Z_CODERS {
-        return unsupported(format!("{} méthodes enchaînées", coders.len()));
+        return unsupported(format!("{} chained methods", coders.len()));
     }
     let mut memory: u64 = 0;
     let mut roles = Vec::new();
@@ -580,7 +580,7 @@ fn check_block(block: &Block) -> Result<(), ArchiveError> {
             return unsupported(method_name(coder));
         };
         let Some(declared) = declared else {
-            return unsupported(format!("{} mal déclarée", method_name(coder)));
+            return unsupported(format!("{} badly declared", method_name(coder)));
         };
         memory = memory.saturating_add(declared);
         roles.push(role);
@@ -590,7 +590,7 @@ fn check_block(block: &Block) -> Result<(), ArchiveError> {
     }
     if let Some((inner, outer)) = fed_compressor(block, &roles) {
         let name = |i: usize| coders.get(i).map(method_name).unwrap_or_default();
-        return unsupported(format!("{} puis {}", name(inner), name(outer)));
+        return unsupported(format!("{} then {}", name(inner), name(outer)));
     }
     Ok(())
 }
@@ -647,7 +647,7 @@ impl<'c> Source<'c> {
     fn check(&mut self, refill: bool) -> io::Result<()> {
         if is_cancelled(self.cancel) {
             self.stopped = Some(ArchiveError::Cancelled);
-            return Err(io::Error::other("cancelled"));
+            return Err(io::Error::other("canceled"));
         }
         self.reads = self.reads.wrapping_add(1);
         if (refill || self.reads.is_multiple_of(256))

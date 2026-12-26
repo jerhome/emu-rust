@@ -7,6 +7,7 @@ use emu_library::InputDefault;
 use emu_runtime::{M3uLaunch, RetroKey};
 
 use crate::config_computer::{KeyboardModeChoice, KeyboardModeSetting};
+use crate::lang::{Message, Tr, tr};
 
 /// Longest launch text accepted (`MediaSet::launch`, design v5.0 §3.2).
 const MAX_LAUNCH_CHARS: usize = 64;
@@ -69,23 +70,39 @@ pub(crate) fn joyport_forced_by_name(path: &Path) -> Option<u8> {
 
 /// Checks a launch text (CPC command / C64 program) before it reaches the runtime, which applies the same rules
 /// (`MediaSet::launch`). Empty is valid (no launch text). The message is shown as is.
-pub(crate) fn validate_launch(kind: M3uLaunch, text: &str) -> Result<(), String> {
+pub(crate) fn validate_launch(kind: M3uLaunch, text: &str) -> Result<(), Message> {
     if text.is_empty() {
         return Ok(());
     }
     if kind == M3uLaunch::None {
-        return Err("Ce core n'accepte pas de commande de démarrage.".to_owned());
+        return Err(Tr::new(
+            "Ce core n'accepte pas de commande de démarrage.",
+            "This core accepts no startup command.",
+        )
+        .into());
     }
     if text.chars().count() > MAX_LAUNCH_CHARS {
-        return Err(format!(
-            "Texte trop long (au plus {MAX_LAUNCH_CHARS} caractères)."
-        ));
+        return Err(Message::new(|l| {
+            tr!(
+                l,
+                "Texte trop long (au plus {MAX_LAUNCH_CHARS} caractères).",
+                "Text too long (at most {MAX_LAUNCH_CHARS} characters)."
+            )
+        }));
     }
     if !text.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
-        return Err("Seuls les caractères ASCII imprimables sont acceptés.".to_owned());
+        return Err(Tr::new(
+            "Seuls les caractères ASCII imprimables sont acceptés.",
+            "Only printable ASCII characters are accepted.",
+        )
+        .into());
     }
     if kind == M3uLaunch::Program && text.contains([':', '|', '#']) {
-        return Err("Les caractères « : », « | » et « # » sont interdits ici.".to_owned());
+        return Err(Tr::new(
+            "Les caractères « : », « | » et « # » sont interdits ici.",
+            "The characters \":\", \"|\" and \"#\" are not allowed here.",
+        )
+        .into());
     }
     Ok(())
 }

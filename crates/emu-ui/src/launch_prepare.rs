@@ -23,6 +23,7 @@ use crate::content::{
 };
 use crate::game_identity::{ResolvedGame, resolve_game_with};
 use crate::game_options::{GameOptions, LoadedGameOptions};
+use crate::lang::Message;
 use crate::ui::text;
 use crate::{Config, DataDirs, GameContent, LaunchOptions, UiError};
 
@@ -69,7 +70,7 @@ pub(crate) struct ResolvedLaunch {
     pub resolution_failed: bool,
     pub working_copy: bool,
     pub launch_kind: M3uLaunch,
-    pub launch_warning: Option<String>,
+    pub launch_warning: Option<Message>,
     pub save_scope: SaveScope,
 }
 
@@ -86,7 +87,7 @@ fn plain_spec(input: &ContentInput<'_>) -> Result<ContentSpec, UiError> {
                 && lists_7z_among_disks(input.content)
                 && !core_reads_7z(input.dirs, input.config, &core_id)
             {
-                return Err(UiError::Content(text::DOS_7Z_IN_LIST.to_owned()));
+                return Err(UiError::Content(text::DOS_7Z_IN_LIST.into()));
             }
             dos::spec_for_content(input.content, &prefs, &id).map_err(UiError::Content)
         }
@@ -290,7 +291,7 @@ pub(crate) fn preparation_failure(
     save_name: &str,
     spec: &ContentSpec,
     e: &RuntimeError,
-) -> String {
+) -> Message {
     if let ContentSpec::ZipCopy { archive } = spec {
         let name = archive.file_name().unwrap_or_default().to_string_lossy();
         if let Some(why) = text::dos_archive_failed(&name, e) {
@@ -305,7 +306,7 @@ pub(crate) fn preparation_failure(
         .join(format!("{save_name}.disks"))
         .is_dir();
     if unreadable && extracted && core_reads_7z(dirs, config, core_id) {
-        format!("{why}. {}", text::REPLACED_ARCHIVE)
+        Message::new(|l| format!("{}. {}", why.shown(l), text::REPLACED_ARCHIVE.get(l)))
     } else {
         why
     }
@@ -356,11 +357,11 @@ pub enum GamePreparation {
 }
 
 /// The preparation of a command-line launch, before the window opens, on the calling thread. `progress(done, total)`
-/// in bytes. The error is in French, ready to show, without any full path.
+/// in bytes. The error is ready to show, without any full path.
 pub fn prepare_game(
     options: &LaunchOptions,
     progress: &mut dyn FnMut(u64, u64),
-) -> Result<GamePreparation, String> {
+) -> Result<GamePreparation, Message> {
     prepare_with(
         &Preparer::default(),
         options,
@@ -374,15 +375,15 @@ fn prepare_with(
     options: &LaunchOptions,
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
-) -> Result<GamePreparation, String> {
+) -> Result<GamePreparation, Message> {
     let GameContent::Files(files) = &options.content else {
         return Ok(GamePreparation::NotNeeded);
     };
     if !may_need_preparation(&options.content) {
         return Ok(GamePreparation::NotNeeded);
     }
-    let hidden = text::HiddenFolders::for_files(&options.dirs, &options.config, files);
-    let say = |message: &str| text::display_message(message, &hidden);
+    let hidden = text::HiddenFolders::of_launch(options);
+    let say = |message: &Message| message.map(|m| text::display_message(m, &hidden));
     let core_id = core_id_from_path(&options.core);
     let prefs = crate::cores_ui::preferences(&options.config.cores);
     let id = CoreId::new(&core_id);
@@ -409,9 +410,9 @@ fn prepare_with(
             resolved,
         }))),
         Err(e) if e.is_cancelled() => Ok(GamePreparation::Cancelled),
-        Err(RuntimeError::UnprotectedCopy | RuntimeError::UnprotectedSavedCopy) => {
-            Err(say(&text::archive_refused(files, text::LAUNCH_UNPROTECTED)))
-        }
+        Err(RuntimeError::UnprotectedCopy | RuntimeError::UnprotectedSavedCopy) => Err(say(
+            &text::archive_refused(files, &text::LAUNCH_UNPROTECTED.into()),
+        )),
         Err(e) => Err(say(&preparation_failure(
             &options.dirs,
             &options.config,
@@ -436,13 +437,19 @@ pub enum DiscNotice {
 }
 
 impl DiscNotice {
-    /// French, ready to show.
-    pub fn message(self) -> String {
+    pub fn message(self) -> Message {
         match self {
             Self::Extracting { bytes } => text::disc_extracting(bytes),
             Self::OverLimit { bytes } => text::disc_over_limit(bytes),
-            Self::Cd32xOtherCore => text::DISC_32X_OTHER_CORE.to_owned(),
+            Self::Cd32xOtherCore => text::DISC_32X_OTHER_CORE.into(),
         }
+    }
+}
+
+/// For the Journal, when the game that would have shown them does not start.
+pub fn log_disc_notices(notices: &[DiscNotice]) {
+    for notice in notices {
+        tracing::warn!("{}", notice.message().log());
     }
 }
 
@@ -458,13 +465,12 @@ pub enum DiscPreparation {
 }
 
 /// The CD of a command line (`--rom` with one `.zip` or `.7z`, design v8.1 §9.3.7): extracted to the cache without a
-/// question, before [`prepare_game`], on the calling thread. The error is in French, ready to show, without any full
-/// path.
+/// question, before [`prepare_game`], on the calling thread. The error is ready to show, without any full path.
 pub fn prepare_archived_disc(
     options: &mut LaunchOptions,
     notice: &mut dyn FnMut(DiscNotice),
     progress: &mut dyn FnMut(u64, u64),
-) -> Result<DiscPreparation, String> {
+) -> Result<DiscPreparation, Message> {
     prepare_disc_with(
         &DiscPreparer::default(),
         options,
@@ -480,7 +486,7 @@ fn prepare_disc_with(
     notice: &mut dyn FnMut(DiscNotice),
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
-) -> Result<DiscPreparation, String> {
+) -> Result<DiscPreparation, Message> {
     let Some((archive, core)) = disc_candidate(options) else {
         return Ok(DiscPreparation::NotADisc);
     };
@@ -491,7 +497,7 @@ fn prepare_disc_with(
         Ok(None) | Err(_) => return Ok(DiscPreparation::NotADisc),
     }
     let files = std::slice::from_ref(&archive);
-    let hidden = text::HiddenFolders::for_files(&options.dirs, &options.config, files);
+    let hidden = text::HiddenFolders::of_launch(options);
     let prepare = prepare_options(&options.dirs, &options.config);
     let mut over_limit_said = false;
     let probed = match (preparer.find)(&archive, &prepare, cancel) {
@@ -514,12 +520,12 @@ fn prepare_disc_with(
         Ok(_) | Err(DiscFailure::Cancelled) => return Ok(DiscPreparation::Cancelled),
         Err(DiscFailure::Refused(why)) => {
             let name = archive.file_name().unwrap_or_default().to_string_lossy();
-            let why = if why.starts_with(name.as_ref()) {
+            let why = if why.log().starts_with(name.as_ref()) {
                 why
             } else {
                 text::archive_refused(files, &why)
             };
-            return Err(text::display_message(&why, &hidden));
+            return Err(why.map(|m| text::display_message(m, &hidden)));
         }
     };
     // Only the extraction may find the cache too full: the offer was an estimate.
@@ -528,8 +534,8 @@ fn prepare_disc_with(
     }
     let prefs = crate::cores_ui::preferences(&options.config.cores);
     if is_of_another_console(options, &prefs, &core, probed.disc.content()) {
-        let why = text::archive_refused(files, LaunchRefusal::ForeignDisc.message());
-        return Err(text::display_message(&why, &hidden));
+        let why = text::archive_refused(files, &LaunchRefusal::ForeignDisc.message().into());
+        return Err(why.map(|m| text::display_message(m, &hidden)));
     }
     let needs_32x = probed.needs_32x
         || (name_says_32x(&archive, probed.disc.content())

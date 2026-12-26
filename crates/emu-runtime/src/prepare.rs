@@ -1,7 +1,7 @@
 //! Preparation of a launch before the emulator exists (ADR 0027, design v8.1 §3.1): what is long (extracting a `.7z`)
 //! happens here, with progress and cancellation. The interface does not depend on the archive format.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -75,11 +75,21 @@ pub struct PrepareProgress<'a> {
 /// the thread of the emulator. It owns the temporary folder and the locks: dropping it instead of loading it deletes
 /// that folder and releases the locks. Working copies already completed are kept, as after any launch.
 #[derive(Debug)]
-pub struct PreparedLaunch(Ready);
+pub struct PreparedLaunch {
+    ready: Ready,
+    over_limit: Option<u64>,
+}
 
 impl PreparedLaunch {
+    /// What the cache holds with the copies just made, in bytes, when that is more than its limit whatever is deleted;
+    /// same meaning as [`crate::DiscExtraction::over_limit`]. Nothing is logged to advise the user: that is up to the
+    /// caller.
+    pub fn over_limit(&self) -> Option<u64> {
+        self.over_limit
+    }
+
     pub(crate) fn into_ready(self) -> Ready {
-        self.0
+        self.ready
     }
 }
 
@@ -194,7 +204,7 @@ pub(crate) fn is_dos(extensions: &[String]) -> bool {
 /// `options.archive_cache_bytes` would be exceeded: only those that can be made again as they were, never those of a
 /// game being played, nor the floppies of one that has a savestate. The CDs ([`crate::extract_disc`]) are among them.
 /// When that would not be enough, none is deleted, the game is prepared all
-/// the same and the log says so once.
+/// the same and [`PreparedLaunch::over_limit`] says so.
 ///
 /// Set `cancel` from any thread; it is looked at between two chunks and while waiting. The call then returns an error
 /// for which [`RuntimeError::is_cancelled`] is true. A cancellation that comes too late returns `Ok`: drop the result.
@@ -221,10 +231,12 @@ pub fn prepare_launch(
         state_dir: &options.state_dir,
         bytes: options.archive_cache_bytes,
     };
+    let over_limit = Cell::new(None);
     let work = Work {
         means: Means {
             temp_root: &temp_root,
             room: Some(room),
+            over_limit: Some(&over_limit),
             gate: &options.decode_gate,
             gate_wait: None,
             copies_wait: COPIES_WAIT,
@@ -241,11 +253,16 @@ pub fn prepare_launch(
         },
         limits: Limits::DEFAULT,
     };
-    prepare_in(&work, spec).map(PreparedLaunch)
+    let ready = prepare_in(&work, spec)?;
+    Ok(PreparedLaunch {
+        ready,
+        over_limit: over_limit.get(),
+    })
 }
 
 /// The preparation of a content that reaches the load without one. It runs on the interface thread: a busy gate is
-/// [`ArchiveError::Busy`] after [`DIRECT_GATE_WAIT`].
+/// [`ArchiveError::Busy`] after [`DIRECT_GATE_WAIT`]. With what is ready, what [`PreparedLaunch::over_limit`] would
+/// say of it.
 pub(crate) fn prepare_unprepared(
     spec: ContentSpec,
     extensions: &[String],
@@ -254,11 +271,13 @@ pub(crate) fn prepare_unprepared(
     cache: Cache<'_>,
     limits: Limits,
     gate: &Mutex<()>,
-) -> Result<Ready, RuntimeError> {
+) -> Result<(Ready, Option<u64>), RuntimeError> {
     let temp_root = crate::content_dir::system_temp_dir();
+    let over_limit = Cell::new(None);
     let work = Work {
         means: Means {
             room: Some(cache.room),
+            over_limit: Some(&over_limit),
             ..Means::direct(&temp_root, gate)
         },
         extensions,
@@ -267,10 +286,11 @@ pub(crate) fn prepare_unprepared(
         cache,
         limits,
     };
-    match spec {
+    let ready = match spec {
         ContentSpec::Media { set, rules } => prepare_media(&work, set, rules),
         spec => prepare_in(&work, spec),
-    }
+    }?;
+    Ok((ready, over_limit.get()))
 }
 
 /// What a preparation works with, whatever the content.
@@ -279,6 +299,8 @@ pub(crate) struct Means<'a> {
     pub temp_root: &'a Path,
     /// Where older copies may be deleted before new ones are made; `None`: nowhere.
     pub room: Option<Room<'a>>,
+    /// Gets what [`Room::make`] returns; `None`: nobody asks.
+    pub over_limit: Option<&'a Cell<Option<u64>>>,
     pub gate: &'a Mutex<()>,
     /// `None`: as long as it takes, until `cancel`.
     pub gate_wait: Option<Duration>,
@@ -297,12 +319,19 @@ impl<'a> Means<'a> {
         Self {
             temp_root,
             room: None,
+            over_limit: None,
             gate,
             gate_wait: Some(DIRECT_GATE_WAIT),
             copies_wait: DIRECT_COPIES_WAIT,
             unprotected: UnprotectedCopy::Refuse,
             cancel: &NEVER,
             progress: &|_| {},
+        }
+    }
+
+    pub fn note_over_limit(&self, total: Option<u64>) {
+        if let Some(noted) = self.over_limit {
+            noted.set(total);
         }
     }
 

@@ -14,9 +14,6 @@ use crate::library::host::egui_key;
 use crate::library::tidy::{Stage, exec, text as tidy_text};
 use crate::library::worker::Task;
 
-/// Tall enough for the whole settings page: what is scrolled out of view is not drawn.
-const SCREEN: egui::Vec2 = egui::vec2(1280.0, 4000.0);
-
 struct Rig {
     h: Harness,
     /// Lets the extraction under way end: cancelled, or on an error.
@@ -84,68 +81,19 @@ fn rig() -> Rig {
 
 impl Rig {
     fn frame(&mut self, events: Vec<Event>) -> Vec<(String, egui::Rect)> {
-        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
-            match shape {
-                egui::Shape::Text(t) => {
-                    out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
-                }
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
-                _ => {}
-            }
-        }
-        let raw = RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
-            focused: true,
-            time: Some(self.h.ctx.cumulative_pass_nr() as f64 * 0.016),
-            events,
-            ..RawInput::default()
-        };
-        let ui = &mut self.h.ui;
-        let mut run = self.h.ctx.run_ui(raw, |root| {
-            ui.show(root);
-        });
-        run.textures_delta.clear();
-        let mut out = Vec::new();
-        run.shapes.iter().for_each(|c| collect(&c.shape, &mut out));
-        out
+        self.h.texts(events)
     }
 
     fn key(&mut self, key: Key) {
-        for pressed in [true, false] {
-            self.frame(vec![Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            }]);
-        }
+        self.h.key(key);
     }
 
     fn drawn(&mut self) -> String {
-        self.frame(Vec::new());
-        let texts = self.frame(Vec::new());
-        texts.into_iter().map(|(t, _)| t + "\n").collect()
+        self.h.read()
     }
 
-    /// Goes to the button `label` with Tab.
     fn focus(&mut self, label: &str) {
-        for _ in 0..400 {
-            let texts = self.frame(Vec::new());
-            // The first frame of a window only measures it.
-            let Some((_, place)) = texts.iter().find(|(t, _)| t == label) else {
-                continue;
-            };
-            let focused = self.h.ctx.memory(|m| m.focused());
-            if focused
-                .and_then(|id| self.h.ctx.read_response(id))
-                .is_some_and(|r| r.rect.contains(place.center()) && r.rect.height() < 60.0)
-            {
-                return;
-            }
-            self.key(Key::Tab);
-        }
-        panic!("never focused: {label}\n{}", self.drawn());
+        self.h.focus(label, &[Key::Tab]);
     }
 
     fn press(&mut self, label: &str) {
@@ -184,7 +132,7 @@ impl Rig {
 
     fn message(&self) -> &str {
         match &self.h.ui.dialog {
-            Some(Dialog::Message(m)) => m,
+            Some(Dialog::Message(m)) => m.shown(Lang::Fr),
             _ => "",
         }
     }
@@ -198,7 +146,7 @@ impl Rig {
     /// Settings, « Ranger les ROMs… », then the preview.
     fn preview(&mut self) {
         self.h.ui.set_page(Page::Settings);
-        self.press(tidy_text::OPEN_TIDY);
+        self.press(tidy_text::OPEN_TIDY.get(Lang::Fr));
         self.until("the preview", |r| {
             matches!(r.h.ui.tidy.stage, Stage::Preview(_))
         });
@@ -219,14 +167,14 @@ fn a_tidying_and_its_undo_are_refused_during_an_extraction() {
     let mut r = rig();
     list(&r.metroid().path);
     r.h.ui.set_page(Page::Settings);
-    r.focus(tidy_text::OPEN_TIDY);
+    r.focus(tidy_text::OPEN_TIDY.get(Lang::Fr));
     launch_then_enter(&mut r);
     assert!(r.status().contains(IN_PROGRESS), "{}", r.status());
     assert!(matches!(r.h.ui.tidy.stage, Stage::Idle));
     r.end_extraction();
 
     r.preview();
-    let apply = tidy_text::apply(1);
+    let apply = tidy_text::apply(Lang::Fr, 1);
     r.focus(&apply);
     launch_then_enter(&mut r);
     assert!(r.status().contains(IN_PROGRESS), "{}", r.status());
@@ -241,15 +189,15 @@ fn a_tidying_and_its_undo_are_refused_during_an_extraction() {
     assert!(r.rom(&["snes", "Zelda.7z"]) && !r.rom(&["Zelda.7z"]));
     // The first scan without a DAT offers to download one.
     r.h.ui.dialog = None;
-    r.press(tidy_text::UNDO);
-    r.focus(tidy_text::UNDO_CONFIRM_YES);
+    r.press(tidy_text::UNDO.get(Lang::Fr));
+    r.focus(tidy_text::UNDO_CONFIRM_YES.get(Lang::Fr));
     launch_then_enter(&mut r);
     assert!(r.status().contains(IN_PROGRESS), "{}", r.status());
     assert!(r.rom(&["snes", "Zelda.7z"]), "not undone");
     r.end_extraction();
 
-    r.press(tidy_text::UNDO);
-    r.press(tidy_text::UNDO_CONFIRM_YES);
+    r.press(tidy_text::UNDO.get(Lang::Fr));
+    r.press(tidy_text::UNDO_CONFIRM_YES.get(Lang::Fr));
     r.until("the undo", |r| {
         matches!(r.h.ui.tidy.stage, Stage::Report(_)) && r.h.ui.scan.is_none()
     });
@@ -429,9 +377,9 @@ fn a_cache_too_small_can_be_copied_and_is_in_the_journal() {
         let logged = LogBuffer::global()
             .snapshot(0)
             .into_iter()
-            .any(|l| l.level == LogLevel::Error && l.message.contains(&message));
+            .any(|l| l.level == LogLevel::Error && l.message.contains("takes 2501 MB"));
         assert!(logged, "in the Journal");
-        r.press(crate::ui::text::COPY);
+        r.press(crate::ui::text::COPY.get(Lang::Fr));
         assert_eq!(r.message(), message, "still open");
     });
 }
@@ -489,7 +437,7 @@ fn a_cd_in_an_archive_is_tidied_then_launched() {
         let seen = r.drawn();
         assert!(!seen.contains("reste refusé au lancement"), "{seen}");
         // The cartridge of the rig, and the CD.
-        r.press(&tidy_text::apply(2));
+        r.press(&tidy_text::apply(Lang::Fr, 2));
         r.until("the report", |r| {
             matches!(r.h.ui.tidy.stage, Stage::Report(_)) && r.h.ui.scan.is_none()
         });

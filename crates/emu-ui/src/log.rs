@@ -15,7 +15,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
 pub const MAX_LOG_RECORDS: usize = 2000;
 /// Longer messages are truncated (characters, not bytes).
 pub const MAX_LOG_MESSAGE: usize = 2000;
-/// The log file stops growing at this size (a « journal tronqué » line is written once).
+/// The log file stops growing at this size (a "log cut" line is written once).
 pub const MAX_LOG_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Panic lines may still be written past [`MAX_LOG_FILE_BYTES`], up to this much: the file is the only trace of
 /// a crash without a console, and a panicking loop must not fill the disk.
@@ -152,7 +152,7 @@ impl LogBuffer {
                         LogLevel::Warn,
                         LogOrigin::App,
                         "emu_ui::log",
-                        crate::ui::text::LOG_FILE_IN_USE,
+                        LOG_FILE_IN_USE,
                     );
                 }
                 return Err(e);
@@ -266,6 +266,8 @@ impl LogBuffer {
 
 const PANIC_TARGET: &str = "emu_ui::panic";
 
+const LOG_FILE_IN_USE: &str = "log file used by another instance: this session is not recorded";
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -316,7 +318,7 @@ fn take_lock(path: &Path) -> std::io::Result<File> {
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => Err(std::io::Error::new(
             std::io::ErrorKind::WouldBlock,
-            "journal déjà utilisé par une autre instance d'emu-rust",
+            "log already used by another instance of emu-rust",
         )),
         Err(std::fs::TryLockError::Error(e)) => Err(e),
     }
@@ -361,9 +363,7 @@ impl FileSink {
         let len = u64::try_from(line.len()).unwrap_or(u64::MAX);
         if self.written + len > cap {
             self.truncated = true;
-            let _ = self
-                .file
-                .write_all(b"journal tronqu\xc3\xa9 (taille maximale atteinte)\n");
+            let _ = self.file.write_all(b"log cut (maximum size reached)\n");
             return false;
         }
         if self.file.write_all(line.as_bytes()).is_ok() {
@@ -388,8 +388,8 @@ impl LogLevel {
     /// Fixed-width label of the log file and the panel.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Error => "ERREUR",
-            Self::Warn => "AVERT.",
+            Self::Error => "ERROR",
+            Self::Warn => "WARN",
             Self::Info => "INFO",
             Self::Debug => "DEBUG",
         }
@@ -531,11 +531,11 @@ fn panic_record(what: &str, place: Option<(&str, u32)>) -> (LogLevel, String) {
     {
         return (
             LogLevel::Info,
-            format!("archive .7z abîmée, décodeur arrêté : {what} ({source}:{line})"),
+            format!("damaged .7z archive, decoder stopped: {what} ({source}:{line})"),
         );
     }
     let place = place.map_or_else(String::new, |(file, line)| format!(" ({file}:{line})"));
-    (LogLevel::Error, format!("panique : {what}{place}"))
+    (LogLevel::Error, format!("panic: {what}{place}"))
 }
 
 /// Chains a panic hook that writes the message and location into the buffer (hence the log file: without a
@@ -548,7 +548,7 @@ pub fn install_panic_hook() {
             .downcast_ref::<&str>()
             .map(|s| (*s).to_owned())
             .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "panique sans message".to_owned());
+            .unwrap_or_else(|| "panic without a message".to_owned());
         let place = info.location().map(|l| (l.file(), l.line()));
         let (level, message) = panic_record(&what, place);
         GLOBAL.push_nonblocking(level, &message);
@@ -714,7 +714,7 @@ mod tests {
         let ring = second.snapshot(0);
         assert_eq!(ring.len(), 2, "the ring still works");
         assert_eq!(ring[0].level, LogLevel::Warn);
-        assert_eq!(ring[0].message, crate::ui::text::LOG_FILE_IN_USE);
+        assert_eq!(ring[0].message, LOG_FILE_IN_USE);
         assert_eq!(second.unread(), (0, 2));
     }
 
@@ -749,14 +749,14 @@ mod tests {
         let size = std::fs::metadata(&path).unwrap().len();
         assert!(size <= MAX_LOG_FILE_BYTES + 100, "{size}");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text.matches("journal tronqué").count(), 1);
+        assert_eq!(text.matches("log cut").count(), 1);
     }
 
     #[test]
     fn every_line_is_one_line_without_control_nor_bidi() {
         let b = leaked();
         capture_into(b, || {
-            tracing::warn!(target: "emu_ui::x", "a\nfake 2026 ERREUR\r\u{202e}b\u{7}c");
+            tracing::warn!(target: "emu_ui::x", "a\nfake 2026 ERROR\r\u{202e}b\u{7}c");
             tracing::warn!(target: "emu_ui::x", path = "x\ny", "field");
         });
         for r in b.snapshot(0) {
@@ -768,7 +768,7 @@ mod tests {
                 r.message
             );
         }
-        assert_eq!(b.snapshot(0)[0].message, "a fake 2026 ERREUR  b c");
+        assert_eq!(b.snapshot(0)[0].message, "a fake 2026 ERROR  b c");
         let line = format_record(&b.snapshot(0)[1]);
         assert!(!line.contains('\n'), "{line:?}");
     }
@@ -803,9 +803,9 @@ mod tests {
                 tracing::warn!("{chunk}");
             }
         });
-        b.push_nonblocking(LogLevel::Error, "panique : capped-boom");
+        b.push_nonblocking(LogLevel::Error, "panic: capped-boom");
         let text = std::fs::read_to_string(&path).unwrap();
-        let notice = text.find("journal tronqué").unwrap();
+        let notice = text.find("log cut").unwrap();
         let boom = text.find("capped-boom").expect("panic line written");
         assert!(boom > notice);
         assert!(
@@ -827,14 +827,14 @@ mod tests {
         {
             // The panicking thread itself holds the lock (try_lock gives WouldBlock, never a deadlock).
             let _held = b.state.lock().unwrap();
-            b.push_nonblocking(LogLevel::Error, "panique : locked-boom\nsecond line");
+            b.push_nonblocking(LogLevel::Error, "panic: locked-boom\nsecond line");
             for _ in 0..200 {
                 b.push_nonblocking(LogLevel::Error, &"y".repeat(1000));
             }
         }
         capture_into(b, || tracing::warn!("after"));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("panique : locked-boom second line"), "{text}");
+        assert!(text.contains("panic: locked-boom second line"), "{text}");
         assert!(text.find("locked-boom") < text.find("after"));
         let reserved = text.matches(&"y".repeat(1000)).count();
         assert!(reserved > 0 && reserved < 200, "{reserved}");
@@ -863,7 +863,7 @@ mod tests {
         ] {
             let (level, message) = panic_record("boom", Some((place, 3)));
             assert_eq!(level, LogLevel::Error, "{place}");
-            assert_eq!(message, format!("panique : boom ({place}:3)"));
+            assert_eq!(message, format!("panic: boom ({place}:3)"));
         }
         assert_eq!(panic_record("boom", None).0, LogLevel::Error);
     }

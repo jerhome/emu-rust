@@ -39,6 +39,7 @@ use self::rows::{Checks, CoreRow, CoreState, RowFilter, Scope, recommended_missi
 use crate::Config;
 use crate::config::DataDirs;
 use crate::config_library::CoresConfig;
+use crate::lang::{self, Lang, Message, Tr};
 use crate::ui::text::sanitize_core_text;
 
 /// Core zips are large: the default 60 s of cover downloads is too short.
@@ -49,27 +50,25 @@ const GOOD: Color32 = crate::theme::OK;
 const INFO: Color32 = crate::theme::ACCENT;
 
 /// Opens the core manager for `dirs` / `config` (no network). Shared with the CLI.
-pub fn open_core_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreManager>, String> {
-    let platform = Platform::current().ok_or(
-        "gestionnaire de cores indisponible sur cette plate-forme (cores manuels uniquement)",
-    )?;
+pub fn open_core_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreManager>, Message> {
+    let platform = Platform::current().ok_or(text::NO_MANAGER_HERE)?;
     let source = match &config.cores.buildbot_url {
         Some(url) => BuildbotSource::custom(url)
-            .map_err(|e| format!("[cores] buildbot_url invalide : {e}"))?,
+            .map_err(|e| Message::new(|l| text::invalid_buildbot_url(l, &e)))?,
         None => BuildbotSource::official(),
     };
     let http = HttpClient::new(HttpConfig {
         timeout: DOWNLOAD_TIMEOUT,
         ..HttpConfig::default()
     })
-    .map_err(|e| format!("client HTTP : {e}"))?;
+    .map_err(|e| Message::new(|l| text::http_client_failed(l, &e)))?;
     let core_dirs = CoreDirs {
         cores: dirs.cores.clone(),
         system: dirs.system.clone(),
     };
     CoreManager::open(core_dirs, platform, source, http)
         .map(Arc::new)
-        .map_err(|e| format!("gestionnaire de cores : {e}"))
+        .map_err(|e| Message::new(|l| text::core_manager_failed(l, &e)))
 }
 
 /// Built-in preferences plus `[cores.preferred]` (keys are library system ids, converted to database names).
@@ -80,7 +79,7 @@ pub(crate) fn preferences(config: &CoresConfig) -> CorePreferences {
             Some(info) => {
                 overrides.insert(info.core_key().to_owned(), core.clone());
             }
-            None => tracing::warn!("[cores.preferred] {system} : système inconnu, ignoré"),
+            None => tracing::warn!("[cores.preferred] {system}: unknown system, ignored"),
         }
     }
     let catalog = emu_library::catalog();
@@ -168,20 +167,22 @@ pub(crate) enum InstallState {
     /// Downloading: `(done, total)` bytes once known.
     Running(Option<(u64, Option<u64>)>),
     /// The last attempt failed; message ready to show.
-    Failed(String),
+    Failed(Message),
 }
 
 pub(crate) struct CoresUi {
     manager: Option<Arc<CoreManager>>,
-    init_error: Option<String>,
+    init_error: Option<Message>,
     system_dir: std::path::PathBuf,
     prefs: CorePreferences,
+    /// `[cores.preferred]` as written, for [`Self::ignored_preferences`].
+    preferred: BTreeMap<String, String>,
     snapshot: Option<Snapshot>,
     dirty: bool,
     filter: RowFilter,
     refresh: Option<Job<Result<RemoteCatalog, CoreError>>>,
     refresh_progress: Option<Progress>,
-    refresh_error: Option<String>,
+    refresh_error: Option<Message>,
     installs: BTreeMap<CoreId, Running>,
     ops: BTreeMap<CoreId, Op>,
     /// Cores whose rollback found an altered file: the row offers « Réinstaller ».
@@ -190,7 +191,7 @@ pub(crate) struct CoresUi {
     completed: Vec<(CoreId, bool)>,
     /// Installs waiting for the first catalog.
     queued: Vec<CoreId>,
-    errors: BTreeMap<CoreId, String>,
+    errors: BTreeMap<CoreId, Message>,
     confirm_remove: Option<CoreId>,
     detail: Option<CoreId>,
     /// Firmware of the core shown in `detail`, computed once when it opens (MD5 of BIOS files: not per frame).
@@ -198,7 +199,7 @@ pub(crate) struct CoresUi {
     /// « Activer JiffyDOS pour tous les jeux C64 » clicked: `(core, option, value)` for `[core_options]`.
     detail_option: Option<(String, String, String)>,
     /// Message shown after `detail_option`.
-    detail_note: Option<String>,
+    detail_note: Option<Tr>,
     /// A dialog of the host is open over this screen: Échap belongs to it.
     modal_open: bool,
     in_use: Option<CoreId>,
@@ -223,11 +224,13 @@ impl CoresUi {
             init_error,
             dirs.system.clone(),
             preferences(&config.cores),
+            config.language(),
         );
         let bios = open_free_bios_manager(dirs)
-            .inspect_err(|e| tracing::warn!("{e}"))
+            .inspect_err(|e| tracing::warn!("{}", e.log()))
             .ok();
         ui.bios = BiosUi::new(bios, config.computer.emutos_variant.as_deref());
+        ui.preferred.clone_from(&config.cores.preferred);
         ui.set_cache_dir(dirs.cache_dir());
         ui.set_content_accepted(config.custom_systems.content_accepted.clone());
         ui
@@ -235,9 +238,10 @@ impl CoresUi {
 
     pub(crate) fn new(
         manager: Option<Arc<CoreManager>>,
-        init_error: Option<String>,
+        init_error: Option<Message>,
         system_dir: std::path::PathBuf,
         prefs: CorePreferences,
+        lang: Lang,
     ) -> Self {
         let system_dir_for_import = system_dir.clone();
         let manager_for_import = manager.clone();
@@ -246,6 +250,7 @@ impl CoresUi {
             init_error,
             system_dir,
             prefs,
+            preferred: BTreeMap::new(),
             snapshot: None,
             dirty: true,
             filter: RowFilter::default(),
@@ -268,14 +273,15 @@ impl CoresUi {
             focus_first: true,
             focus_confirm: false,
             bios: BiosUi::new(None, None),
-            import: ImportUi::new(system_dir_for_import, manager_for_import),
+            import: ImportUi::new(system_dir_for_import, manager_for_import, lang),
             add: add::AddUi::default(),
         }
     }
 
     /// `[cores.preferred]` changed (« Core utilisé »).
-    pub(crate) fn set_preferences(&mut self, prefs: CorePreferences) {
-        self.prefs = prefs;
+    pub(crate) fn set_preferences(&mut self, config: &CoresConfig) {
+        self.prefs = preferences(config);
+        self.preferred.clone_from(&config.preferred);
         self.dirty = true;
     }
 
@@ -329,8 +335,8 @@ impl CoresUi {
     }
 
     /// Last failed catalog refresh (no network, server down): queued installs were dropped.
-    pub(crate) fn refresh_error(&self) -> Option<&str> {
-        self.refresh_error.as_deref()
+    pub(crate) fn refresh_error(&self) -> Option<&Message> {
+        self.refresh_error.as_ref()
     }
 
     /// Installs `id` now, or as soon as the catalog is known (checked first when there is none).
@@ -418,6 +424,7 @@ impl CoresUi {
     /// Drains job events of the refresh, installs and manager operations (also called while another page is
     /// shown, so that an install started from the library finishes and is reported).
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
+        self.import.set_language(lang::of(ctx));
         self.bios.poll();
         let mut refreshed = None;
         if let Some(job) = &mut self.refresh {
@@ -456,7 +463,7 @@ impl CoresUi {
                 // Worker ended without a result (panic): do not wait forever.
                 done.push((
                     id.clone(),
-                    Err(CoreError::Manifest("tâche interrompue".to_owned())),
+                    Err(CoreError::Manifest("task interrupted".to_owned())),
                 ));
             }
         }
@@ -479,7 +486,7 @@ impl CoresUi {
                 finished.push((
                     id.clone(),
                     op.kind,
-                    Err(CoreError::Manifest("tâche interrompue".to_owned())),
+                    Err(CoreError::Manifest("task interrupted".to_owned())),
                 ));
             }
         }
@@ -490,7 +497,7 @@ impl CoresUi {
                 Ok(()) => {}
                 Err(CoreError::Tampered { .. }) if kind == OpKind::Rollback => {
                     self.errors
-                        .insert(id.clone(), text::ROLLBACK_TAMPERED.to_owned());
+                        .insert(id.clone(), text::ROLLBACK_TAMPERED.into());
                     self.offer_reinstall.insert(id);
                 }
                 Err(e) => {
@@ -549,7 +556,7 @@ impl CoresUi {
                 Some(Ok(check)) => {
                     checks.required.insert(id.clone(), check);
                 }
-                Some(Err(e)) => tracing::warn!("contrôle du BIOS de {id} : {e}"),
+                Some(Err(e)) => tracing::warn!("BIOS check of {id}: {e}"),
                 None => {}
             }
         }
@@ -604,6 +611,7 @@ impl CoresUi {
 
     /// Draws the screen; returns what the host must do.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Option<CoresEvent> {
+        let l = lang::of(ui.ctx());
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
         if self.dirty {
@@ -615,14 +623,14 @@ impl CoresUi {
             && ui.input(|i| i.key_pressed(egui::Key::Escape));
 
         ui.horizontal(|ui| {
-            ui.heading(text::TITLE);
+            ui.heading(text::TITLE.get(l));
         });
         if self.manager.is_none() {
-            ui.colored_label(ERROR, text::NO_MANAGER);
+            ui.colored_label(ERROR, text::NO_MANAGER.get(l));
             if let Some(e) = &self.init_error {
-                ui.label(e);
+                ui.label(e.shown(l));
             }
-            if ui.button(text::BACK).clicked() || escape {
+            if ui.button(text::BACK.get(l)).clicked() || escape {
                 event = Some(CoresEvent::Back);
             }
             return event;
@@ -663,8 +671,26 @@ impl CoresUi {
             }
         }
         ui.separator();
-        ui.label(RichText::new(text::NAV_HINT).small().weak());
+        ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
         event
+    }
+
+    /// Lines of `[cores.preferred]` that change nothing: the player wrote them, only the player can correct them.
+    fn ignored_preferences(&self) -> Vec<Message> {
+        self.preferred
+            .iter()
+            .filter_map(|(system, core)| {
+                if emu_library::system(system).is_none() {
+                    Some(Message::new(|l| text::preferred_unknown_system(l, system)))
+                } else if CoreId::new(core.trim()).is_none() {
+                    Some(Message::new(|l| {
+                        text::preferred_invalid_core(l, system, core)
+                    }))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     fn visible_rows(&self) -> Vec<CoreRow> {
@@ -683,14 +709,18 @@ impl CoresUi {
     }
 
     fn header(&mut self, ui: &mut Ui, ctx: &egui::Context, event: &mut Option<CoresEvent>) {
+        let l = lang::of(ui.ctx());
         let Some(manager) = self.manager.clone() else {
             return;
         };
         let source = manager.source();
         if source.is_official() {
-            ui.label(RichText::new(text::OFFICIAL_SOURCE).small().weak());
+            ui.label(RichText::new(text::OFFICIAL_SOURCE.get(l)).small().weak());
         } else {
-            ui.colored_label(WARNING, text::source_custom(source.base()));
+            ui.colored_label(WARNING, text::source_custom(l, source.base()));
+        }
+        for line in self.ignored_preferences() {
+            ui.colored_label(WARNING, line.shown(l));
         }
         let fetched = self
             .snapshot
@@ -702,9 +732,9 @@ impl CoresUi {
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs());
-                text::checked_ago(now.saturating_sub(t))
+                text::checked_ago(l, now.saturating_sub(t))
             }
-            None => text::NEVER_CHECKED.to_owned(),
+            None => text::NEVER_CHECKED.get(l).to_owned(),
         };
         ui.label(RichText::new(checked).small());
 
@@ -721,7 +751,7 @@ impl CoresUi {
             .unwrap_or_default();
         let refreshing = self.refresh.is_some();
         ui.horizontal_wrapped(|ui| {
-            let back = ui.button(text::BACK);
+            let back = ui.button(text::BACK.get(l));
             if std::mem::take(&mut self.focus_first) {
                 back.request_focus();
             }
@@ -729,21 +759,21 @@ impl CoresUi {
                 *event = Some(CoresEvent::Back);
             }
             if ui
-                .add_enabled(!refreshing, Button::new(text::REFRESH))
+                .add_enabled(!refreshing, Button::new(text::REFRESH.get(l)))
                 .clicked()
             {
                 self.start_refresh(ctx);
             }
-            if ui.button(text::IMPORT_BUTTON).clicked() {
+            if ui.button(text::IMPORT_BUTTON.get(l)).clicked() {
                 self.import.start(None);
             }
-            if ui.button(text::ADD_BUTTON).clicked() {
+            if ui.button(text::ADD_BUTTON.get(l)).clicked() {
                 self.open_add();
             }
             if ui
                 .add_enabled(
                     !updatable.is_empty(),
-                    Button::new(text::update_all(updatable.len())),
+                    Button::new(text::update_all(l, updatable.len())),
                 )
                 .clicked()
             {
@@ -754,7 +784,7 @@ impl CoresUi {
             if ui
                 .add_enabled(
                     !recommended.is_empty() && !refreshing,
-                    Button::new(text::INSTALL_RECOMMENDED),
+                    Button::new(text::INSTALL_RECOMMENDED.get(l)),
                 )
                 .clicked()
             {
@@ -765,18 +795,18 @@ impl CoresUi {
         });
         if refreshing {
             ui.horizontal(|ui| {
-                ui.label(text::REFRESHING);
+                ui.label(text::REFRESHING.get(l));
                 match self.refresh_progress {
-                    Some(p) => ui.label(text::progress(p.done, p.total)),
+                    Some(p) => ui.label(text::progress(l, p.done, p.total)),
                     None => ui.spinner(),
                 };
             });
             if !self.queued.is_empty() {
-                ui.label(RichText::new(text::queued_waiting(self.queued.len())).small());
+                ui.label(RichText::new(text::queued_waiting(l, self.queued.len())).small());
             }
         }
         if let Some(e) = &self.refresh_error {
-            crate::copyable::message(ui, ERROR, e);
+            crate::copyable::message(ui, ERROR, e.shown(l));
         }
     }
 
@@ -790,6 +820,7 @@ impl CoresUi {
         notice: Option<&str>,
         files: &[String],
     ) {
+        let l = lang::of(ui.ctx());
         let wanted = check.wanted.as_deref().unwrap_or_default();
         let seen = self
             .snapshot
@@ -800,7 +831,7 @@ impl CoresUi {
             let importable = match &check.state {
                 FirmwareState::Ok | FirmwareState::Free { .. } | FirmwareState::Unverified => {
                     ui.label(
-                        RichText::new(text::required_ok(wanted, seen.as_ref()))
+                        RichText::new(text::required_ok(l, wanted, seen.as_ref()))
                             .small()
                             .weak(),
                     );
@@ -808,9 +839,12 @@ impl CoresUi {
                 }
                 FirmwareState::Builtin { label } => {
                     ui.label(
-                        RichText::new(text::firmware_state(&FirmwareState::Builtin {
-                            label: label.clone(),
-                        }))
+                        RichText::new(text::firmware_state(
+                            l,
+                            &FirmwareState::Builtin {
+                                label: label.clone(),
+                            },
+                        ))
                         .small()
                         .weak(),
                     );
@@ -820,7 +854,8 @@ impl CoresUi {
                     ui.colored_label(
                         INFO,
                         RichText::new(text::core_fallback_files(
-                            label,
+                            l,
+                            l.pick(label),
                             wanted,
                             files,
                             &check.others_present,
@@ -832,13 +867,17 @@ impl CoresUi {
                 state => {
                     ui.colored_label(
                         WARNING,
-                        RichText::new(text::required_problem(wanted, state)).small(),
+                        RichText::new(text::required_problem(l, wanted, state)).small(),
                     );
                     true
                 }
             };
             if let (FirmwareState::Builtin { .. }, Some(notice)) = (&check.state, notice) {
-                ui.label(RichText::new(text::builtin_notice(notice)).small().weak());
+                ui.label(
+                    RichText::new(text::builtin_notice(l, notice))
+                        .small()
+                        .weak(),
+                );
             }
             if importable {
                 let label = if wanted.to_ascii_lowercase().starts_with("kick") {
@@ -846,7 +885,7 @@ impl CoresUi {
                 } else {
                     text::IMPORT_BUTTON
                 };
-                if ui.small_button(label).clicked() {
+                if ui.small_button(label.get(l)).clicked() {
                     self.import.start(Some(wanted.to_owned()));
                 }
             }
@@ -856,6 +895,7 @@ impl CoresUi {
     /// `Optional` original files of an installed core (ADR 0023 §5): state, benefit and « Importer un BIOS… » when
     /// the file is not verified. `Fallback` files are already on the 3.0 line (`required_line`).
     fn enhancement_lines(&mut self, ui: &mut Ui, id: &CoreId) {
+        let l = lang::of(ui.ctx());
         use crate::firmware_hints::{HintState, hint_state, system_name};
         use emu_assets::cores::EnhancementKind;
         let Some(list) = self
@@ -873,10 +913,11 @@ impl CoresUi {
                 (
                     f.file.clone(),
                     text::enhancement_line(
+                        l,
                         &f.file,
                         &system_name(&e.database),
                         hint_state(&f.state),
-                        &f.benefit,
+                        l.pick(&f.benefit),
                     ),
                     hint_state(&f.state),
                 )
@@ -885,7 +926,7 @@ impl CoresUi {
         if lines.is_empty() {
             return;
         }
-        ui.label(RichText::new(text::ENHANCED_BY).small());
+        ui.label(RichText::new(text::ENHANCED_BY.get(l)).small());
         let mut import = None;
         for (file, line, state) in &lines {
             ui.horizontal_wrapped(|ui| {
@@ -894,14 +935,14 @@ impl CoresUi {
                     ui.label(label.weak());
                 } else {
                     ui.colored_label(INFO, label);
-                    if ui.small_button(text::IMPORT_BUTTON).clicked() {
+                    if ui.small_button(text::IMPORT_BUTTON.get(l)).clicked() {
                         import = Some(file.clone());
                     }
                 }
             });
         }
         if lines.iter().any(|(_, _, s)| *s != HintState::Present) {
-            ui.label(RichText::new(text::NEVER_DOWNLOADED).small().weak());
+            ui.label(RichText::new(text::NEVER_DOWNLOADED.get(l)).small().weak());
         }
         if let Some(file) = import {
             self.import.start(Some(file));
@@ -911,6 +952,7 @@ impl CoresUi {
     /// « Core utilisé » for each system with several cores (design v3.0 §3.3). Writes nothing itself: the library
     /// saves `[cores.preferred]`. A core that is not installed can be chosen; its row offers « Installer ».
     fn core_choice(&mut self, ui: &mut Ui) -> Option<CoresEvent> {
+        let l = lang::of(ui.ctx());
         // Single-core systems are listed too (« 3DO : Opera »), without a choice: the user sees which core runs
         // each system and whether it is installed.
         let systems = choice_systems(&self.prefs);
@@ -930,7 +972,7 @@ impl CoresUi {
                 .iter()
                 .any(|c| crate::platform::recommended_here(&self.prefs.recommended_on(c)))
         });
-        egui::CollapsingHeader::new(RichText::new(text::CORE_CHOICE_TITLE).strong())
+        egui::CollapsingHeader::new(RichText::new(text::CORE_CHOICE_TITLE.get(l)).strong())
             .id_salt("core-choice")
             .default_open(open)
             .show(ui, |ui| {
@@ -941,7 +983,7 @@ impl CoresUi {
                         .map_or_else(|| system.clone(), |s| s.name.clone());
                     let current = self.prefs.for_system(&system).first().cloned();
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(format!("{name} :"));
+                        ui.label(text::field_label(l, &name));
                         let mut sorted = cores.clone();
                         sorted.sort();
                         for core in sorted {
@@ -955,14 +997,14 @@ impl CoresUi {
                                 );
                             let mut label = display;
                             if let Some(hint) = text::core_choice_hint(core.as_str()) {
-                                label.push_str(&format!(" ({hint})"));
+                                label.push_str(&format!(" ({})", hint.get(l)));
                             }
                             let on = self.prefs.recommended_on(&core);
-                            if let Some(r) = text::recommended_on(&on) {
+                            if let Some(r) = text::recommended_on(l, &on) {
                                 label.push_str(&format!(" ({r})"));
                             }
                             if !installed.contains(&core) {
-                                label.push_str(&format!(" — {}", text::CORE_NOT_INSTALLED));
+                                label.push_str(&format!(" — {}", text::CORE_NOT_INSTALLED.get(l)));
                             }
                             let mut rich = RichText::new(label);
                             if crate::platform::recommended_here(&on) {
@@ -985,7 +1027,7 @@ impl CoresUi {
                     if let Some(core) = current.filter(|c| !installed.contains(c))
                         && !self.installs.contains_key(&core)
                         && ui
-                            .small_button(text::install_chosen(core.as_str()))
+                            .small_button(text::install_chosen(l, core.as_str()))
                             .clicked()
                     {
                         let ctx = ui.ctx().clone();
@@ -997,24 +1039,30 @@ impl CoresUi {
     }
 
     fn filter_bar(&mut self, ui: &mut Ui) {
+        let l = lang::of(ui.ctx());
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.filter.scope, Scope::Release, text::SCOPE_RELEASE);
-            ui.selectable_value(&mut self.filter.scope, Scope::All, text::SCOPE_ALL);
+            ui.selectable_value(
+                &mut self.filter.scope,
+                Scope::Release,
+                text::SCOPE_RELEASE.get(l),
+            );
+            ui.selectable_value(&mut self.filter.scope, Scope::All, text::SCOPE_ALL.get(l));
             if self.filter.scope == Scope::All {
-                ui.label(text::SEARCH);
+                ui.label(text::SEARCH.get(l));
                 ui.text_edit_singleline(&mut self.filter.search);
             }
         });
     }
 
     fn list(&mut self, ui: &mut Ui) -> Vec<RowAction> {
+        let l = lang::of(ui.ctx());
         let rows = self.visible_rows();
         let mut actions = Vec::new();
         if rows.is_empty() {
-            ui.label(text::NOTHING_TO_SHOW);
+            ui.label(text::nothing_to_show(l));
         }
         if self.snapshot.as_ref().is_some_and(|s| s.catalog.is_none()) {
-            ui.label(RichText::new(text::NO_CATALOG_HINT).small().weak());
+            ui.label(RichText::new(text::no_catalog_hint(l)).small().weak());
         }
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -1027,27 +1075,28 @@ impl CoresUi {
     }
 
     fn row_ui(&mut self, ui: &mut Ui, row: &CoreRow, actions: &mut Vec<RowAction>) {
+        let l = lang::of(ui.ctx());
         let running = self.installs.get(&row.id).map(|r| r.progress);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&row.name).strong());
                 let (label, color) = match row.state {
-                    CoreState::NotInstalled => (text::STATE_NOT_INSTALLED, Color32::GRAY),
-                    CoreState::UpToDate => (text::STATE_UP_TO_DATE, GOOD),
-                    CoreState::UpdateAvailable => (text::STATE_UPDATE, INFO),
-                    CoreState::Manual => (text::STATE_MANUAL, Color32::LIGHT_GRAY),
-                    CoreState::Tampered => (text::STATE_TAMPERED, ERROR),
+                    CoreState::NotInstalled => (text::STATE_NOT_INSTALLED.get(l), Color32::GRAY),
+                    CoreState::UpToDate => (text::STATE_UP_TO_DATE.get(l), GOOD),
+                    CoreState::UpdateAvailable => (text::STATE_UPDATE.get(l), INFO),
+                    CoreState::Manual => (text::STATE_MANUAL.get(l), Color32::LIGHT_GRAY),
+                    CoreState::Tampered => (text::STATE_TAMPERED.get(l), ERROR),
                 };
                 ui.colored_label(color, label);
                 if row.pinned {
-                    ui.colored_label(WARNING, text::STATE_PINNED);
+                    ui.colored_label(WARNING, text::STATE_PINNED.get(l));
                 }
                 if row.recommended {
-                    ui.label(RichText::new(text::RECOMMENDED).small().weak());
+                    ui.label(RichText::new(text::RECOMMENDED.get(l)).small().weak());
                 }
                 if row.in_use {
-                    ui.colored_label(WARNING, text::IN_USE);
+                    ui.colored_label(WARNING, text::IN_USE.get(l));
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -1059,33 +1108,36 @@ impl CoresUi {
                     parts.push(l.clone());
                 }
                 match (row.state, row.installed) {
-                    (CoreState::Manual, _) => parts.push(text::MANUAL.to_owned()),
-                    (_, Some(d)) => parts.push(text::installed(d)),
+                    (CoreState::Manual, _) => parts.push(text::MANUAL.get(l).to_owned()),
+                    (_, Some(d)) => parts.push(text::installed(l, d)),
                     _ => {}
                 }
                 if let Some(d) = row.available {
-                    parts.push(text::available(d));
+                    parts.push(text::available(l, d));
                 }
                 ui.label(RichText::new(parts.join(" · ")).small().weak());
             });
-            let fw = text::firmware_summary(row.firmware_missing, row.firmware_wrong);
+            let fw = text::firmware_summary(l, row.firmware_missing, row.firmware_wrong);
             if !fw.is_empty() {
                 ui.colored_label(WARNING, RichText::new(fw).small());
             }
             if let Some(check) = &row.required {
-                let notice = self.prefs.builtin_firmware(&row.id).map(|b| b.notice);
+                let notice = self
+                    .prefs
+                    .builtin_firmware(&row.id)
+                    .map(|b| l.pick(&b.notice).to_owned());
                 let files = region_files(&self.prefs, &row.id);
                 self.required_line(ui, check, notice.as_deref(), &files);
             }
             self.enhancement_lines(ui, &row.id);
             if let Some(e) = self.errors.get(&row.id) {
-                crate::copyable::message(ui, ERROR, e);
+                crate::copyable::message(ui, ERROR, e.shown(l));
             }
             let op = self.ops.get(&row.id).map(|o| o.kind);
             if op.is_none()
                 && running.is_none()
                 && self.offer_reinstall.contains(&row.id)
-                && ui.button(text::REINSTALL).clicked()
+                && ui.button(text::REINSTALL.get(l)).clicked()
             {
                 actions.push(RowAction::Install(row.id.clone()));
             }
@@ -1101,40 +1153,43 @@ impl CoresUi {
                             ui.add(
                                 egui::ProgressBar::new(f)
                                     .desired_width(240.0)
-                                    .text(text::progress(done, Some(t))),
+                                    .text(text::progress(l, done, Some(t))),
                             );
                         }
                         Some(p) => {
-                            ui.label(text::progress(p.done, p.total));
+                            ui.label(text::progress(l, p.done, p.total));
                         }
                         None => {
                             ui.spinner();
                         }
                     }
-                    if ui.button(text::CANCEL).clicked() {
+                    if ui.button(text::CANCEL.get(l)).clicked() {
                         actions.push(RowAction::CancelInstall(row.id.clone()));
                     }
                 });
             } else if let Some(kind) = op {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(text::op_running(match kind {
-                        OpKind::Remove => text::OP_REMOVING,
-                        OpKind::Rollback => text::OP_ROLLING_BACK,
-                        OpKind::Pin(_) => text::OP_PINNING,
-                    }));
+                    ui.label(text::op_running(
+                        l,
+                        match kind {
+                            OpKind::Remove => text::OP_REMOVING,
+                            OpKind::Rollback => text::OP_ROLLING_BACK,
+                            OpKind::Pin(_) => text::OP_PINNING,
+                        },
+                    ));
                 });
             } else if self.confirm_remove.as_ref() == Some(&row.id) {
                 ui.horizontal(|ui| {
-                    ui.label(text::confirm_remove(&row.name));
-                    let no = ui.button(text::CONFIRM_REMOVE_NO);
+                    ui.label(text::confirm_remove(l, &row.name));
+                    let no = ui.button(text::CONFIRM_REMOVE_NO.get(l));
                     if std::mem::take(&mut self.focus_confirm) {
                         no.request_focus();
                     }
                     if no.clicked() {
                         actions.push(RowAction::CancelRemove);
                     }
-                    if ui.button(text::CONFIRM_REMOVE_YES).clicked() {
+                    if ui.button(text::CONFIRM_REMOVE_YES.get(l)).clicked() {
                         actions.push(RowAction::Remove(row.id.clone()));
                     }
                 });
@@ -1145,13 +1200,14 @@ impl CoresUi {
     }
 
     fn row_buttons(&self, ui: &mut Ui, row: &CoreRow, actions: &mut Vec<RowAction>) {
+        let l = lang::of(ui.ctx());
         let idle = !row.in_use;
         ui.horizontal_wrapped(|ui| {
             let primary = match row.state {
-                CoreState::NotInstalled => Some((text::INSTALL, row.downloadable)),
-                CoreState::UpdateAvailable => Some((text::UPDATE, true)),
-                CoreState::Tampered => Some((text::REINSTALL, row.downloadable)),
-                CoreState::Manual => Some((text::INSTALL, row.downloadable)),
+                CoreState::NotInstalled => Some((text::INSTALL.get(l), row.downloadable)),
+                CoreState::UpdateAvailable => Some((text::UPDATE.get(l), true)),
+                CoreState::Tampered => Some((text::REINSTALL.get(l), row.downloadable)),
+                CoreState::Manual => Some((text::INSTALL.get(l), row.downloadable)),
                 CoreState::UpToDate => None,
             };
             if let Some((label, available)) = primary
@@ -1162,29 +1218,41 @@ impl CoresUi {
                 actions.push(RowAction::Install(row.id.clone()));
             }
             if row.is_installed() {
-                if row.has_previous && ui.add_enabled(idle, Button::new(text::ROLLBACK)).clicked() {
+                if row.has_previous
+                    && ui
+                        .add_enabled(idle, Button::new(text::ROLLBACK.get(l)))
+                        .clicked()
+                {
                     actions.push(RowAction::Rollback(row.id.clone()));
                 }
                 if matches!(
                     row.state,
                     CoreState::UpToDate | CoreState::UpdateAvailable | CoreState::Tampered
                 ) {
-                    let label = if row.pinned { text::UNPIN } else { text::PIN };
+                    let label = if row.pinned {
+                        text::UNPIN.get(l)
+                    } else {
+                        text::PIN.get(l)
+                    };
                     if ui.button(label).clicked() {
                         actions.push(RowAction::Pin(row.id.clone(), !row.pinned));
                     }
                 }
-                if ui.add_enabled(idle, Button::new(text::REMOVE)).clicked() {
+                if ui
+                    .add_enabled(idle, Button::new(text::REMOVE.get(l)))
+                    .clicked()
+                {
                     actions.push(RowAction::AskRemove(row.id.clone()));
                 }
             }
-            if ui.button(text::DETAILS).clicked() {
+            if ui.button(text::DETAILS.get(l)).clicked() {
                 actions.push(RowAction::Details(row.id.clone()));
             }
         });
     }
 
     fn detail_view(&mut self, ui: &mut Ui, id: &CoreId) {
+        let l = lang::of(ui.ctx());
         let Some(manager) = self.manager.clone() else {
             return;
         };
@@ -1193,7 +1261,7 @@ impl CoresUi {
             || id.as_str().to_owned(),
             |i| sanitize_core_text(&i.display_name),
         );
-        let close = ui.button(text::DETAIL_CLOSE);
+        let close = ui.button(text::DETAIL_CLOSE.get(l));
         if std::mem::take(&mut self.focus_first) {
             close.request_focus();
         }
@@ -1202,30 +1270,30 @@ impl CoresUi {
         }
         ui.heading(name);
         let Some(info) = info else {
-            ui.label(text::NO_CATALOG_HINT);
+            ui.label(text::no_catalog_hint(l));
             return;
         };
         if let Some(d) = &info.description {
             ui.label(sanitize_core_text(d));
         }
         if !info.extensions.is_empty() {
-            ui.label(format!(
-                "{} : {}",
-                text::DETAIL_EXTENSIONS,
-                info.extensions.join(", ")
+            ui.label(text::labeled(
+                l,
+                text::DETAIL_EXTENSIONS.get(l),
+                &info.extensions.join(", "),
             ));
         }
         ui.separator();
-        ui.label(RichText::new(text::DETAIL_FIRMWARE).strong());
+        ui.label(RichText::new(text::DETAIL_FIRMWARE.get(l)).strong());
         let statuses = &self.detail_firmware;
         if statuses.is_empty() {
-            ui.label(text::DETAIL_NO_FIRMWARE);
+            ui.label(text::DETAIL_NO_FIRMWARE.get(l));
         }
         for f in statuses {
             let kind = if f.spec.optional {
-                text::FIRMWARE_OPTIONAL
+                text::FIRMWARE_OPTIONAL.get(l)
             } else {
-                text::FIRMWARE_REQUIRED
+                text::FIRMWARE_REQUIRED.get(l)
             };
             let color = match f.state {
                 emu_assets::cores::FirmwareState::Ok => GOOD,
@@ -1249,10 +1317,10 @@ impl CoresUi {
                     .and_then(|s| s.checks.ps1.get(&f.spec.path));
                 ui.colored_label(
                     color,
-                    text::firmware_detail_state(&f.spec.path, &f.state, seen),
+                    text::firmware_detail_state(l, &f.spec.path, &f.state, seen),
                 );
                 if !matches!(f.state, FirmwareState::Ok)
-                    && ui.small_button(text::IMPORT_ONE).clicked()
+                    && ui.small_button(text::IMPORT_ONE.get(l)).clicked()
                 {
                     self.import.start(Some(f.spec.path.clone()));
                 }
@@ -1262,24 +1330,28 @@ impl CoresUi {
             f.spec.path.starts_with("vice/JiffyDOS_") && matches!(f.state, FirmwareState::Ok)
         });
         if jiffy_present && id.as_str().starts_with("vice_x64") {
-            if ui.button(text::JIFFYDOS_USE_FOR_ALL).clicked() {
+            if ui.button(text::JIFFYDOS_USE_FOR_ALL.get(l)).clicked() {
                 self.detail_option = Some((
                     id.as_str().to_owned(),
                     JIFFYDOS_OPTION.to_owned(),
                     "enabled".to_owned(),
                 ));
-                self.detail_note = Some(text::JIFFYDOS_USED_FOR_ALL.to_owned());
+                self.detail_note = Some(text::JIFFYDOS_USED_FOR_ALL);
             }
             if let Some(note) = &self.detail_note {
-                ui.colored_label(GOOD, note);
+                ui.colored_label(GOOD, note.get(l));
             }
         }
-        ui.label(format!(
-            "{} : {}",
-            text::DETAIL_SYSTEM_DIR,
-            self.system_dir.display()
+        ui.label(text::labeled(
+            l,
+            text::DETAIL_SYSTEM_DIR.get(l),
+            &self.system_dir.display().to_string(),
         ));
-        ui.label(RichText::new(text::DETAIL_FIRMWARE_NOTE).small().weak());
+        ui.label(
+            RichText::new(text::DETAIL_FIRMWARE_NOTE.get(l))
+                .small()
+                .weak(),
+        );
     }
 }
 

@@ -36,27 +36,27 @@ fn the_games_are_listed_and_the_refusals_explained() {
         (
             "data.7z",
             sevenz::encrypted_data("a.md", rom).build(),
-            "archive chiffrée : emu-rust n'ouvre pas les archives à mot de passe",
+            "encrypted archive: emu-rust does not open password-protected archives",
         ),
         (
             "names.7z",
             sevenz::encrypted_header("a.md", rom).build(),
-            "archive chiffrée : emu-rust n'ouvre pas les archives à mot de passe",
+            "encrypted archive: emu-rust does not open password-protected archives",
         ),
         (
             "zstd.7z",
             sevenz::zstd_method("a.md", rom).build(),
-            "compression non prise en charge : ZSTD",
+            "unsupported compression: ZSTD",
         ),
         (
             "memory.7z",
             sevenz::declared_dictionary("a.md", rom, sevenz::LZMA2_384_MIB).build(),
-            "archive trop gourmande en mémoire : plus de 256 Mio pour la décompresser",
+            "archive needs too much memory: more than 256 MiB to decompress it",
         ),
         (
             "damaged.7z",
             sevenz::truncated(&good, good.len() / 2),
-            "archive abîmée",
+            "damaged archive",
         ),
     ];
     for (name, bytes, _) in &refused {
@@ -85,9 +85,9 @@ fn the_games_are_listed_and_the_refusals_explained() {
         assert!(text.contains(&line), "{line}\n--\n{text}");
     }
     assert!(!text.contains("disc.7z"), "{text}");
-    assert!(text.contains("roms/inside.7z : archive abîmée"), "{text}");
+    assert!(text.contains("roms/inside.7z : damaged archive"), "{text}");
     assert!(
-        text.contains("sub/broken.zip : archive illisible"),
+        text.contains("sub/broken.zip : unreadable archive"),
         "{text}"
     );
 
@@ -102,7 +102,7 @@ fn the_games_are_listed_and_the_refusals_explained() {
     let root = tmp.path().display().to_string();
     assert!(!text.contains(&root) && !copied.contains(&root), "{copied}");
     h.key(Key::Escape);
-    assert!(!h.drawn().join("\n").contains("archive abîmée"));
+    assert!(!h.drawn().join("\n").contains("damaged archive"));
 
     // A scan that reads everything takes the list away.
     fs::remove_dir_all(&sub).unwrap();

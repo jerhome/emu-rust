@@ -1051,13 +1051,13 @@ fn switch_line_ok(index: usize, line: &str) -> bool {
     }
 }
 
-/// Parses a whole journal; `Ok(None)`: empty or cut header. The error is a French message without any of the
+/// Parses a whole journal; `Ok(None)`: empty or cut header. The error is an English message without any of the
 /// file's content. The retired name of a version 2 journal is checked against the file name by [`read`].
 pub(crate) fn parse(bytes: &[u8]) -> Result<Option<Journal>, String> {
     if is_cut_header(bytes) {
         return Ok(None);
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| "texte non UTF-8".to_owned())?;
+    let text = std::str::from_utf8(bytes).map_err(|_| "text is not UTF-8".to_owned())?;
     let torn = !text.is_empty() && !text.ends_with('\n');
     let complete = match text.rfind('\n') {
         Some(end) => &text[..end],
@@ -1067,19 +1067,19 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Option<Journal>, String> {
     let version2 = match lines.next() {
         Some(MAGIC) => false,
         Some(MAGIC_V2) => true,
-        _ => return Err("en-tête absent ou version inconnue".to_owned()),
+        _ => return Err("header missing or unknown version".to_owned()),
     };
     let root = lines
         .next()
         .and_then(|l| l.strip_prefix("R "))
         .and_then(unescape_root)
         .filter(|r| r.is_absolute())
-        .ok_or_else(|| "racine absente ou invalide (ligne 2)".to_owned())?;
+        .ok_or_else(|| "root missing or invalid (line 2)".to_owned())?;
     let switch = if version2 {
         let head: Vec<&str> = lines.by_ref().take(4).collect();
         Some(
             parse_switch_header(&head)
-                .ok_or_else(|| "en-tête de bascule invalide (lignes 3 à 6)".to_owned())?,
+                .ok_or_else(|| "invalid switch header (lines 3 to 6)".to_owned())?,
         )
     } else {
         None
@@ -1098,7 +1098,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Option<Journal>, String> {
         undo_final: false,
     };
     for (index, line) in lines.enumerate() {
-        let invalid = || format!("ligne {} invalide", index + 1 + skipped);
+        let invalid = || format!("invalid line {}", index + 1 + skipped);
         let op = parse_op(line).ok_or_else(invalid)?;
         v.line(op).ok_or_else(invalid)?;
     }
@@ -1148,7 +1148,7 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, LibraryError> {
     };
     let meta = fs::symlink_metadata(path).map_err(io)?;
     if !meta.is_file() {
-        return Err(journal_error(path, "pas un fichier ordinaire"));
+        return Err(journal_error(path, "not a regular file"));
     }
     let file = File::open(path).map_err(io)?;
     let mut bytes = Vec::new();
@@ -1156,7 +1156,7 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, LibraryError> {
         .read_to_end(&mut bytes)
         .map_err(io)?;
     if bytes.len() as u64 > MAX_JOURNAL_SIZE {
-        return Err(journal_error(path, "fichier trop gros"));
+        return Err(journal_error(path, "file too large"));
     }
     Ok(bytes)
 }
@@ -1177,7 +1177,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Journal>, LibraryError> {
         if expected.as_deref() != Some(header.retired_name.as_str()) {
             return Err(journal_error(
                 path,
-                "nom du journal incompatible avec la bascule qu'il décrit",
+                "journal name does not match the switch it describes",
             ));
         }
     }
@@ -1369,7 +1369,7 @@ impl JournalWriter {
         unix: i64,
     ) -> Result<Self, LibraryError> {
         let header =
-            header(root).ok_or_else(|| write_error(root, "racine non absolue ou non UTF-8"))?;
+            header(root).ok_or_else(|| write_error(root, "root is not absolute or not UTF-8"))?;
         for k in 0..1000 {
             let path = dir.join(file_name(unix, k));
             match OpenOptions::new()
@@ -1396,7 +1396,7 @@ impl JournalWriter {
                 Err(source) => return Err(LibraryError::Io { path, source }),
             }
         }
-        Err(write_error(dir, "trop de journaux pour la même seconde"))
+        Err(write_error(dir, "too many journals for the same second"))
     }
 
     /// Version 2: creates exactly `<dir>/journal-<unix>.txt` (never suffixed; `AlreadyExists` when the name is
@@ -1410,7 +1410,7 @@ impl JournalWriter {
         unix: i64,
     ) -> Result<Self, LibraryError> {
         let lines = switch_header_lines(root, header)
-            .ok_or_else(|| write_error(root, "en-tête de bascule impossible à journaliser"))?;
+            .ok_or_else(|| write_error(root, "switch header cannot be journaled"))?;
         let path = dir.join(file_name(unix, 0));
         let file = OpenOptions::new()
             .read(true)
@@ -1480,8 +1480,7 @@ impl JournalWriter {
         let mut text = String::new();
         for op in ops {
             text.push_str(
-                &encode(op)
-                    .ok_or_else(|| write_error(&self.path, "chemin impossible à journaliser"))?,
+                &encode(op).ok_or_else(|| write_error(&self.path, "path cannot be journaled"))?,
             );
         }
         self.write(sys, &text)
@@ -1489,7 +1488,7 @@ impl JournalWriter {
 
     fn write(&mut self, sys: &dyn Sys, text: &str) -> Result<(), LibraryError> {
         if self.poisoned {
-            return Err(write_error(&self.path, "écriture du journal interrompue"));
+            return Err(write_error(&self.path, "journal writing interrupted"));
         }
         if let Err(source) = sys.write_synced(&mut self.file, text.as_bytes()) {
             // A failed write may have left a torn line: this writer never writes again; the next one cuts the

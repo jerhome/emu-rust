@@ -13,7 +13,7 @@ use emu_libretro::{
 
 use crate::audio::{AudioSink, NullSink};
 use crate::content::{self, Limits};
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, file_name};
 use crate::eviction::Room;
 use crate::frame::{FrameRgba, convert_frame};
 use std::collections::VecDeque;
@@ -178,6 +178,7 @@ pub struct Emulator {
     pub(crate) state_root: PathBuf,
     pub(crate) cache_root: PathBuf,
     pub(crate) archive_cache_bytes: u64,
+    pub(crate) cache_over_limit: Option<u64>,
     /// SRAM as last restored or written; `flush_sram` writes only when the core's copy differs.
     sram_snapshot: Vec<u8>,
     /// Holds the file extracted from an archive. Never read: its drop removes the folder. Declared after `core`, so
@@ -338,11 +339,11 @@ fn restore_sram(core: &mut Core, path: &Path) -> Result<Vec<u8>, RuntimeError> {
             if saved.len() > sram.len() {
                 tracing::warn!(
                     "{} is larger than the core's SRAM (> {} bytes): truncated",
-                    path.display(),
+                    file_name(path),
                     sram.len()
                 );
             } else {
-                tracing::info!("SRAM restored from {}", path.display());
+                tracing::info!("SRAM restored from {}", file_name(path));
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -497,7 +498,7 @@ impl Emulator {
         let mut core = Core::load(core_path, config)?;
         let mut media_rules = None;
         let mut folder_content_name = None;
-        let ready = match ready {
+        let (ready, cache_over_limit) = match ready {
             // Not prepared by the caller: done here, without progress nor cancellation.
             Ready::Spec(spec) => prepare::prepare_unprepared(
                 spec,
@@ -516,7 +517,7 @@ impl Emulator {
                 limits,
                 &options.decode_gate,
             )?,
-            prepared => prepared,
+            prepared => (prepared, None),
         };
         let source = match ready {
             Ready::Extracted(extracted) => {
@@ -663,6 +664,7 @@ impl Emulator {
             state_root: options.state_dir,
             cache_root: options.cache_dir,
             archive_cache_bytes: options.archive_cache_bytes,
+            cache_over_limit,
             sram_snapshot,
             _content_dir: content_dir,
             prepared,
@@ -696,6 +698,14 @@ impl Emulator {
     /// `<saves>/<core_id>/<save_name>.disks`. Returned owned (the fallback is computed).
     pub fn work_dir(&self) -> Option<PathBuf> {
         crate::added::session_work_dir(self)
+    }
+
+    /// Same as [`PreparedLaunch::over_limit`], for the copies the load made itself: after [`Self::load_prepared`],
+    /// `None` for those of the preparation, whose caller already knows. A disk added from the menu
+    /// ([`crate::Disks::add`]) that does not fit either sets it too: it is the last overflow of the session, which an
+    /// addition that fits, or that needs no room, leaves as it was.
+    pub fn cache_over_limit(&self) -> Option<u64> {
+        self.cache_over_limit
     }
 
     /// The working copies are temporary ([`crate::UnprotectedCopy::UseTemporary`]): nothing written on the disks is
@@ -989,7 +999,7 @@ impl Emulator {
         write_atomic(&path, sram, FileMode::Default).map_err(io_err(&path))?;
         self.sram_snapshot.clear();
         self.sram_snapshot.extend_from_slice(sram);
-        tracing::debug!("SRAM written to {}", path.display());
+        tracing::debug!("SRAM written to {}", file_name(&path));
         Ok(true)
     }
 
@@ -1027,7 +1037,7 @@ impl Emulator {
         };
         write_atomic(&path, &encode_state(&header, &payload), FileMode::Default)
             .map_err(io_err(&path))?;
-        tracing::info!(slot, "state saved to {}", path.display());
+        tracing::info!(slot, "state saved to {}", file_name(&path));
         Ok(path)
     }
 
@@ -1058,7 +1068,7 @@ impl Emulator {
             tracing::warn!(
                 saved = %header.core_version,
                 current = %version,
-                "savestate made with another core version; trying anyway"
+                "save state made with another core version; trying anyway"
             );
         }
         // A core may have partially applied a state it then rejects: put the current one back.
@@ -1069,7 +1079,7 @@ impl Emulator {
             }
             return Err(e.into());
         }
-        tracing::info!(slot, "state loaded from {}", path.display());
+        tracing::info!(slot, "state loaded from {}", file_name(&path));
         Ok(())
     }
 
@@ -1164,7 +1174,7 @@ fn prepare_folder(
 impl Drop for Emulator {
     fn drop(&mut self) {
         if let Err(e) = self.flush_sram() {
-            tracing::error!("SRAM not saved: {e}");
+            tracing::error!("SRAM not saved: {}", e.without_path());
         }
         // The fields then drop in order: `core` first, then the temporary content it may still hold open.
         self.core.unload_game();

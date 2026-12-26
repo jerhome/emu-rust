@@ -174,25 +174,25 @@ pub struct CoreUpdate {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CoreError {
-    #[error("plate-forme non prise en charge par le buildbot libretro")]
+    #[error("platform not supported by the libretro buildbot")]
     UnsupportedPlatform,
-    #[error("core `{0}` absent du buildbot pour cette plate-forme")]
+    #[error("core `{0}` missing from the buildbot for this platform")]
     NotAvailable(CoreId),
-    #[error("core `{0}` non installé")]
+    #[error("core `{0}` not installed")]
     NotInstalled(CoreId),
-    #[error("core `{0}` en cours d'utilisation")]
+    #[error("core `{0}` in use")]
     InUse(CoreId),
-    #[error("core `{0}` : opération déjà en cours")]
+    #[error("core `{0}`: an operation is already in progress")]
     Busy(CoreId),
-    #[error("core `{0}` : pas de version précédente")]
+    #[error("core `{0}`: no previous version")]
     NoPrevious(CoreId),
     /// Installed file no longer matches the SHA-256 recorded at install time: never loaded.
-    #[error("core `{id}` modifié depuis son installation ({path}) : réinstaller")]
+    #[error("core `{id}` modified since it was installed ({path}): reinstall it")]
     Tampered { id: CoreId, path: PathBuf },
     #[error(
-        "core `{id}` : le fichier téléchargé (CRC32 {found:08x}) ne correspond pas à l'index du buildbot \
-         ({expected:08x}), même après mise à jour du catalogue : réessayez plus tard (build en cours ?) ou \
-         vérifiez qu'un proxy/antivirus ne modifie pas les téléchargements"
+        "core `{id}`: the downloaded file (CRC32 {found:08x}) does not match the buildbot index \
+         ({expected:08x}), even after updating the catalog: try again later (build in progress?) or \
+         check that a proxy or antivirus is not altering downloads"
     )]
     CrcMismatch {
         id: CoreId,
@@ -200,16 +200,16 @@ pub enum CoreError {
         found: u32,
     },
     /// The zip is newer than the index it was checked against: the buildbot is rebuilding it. Nothing installed.
-    #[error("core `{0}` : le buildbot est en cours de mise à jour, réessayez plus tard")]
+    #[error("core `{0}`: the buildbot is being updated, try again later")]
     BuildbotUpdating(CoreId),
-    #[error("pas encore de catalogue : vérifier les mises à jour d'abord")]
+    #[error("no catalog yet: check for updates first")]
     NoCatalog,
     /// Network, HTTP status, size limit, cancellation (`AssetError::Cancelled`, added by task A1).
     #[error(transparent)]
     Asset(#[from] AssetError),
     #[error(transparent)]
     Archive(#[from] super::ArchiveError),
-    #[error("{path} : {source}")]
+    #[error("{path}: {source}")]
     Io {
         path: PathBuf,
         #[source]
@@ -217,7 +217,7 @@ pub enum CoreError {
     },
     /// `manifest.toml` unreadable: managed cores are then reported as `Manual` (never trusted) and the file
     /// is not rewritten until the user installs or removes a core.
-    #[error("manifest des cores invalide : {0}")]
+    #[error("invalid cores manifest: {0}")]
     Manifest(String),
 }
 
@@ -270,7 +270,7 @@ pub struct CoreManager {
     http: HttpClient,
     known_firmware: KnownFirmware,
     /// md5 of the free BIOS images of `data/free_bios.toml` (`FirmwareState::Free`).
-    free_firmware: Vec<(String, [u8; 16], String)>,
+    free_firmware: Vec<(String, [u8; 16], crate::LocalizedText)>,
     /// Never held during a download or while hashing a core.
     state: Mutex<State>,
     /// Serializes [`CoreManager::refresh`] (held during its downloads; the UI thread never takes it).
@@ -461,7 +461,7 @@ impl CoreManager {
         let remote = parse_index_extended(&index_text, self.platform);
         if remote.is_empty() {
             return Err(
-                AssetError::InvalidResponse("index des cores vide ou illisible".into()).into(),
+                AssetError::InvalidResponse("cores index empty or unreadable".into()).into(),
             );
         }
 
@@ -481,11 +481,13 @@ impl CoreManager {
                     infos.insert(id.clone(), info);
                     texts.push((id, text));
                 }
-                Err(e) => tracing::warn!("info.zip : {id} ignoré ({e})"),
+                Err(e) => tracing::warn!("info.zip: {id} ignored ({e})"),
             }
         }
         if infos.is_empty() {
-            return Err(AssetError::InvalidResponse("info.zip sans fichier .info".into()).into());
+            return Err(
+                AssetError::InvalidResponse("info.zip without any .info file".into()).into(),
+            );
         }
         if cancel.is_cancelled() {
             return Err(AssetError::Cancelled.into());
@@ -520,7 +522,7 @@ impl CoreManager {
         if st.manifest_ok
             && let Err(e) = self.write_manifest(&mut st)
         {
-            tracing::warn!("date de vérification non enregistrée : {e}");
+            tracing::warn!("check date not saved: {e}");
         }
         Ok(catalog)
     }
@@ -661,7 +663,7 @@ impl CoreManager {
             Ok(_) => Ok(true),
             Err(CoreError::Asset(AssetError::Cancelled)) => Err(AssetError::Cancelled.into()),
             Err(e) => {
-                tracing::warn!("catalogue non rafraîchi avant l'installation : {e}");
+                tracing::warn!("catalog not refreshed before the installation: {e}");
                 Ok(false)
             }
         }
@@ -725,7 +727,7 @@ impl CoreManager {
             sync_dir(&self.dirs.cores);
             return Err(e);
         }
-        tracing::info!("core {id} installé");
+        tracing::info!("core {id} installed");
         Ok(self.installed_core(&st, id))
     }
 
@@ -750,7 +752,7 @@ impl CoreManager {
         if !(current || previous || had_entry) {
             return Err(CoreError::NotInstalled(id.clone()));
         }
-        tracing::info!("core {id} supprimé");
+        tracing::info!("core {id} removed");
         Ok(())
     }
 
@@ -821,11 +823,11 @@ impl CoreManager {
                     .map(|()| sync_dir(&self.dirs.cores))
             };
             if let Err(undo) = undo {
-                tracing::error!("core {id} : retour arrière non annulé : {undo}");
+                tracing::error!("core {id}: rollback not undone: {undo}");
             }
             return Err(e);
         }
-        tracing::info!("core {id} : version précédente restaurée");
+        tracing::info!("core {id}: previous version restored");
         Ok(self.installed_core(&st, id))
     }
 
@@ -906,7 +908,7 @@ impl CoreManager {
                 self.verify(id).inspect_err(|e| {
                     if matches!(e, CoreError::Tampered { .. }) {
                         tracing::error!(
-                            "core {id} : SHA-256 différent du manifeste, chargement refusé"
+                            "core {id}: SHA-256 differs from the manifest, loading refused"
                         );
                     }
                 })
@@ -925,7 +927,7 @@ impl CoreManager {
             self.reload_manifest(&mut st);
             let record = st.managed(id).map(|e| e.current.clone());
             if record.is_none() && st.warned_manual.insert(id.clone()) {
-                tracing::warn!("core {id} manuel : chargé sans vérification d'intégrité");
+                tracing::warn!("manual core {id}: loaded without integrity check");
             }
             record
         };
@@ -1041,9 +1043,7 @@ impl CoreManager {
                 .get_with_last_modified(url, max_bytes, progress, cancel)
             {
                 Err(e) if e.is_transient() && attempt < DOWNLOAD_ATTEMPTS => {
-                    tracing::warn!(
-                        "téléchargement : {e} (tentative {attempt}/{DOWNLOAD_ATTEMPTS})"
-                    );
+                    tracing::warn!("download: {e} (attempt {attempt}/{DOWNLOAD_ATTEMPTS})");
                     wait(Duration::from_secs(u64::from(attempt)), cancel)?;
                     attempt += 1;
                 }
@@ -1071,7 +1071,7 @@ fn crc_failure(
         && lm >= next_day
     {
         tracing::warn!(
-            "buildbot en cours de mise à jour : CRC32 attendu {:08x}, trouvé {found:08x}",
+            "buildbot being updated: expected CRC32 {:08x}, found {found:08x}",
             remote.crc32
         );
         return CoreError::BuildbotUpdating(id.clone());
@@ -1132,7 +1132,7 @@ impl DirLock {
                 static WARNED: std::sync::Once = std::sync::Once::new();
                 WARNED.call_once(|| {
                     tracing::warn!(
-                        "{} : verrou non pris en charge, accès concurrent non protégé",
+                        "{}: lock not supported, concurrent access not protected",
                         path.display()
                     );
                 });
@@ -1206,7 +1206,7 @@ impl Drop for TempFile {
             && let Err(e) = fs::remove_file(&self.path)
             && e.kind() != io::ErrorKind::NotFound
         {
-            tracing::warn!("{} : suppression impossible : {e}", self.path.display());
+            tracing::warn!("{}: cannot remove: {e}", self.path.display());
         }
     }
 }
@@ -1257,7 +1257,7 @@ fn read_bounded(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
     File::open(path)?.take(max + 1).read_to_end(&mut data)?;
     if data.len() as u64 > max {
-        return Err(io::Error::other("fichier trop volumineux"));
+        return Err(io::Error::other("file too large"));
     }
     Ok(data)
 }
@@ -1286,8 +1286,8 @@ fn remove_leftovers(dir: &Path) {
             && entry.metadata().is_ok_and(|m| is_orphan(&m))
         {
             match fs::remove_file(entry.path()) {
-                Ok(()) => tracing::info!("résidu supprimé : {}", entry.path().display()),
-                Err(e) => tracing::warn!("{} : {e}", entry.path().display()),
+                Ok(()) => tracing::info!("leftover removed: {}", entry.path().display()),
+                Err(e) => tracing::warn!("{}: {e}", entry.path().display()),
             }
         }
     }
@@ -1317,8 +1317,8 @@ fn restore_interrupted(cores: &Path, platform: Platform) {
         let target = cores.join(base);
         if fs::symlink_metadata(&target).is_err() {
             match fs::rename(entry.path(), &target) {
-                Ok(()) => tracing::warn!("installation interrompue : {base} restauré"),
-                Err(e) => tracing::error!("{} : {e}", target.display()),
+                Ok(()) => tracing::warn!("interrupted installation: {base} restored"),
+                Err(e) => tracing::error!("{}: {e}", target.display()),
             }
         }
     }
@@ -1348,7 +1348,7 @@ fn load_infos(dir: &Path) -> BTreeMap<CoreId, CoreInfo> {
             Ok(info) => {
                 infos.insert(id, info);
             }
-            Err(e) => tracing::warn!("{} : {e}", entry.path().display()),
+            Err(e) => tracing::warn!("{}: {e}", entry.path().display()),
         }
     }
     infos
@@ -1380,7 +1380,7 @@ fn load_catalog(
         Ok(data) => data,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) => {
-            tracing::warn!("{} : {e}", path.display());
+            tracing::warn!("{}: {e}", path.display());
             return None;
         }
     };
@@ -1480,19 +1480,19 @@ fn load_manifest(path: &Path, platform: Platform) -> Result<Manifest, CoreError>
         toml::from_str(text).map_err(|e| CoreError::Manifest(e.message().to_owned()))?;
     if file.version != MANIFEST_VERSION {
         return Err(CoreError::Manifest(format!(
-            "version {} inconnue",
+            "unknown version {}",
             file.version
         )));
     }
     let mut cores = BTreeMap::new();
     for (key, entry) in file.cores {
         let Some(id) = CoreId::new(&key) else {
-            tracing::warn!("manifest : identifiant invalide ignoré");
+            tracing::warn!("manifest: invalid identifier ignored");
             continue;
         };
         let expected = platform.core_file_name(&id);
         let Some(current) = record_from_file(&entry.current, &expected) else {
-            tracing::warn!("manifest : entrée {id} invalide, core considéré comme manuel");
+            tracing::warn!("manifest: invalid entry {id}, core treated as manual");
             continue;
         };
         let previous = entry

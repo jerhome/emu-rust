@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use crate::LocalizedText;
+
 use super::info::is_safe_relative_path;
 use super::{CoreId, CoreInfo, Platform};
 
@@ -220,7 +222,7 @@ impl CorePreferences {
         match Self::parse(BUILTIN) {
             Ok(prefs) => prefs,
             Err(e) => {
-                tracing::error!("data/cores.toml invalide : {e}");
+                tracing::error!("data/cores.toml is invalid: {e}");
                 Self::default()
             }
         }
@@ -232,7 +234,7 @@ impl CorePreferences {
         for (system, entry) in file.systems {
             let mut cores = Vec::new();
             for core in entry.cores {
-                let id = CoreId::new(&core).ok_or_else(|| format!("id invalide : {core}"))?;
+                let id = CoreId::new(&core).ok_or_else(|| format!("invalid id: {core}"))?;
                 if !cores.contains(&id) {
                     cores.push(id);
                 }
@@ -241,9 +243,9 @@ impl CorePreferences {
         }
         let mut cores = BTreeMap::new();
         for (core, entry) in file.cores {
-            let id = CoreId::new(&core).ok_or_else(|| format!("id invalide : {core}"))?;
+            let id = CoreId::new(&core).ok_or_else(|| format!("invalid id: {core}"))?;
             if let Some(key) = entry.options.keys().find(|k| !is_option_key(k)) {
-                return Err(format!("option invalide pour {core} : {key}"));
+                return Err(format!("invalid option for {core}: {key}"));
             }
             let props = core_props(&core, entry)?;
             cores.insert(id, props);
@@ -274,7 +276,7 @@ impl CorePreferences {
     pub fn with_overrides(mut self, overrides: &BTreeMap<String, String>) -> Self {
         for (system, core) in overrides {
             let Some(id) = CoreId::new(core.trim()) else {
-                tracing::warn!("[cores.preferred] {system} : identifiant de core invalide, ignoré");
+                tracing::warn!("[cores.preferred] {system}: invalid core identifier, ignored");
                 continue;
             };
             let cores = self.systems.entry(system.clone()).or_default();
@@ -656,8 +658,8 @@ pub struct RequiredFirmware {
 pub struct OptionalFirmware {
     /// Relative to the system directory (`is_safe_relative_path`, checked when the file is parsed).
     pub file: String,
-    /// French, shown as is (« musique Roland MT-32 »).
-    pub benefit: String,
+    /// Shown as is (« musique Roland MT-32 »).
+    pub benefit: LocalizedText,
     /// `true`: proposed even when the installed `.info` does not list the file (the core reads it from the
     /// system directory without declaring it, e.g. dosbox_pure and the Roland ROMs).
     #[serde(default)]
@@ -669,8 +671,8 @@ pub struct OptionalFirmware {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuiltinFirmware {
-    pub label: String,
-    pub notice: String,
+    pub label: LocalizedText,
+    pub notice: LocalizedText,
 }
 
 /// Checks and converts one `[cores.<core>]` table (the file is embedded, but its rules are those later
@@ -680,27 +682,22 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
     for ext in &entry.media_direct {
         let ext = ext.to_ascii_lowercase();
         if !is_extension(&ext) {
-            return Err(format!("media_direct invalide pour {core} : {ext}"));
+            return Err(format!("invalid media_direct for {core}: {ext}"));
         }
         if !media_direct.contains(&ext) {
             media_direct.push(ext);
         }
     }
     if let Some(pattern) = entry.game_saves.iter().find(|p| !is_save_pattern(p)) {
-        return Err(format!("game_saves invalide pour {core} : {pattern}"));
+        return Err(format!("invalid game_saves for {core}: {pattern}"));
     }
     // Without `{game}` the pattern would hit other games' files in a shared folder.
     if entry.save_scope != SaveScopePref::Game
         && let Some(pattern) = entry.game_saves.iter().find(|p| !p.contains("{game}"))
     {
         return Err(format!(
-            "game_saves sans {{game}} pour {core} : {pattern} (exige save_scope = \"game\")"
+            "game_saves without {{game}} for {core}: {pattern} (requires save_scope = \"game\")"
         ));
-    }
-    if let Some(b) = &entry.builtin_firmware
-        && (b.label.trim().is_empty() || b.notice.trim().is_empty())
-    {
-        return Err(format!("builtin_firmware incomplet pour {core}"));
     }
     let mut required_firmware = BTreeMap::new();
     for (system, req) in entry.required_firmware {
@@ -720,7 +717,7 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
             "linux" => Platform::LinuxX86_64,
             "windows" => Platform::WindowsX86_64,
             "macos" => Platform::MacosX86_64,
-            other => return Err(format!("recommended_on invalide pour {core} : {other}")),
+            other => return Err(format!("invalid recommended_on for {core}: {other}")),
         };
         if !recommended_on.contains(&platform) {
             recommended_on.push(platform);
@@ -729,7 +726,7 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
     let mut system_caches: Vec<String> = Vec::new();
     for name in &entry.system_caches {
         if !is_cache_name(name) {
-            return Err(format!("system_caches invalide pour {core} : {name}"));
+            return Err(format!("invalid system_caches for {core}: {name}"));
         }
         if !system_caches.contains(name) {
             system_caches.push(name.clone());
@@ -741,7 +738,7 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
         for key in keys {
             if !is_option_key(&key) {
                 return Err(format!(
-                    "featured_options invalide pour {core} ({system}) : {key}"
+                    "invalid featured_options for {core} ({system}): {key}"
                 ));
             }
             if !list.contains(&key) {
@@ -757,14 +754,14 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
     let mut options_by_extension = BTreeMap::new();
     for (ext, options) in entry.options_by_extension {
         if !is_extension(&ext) {
-            return Err(format!("options_by_extension invalide pour {core} : {ext}"));
+            return Err(format!("invalid options_by_extension for {core}: {ext}"));
         }
         if let Some((k, v)) = options
             .iter()
             .find(|(k, v)| !is_option_key(k) || !is_option_value(v))
         {
             return Err(format!(
-                "options_by_extension invalide pour {core} ({ext}) : {k} = {v}"
+                "invalid options_by_extension for {core} ({ext}): {k} = {v}"
             ));
         }
         options_by_extension.insert(ext, options.into_iter().collect());
@@ -782,7 +779,7 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
     {
         // `<image>:<program>` would carry a second `:` with an absolute Windows path (`C:\x.d64:prog`).
         return Err(format!(
-            "m3u_launch = \"program\" exige media = \"working_copy\" pour {core}"
+            "m3u_launch = \"program\" requires media = \"working_copy\" for {core}"
         ));
     }
     if entry.multi_disc == MultiDiscPref::DiskControl
@@ -790,7 +787,7 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
     {
         // The disk control path hands the images over in place, without working copies.
         return Err(format!(
-            "multi_disc = \"disk_control\" est incompatible avec media = \"working_copy\" pour {core}"
+            "multi_disc = \"disk_control\" is incompatible with media = \"working_copy\" for {core}"
         ));
     }
     let pad_devices = entry
@@ -800,7 +797,7 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
     if let Some(family) = &entry.save_family
         && !is_family_name(family)
     {
-        return Err(format!("save_family invalide pour {core} : {family}"));
+        return Err(format!("invalid save_family for {core}: {family}"));
     }
     if let Some(file) = entry
         .optional_firmware
@@ -809,7 +806,7 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
         .find(|f| !is_safe_relative_path(&f.file))
     {
         return Err(format!(
-            "optional_firmware invalide pour {core} : {}",
+            "invalid optional_firmware for {core}: {}",
             file.file
         ));
     }
@@ -844,14 +841,16 @@ fn core_props(core: &str, entry: CoreEntry) -> Result<CoreProps, String> {
 /// Pad mode keys are the frontend's (`digital`, `dualshock`); ids must fit a libretro device id.
 fn pad_devices(core: &str, entry: PadDevicesEntry) -> Result<PadDevices, String> {
     if entry.modes.is_empty() || !entry.modes.contains_key(&entry.default) {
-        return Err(format!("pad_devices.default absent des modes pour {core}"));
+        return Err(format!(
+            "pad_devices.default missing from the modes for {core}"
+        ));
     }
     if let Some((mode, id)) = entry
         .modes
         .iter()
         .find(|(m, id)| !matches!(m.as_str(), "digital" | "dualshock") || **id > 0xFFFF)
     {
-        return Err(format!("pad_devices invalide pour {core} : {mode} = {id}"));
+        return Err(format!("invalid pad_devices for {core}: {mode} = {id}"));
     }
     Ok(PadDevices {
         modes: entry.modes,
@@ -872,7 +871,7 @@ fn action_name(core: &str, action: &str, name: Option<String>) -> Result<Option<
     let Some(name) = name else { return Ok(None) };
     let lower = name.to_ascii_lowercase();
     if lower == "unknown" || !RETROK_NAMES.contains(&lower.as_str()) {
-        return Err(format!("actions.{action} invalide pour {core} : {name}"));
+        return Err(format!("invalid actions.{action} for {core}: {name}"));
     }
     Ok(Some(name.to_ascii_uppercase()))
 }
@@ -1042,19 +1041,19 @@ const RETROK_NAMES: &[&str] = &[
 ];
 
 fn layout_option(core: &str, entry: LayoutOptionEntry) -> Result<LayoutOption, String> {
-    let context = format!("layout_option de {core}");
+    let context = format!("layout_option of {core}");
     if !is_option_key(&entry.option) {
-        return Err(format!("{context} : option invalide {}", entry.option));
+        return Err(format!("{context}: invalid option {}", entry.option));
     }
     if !is_option_value(&entry.fallback) {
-        return Err(format!("{context} : fallback invalide"));
+        return Err(format!("{context}: invalid fallback"));
     }
     if let Some((lang, value)) = entry
         .map
         .iter()
         .find(|(lang, value)| !is_language_tag(lang) || !is_option_value(value))
     {
-        return Err(format!("{context} : entrée invalide {lang} = {value}"));
+        return Err(format!("{context}: invalid entry {lang} = {value}"));
     }
     // Case-insensitive lookup (`value_for`): two keys differing only by case would be ambiguous.
     let mut seen = std::collections::BTreeSet::new();
@@ -1063,7 +1062,7 @@ fn layout_option(core: &str, entry: LayoutOptionEntry) -> Result<LayoutOption, S
         .keys()
         .find(|k| !seen.insert(k.to_ascii_lowercase()))
     {
-        return Err(format!("{context} : langue en double {dup}"));
+        return Err(format!("{context}: duplicate language {dup}"));
     }
     Ok(LayoutOption {
         option: entry.option,
@@ -1103,24 +1102,24 @@ fn check_required_table(
     req: &RequiredFirmware,
     has_builtin: bool,
 ) -> Result<(), String> {
-    let context = format!("required_firmware de {core} ({})", req.system);
+    let context = format!("required_firmware of {core} ({})", req.system);
     if req.files.is_empty() {
-        return Err(format!("{context} : table files vide"));
+        return Err(format!("{context}: empty files table"));
     }
     if !req.files.contains_key(&req.default) {
-        return Err(format!("{context} : défaut inconnu {}", req.default));
+        return Err(format!("{context}: unknown default {}", req.default));
     }
     if let Some(path) = req.files.values().find(|p| !is_safe_relative_path(p)) {
-        return Err(format!("{context} : chemin refusé {path}"));
+        return Err(format!("{context}: path refused {path}"));
     }
     if let Some(fallback) = &req.fallback {
         if !has_builtin {
-            return Err(format!("{context} : fallback sans builtin_firmware"));
+            return Err(format!("{context}: fallback without builtin_firmware"));
         }
         if let Some((option, value)) = fallback.option_value()
             && (!is_option_key(option) || value.trim().is_empty())
         {
-            return Err(format!("{context} : fallback invalide"));
+            return Err(format!("{context}: invalid fallback"));
         }
     }
     Ok(())
@@ -1536,8 +1535,8 @@ vice_x64sc|working_copy|core||{game}.save*.d64";
             assert_eq!(prefs.media_direct(&c), ["ipf", "lha"]);
             assert_eq!(prefs.game_save_patterns(&c), ["{game}.save*.adf"]);
             let builtin = prefs.builtin_firmware(&c).unwrap();
-            assert_eq!(builtin.label, "AROS (intégré au core)");
-            assert!(builtin.notice.contains("AROS Public License 1.1"));
+            assert_eq!(builtin.label.fr, "AROS (intégré au core)");
+            assert!(builtin.notice.en.contains("AROS Public License 1.1"));
             let req = prefs.required_firmware(&c, "Commodore - Amiga").unwrap();
             assert_eq!(req.system, "Commodore - Amiga");
             assert_eq!(req.variant, FirmwareVariant::Model);
@@ -1598,7 +1597,7 @@ vice_x64sc|working_copy|core||{game}.save*.d64";
     #[test]
     fn v3_keys_are_checked() {
         let parse = |t: &str| CorePreferences::parse(&format!("[systems]\n[cores.x]\n{t}"));
-        let builtin = "builtin_firmware = { label = \"L\", notice = \"N\" }\n";
+        let builtin = "builtin_firmware = { label = { fr = \"L\", en = \"L\" }, notice = { fr = \"N\", en = \"N\" } }\n";
         let table = |extra: &str| {
             format!(
                 "{builtin}[cores.x.required_firmware.S]\nvariant = \"region\"\ndefault = \"E\"\n{extra}\
@@ -1620,7 +1619,7 @@ vice_x64sc|working_copy|core||{game}.save*.d64";
         );
         assert!(parse(&table("fallback = { option = \"a b\", value = \"v\" }\n")).is_err());
         assert!(parse(&table("").replace("variant = \"region\"", "variant = \"os\"")).is_err());
-        assert!(parse("builtin_firmware = { label = \"\", notice = \"N\" }\n").is_err());
+        assert!(parse("builtin_firmware = { label = { fr = \"\", en = \"L\" }, notice = { fr = \"N\", en = \"N\" } }\n").is_err());
         // media_direct: lower-cased, deduplicated, plain extensions only.
         let p = parse("media_direct = [\"IPF\", \"ipf\", \"lha\"]\n").unwrap();
         assert_eq!(p.media_direct(&id("x")), ["ipf", "lha"]);

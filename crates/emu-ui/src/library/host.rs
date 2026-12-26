@@ -19,6 +19,7 @@ use super::{LaunchRequest, Level, LibraryEvent, LibraryUi, Page, text};
 use crate::app::{App, open_gamepad, pad_poll_interval};
 use crate::egui_layer::EguiLayer;
 use crate::gamepad::{GamepadInput, GamepadSettings, GamepadSource, NavKey, PadBackend, PadInfo};
+use crate::lang::{Message, Tr};
 use crate::launch_prepare::PreparedGame;
 use crate::{LaunchOptions, LibraryOptions, LibraryScreen, UiError};
 
@@ -178,7 +179,7 @@ impl Host {
             region: request.region,
             spec: request.spec.clone(),
         };
-        tracing::info!("lancement de « {} » avec {}", request.title, request.core);
+        tracing::info!("launching \"{}\" with {}", request.title, request.core);
         match App::build(options, prepared, true) {
             Ok(mut app) => {
                 let Some(window) = self.window.take() else {
@@ -191,8 +192,9 @@ impl Host {
                     app.warn(w.clone());
                 }
                 if let Some(notice) = self.open_pad_if_needed() {
-                    app.warn(notice.to_owned());
+                    app.warn(notice);
                 }
+                self.library.advise_cache_in(&mut app);
                 app.set_gamepad(self.gamepad.take());
                 app.attach(event_loop, window, self.egui.take());
                 self.game = Some(Box::new(app));
@@ -201,13 +203,15 @@ impl Host {
             Err(e) => {
                 // The core's own explanation when it gave one (design v6.0 §2.1), else the error itself.
                 let why = crate::ui::text::launch_error(&e);
-                let msg = if crate::extraction_error(&e).is_some() {
-                    text::game_failed(&request.title, &why)
-                } else {
-                    text::launch_failed(&request.title, &why)
-                };
-                let msg = self.library.for_user(&msg);
-                tracing::warn!("{msg}");
+                let extraction = crate::extraction_error(&e).is_some();
+                let msg = self.library.for_user(&Message::new(|l| {
+                    if extraction {
+                        text::game_failed(l, &request.title, why.shown(l))
+                    } else {
+                        text::launch_failed(l, &request.title, why.shown(l))
+                    }
+                }));
+                tracing::warn!("{}", msg.log());
                 self.library.game_over(None, Some(msg));
                 self.request_redraw();
             }
@@ -216,7 +220,7 @@ impl Host {
 
     /// Opens the pad backend once. Only a real attempt (backend enabled) counts as "opened": a disabled pad is
     /// retried once it is enabled in the settings.
-    fn open_pad_if_needed(&mut self) -> Option<&'static str> {
+    fn open_pad_if_needed(&mut self) -> Option<Tr> {
         if !should_open_gamepad(
             self.gamepad_allowed,
             self.library.config().input.gamepad.enabled,
@@ -227,7 +231,7 @@ impl Host {
         self.gamepad_opened = true;
         let (pad, notice) = open_gamepad(self.gamepad_allowed, self.library.config());
         self.gamepad = pad;
-        notice
+        notice.map(|_| crate::ui::text::GAMEPAD_UNAVAILABLE)
     }
 
     /// Library navigation from the pad (D-pad / stick, Cross = Enter, Circle = Escape, with auto-repeat), the
@@ -238,7 +242,7 @@ impl Host {
         }
         let mut redraw = false;
         if let Some(notice) = self.open_pad_if_needed() {
-            self.library.set_status(notice.to_owned(), Level::Warn);
+            self.library.set_status(notice, Level::Warn);
             redraw = true;
         }
         let settings_changed = self.library.take_pad_settings_changed();
@@ -285,10 +289,11 @@ impl Host {
         let Some(mut game) = self.game.take() else {
             return;
         };
+        self.library.cache_advice_from(&game);
         let back = game.detach();
         // The core is unloaded here: working copies can be deleted and the game loaded again.
         drop(game);
-        tracing::info!("jeu fermé, sauvegardes écrites");
+        tracing::info!("game closed, saves written");
         self.window = back.window;
         self.egui = back.egui;
         self.gamepad = back.gamepad;
@@ -363,8 +368,11 @@ impl Host {
                     && let Some(path) = &self.dump_window
                 {
                     match window.capture().and_then(|f| f.write_png(path)) {
-                        Ok(()) => tracing::info!("fenêtre capturée : {}", path.display()),
-                        Err(e) => tracing::warn!("capture de la fenêtre impossible : {e}"),
+                        Ok(()) => tracing::info!("window captured"),
+                        Err(e) => {
+                            let e = self.library.for_user(&Message::new(|_| e.to_string()));
+                            tracing::warn!("cannot capture the window: {}", e.log());
+                        }
                     }
                     event_loop.exit();
                 }
@@ -428,7 +436,7 @@ impl ApplicationHandler<Wake> for Host {
                 self.egui = Some(layer);
             }
             Err(e) => {
-                self.error = Some(UiError::EventLoop(format!("interface egui : {e}")));
+                self.error = Some(UiError::EventLoop(format!("egui interface: {e}")));
                 return event_loop.exit();
             }
         }
@@ -497,7 +505,7 @@ impl ApplicationHandler<Wake> for Host {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if crate::shutdown::requested() {
             if !event_loop.exiting() {
-                tracing::info!("arrêt demandé : fermeture de la bibliothèque");
+                tracing::info!("stop requested: closing the library");
                 // Same path as closing the window.
                 self.end_game(None);
                 event_loop.exit();

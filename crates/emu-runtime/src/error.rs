@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -25,11 +25,11 @@ pub enum RuntimeError {
     NoContentInArchive(PathBuf),
     #[error("content {path} is too large ({size} bytes)")]
     ContentTooLarge { path: PathBuf, size: u64 },
-    #[error("invalid savestate slot {0}")]
+    #[error("invalid save state slot {0}")]
     InvalidSlot(u8),
     #[error(transparent)]
     StateFile(#[from] crate::saves::StateFileError),
-    /// A media set is empty or has more than `MAX_MEDIA_IMAGES` images.
+    /// A media set is empty, has more than `MAX_MEDIA_IMAGES` images or one that cannot be used. Never holds a folder.
     #[error("invalid disk set: {0}")]
     InvalidMediaSet(String),
     /// A working copy could not be completed for lack of space; the partial copy has been removed.
@@ -52,7 +52,7 @@ pub enum RuntimeError {
     #[error("game folder too large for a snapshot (limit {limit})")]
     SnapshotTooLarge { limit: u64 },
     /// `snapshot_folder` cancelled; the temporary file has been removed.
-    #[error("snapshot cancelled")]
+    #[error("snapshot canceled")]
     SnapshotCancelled,
     /// A file name of a game folder cannot be stored in a zip entry (control character, empty component…).
     #[error("file name cannot be stored in a snapshot: {0}")]
@@ -61,12 +61,12 @@ pub enum RuntimeError {
     #[error("invalid start program: {0}")]
     InvalidStart(String),
     /// `MediaSet::launch` refused (design v5.0 §3.2): not printable ASCII, longer than 64, line break, `:` `|` `#`
-    /// with `M3uLaunch::Program`, or a launch text for a core without `m3u_launch`.
+    /// with `M3uLaunch::Program`, or a launch text for a core without `m3u_launch`. Never holds a folder.
     #[error("invalid launch command: {0}")]
     InvalidLaunch(String),
     /// [`crate::prepare_launch`] failed or was cancelled ([`Self::is_cancelled`]); nothing is left behind.
     /// `.zip` errors keep [`Self::Archive`], [`Self::NoContentInArchive`] and [`Self::ContentTooLarge`].
-    #[error("{archive} : {source}")]
+    #[error("{archive}: {source}")]
     Extraction {
         /// File name of the archive, never its path. Untrusted text: clean it before display.
         archive: String,
@@ -91,33 +91,33 @@ pub enum RuntimeError {
     /// Savestates are refused in a session without protection ([`crate::Emulator::is_unprotected`]): a state may hold the
     /// path of the working copies, which the core would then write to. Its working copies cannot be reset either.
     #[error(
-        "the working copies of this session are temporary: savestates and reset are not available"
+        "the working copies of this session are temporary: save states and reset are not available"
     )]
     UnprotectedSession,
     /// The state was made with other working copies than those of the session: started over since, in a folder moved
     /// since, or none on one side. The core would write to the files whose path the state holds. The game goes on
     /// untouched. Asked beforehand: [`crate::Emulator::state_work_dir`].
     #[error(
-        "sauvegarde d'état refusée : elle a été faite avec d'autres copies des disquettes (disquettes réinitialisées ou dossier de sauvegardes déplacé depuis)"
+        "save state refused: it was made with other copies of the floppy disks (disks reset or saves folder moved since)"
     )]
     StateOfOtherWorkDir,
     /// The working copies of the game, or its extracted CD, are being made or deleted by another window; nothing was done.
-    #[error("copies de travail de {game} utilisées par une autre fenêtre : réessayez")]
+    #[error("working copies of {game} in use by another window: try again")]
     WorkingCopiesInUse {
         /// `GameIdentity::save_name`; for a CD, name of the archive without its extension.
         game: String,
     },
     /// The `.cue` of a CD in an archive cannot be used; nothing was kept.
-    #[error("{archive} : {reason}")]
+    #[error("{archive}: {reason}")]
     DiscSheet {
         /// File name of the archive, never its path. Untrusted text: clean it before display.
         archive: String,
-        /// French, without any path nor final full stop. It may hold a name written in the `.cue`: untrusted too.
+        /// English, without any path nor final full stop. It may hold a name written in the `.cue`: untrusted too.
         reason: String,
     },
     /// A copy made from a `.7z` (DOS), or a CD out of an archive, would not fit in the whole cache; nothing was decoded.
     #[error(
-        "{archive} : une fois décompressé ({needed} octets), il dépasse le cache ({limit} octets) ; augmentez le cache dans les Réglages"
+        "{archive}: once decompressed ({needed} bytes), it is larger than the cache ({limit} bytes); increase the cache in Settings"
     )]
     CacheTooSmall {
         /// File name of the archive, never its path. Untrusted text: clean it before display.
@@ -126,6 +126,11 @@ pub enum RuntimeError {
         /// `PrepareOptions::archive_cache_bytes`.
         limit: u64,
     },
+}
+
+/// How a message or the log names a file: never with its folder.
+pub(crate) fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or_default().to_string_lossy()
 }
 
 impl RuntimeError {
@@ -139,8 +144,6 @@ impl RuntimeError {
             Self::DiskFull { .. } => "disk full".into(),
             Self::RemovalRefused { reason, .. } => format!("refused to delete: {reason}"),
             Self::UnrepresentableName(_) => "file name cannot be stored in a snapshot".into(),
-            // Its text may hold a path.
-            Self::InvalidMediaSet(_) => "invalid disk set".into(),
             other => other.to_string(),
         }
     }
@@ -186,7 +189,6 @@ mod tests {
                 reason: "why".into(),
             },
             RuntimeError::UnrepresentableName(path()),
-            RuntimeError::InvalidMediaSet(format!("{} is not a file", path().display())),
         ];
         for error in errors {
             let text = error.without_path();

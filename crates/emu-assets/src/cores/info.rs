@@ -172,7 +172,7 @@ pub struct FirmwareSpec {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InfoError {
-    #[error("fichier .info trop grand ({0} octets)")]
+    #[error(".info file too large ({0} bytes)")]
     TooLarge(usize),
 }
 
@@ -218,7 +218,7 @@ pub fn parse_info(id: CoreId, text: &str) -> Result<CoreInfo, InfoError> {
         .filter_map(|(path, desc, optional)| {
             let path = path?;
             if !is_safe_relative_path(&path) {
-                tracing::debug!("{id}.info : chemin de BIOS refusé");
+                tracing::debug!("{id}.info: BIOS path refused");
                 return None;
             }
             Some(FirmwareSpec {

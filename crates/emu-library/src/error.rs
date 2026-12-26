@@ -2,49 +2,49 @@ use std::path::PathBuf;
 
 use crate::custom::DefinitionError;
 
-/// Messages are user-facing French. They never quote file contents (DAT lines are reported by number only).
+/// Messages are user-facing English. They never quote file contents (DAT lines are reported by number only).
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum LibraryError {
-    #[error("{path} : {source}")]
+    #[error("{path}: {source}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("base de la bibliothèque : {0}")]
+    #[error("library database: {0}")]
     Database(String),
     /// The file was written by a newer emu-rust: never modified.
-    #[error("base de la bibliothèque en version {found} (cette version gère jusqu'à {supported})")]
+    #[error("library database is at version {found} (this version handles up to {supported})")]
     NewerSchema { found: u32, supported: u32 },
-    #[error("fichier DAT invalide (ligne {line}) : {message}")]
+    #[error("invalid DAT file (line {line}): {message}")]
     Dat { line: usize, message: String },
-    #[error("{path} : fichier trop gros")]
+    #[error("{path}: file too large")]
     TooLarge { path: PathBuf },
-    #[error("{path} : archive illisible : {message}")]
+    #[error("{path}: unreadable archive: {message}")]
     Archive { path: PathBuf, message: String },
-    #[error("système inconnu : {0}")]
+    #[error("unknown system: {0}")]
     UnknownSystem(String),
-    #[error("opération annulée")]
+    #[error("operation canceled")]
     Cancelled,
     /// 7.1 tidying: the OS lock of `<data>/rangement/lock` is held by another emu-rust.
-    #[error("un rangement des ROMs est déjà en cours dans une autre fenêtre d'emu-rust")]
+    #[error("ROMs are already being organized in another emu-rust window")]
     TidyBusy,
     /// The journal was written for another ROM root: never replayed, nothing touched.
-    #[error("{journal} : journal de rangement d'un autre dossier des ROMs, ignoré")]
+    #[error("{journal}: organizing journal of another ROM folder, ignored")]
     TidyRootMismatch { journal: PathBuf },
     /// `TidyPlan::choose_system`: unknown unit, unit without a choice, or a system it does not list.
-    #[error("rangement : « {system} » n'est pas un choix possible pour l'élément {unit}")]
+    #[error("organizing: \"{system}\" is not a possible choice for item {unit}")]
     TidyChoice { unit: u32, system: String },
-    /// Unreadable tidy journal: not a regular file, too large, or outside the grammar (French message, never its
+    /// Unreadable tidy journal: not a regular file, too large, or outside the grammar (English message, never its
     /// raw content). Only this case blocks until the user moves the file away (ADR 0023 §4.8, RV3). A failure to
     /// write a journal is an `Io` error.
-    #[error("{path} : journal de rangement illisible : {message}")]
+    #[error("{path}: unreadable organizing journal: {message}")]
     Journal { path: PathBuf, message: String },
     /// A custom system definition refused by `validate_custom` (8.0, ADR 0025 §2); nothing was written.
-    #[error("définition de système : {0}")]
+    #[error("system definition: {0}")]
     Definition(DefinitionError),
     /// A readable journal whose state refuses the action (ADR 0023 §4.8, RV3). Nothing was touched.
-    #[error("{journal} : {reason}")]
+    #[error("{journal}: {reason}")]
     TidyRefused {
         journal: PathBuf,
         reason: TidyRefusal,
@@ -122,14 +122,14 @@ pub enum TidyRefusal {
 impl std::fmt::Display for TidyRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Interrupted => "un rangement interrompu doit d'abord être repris",
-            Self::NothingToUndo => "aucun rangement à annuler",
-            Self::NotLatest => "seul le dernier rangement peut être annulé",
-            Self::AlreadyUndone => "ce rangement est déjà annulé",
-            Self::NotClosed => "rangement non terminé",
-            Self::UnknownJournal => "journal de rangement inconnu",
-            Self::SwitchPending => "une bascule de système doit d'abord être terminée",
-            Self::SwitchNotReversible => "cette bascule ne peut pas être entièrement annulée",
+            Self::Interrupted => "an interrupted reorganization must be resumed first",
+            Self::NothingToUndo => "no reorganization to undo",
+            Self::NotLatest => "only the last reorganization can be undone",
+            Self::AlreadyUndone => "this reorganization has already been undone",
+            Self::NotClosed => "reorganization not finished",
+            Self::UnknownJournal => "unknown organizing journal",
+            Self::SwitchPending => "a system switch must be finished first",
+            Self::SwitchNotReversible => "this switch cannot be fully undone",
         })
     }
 }
@@ -149,6 +149,6 @@ mod tests {
         }
         .relative_to(&root)
         .to_string();
-        assert_eq!(shown, ". : boom");
+        assert_eq!(shown, ".: boom");
     }
 }

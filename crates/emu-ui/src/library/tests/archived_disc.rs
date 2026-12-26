@@ -249,7 +249,7 @@ impl Rig {
         });
         if asked(self) {
             self.draw_dialog();
-            self.click(crate::library::text::LAUNCH_ANYWAY);
+            self.click(crate::library::text::LAUNCH_ANYWAY.get(Lang::Fr));
         }
         self.launched.pop().expect("launched")
     }
@@ -315,7 +315,7 @@ impl Rig {
 
     fn message(&self) -> &str {
         match &self.h.ui.dialog {
-            Some(Dialog::Message(m)) => m,
+            Some(Dialog::Message(m)) => m.shown(Lang::Fr),
             _ => panic!("a message expected\n{}", self.drawn),
         }
     }
@@ -395,7 +395,8 @@ impl Slow {
         r.key(Key::Enter);
         // As with a real CD, the window is there before the first progress.
         r.until("the window", |r| {
-            r.drawn.contains(crate::library::text::PREPARE_READING)
+            r.drawn
+                .contains(crate::library::text::PREPARE_READING.get(Lang::Fr))
         });
         r.frame(Vec::new());
         self.begin.send(()).unwrap();
@@ -712,7 +713,7 @@ fn a_cd_is_not_looked_for_during_a_tidying() {
     assert!(!r.h.ui.preparing() && r.launched.is_empty());
     let message = r.message();
     assert!(
-        message.contains(crate::library::text::PREPARE_DURING_TIDY),
+        message.contains(crate::library::text::PREPARE_DURING_TIDY.get(Lang::Fr)),
         "{message}"
     );
     assert!(!message.contains(archive.parent().unwrap().to_str().unwrap()));
@@ -737,8 +738,8 @@ fn a_refused_archive_is_explained_without_a_path() {
         );
         let cartridge = pack(format, &[("Dune.md", b"cartridge")]);
         let cases: [(Option<&[u8]>, String); 4] = [
-            (Some(b"not an archive"), format!("« Dune » : {name} : ")),
-            (None, format!("« Dune » : {name} : ")),
+            (Some(b"not an archive"), format!("« Dune » : {name}: ")),
+            (None, format!("« Dune » : {name}: ")),
             (
                 Some(&two),
                 "« Dune » : Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD."
@@ -746,7 +747,10 @@ fn a_refused_archive_is_explained_without_a_path() {
             ),
             (
                 Some(&cartridge),
-                format!("« Dune » : {}", crate::LaunchRefusal::ArchivedDisc.message()),
+                format!(
+                    "« Dune » : {}",
+                    crate::LaunchRefusal::ArchivedDisc.message().get(Lang::Fr)
+                ),
             ),
         ];
         for (content, expected) in cases {
@@ -771,7 +775,9 @@ fn a_refused_archive_is_explained_without_a_path() {
         r.until("the refusal", |r| r.h.ui.dialog.is_some());
         assert_eq!(
             r.message(),
-            format!("« Dune » : {name} : le fichier .cue cite « gone.bin », absent de l'archive.")
+            format!(
+                "« Dune » : {name} : the .cue file references \"gone.bin\", missing from the archive."
+            )
         );
         assert!(r.extracted().is_empty());
 
@@ -847,7 +853,7 @@ fn a_game_started_again_asks_only_when_its_cd_is_gone() {
 }
 
 /// What the Journal gets on this thread.
-fn journal_of(work: impl FnOnce()) -> Vec<crate::log::LogRecord> {
+pub(super) fn journal_of(work: impl FnOnce()) -> Vec<crate::log::LogRecord> {
     use crate::log::{LogBuffer, capture_layer};
     use tracing_subscriber::layer::SubscriberExt as _;
     let before = LogBuffer::global().snapshot(0).last().map_or(0, |l| l.seq);
@@ -946,7 +952,7 @@ fn the_bios_is_the_one_of_the_region_of_the_disc() {
         });
         r.draw_dialog();
         assert!(r.drawn.contains("bios_CD_E.bin"), "{}", r.drawn);
-        r.click(crate::library::text::LAUNCH_ANYWAY);
+        r.click(crate::library::text::LAUNCH_ANYWAY.get(Lang::Fr));
         assert_eq!(r.launched[0].region, Some(DiscRegion::Europe));
 
         // Nothing to read in a `.chd`: the region of the game is kept.
@@ -976,7 +982,10 @@ fn a_cd_of_another_system_is_refused() {
             r.until("the refusal", |r| r.h.ui.dialog.is_some());
             assert_eq!(
                 r.message(),
-                format!("« Dune » : {}", crate::LaunchRefusal::ForeignDisc.message())
+                format!(
+                    "« Dune » : {}",
+                    crate::LaunchRefusal::ForeignDisc.message().get(Lang::Fr)
+                )
             );
             assert!(r.launched.is_empty());
         }
@@ -1035,9 +1044,10 @@ fn going_over_the_limit_is_said_before_and_after() {
     r.play_until_asked();
     assert!(!r.drawn.contains("limite"), "{}", r.drawn);
     let kept = r.accept();
-    assert_eq!(kept.warnings, Vec::<String>::new());
+    assert_eq!(kept.warnings, Vec::new());
 
     // 2.5 MB in all, 1.1 MB too many.
+    assert!(!r.h.ui.cache_advice_given);
     limit.store(1_400_000, Ordering::SeqCst);
     r.add("Next.zip", &pack_cd("zip", "Next", &track(1_300_000)));
     r.play_until_asked();
@@ -1054,16 +1064,19 @@ fn going_over_the_limit_is_said_before_and_after() {
     let [warning] = next.warnings.as_slice() else {
         panic!("shown in the window of the game: {:?}", next.warnings);
     };
+    let shown = warning.shown(Lang::Fr);
     assert!(
-        warning.starts_with("Le cache dépasse sa limite de 2000 Mo (3 Mo en tout)"),
-        "{warning}"
+        shown.starts_with("Le cache dépasse sa limite de 2000 Mo (3 Mo en tout)")
+            && r.h.ui.cache_advice_given,
+        "{shown}"
     );
-    assert!(journal.iter().any(|l| l.message.contains(&**warning)));
+    let logged = warning.log();
+    assert!(journal.iter().any(|l| l.message.contains(logged)));
     assert_eq!(r.extracted().len(), 2);
 
     // Said once: the CD is there now.
     drop(next);
-    assert_eq!(r.replay().warnings, Vec::<String>::new());
+    assert_eq!(r.replay().warnings, Vec::new());
 }
 
 /// The CD of `name`, extracted; the launch holds its lock.
@@ -1231,7 +1244,7 @@ fn what_is_left_after_an_error_is_counted_again() {
     assert!(r.drawn.contains("CD extraits : 1 (2 Mo)"), "{}", r.drawn);
     let cache = r.h.ui.dirs.cache_dir();
     assert!(!r.drawn.contains(cache.to_str().unwrap()), "{}", r.drawn);
-    let told = "n'ont pas tous été supprimés";
+    let told = "Some extracted CDs were not deleted";
     assert!(journal.iter().any(|l| l.message.contains(told)));
     assert!(kept.is_file());
 }

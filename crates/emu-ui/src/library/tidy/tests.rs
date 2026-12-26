@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use emu_library::{Library, TidyOptions, TidyPlan, TidyStatus};
 
 use super::*;
+use crate::lang::{Lang, Message};
 
 fn write(path: &Path, data: &[u8]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -194,7 +195,7 @@ fn bulk_choice_by_extension_resolves_and_checks() {
         assert!(p.checked.contains(&u.id), "a user choice is checked");
     }
     assert!(bulk_choices(&p.plan).is_empty());
-    assert!(p.note.as_deref().unwrap().contains("PlayStation"));
+    assert!(p.note.as_ref().unwrap().log().contains("PlayStation"));
     let g = groups(&p.plan);
     assert!(
         g.iter()
@@ -286,11 +287,12 @@ fn stage_machine_poll_and_close() {
     let journals = t.journals.clone();
     let task: PlanTask = Task::spawn("tidy-test", Arc::new(|| {}), move |_, progress| {
         progress(ScanProgress::default());
-        let library = Library::open_in_memory().map_err(|e| e.to_string())?;
-        let options = TidyOptions::new(&roms, &journals).map_err(|e| e.to_string())?;
+        let library = Library::open_in_memory().map_err(|e| Message::same(e.to_string()))?;
+        let options =
+            TidyOptions::new(&roms, &journals).map_err(|e| Message::same(e.to_string()))?;
         let plan = library
             .plan_tidy(&options, &AtomicBool::new(false), &mut |_| {})
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Message::same(e.to_string()))?;
         Ok(Analysis {
             plan,
             bios: Vec::new(),
@@ -316,10 +318,13 @@ fn stage_machine_poll_and_close() {
 #[test]
 fn a_name_of_the_dat_is_to_be_checked_only_when_it_is_a_suggestion() {
     use emu_library::TidyReason::{DatName, Header};
-    assert!(text::reason(DatName, false).contains("à vérifier"));
-    let sure = text::reason(DatName, true);
+    assert!(text::reason(Lang::Fr, DatName, false).contains("à vérifier"));
+    let sure = text::reason(Lang::Fr, DatName, true);
     assert!(sure.contains("nom exact") && !sure.contains("vérifier"));
-    assert_eq!(text::reason(Header, true), text::reason(Header, false));
+    assert_eq!(
+        text::reason(Lang::Fr, Header, true),
+        text::reason(Lang::Fr, Header, false)
+    );
 }
 
 #[test]
@@ -350,9 +355,9 @@ fn texts_explain_every_block_in_french() {
         FolderNamedLikeSystem { name: "gb".into() },
         ChangedSincePlan,
     ] {
-        assert!(!text::block(&b).is_empty());
+        assert!(!text::block(Lang::Fr, &b).is_empty());
     }
-    assert!(text::system_change("gb", "gbc").contains("sauvegardes"));
+    assert!(text::system_change(Lang::Fr, "gb", "gbc").contains("sauvegardes"));
     // Untrusted file names lose their control characters.
     assert!(!text::path(Path::new("a\u{1b}[31mb")).contains('\u{1b}'));
 }
@@ -423,7 +428,7 @@ fn a_cancelled_choice_does_nothing() {
 
 #[test]
 fn missing_roms_folder_is_explained_without_os_details() {
-    let t = text::no_roms_folder(std::path::Path::new("/data/roms"));
+    let t = text::no_roms_folder(Lang::Fr, std::path::Path::new("/data/roms"));
     assert!(t.starts_with("Aucun dossier de ROMs : /data/roms n'existe pas encore"));
     assert!(!t.contains("os error"));
 }
@@ -513,7 +518,7 @@ fn undo_needs_a_confirmation_and_an_idle_page() {
         focus: true,
     });
     assert!(ui.may_undo());
-    ui.stage = Stage::Failed("x".into());
+    ui.stage = Stage::Failed(Message::same("x"));
     assert!(!ui.may_undo());
     ui.close();
     assert!(ui.confirm_undo.is_none());
@@ -521,7 +526,7 @@ fn undo_needs_a_confirmation_and_an_idle_page() {
 
 #[test]
 fn the_folders_a_tidying_leaves_alone_are_named_in_the_preview_text() {
-    let line = text::reserved_folders(&["gone".to_owned(), "broken".to_owned()]);
+    let line = text::reserved_folders(Lang::Fr, &["gone".to_owned(), "broken".to_owned()]);
     assert!(
         line.contains("roms/gone/") && line.contains("roms/broken/"),
         "{line}"
@@ -529,4 +534,48 @@ fn the_folders_a_tidying_leaves_alone_are_named_in_the_preview_text() {
     assert!(line.contains("laissé tel quel"));
     // With the official catalog alone no folder is reserved.
     assert!(plan(&tree(), &[]).reserved_folders.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rom_folder_that_cannot_be_read_is_named_without_its_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = crate::config::DataDirs::under(dir.path());
+    let roms = dirs.root.join("roms");
+    std::fs::create_dir_all(&roms).unwrap();
+    Library::open(&dirs.library_db).unwrap();
+    let allow = |mode| std::fs::set_permissions(&roms, std::fs::Permissions::from_mode(mode));
+    allow(0o000).unwrap();
+    // root reads everything.
+    let readable = std::fs::read_dir(&roms).is_ok();
+    let mut task = spawn_plan(
+        dirs.library_db.clone(),
+        roms.clone(),
+        dirs.tidy_journals.clone(),
+        dirs.custom_systems.clone(),
+        None,
+        CorePreferences::default(),
+        std::sync::Arc::new(|| {}),
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let done = loop {
+        if let Some(done) = task.poll().1 {
+            break done;
+        }
+        assert!(std::time::Instant::now() < end, "the analysis");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    allow(0o755).unwrap();
+    if readable {
+        return;
+    }
+    let Some(Err(message)) = done else {
+        panic!("the folder cannot be read");
+    };
+    for l in [Lang::Fr, Lang::En] {
+        let message = message.shown(l);
+        assert!(message.contains("roms"), "{message}");
+        assert!(!message.contains(dir.path().to_str().unwrap()), "{message}");
+    }
 }

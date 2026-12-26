@@ -59,6 +59,7 @@ mod tests {
     //! Ported one for one from the 2.1 `library/megacd.rs` (`bios_verdict`): present, absent, other region only,
     //! different md5, unknown region.
     use super::*;
+    use emu_assets::LocalizedText;
     use std::collections::BTreeMap;
     use std::path::Path;
 
@@ -120,8 +121,12 @@ mod tests {
         for state in [
             FirmwareState::Ok,
             FirmwareState::Unverified,
-            FirmwareState::Free { label: "x".into() },
-            FirmwareState::Builtin { label: "x".into() },
+            FirmwareState::Free {
+                label: LocalizedText::same("x"),
+            },
+            FirmwareState::Builtin {
+                label: LocalizedText::same("x"),
+            },
         ] {
             assert_eq!(
                 firmware_gate(&check(state, &[]), true, "genesis_plus_gx"),
@@ -212,7 +217,7 @@ mod tests {
             firmware_gate(
                 &check(
                     FirmwareState::CoreFallback {
-                        label: "AROS".into()
+                        label: LocalizedText::same("AROS")
                     },
                     &[]
                 ),

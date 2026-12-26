@@ -778,7 +778,7 @@ pub(crate) fn identify(
     }
     let first = candidates
         .first()
-        .ok_or_else(|| LibraryError::Database("aucun système candidat".into()))?;
+        .ok_or_else(|| LibraryError::Database("no candidate system".into()))?;
     Ok(found(first, stem.to_owned(), Identification::Unknown))
 }
 
@@ -1224,7 +1224,7 @@ impl Library {
                     Ok(library) => Ok((library, OpenOutcome::Recovered { quarantined })),
                     Err(OpenError::Other(e)) => Err(e),
                     Err(OpenError::Corrupt) => Err(LibraryError::Database(
-                        "base neuve illisible après mise en quarantaine".into(),
+                        "new database unreadable after quarantine".into(),
                     )),
                 }
             }
@@ -1250,7 +1250,7 @@ impl Library {
             Ok(library) => Ok(library),
             Err(OpenError::Other(e)) => Err(e),
             Err(OpenError::Corrupt) => Err(LibraryError::Database(
-                "base illisible (non modifiée : la récupération revient au fil principal)".into(),
+                "unreadable database (not modified: recovery is left to the main thread)".into(),
             )),
         }
     }
@@ -1265,7 +1265,7 @@ impl Library {
         };
         setup().map_err(|e| match e {
             OpenError::Other(e) => e,
-            OpenError::Corrupt => LibraryError::Database("base en mémoire illisible".into()),
+            OpenError::Corrupt => LibraryError::Database("unreadable in-memory database".into()),
         })
     }
 
@@ -1574,7 +1574,7 @@ impl Library {
             CoverState::Cached { path, source } => {
                 let path = path
                     .to_str()
-                    .ok_or_else(|| LibraryError::Database("chemin de jaquette non UTF-8".into()))?;
+                    .ok_or_else(|| LibraryError::Database("cover path is not UTF-8".into()))?;
                 ("cached", Some(path), Some(source.as_str()), now_unix())
             }
             CoverState::Missing { checked_unix } => ("missing", None, None, *checked_unix),

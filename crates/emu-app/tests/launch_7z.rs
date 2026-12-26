@@ -78,7 +78,7 @@ impl Run {
         let mut err = BufReader::new(child.stderr.take().unwrap());
         let mut seen = Vec::new();
         let mut byte = [0];
-        while !String::from_utf8_lossy(&seen).contains("Préparation du jeu : ") {
+        while !String::from_utf8_lossy(&seen).contains("Preparing the game: ") {
             if err.read(&mut byte).unwrap() == 0 {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -158,7 +158,13 @@ fn an_unreadable_archive_is_explained_with_an_error_code() {
     let out = run.command(&run.archive).output().expect("emu-rust");
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(err.contains("Game.7z : archive abîmée"), "{err}");
+    // The cause is in English whatever the language: only the space before the colon may change.
+    let said = err.lines().find_map(|line| {
+        line.split_once("Game.7z")?
+            .1
+            .strip_suffix("damaged archive")
+    });
+    assert_eq!(said.map(str::trim), Some(":"), "{err}");
     let folder = run.archive.parent().unwrap().display().to_string();
     assert!(!err.contains(&folder), "full path shown: {err}");
     assert_eq!(run.markers(), 0);
@@ -192,7 +198,7 @@ fn a_kill_during_the_extraction_is_not_reported_as_a_crash() {
         .output()
         .expect("emu-rust");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!err.contains("s'est arrêtée pendant"), "{err}");
+    assert!(!err.contains("session stopped during"), "{err}");
 }
 
 #[test]

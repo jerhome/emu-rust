@@ -942,7 +942,7 @@ fn a_cd_in_an_archive_of_a_custom_system_is_refused() {
     assert!(
         report.errors[0]
             .1
-            .starts_with("Les CD ne se lisent pas dans une archive"),
+            .starts_with("CDs cannot be read from an archive"),
         "{report:?}"
     );
 }

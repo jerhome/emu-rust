@@ -22,7 +22,7 @@ pub(crate) enum MachineState {
     AlreadyAdded,
     /// A disc machine: « prévu en 8.4 ».
     DiscPlanned,
-    /// An arcade machine: « prévu en 8.6 ».
+    /// An arcade machine: « prévu en 8.5 ».
     ArcadePlanned,
 }
 

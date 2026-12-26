@@ -9,7 +9,7 @@ pub fn window_icon() -> Option<Icon> {
     match decode(ICON_256) {
         Ok(icon) => Some(icon),
         Err(e) => {
-            tracing::warn!("icône de fenêtre indisponible : {e}");
+            tracing::warn!("window icon not available: {e}");
             None
         }
     }
@@ -32,7 +32,7 @@ fn decode(bytes: &[u8]) -> Result<Icon, String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-    let mut buf = vec![0; reader.output_buffer_size().ok_or("image trop grande")?];
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("image too big")?];
     let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
     let data = &buf[..info.buffer_size()];
     let rgba: Vec<u8> = match info.color_type {
@@ -50,7 +50,7 @@ fn decode(bytes: &[u8]) -> Result<Icon, String> {
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::Indexed => return Err("PNG indexé non pris en charge".to_owned()),
+        png::ColorType::Indexed => return Err("indexed PNG not supported".to_owned()),
     };
     Icon::from_rgba(rgba, info.width, info.height).map_err(|e| e.to_string())
 }

@@ -130,7 +130,7 @@ impl EguiLayer {
             return;
         };
         if let Err(e) = window.make_current() {
-            tracing::warn!("egui non dessiné : {e}");
+            tracing::warn!("egui not drawn: {e}");
             return;
         }
         let size = window.physical_size();
@@ -153,7 +153,7 @@ impl EguiLayer {
         }
         match window.make_current() {
             Ok(()) => self.painter.destroy(),
-            Err(e) => tracing::warn!("ressources egui non libérées : {e}"),
+            Err(e) => tracing::warn!("egui resources not freed: {e}"),
         }
     }
 }

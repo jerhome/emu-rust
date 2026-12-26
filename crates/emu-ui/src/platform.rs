@@ -84,7 +84,10 @@ fn open_folder_with(
         FolderPlan::TryOpen => match open(path) {
             Ok(()) => FolderOutcome::Opened,
             Err(e) => {
-                tracing::warn!("ouverture du dossier impossible : {e}");
+                // The opener may say the path again.
+                let name = crate::ui::text::shown_file_name(path);
+                let why = e.replace(&path.display().to_string(), &name);
+                tracing::warn!("cannot open the folder: {why}");
                 FolderOutcome::ShowPath {
                     path: path.to_owned(),
                     host_hint,

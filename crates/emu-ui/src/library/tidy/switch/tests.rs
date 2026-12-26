@@ -10,6 +10,7 @@ use emu_library::{Catalog, KeysChoice, Library, SwitchChoices, SwitchMove, TidyO
 use super::*;
 use crate::config::DataDirs;
 use crate::keyboard::KeyMap;
+use crate::lang::Lang;
 use crate::library::tidy::exec::{Job, RunKind, SwitchRun, run_job};
 
 fn snes_database() -> String {
@@ -346,7 +347,8 @@ fn a_taken_place_blocks_the_end_and_removing_the_system_lets_it_finish() {
     let out = run(&d.dirs, Job::Recovery);
     assert!(out.switched.is_none());
     assert_eq!(out.messages.len(), 1, "{:?}", out.messages);
-    assert!(out.messages[0].contains("retentée"), "{}", out.messages[0]);
+    let message = out.messages[0].shown(Lang::Fr);
+    assert!(message.contains("retentée"), "{message}");
     assert!(out.last.info.as_ref().is_some_and(|i| i.end_due));
     assert!(
         d.dirs.custom_systems.join("mysnes.toml").is_file(),
@@ -390,7 +392,12 @@ fn a_missing_retired_file_is_named_and_nothing_else_is_done() {
     // Forward end with neither the definition nor its retired copy: only the user can put the file back.
     std::fs::remove_file(d.dirs.custom_systems.join("mysnes.toml")).unwrap();
     assert_eq!(end_block(&d.dirs, &pending), EndBlock::RetiredMissing);
-    let line = text::switch_end_banner("mysnes", EndBlock::RetiredMissing, &pending.retired_name);
+    let line = text::switch_end_banner(
+        Lang::Fr,
+        "mysnes",
+        EndBlock::RetiredMissing,
+        &pending.retired_name,
+    );
     assert!(
         line.contains(&format!("systems/.retired/{}", pending.retired_name)),
         "{line}"
@@ -430,6 +437,7 @@ fn settings_failure_reasons_never_hold_the_config_path() {
     ];
     for e in &errors {
         let reason = config_reason(e);
+        let reason = reason.shown(Lang::Fr);
         assert!(
             !reason.contains("someone") && !reason.contains("config.toml"),
             "{reason}"
@@ -498,7 +506,7 @@ fn the_undo_is_refused_in_advance_and_says_why() {
     )
     .unwrap();
     let last = read();
-    let reason = last.undo_refusal.clone().expect("refused");
+    let reason = last.undo_refusal.as_ref().expect("refused").shown(Lang::Fr);
     assert!(
         reason.contains("supprimez d'abord le système (mysnes)"),
         "{reason}"
@@ -554,11 +562,15 @@ fn the_preview_asks_about_the_keys_only_when_the_two_profiles_differ_and_keeps_t
         "the user's keys by default"
     );
     assert!(
-        text::switch_intro("Super Nintendo", emu_library::SwitchKind::Uncertain)
-            .contains("si c'est la même machine")
+        text::switch_intro(
+            Lang::Fr,
+            "Super Nintendo",
+            emu_library::SwitchKind::Uncertain
+        )
+        .contains("si c'est la même machine")
     );
     assert!(
-        text::switch_intro("Super Nintendo", emu_library::SwitchKind::InPlace)
+        text::switch_intro(Lang::Fr, "Super Nintendo", emu_library::SwitchKind::InPlace)
             .contains("aucun fichier n'est déplacé")
     );
 }

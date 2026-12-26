@@ -138,7 +138,11 @@ impl LibraryHarness {
                     Some(Launched {
                         title: request.title.clone(),
                         core: request.core.to_string(),
-                        warnings: request.warnings.clone(),
+                        warnings: request
+                            .warnings
+                            .iter()
+                            .map(|w| w.shown(self.ui.config.language()).to_owned())
+                            .collect(),
                     })
                 }
                 LibraryEvent::Quit => None,

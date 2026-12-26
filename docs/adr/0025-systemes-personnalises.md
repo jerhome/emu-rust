@@ -3,7 +3,8 @@
 Statut : **accepté, amendé pour la fusion le 2026-11-25**, puis **le 2026-11-26** (numérotation 8.x, marque de scan en
 base, journal version 2 : « Amendement du 2026-11-26 » ci-dessous) et **le 2026-11-27** (textes de PD1, fusion des
 données au scan, essai à blanc : « Amendement du 2026-11-27 »), puis **le 2026-11-27, lot PC1** (table des ids :
-« Amendement du 2026-11-27 (PC1) ») et **lot PU2** (lancement : « Amendement du 2026-11-27 (PU2) ») ; les amendements **priment**. Historique :
+« Amendement du 2026-11-27 (PC1) ») et **lot PU2** (lancement : « Amendement du 2026-11-27 (PU2) ») et **le 2026-12-25** (8.5 et 8.6 échangées : « Amendement du 2026-12-25 ») ; les
+amendements **priment**. Historique :
 accepté le 2026-11-25 par l'utilisateur, sur la ligne PC (`wip-7.1`), après la revue indépendante et quatre relectures courtes ;
 réponses aux questions 8.0 et R1-R3 dans `docs/questions-ouvertes.md`).
 Périmètre : `docs/specs/v7.1-v8.0-utilisateur.md` §8.0 et feuille de route (ligne 8.0) ; étude
@@ -21,6 +22,13 @@ manuels, `.info`, BIOS), 0014 (catalogue, DAT, jaquettes), 0022 (pas de processu
 passe pourtant en v8 pour la marque de scan (amendement du 2026-11-26).** `unsafe` nouveau : `emu-libretro` (copie
 de deux structures C) et `emu-runtime` (`SetErrorMode` sous Windows, §5). Aucun hôte réseau nouveau.
 
+## Amendement du 2026-12-25 — 8.5 et 8.6 échangées
+
+Décision de l'utilisateur du 2026-12-25 : l'**arcade et les entrées exotiques** passent en **8.5**, les **ordinateurs**
+(clavier complet, souris) en **8.6**. Le reste de la numérotation ne change pas. Les messages de refus disent donc
+« prévu en 8.5 » (arcade) et « prévus en 8.6 » (clavier complet et souris) ; textes de l'application changés en 8.2.
+Le corps du texte est corrigé en place ; les amendements antérieurs gardent l'ancienne numérotation.
+
 ## Amendement de fusion (2026-11-25) — base Mac, paliers renumérotés
 
 La conception a été écrite contre le code de `wip-7.1` (ligne PC). Après la fusion des deux lignes
@@ -31,7 +39,8 @@ La conception a été écrite contre le code de `wip-7.1` (ligne PC). Après la 
 - **Rangement** : livré en **7.6** (et non 7.1) ; la bascule avec déplacement (§10, Q5) en dépend toujours. Le
   glisser-déposer (« 7.2.1 ») vient **après la 7.6**, sans numéro fixé.
 - **Paliers renumérotés (D10)**, numérotation **remplacée le 2026-11-26** (amendement ci-dessous) : **8.0**
-  cartouches / fichier unique ; **8.4** CD ; **8.5** ordinateurs ; **8.6** arcade et entrées exotiques ; le core
+  cartouches / fichier unique ; **8.4** CD ; **8.5** ordinateurs ; **8.6** arcade et entrées exotiques (8.5 et 8.6
+  échangées le 2026-12-25) ; le core
   jgenesis est la 8.3. Le corps du texte est corrigé en place (messages de refus compris, §9) ; Redump et le
   rappel de Q15 (export / import) passent à la 8.4.
 - **PC Engine** (roadmap Mac du 2026-11-24 : « PC Engine / CD-ROM² inclus » en 8.0) : la **PC Engine à cartes
@@ -66,6 +75,7 @@ Décisions de l'utilisateur du 2026-11-26 (18:01) et recalage de la conception s
 
   Les messages de refus disent donc « prévu en 8.4 » (disque), « prévus en 8.5 » (clavier complet et souris),
   « prévu en 8.6 » (arcade) et « prévu en 9.0 » (rendu matériel) ; le corps du texte est corrigé en place.
+  (Échange du 2026-12-25 : arcade en 8.5, ordinateurs en 8.6, amendement en tête.)
 - **Le `.7z` suit la 8.0 au lieu de la précéder** : `7z` reste une extension d'archive réservée dès la 8.0 (§9,
   jamais une extension de définition) ; tant que la 8.1 n'est pas livrée, un `.7z` n'est pas identifié, comme en
   7.x. La 8.1 se recale sur le scan et le rangement de la 8.0 ; un jeu personnalisé en `.7z` suit alors son chemin.
@@ -546,8 +556,8 @@ proposé par défaut **sans acceptation explicite de l'utilisateur, demandée un
   extension de disque (cartouche Atari 2600 de stella) ; retiré sinon.
 - **Ajoutable en 8.0** (`CoreInfo::addability`) : au moins une extension restante. Sinon grisé : rendu matériel ⇒
   « prévu en 9.0 » ; disque seulement ⇒ « prévu en 8.4 » ; arcade (palier `arcade` de la table, ou seule extension
-  `zip`) ⇒ « prévu en 8.6 » ; aucune extension ⇒ non proposé. Ordinateur (`needs_kbd_mouse_focus` ou palier
-  `computer`) : ajoutable avec « clavier complet et souris : prévus en 8.5 » (réponse Q2).
+  `zip`) ⇒ « prévu en 8.5 » ; aucune extension ⇒ non proposé. Ordinateur (`needs_kbd_mouse_focus` ou palier
+  `computer`) : ajoutable avec « clavier complet et souris : prévus en 8.6 » (réponse Q2).
 - **Ajout en un clic** (Q4, Q5) : une case par nom `database` du core, la première cochée ; une machine de palier
   `disc` (« PC Engine CD ») d'un core mixte est **grisée « prévu en 8.4 »** (réponse Q6). « Ajouter » enchaîne :
   avertissement du §7 si besoin, installation (gestionnaire existant), sonde, écriture des définitions, publication

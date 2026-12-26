@@ -4,6 +4,7 @@
 
 use egui::{Color32, Label, RichText, Ui};
 
+use crate::lang;
 use crate::ui::text;
 
 /// How long « Copié » stays next to the button, in seconds.
@@ -27,7 +28,8 @@ pub(crate) fn joined<S: AsRef<str>>(lines: impl IntoIterator<Item = S>) -> Strin
 
 /// « Copier » button with a short « Copié » confirmation; `payload` is what lands in the clipboard.
 pub(crate) fn copy_button(ui: &mut Ui, payload: &str) {
-    copy_button_labelled(ui, text::COPY, payload);
+    let label = text::COPY.get(lang::of(ui.ctx()));
+    copy_button_labelled(ui, label, payload);
 }
 
 pub(crate) fn copy_button_labelled(ui: &mut Ui, label: &str, payload: &str) {
@@ -40,7 +42,8 @@ pub(crate) fn copy_button_labelled(ui: &mut Ui, label: &str, payload: &str) {
     }
     if let Some(at) = ui.data(|d| d.get_temp::<f64>(id)) {
         if now - at < FEEDBACK_SECS {
-            ui.label(RichText::new(text::COPIED).small().weak());
+            let copied = text::COPIED.get(lang::of(ui.ctx()));
+            ui.label(RichText::new(copied).small().weak());
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         } else {

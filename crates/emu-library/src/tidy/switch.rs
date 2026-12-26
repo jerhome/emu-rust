@@ -256,7 +256,7 @@ impl Library {
                     &pending.journal,
                     io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "ce journal n'est pas celui de la bascule annoncée",
+                        "this journal is not the one of the announced switch",
                     ),
                 )
             })?;
@@ -265,7 +265,7 @@ impl Library {
             Some(_) => {
                 return Err(io_at(
                     &pending.journal,
-                    io::Error::new(io::ErrorKind::InvalidInput, "sens de bascule différent"),
+                    io::Error::new(io::ErrorKind::InvalidInput, "different switch direction"),
                 ));
             }
             None => {
@@ -321,7 +321,7 @@ impl Library {
             (SwitchDirection::Undo, false, false) => {
                 return Err(io_at(
                     &to,
-                    io::Error::new(io::ErrorKind::NotFound, "fichier retiré introuvable"),
+                    io::Error::new(io::ErrorKind::NotFound, "retired file not found"),
                 ));
             }
             _ => {

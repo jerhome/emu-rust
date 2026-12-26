@@ -19,7 +19,9 @@ use super::{LibraryUi, Page};
 use crate::config::Config;
 use crate::cores_ui::{self, InstallState};
 use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
+use crate::lang::{self, Lang, Message, Tr};
 use crate::theme;
+use crate::ui::{language, text as common};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -37,7 +39,7 @@ impl Step {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0) + 1
     }
 
-    fn title(self) -> &'static str {
+    fn title(self) -> Tr {
         match self {
             Step::Welcome => text::STEP_WELCOME,
             Step::Roms => text::STEP_ROMS,
@@ -46,13 +48,13 @@ impl Step {
         }
     }
 
-    /// Manual section opened by « Aide » (anchors of `docs/manuel.md`, checked by a test).
+    /// Manual section opened by « Aide » (markers of the manual, checked by a test).
     pub(crate) fn help_anchor(self) -> &'static str {
         match self {
-            Step::Welcome => "premiers-pas",
-            Step::Roms => "le-dossier-des-roms",
-            Step::Cores => "les-cores",
-            Step::Controls => "clavier",
+            Step::Welcome => "getting-started",
+            Step::Roms => "rom-folder",
+            Step::Cores => "cores",
+            Step::Controls => crate::help::KEYBOARD,
         }
     }
 
@@ -66,7 +68,7 @@ impl Step {
 }
 
 /// Button of Réglages > Application.
-pub(crate) const RELAUNCH: &str = text::RELAUNCH;
+pub(crate) const RELAUNCH: Tr = text::RELAUNCH;
 
 /// Starts by itself only on a fresh install: no ROM folder configured and the wizard never finished or left.
 pub(crate) fn should_start(config: &Config) -> bool {
@@ -143,7 +145,7 @@ pub(crate) struct Wizard {
     native: Option<Receiver<Option<PathBuf>>>,
     /// Folder added by this session.
     folder: Option<PathBuf>,
-    folder_error: Option<String>,
+    folder_error: Option<Message>,
     /// The folder was added while another scan ran: scan again once it ends.
     rescan: bool,
     scan_started: bool,
@@ -221,7 +223,7 @@ impl Wizard {
         }
     }
 
-    pub(crate) fn forward_label(&self) -> &'static str {
+    pub(crate) fn forward_label(&self) -> Tr {
         match self.step {
             Step::Welcome => text::START,
             Step::Controls => text::FINISH,
@@ -297,7 +299,8 @@ impl LibraryUi {
             return false;
         };
         if !path.is_dir() {
-            w.folder_error = Some(text::roms_not_a_folder(&path.display().to_string()));
+            let path = path.display().to_string();
+            w.folder_error = Some(Message::new(|l| text::roms_not_a_folder(l, &path)));
             return false;
         }
         w.folder_error = None;
@@ -335,7 +338,7 @@ impl LibraryUi {
                     .or(p.core.as_ref())
                     .and_then(|c| m.info(c))
                 {
-                    p.label = crate::ui::text::sanitize_core_text(&info.display_name);
+                    p.label = common::sanitize_core_text(&info.display_name);
                 }
             }
         }
@@ -372,6 +375,7 @@ impl LibraryUi {
     /// One frame of the wizard (page Home while it is active).
     pub(super) fn wizard_page(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        let l = lang::of(&ctx);
         self.wizard_background(&ctx);
         let Some(mut w) = self.wizard.take() else {
             return;
@@ -391,16 +395,20 @@ impl LibraryUi {
             ui.add_space(theme::SP_S);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(text::TITLE)
+                    RichText::new(text::TITLE.get(l))
                         .size(theme::FONT_TITLE)
                         .color(theme::TEXT),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(text::QUIT).clicked() {
+                    if ui.button(text::QUIT.get(l)).clicked() {
                         nav = Some(WizardNav::Quit);
                     }
                 });
             });
+            // First thing on every step: whoever cannot read the wizard must find it.
+            if let Some(lang) = language::picker(ui, l) {
+                action = Action::Language(lang);
+            }
             step_strip(ui, w.step);
             ui.separator();
             ui.add_space(theme::SP_S);
@@ -420,18 +428,19 @@ impl LibraryUi {
             ui.separator();
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(w.step != Step::Welcome, Button::new(text::BACK))
+                    .add_enabled(w.step != Step::Welcome, Button::new(common::BACK.get(l)))
                     .clicked()
                 {
                     nav = Some(WizardNav::Back);
                 }
                 let forward = ui.add(
-                    Button::new(RichText::new(w.forward_label()).strong()).fill(theme::ACCENT_DIM),
+                    Button::new(RichText::new(w.forward_label().get(l)).strong())
+                        .fill(theme::ACCENT_DIM),
                 );
                 if forward.clicked() {
                     nav = Some(WizardNav::Forward);
                 }
-                if ui.button(text::HELP).clicked() {
+                if ui.button(text::HELP.get(l)).clicked() {
                     action = Action::Help(w.step.help_anchor());
                 }
                 if std::mem::take(&mut w.focus) {
@@ -439,7 +448,7 @@ impl LibraryUi {
                 }
             });
             ui.label(
-                RichText::new(text::KEYS_HINT)
+                RichText::new(text::KEYS_HINT.get(l))
                     .size(theme::FONT_SMALL)
                     .color(theme::TEXT_WEAK),
             );
@@ -455,6 +464,7 @@ impl LibraryUi {
             Action::Install => self.wizard_install(&ctx),
             Action::Help(anchor) => self.open_help(Some(anchor)),
             Action::CoresPage => self.set_page(Page::Cores),
+            Action::Language(lang) => self.set_language(lang, &ctx),
             Action::Pad(id) => {
                 self.open_pad_learning(id);
             }
@@ -514,6 +524,7 @@ impl LibraryUi {
         let start = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| self.dirs.root.clone());
+        let title = text::ROMS_DIALOG_TITLE.get(self.config.language());
         let Some(w) = &mut self.wizard else {
             return;
         };
@@ -523,9 +534,7 @@ impl LibraryUi {
         match file_picker::picker_backend() {
             _ if self.capture => w.browser = Some(FileBrowser::new(start, Vec::new())),
             PickerBackend::Native => {
-                w.native = Some(file_picker::pick_folder_in_background(
-                    text::ROMS_DIALOG_TITLE,
-                ));
+                w.native = Some(file_picker::pick_folder_in_background(title));
             }
             PickerBackend::Builtin => w.browser = Some(FileBrowser::new(start, Vec::new())),
         }
@@ -538,11 +547,12 @@ impl LibraryUi {
         action: &mut Action,
         primary: &mut Option<egui::Response>,
     ) {
-        section(ui, text::STEP_ROMS);
-        ui.label(text::ROMS_INTRO);
+        let l = lang::of(ui.ctx());
+        section(ui, text::STEP_ROMS.get(l));
+        ui.label(text::ROMS_INTRO.get(l));
         ui.add_space(theme::SP_S);
         ui.horizontal_wrapped(|ui| {
-            weak(ui, text::ROMS_FIXED);
+            weak(ui, text::ROMS_FIXED.get(l));
             ui.label(RichText::new(self.dirs.root.join("roms").display().to_string()).monospace());
         });
         ui.add_space(theme::SP_M);
@@ -552,7 +562,7 @@ impl LibraryUi {
                 .fill(theme::PANEL)
                 .show(ui, |ui| {
                     let outcome = browser.show(ui);
-                    let use_this = ui.button(text::ROMS_USE_THIS).clicked();
+                    let use_this = ui.button(text::ROMS_USE_THIS.get(l)).clicked();
                     match outcome {
                         // A file picked: its folder is meant.
                         Some(BrowserOutcome::Picked(file)) => {
@@ -572,10 +582,10 @@ impl LibraryUi {
         } else if w.native.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(text::ROMS_DIALOG_OPEN);
+                ui.label(text::ROMS_DIALOG_OPEN.get(l));
             });
         } else {
-            let choose = ui.button(RichText::new(text::ROMS_CHOOSE).strong());
+            let choose = ui.button(RichText::new(text::ROMS_CHOOSE.get(l)).strong());
             if choose.clicked() {
                 *action = Action::Choose;
             }
@@ -583,12 +593,12 @@ impl LibraryUi {
             ui.horizontal(|ui| {
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut w.typed)
-                        .hint_text(text::ROMS_TYPED_HINT)
+                        .hint_text(text::ROMS_TYPED_HINT.get(l))
                         .desired_width(420.0),
                 );
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 let typed = w.typed.trim().to_owned();
-                let add = ui.add_enabled(!typed.is_empty(), Button::new(text::ROMS_ADD));
+                let add = ui.add_enabled(!typed.is_empty(), Button::new(text::ROMS_ADD.get(l)));
                 if (add.clicked() || enter) && !typed.is_empty() {
                     *action = Action::Add(PathBuf::from(typed));
                     w.typed.clear();
@@ -596,17 +606,17 @@ impl LibraryUi {
             });
         }
         if let Some(e) = &w.folder_error {
-            ui.colored_label(theme::ERROR, e);
+            ui.colored_label(theme::ERROR, e.shown(l));
         }
         if let Some(folder) = &w.folder {
             ui.add_space(theme::SP_S);
-            ui.label(text::roms_folder(&folder.display().to_string()));
+            ui.label(text::roms_folder(l, &folder.display().to_string()));
             if self.scan.is_some() || w.rescan {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     match &self.scan_progress {
-                        Some(p) => ui.label(super::text::scan_running(p.files_seen, p.hashed)),
-                        None => ui.label(text::ROMS_SCAN_WAIT),
+                        Some(p) => ui.label(super::text::scan_running(l, p.files_seen, p.hashed)),
+                        None => ui.label(text::ROMS_SCAN_WAIT.get(l)),
                     };
                 });
             } else if w.scan_started {
@@ -618,7 +628,7 @@ impl LibraryUi {
                     } else {
                         theme::OK
                     },
-                    text::roms_found(self.games.len(), systems.len()),
+                    text::roms_found(l, self.games.len(), systems.len()),
                 );
             }
         }
@@ -631,22 +641,23 @@ impl LibraryUi {
         action: &mut Action,
         primary: &mut Option<egui::Response>,
     ) {
-        section(ui, text::STEP_CORES);
-        ui.label(text::CORES_INTRO);
+        let l = lang::of(ui.ctx());
+        section(ui, text::STEP_CORES.get(l));
+        ui.label(text::CORES_INTRO.get(l));
         ui.add_space(theme::SP_S);
         if self.cores.manager().is_none() {
-            ui.colored_label(theme::WARN, text::CORES_NO_MANAGER);
+            ui.colored_label(theme::WARN, text::CORES_NO_MANAGER.get(l));
             return;
         }
         if self.scan.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(text::ROMS_SCAN_WAIT);
+                ui.label(text::ROMS_SCAN_WAIT.get(l));
             });
             return;
         }
         if w.proposals.is_empty() {
-            weak(ui, text::CORES_NO_GAMES);
+            weak(ui, text::CORES_NO_GAMES.get(l));
         }
         let mut offline = false;
         egui::Grid::new("wizard-cores")
@@ -667,27 +678,29 @@ impl LibraryUi {
                         *primary = Some(r);
                     }
                     match (&p.installed, state) {
-                        (Some(_), _) => ui.colored_label(theme::OK, text::CORES_INSTALLED),
-                        (None, None) => ui.colored_label(theme::TEXT_WEAK, text::CORES_UNKNOWN),
+                        (Some(_), _) => ui.colored_label(theme::OK, text::CORES_INSTALLED.get(l)),
+                        (None, None) => {
+                            ui.colored_label(theme::TEXT_WEAK, text::CORES_UNKNOWN.get(l))
+                        }
                         (None, Some(InstallState::Queued)) => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(text::CORES_QUEUED);
+                                ui.label(text::CORES_QUEUED.get(l));
                             })
                             .response
                         }
                         (None, Some(InstallState::Running(progress))) => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(text::CORES_DOWNLOADING);
+                                ui.label(text::CORES_DOWNLOADING.get(l));
                                 if let Some((done, total)) = progress {
-                                    ui.label(cores_ui::text::progress(done, total));
+                                    ui.label(cores_ui::text::progress(l, done, total));
                                 }
                             })
                             .response
                         }
                         (None, Some(InstallState::Failed(e))) => {
-                            ui.colored_label(theme::ERROR, text::cores_failed(&e))
+                            ui.colored_label(theme::ERROR, text::cores_failed(l, e.shown(l)))
                         }
                         (None, Some(InstallState::Idle)) => {
                             offline |= p.core.as_ref().is_some_and(|c| w.requested.contains(c));
@@ -710,7 +723,7 @@ impl LibraryUi {
         ui.horizontal(|ui| {
             let install = ui.add_enabled(
                 n > 0 && !self.capture,
-                Button::new(RichText::new(text::cores_install(n)).strong()),
+                Button::new(RichText::new(text::cores_install(l, n)).strong()),
             );
             if install.clicked() {
                 *action = Action::Install;
@@ -718,23 +731,23 @@ impl LibraryUi {
             if primary.is_none() {
                 *primary = Some(install);
             }
-            if ui.button(text::CORES_OPEN_PAGE).clicked() {
+            if ui.button(text::CORES_OPEN_PAGE.get(l)).clicked() {
                 *action = Action::CoresPage;
             }
         });
         if self.capture {
-            weak(ui, text::CORES_CAPTURE);
+            weak(ui, text::CORES_CAPTURE.get(l));
         }
         if let Some(e) = self.cores.refresh_error()
             && offline
         {
-            ui.colored_label(theme::ERROR, text::cores_offline(e));
-            if ui.button(text::CORES_RETRY).clicked() {
+            ui.colored_label(theme::ERROR, text::cores_offline(l, e.shown(l)));
+            if ui.button(text::CORES_RETRY.get(l)).clicked() {
                 *action = Action::Install;
             }
         }
         ui.add_space(theme::SP_S);
-        weak(ui, text::CORES_NOTE);
+        weak(ui, text::CORES_NOTE.get(l));
     }
 
     fn controls_step(
@@ -744,32 +757,33 @@ impl LibraryUi {
         action: &mut Action,
         primary: &mut Option<egui::Response>,
     ) {
-        section(ui, text::KEYBOARD_TITLE);
+        let l = lang::of(ui.ctx());
+        section(ui, text::KEYBOARD_TITLE.get(l));
         egui::Grid::new("wizard-keys")
             .num_columns(2)
             .spacing([theme::SP_L, theme::SP_XS])
             .show(ui, |ui| {
                 for (key, what) in text::KEYBOARD_ROWS {
-                    ui.label(RichText::new(key).strong());
-                    ui.label(what);
+                    ui.label(RichText::new(key.get(l)).strong());
+                    ui.label(what.get(l));
                     ui.end_row();
                 }
             });
         ui.add_space(theme::SP_XS);
-        let host = crate::ui::text::key_label(self.config.hotkeys.host_key);
-        ui.label(text::host_key(&host));
-        weak(ui, text::KEYBOARD_CHANGE);
+        let host = common::key_label(l, self.config.hotkeys.host_key);
+        ui.label(text::host_key(l, &host));
+        weak(ui, text::KEYBOARD_CHANGE.get(l));
         ui.add_space(theme::SP_M);
-        section(ui, text::PAD_TITLE);
+        section(ui, text::PAD_TITLE.get(l));
         if !self.config.input.gamepad.enabled {
-            weak(ui, text::PAD_DISABLED);
+            weak(ui, text::PAD_DISABLED.get(l));
         } else if w.pads.is_empty() {
-            weak(ui, text::PAD_NONE);
+            weak(ui, text::PAD_NONE.get(l));
         } else {
             for pad in &w.pads {
                 ui.horizontal(|ui| {
-                    ui.label(crate::ui::text::sanitize_core_text(&pad.name));
-                    let r = ui.button(text::PAD_CONFIGURE);
+                    ui.label(common::sanitize_core_text(&pad.name));
+                    let r = ui.button(text::PAD_CONFIGURE.get(l));
                     if r.clicked() {
                         *action = Action::Pad(pad.id);
                     }
@@ -778,11 +792,11 @@ impl LibraryUi {
                     }
                 });
             }
-            weak(ui, text::PAD_NOTE);
+            weak(ui, &text::pad_note(l));
         }
         ui.add_space(theme::SP_M);
-        weak(ui, text::BIOS_REMINDER);
-        weak(ui, text::JOURNAL_REMINDER);
+        weak(ui, text::BIOS_REMINDER.get(l));
+        weak(ui, text::JOURNAL_REMINDER.get(l));
     }
 }
 
@@ -794,13 +808,15 @@ enum Action {
     Install,
     Help(&'static str),
     CoresPage,
+    Language(Lang),
     Pad(crate::PadId),
 }
 
 fn step_strip(ui: &mut Ui, current: Step) {
+    let l = lang::of(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         for step in Step::ALL {
-            let label = format!("{}. {}", step.number(), step.title());
+            let label = format!("{}. {}", step.number(), step.title().get(l));
             let rich = if step == current {
                 RichText::new(label).strong().color(theme::ACCENT)
             } else {
@@ -812,15 +828,19 @@ fn step_strip(ui: &mut Ui, current: Step) {
             }
         }
         ui.add_space(theme::SP_L);
-        weak(ui, &text::step_counter(current.number(), Step::ALL.len()));
+        weak(
+            ui,
+            &text::step_counter(l, current.number(), Step::ALL.len()),
+        );
     });
 }
 
 fn welcome(ui: &mut Ui) {
-    section(ui, text::STEP_WELCOME);
-    ui.label(text::WELCOME);
+    let l = lang::of(ui.ctx());
+    section(ui, text::STEP_WELCOME.get(l));
+    ui.label(text::WELCOME.get(l));
     ui.add_space(theme::SP_S);
-    weak(ui, text::WELCOME_LEGAL);
+    weak(ui, text::WELCOME_LEGAL.get(l));
 }
 
 fn section(ui: &mut Ui, title: &str) {

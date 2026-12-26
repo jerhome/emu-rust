@@ -4,6 +4,30 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-26 — 8.2.0 (#23), interface en français et en anglais
+
+- **Les cinq étapes du #23 sont faites** sur `wip-8.2` : contrat (`docs/design/v8.2-langue.md`, ADR 0028), choix de la langue,
+  conversion de tous les écrans, fermeture (plus de texte provisoire, `no_french_left` actif), relecture de tout l'anglais par un
+  agent qui n'a pas traduit, 52 captures (26 écrans, deux langues). Pas d'essai réel avant la publication : l'utilisateur
+  essaiera la 8.2 et la 8.3 ensemble, correctifs ensuite en 8.3.1.
+- **Règle à retenir** : tout nouveau texte a ses deux versions ; Journal, terminal et causes venues d'ailleurs en anglais.
+- **Pas vus en capture** : étapes 2 à 4 de l'assistant, bas des Réglages, fenêtres de BIOS et de confirmation.
+- **À décider par l'utilisateur** : lien de `README.md` vers `README.en.md`, et sa version stable et son état de la 8.2 (il a demandé de ne
+  plus toucher à ce fichier).
+- **Limites connues** : à la manette, la grille de la bibliothèque ne laisse pas atteindre les Réglages ni le
+  pied de page (repris par la 8.3) ; l'assistant et le menu en jeu, si. Une capture `--dump-window` sur un dossier de données
+  neuf crée la base : l'installation passe ensuite pour existante, donc en français.
+- **Défaut ancien, non corrigé** : page Ranger, Journal, F1, puis « Journal » : Échap tourne entre l'Aide et le Journal
+  (`library/mod.rs`, `journal_back` et `help_back`).
+- **Défauts d'affichage anciens, vus sur les captures, non corrigés** : « Game Boy Advance » coupé en « Game Boy … » dans la colonne
+  des systèmes ; Journal en français avec « PgUp / PgDn » ; boutons mal centrés dans la bibliothèque vide ; barre de titre trop
+  courte dans les options du core ; « manuel » affiché deux fois dans Cores.
+- **Chemins complets encore au Journal** (ancien, noté au CHANGELOG 8.2.0) : `emu-runtime/src`, `identity.rs`, `saves.rs`,
+  `media.rs`, `snapshot.rs`. Correction mécanique avec `file_name`, à faire en 8.2.1 ou 8.3.
+- **Vérification complète sur OVH** : l'étape `window` est sautée sans échec si `libxkbcommon-x11.so.0` manque ; la donner par
+  `LD_LIBRARY_PATH` et lire la ligne `passed:`.
+- **8.3 (#24)** : jaquettes commencées sur le PC le 2026-12-25, écrans à attendre ; spec prête, code sur le PC après la fusion de la 8.2 dans `main`.
+
 ## État au 2026-12-25 — v8.1.1 publiée, essai réel fait
 
 - **Essai réel fait sur le Mac** (fiche <https://claude.ai/artifact/Cb7QFz3Nv6a73PunT6NwEc>, bilan dans le #19) : aucun
@@ -52,9 +76,12 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
     instant ; relancer suffit. Piste : faire repartir l'attente après l'extraction, comme `zip_copy.rs` (`MAX_BUILDS`).
 - **v8.1.1 publiée** le 2026-12-25 (tag sur `ec07a57`, accord de l'utilisateur), CI verte sur les trois systèmes, empreintes des
   paquets vérifiées ; #21 et #22 fermés. README refait ensuite (`de2da06`).
-- **Suite** : version suivante, 8.2 (ticket #23) : grill commencé le 2026-12-25 dans une autre session, branche `wip-8.2`,
-  worktree `../emu-rust-wt82`. `~/7z-essai-81` et les copies `emu-rust-wt81*` d'OVH sont à
-  supprimer (garder les jeux et cores de `-assets/tests` s'ils servent encore).
+- **8.2, interface en anglais (#23)**, branche `wip-8.2`, worktree `../emu-rust-wt82` (2026-12-25 21:27) : grill fini
+  (`docs/specs/v8.2-anglais-grill.md`, ADR 0028 acceptée, glossaire) ; spec écrite dans le ticket #23
+  (`ready-for-agent`). Tests : écrans d'emu-ui sans fenêtre et contrôles des textes (choix de l'utilisateur).
+  **Suite** : `/mattpocock-skills:to-tickets #23`.
+- Ménage de la 8.1 fait le 2026-12-25 (worktrees, copies OVH, `~/7z-essai-81`) ; gardé sur OVH :
+  `~/src/emu-rust-wt81-assets/tests` (cores et jeux libres pour les tests).
 
 ## État au 2026-12-24 20:50 (Mac) — #19 : 8.1.0 prête, essai réel à faire
 

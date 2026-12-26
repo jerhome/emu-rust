@@ -32,14 +32,18 @@ use crate::computer::vkbd::{
 };
 use crate::config::{MAX_SCALE, MIN_SCALE};
 use crate::config_computer::KeyboardModeChoice;
+use crate::cores_ui::text::labeled;
 use crate::egui_layer::EguiLayer;
 use crate::game_identity::{StateLoad, state_load_plan};
 use crate::game_options::{GameOptions, LoadedGameOptions, effective_core_options_with};
 use crate::gamepad::{GamepadNotice, GamepadSettings, NavKey, PadBackend, PadMap, UnrecognizedPad};
 use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
+use crate::lang::{self, Lang, Message, Tr};
 use crate::launch_firmware::{GameFacts, firmware_setup_for};
-use crate::launch_prepare::{ContentInput, PreparedGame, ResolvedLaunch, resolve_launch};
+use crate::launch_prepare::{
+    ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, resolve_launch,
+};
 use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
 use crate::ui::{
@@ -69,6 +73,21 @@ pub(crate) struct Detached {
     pub gamepad: Option<PadBackend>,
     /// Unrecognized pads plugged in during the game: the library offers « Configurer » for them.
     pub unrecognized_pads: Vec<UnrecognizedPad>,
+}
+
+/// What is drawn over the game in one frame, in the language of the configuration.
+pub(crate) fn game_frame(
+    ctx: &egui::Context,
+    overlay: &mut Overlay,
+    data: &UiData<'_>,
+    vkbd: Option<&mut VirtualKeyboard>,
+) -> Vec<UiAction> {
+    lang::set(ctx, data.config.language());
+    let actions = ui::show(ctx, overlay, data);
+    if let Some(vkbd) = vkbd {
+        vkbd.show(ctx);
+    }
+    actions
 }
 
 // For the tests with the mock core, which only builds on Unix.
@@ -155,13 +174,13 @@ impl Restart {
     pub(crate) fn reset_and_report(
         &self,
         title: &str,
-        clean: impl Fn(&str) -> String,
-    ) -> Option<String> {
+        clean: impl Fn(&Message) -> Message,
+    ) -> Option<Message> {
         let reset = matches!(self, Self::ResetDisks { .. });
         match self.apply() {
             Ok(_) => {
                 if reset {
-                    tracing::info!("disquettes réinitialisées");
+                    tracing::info!("disks reset");
                 }
                 None
             }
@@ -172,7 +191,7 @@ impl Restart {
                 } else {
                     text::reset_failed(title, &why)
                 });
-                tracing::warn!("{message}");
+                tracing::warn!("{}", message.log());
                 Some(message)
             }
         }
@@ -207,14 +226,16 @@ impl Restart {
                     None => Ok(Vec::new()),
                 };
                 for path in files.as_deref().unwrap_or_default() {
-                    tracing::info!("sauvegarde du core supprimée : {}", path.display());
+                    tracing::info!("save of the core deleted: {}", text::shown_file_name(path));
                 }
                 if let Some(marker) = core_files.as_ref().and_then(|f| f.adopt_marker.as_ref()) {
                     if let Some(parent) = marker.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
                     if let Err(e) = std::fs::write(marker, b"") {
-                        tracing::warn!("marqueur de non-reprise non écrit : {e}");
+                        tracing::warn!(
+                            "marker that keeps a memory card from being copied again not written: {e}"
+                        );
                     }
                 }
                 let deleted_files = !files
@@ -249,11 +270,11 @@ pub(crate) fn pad_poll_interval(has_pad: bool) -> Duration {
 pub(crate) fn open_gamepad(
     allowed: bool,
     config: &crate::Config,
-) -> (Option<PadBackend>, Option<&'static str>) {
+) -> (Option<PadBackend>, Option<Tr>) {
     match crate::gamepad::open_backend(allowed, &config.input.gamepad) {
         Ok(pad) => (pad, None),
         Err(e) => {
-            tracing::warn!("manettes indisponibles : {e}");
+            tracing::warn!("controllers not available: {e}");
             (None, Some(text::GAMEPAD_UNAVAILABLE))
         }
     }
@@ -276,6 +297,7 @@ impl InputBackend for WithPad<'_> {
 
 /// Mouse wheel: pixels per notch for touchpads reporting pixel deltas.
 const WHEEL_PIXELS_PER_NOTCH: f64 = 40.0;
+
 /// Most images listed by « ajouter une image du même dossier ».
 const MAX_ADDABLE: usize = 64;
 
@@ -344,6 +366,10 @@ pub(crate) struct App {
     /// Save files of the core deleted with the working copies (« Réinitialiser »).
     core_files: Option<CoreGameFiles>,
     states_warned: bool,
+    /// [`Self::advise_cache`] has nothing more to say; the library sets it for a session that was told already.
+    pub(crate) cache_advice_given: bool,
+    /// Room taken by the copies made before the load, when it is over the limit: the emulator only knows of its own.
+    prepared_over_limit: Option<u64>,
     /// Tests: the overlay opens although nothing can draw it here.
     #[cfg(test)]
     pub(crate) menu_without_window: bool,
@@ -451,14 +477,23 @@ fn launch_what(
     }
 }
 
-pub(crate) fn run(options: LaunchOptions, prepared: Option<PreparedGame>) -> Result<(), UiError> {
-    let event_loop = EventLoop::new().map_err(|e| UiError::EventLoop(e.to_string()))?;
-    let mut app = App::build(options, prepared, false)?;
+pub(crate) fn run(
+    options: LaunchOptions,
+    prepared: Option<PreparedGame>,
+    notices: &[DiscNotice],
+) -> Result<(), UiError> {
+    let started = EventLoop::new()
+        .map_err(|e| UiError::EventLoop(e.to_string()))
+        .and_then(|event_loop| Ok((event_loop, App::build(options, prepared, false)?)));
+    let (event_loop, mut app) =
+        started.inspect_err(|_| crate::launch_prepare::log_disc_notices(notices))?;
     let (pad, notice) = open_gamepad(app.options.gamepad, &app.options.config);
     app.set_gamepad(pad);
     if let Some(notice) = notice {
-        app.warn(notice.to_owned());
+        app.warn(notice);
     }
+    app.say_disc_notices(notices);
+    app.advise_cache();
     let proxy = event_loop.create_proxy();
     shutdown::set_waker(Some(Box::new(move || {
         // Only fails once the loop is gone: nothing left to wake.
@@ -502,7 +537,7 @@ impl Standalone {
         }
         // `Drop for Emulator`: last SRAM flush, then `retro_unload_game`.
         drop(app);
-        tracing::info!("jeu fermé, sauvegardes écrites");
+        tracing::info!("game closed, saves written");
         self.outcome = Some(outcome);
     }
 }
@@ -529,7 +564,7 @@ impl ApplicationHandler for Standalone {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if shutdown::requested() {
             if !event_loop.exiting() {
-                tracing::info!("arrêt demandé : fermeture du jeu");
+                tracing::info!("stop requested: closing the game");
                 event_loop.exit();
             }
             return;
@@ -645,9 +680,7 @@ impl App {
                 .map(String::as_str),
         );
         if options.pad_device.is_some() && launch_pad.is_none() {
-            tracing::warn!(
-                "--pad-device sans effet : {core_id} ne déclare pas de types de manette"
-            );
+            tracing::warn!("--pad-device has no effect: {core_id} declares no controller type");
         }
         let table_system = typed_id.as_ref().and_then(|id| {
             crate::launch_firmware::firmware_system_for(&prefs, id, game_database.as_deref())
@@ -687,6 +720,7 @@ impl App {
             archive_cache_bytes: options.config.library.archive_cache_bytes(),
             decode_gate: crate::library::decode_gate(),
         };
+        let prepared_over_limit = prepared.as_ref().and_then(|game| game.over_limit());
         let mut emulator = match prepared {
             Some(game) => Emulator::load_prepared(&options.core, game, identity, emulator_options)?,
             None => Emulator::load_content_as(&options.core, spec, identity, emulator_options)?,
@@ -701,7 +735,7 @@ impl App {
                 && !emulator.controller_types(0).iter().any(|t| t.id == id)
             {
                 tracing::warn!(
-                    "{core_id} : manette DualShock ({id}) refusée, retour à la manette numérique"
+                    "{core_id}: DualShock controller ({id}) refused, back to the digital controller"
                 );
                 pad_refused = true;
                 PadMode::Digital
@@ -713,7 +747,7 @@ impl App {
             let system = table_system.clone()?;
             let keys = prefs.featured_options(id, &system);
             (!keys.is_empty()).then(|| Featured {
-                title: text::featured_title(&system),
+                title: Message::new(|l| text::featured_title(l, &system)),
                 keys,
             })
         });
@@ -760,7 +794,7 @@ impl App {
             emulator.input_descriptors(),
             &options.dirs.cache_dir(),
             &core_id,
-            &text::HiddenFolders::of(&options.dirs, &options.config),
+            &text::HiddenFolders::of_launch(&options),
         );
         if let Some(line) = names_line {
             tracing::info!("{line}");
@@ -771,7 +805,7 @@ impl App {
         );
         let keymap = options.config.keymap_for(&profile, style);
         tracing::info!(
-            "{} touches liées (profil {profile}, manette {style:?}) : {}",
+            "{} keys bound (profile {profile}, controller {style:?}): {}",
             keymap.bindings().len(),
             style.describe(&keymap)
         );
@@ -836,10 +870,11 @@ impl App {
             session
         });
         let hint = if computer.is_some() {
-            text::host_hint(options.config.hotkeys.host_key)
+            Message::new(|l| text::host_hint(l, options.config.hotkeys.host_key))
         } else {
             text::menu_hint(options.config.hotkeys.menu)
         };
+        overlay.osd.set_language(options.config.language());
         overlay.osd.info(hint, now);
         if computer
             .as_ref()
@@ -859,7 +894,7 @@ impl App {
         }
         if dos_first_launch {
             overlay.osd.push(
-                text::DOS_FIRST_LAUNCH.to_owned(),
+                text::DOS_FIRST_LAUNCH,
                 OsdLevel::Info,
                 Duration::from_secs(12),
                 now,
@@ -880,7 +915,7 @@ impl App {
         }
         if pad_refused {
             overlay.osd.push(
-                text::PAD_MODE_REFUSED.to_owned(),
+                text::PAD_MODE_REFUSED,
                 OsdLevel::Warn,
                 Duration::from_secs(8),
                 now,
@@ -900,9 +935,9 @@ impl App {
             );
         }
         if let Some(notice) = emulator.prepared_media().and_then(|p| p.notice.as_ref()) {
-            let hidden = text::HiddenFolders::of(&options.dirs, &options.config);
+            let hidden = text::HiddenFolders::of_launch(&options);
             overlay.osd.push(
-                text::display_message(&text::work_dir_notice(notice), &hidden),
+                text::work_dir_notice(notice).map(|m| text::display_message(m, &hidden)),
                 OsdLevel::Warn,
                 Duration::from_secs(10),
                 now,
@@ -912,7 +947,11 @@ impl App {
             && let Some(mut disks) = emulator.disks()
             && let Err(e) = disks.insert(disk)
         {
-            tracing::warn!("disquette {} non réinsérée : {e}", disk + 1);
+            tracing::warn!(
+                "disk {} not inserted again: {}",
+                disk + 1,
+                text::runtime_detail(&e)
+            );
         }
         let content_files = match &options.content {
             crate::GameContent::Files(f) => f.clone(),
@@ -985,6 +1024,8 @@ impl App {
             content_files,
             core_files,
             states_warned: false,
+            cache_advice_given: false,
+            prepared_over_limit,
             #[cfg(test)]
             menu_without_window: false,
             dos: dos_core,
@@ -1026,7 +1067,7 @@ impl App {
         egui: Option<EguiLayer>,
     ) {
         if let Err(e) = window.set_vsync(self.options.config.video.vsync) {
-            tracing::warn!("vsync non réglable : {e}");
+            tracing::warn!("vsync cannot be set: {e}");
         }
         let fps = self.emulator.av_info().timing.fps;
         window.window().request_redraw();
@@ -1091,7 +1132,7 @@ impl App {
     }
 
     /// OSD message shown when the game starts (BIOS warnings from the library launch).
-    pub(crate) fn warn(&mut self, message: String) {
+    pub(crate) fn warn(&mut self, message: impl Into<Message>) {
         self.overlay.osd.push(
             message,
             OsdLevel::Warn,
@@ -1122,6 +1163,32 @@ impl App {
         self.apply_capture_effect(effect);
     }
 
+    /// Said like the other warnings of a launch; the cache only once ([`Self::advise_cache`]).
+    pub(crate) fn say_disc_notices(&mut self, notices: &[DiscNotice]) {
+        for notice in notices {
+            self.cache_advice_given |= matches!(notice, DiscNotice::OverLimit { .. });
+            self.warn(notice.message());
+        }
+    }
+
+    /// The copies to keep are over the limit of the cache: said once, whether the preparation, the load or an added
+    /// disk went over it.
+    pub(crate) fn advise_cache(&mut self) {
+        let total = self
+            .emulator
+            .cache_over_limit()
+            .or(self.prepared_over_limit);
+        let limit = self.options.config.library.archive_cache_bytes();
+        if let Some(advice) = cache_advice(&mut self.cache_advice_given, total, limit) {
+            self.overlay.osd.push(
+                advice,
+                OsdLevel::Warn,
+                Duration::from_secs(12),
+                Instant::now(),
+            );
+        }
+    }
+
     fn apply_capture_effect(&mut self, effect: CaptureEffect) {
         let now = Instant::now();
         let (Some(c), Some(w)) = (&mut self.computer, &self.window) else {
@@ -1143,9 +1210,9 @@ impl App {
                 // Hidden in the fallback too: the machine draws its own pointer.
                 window.set_cursor_visible(false);
                 c.grab_result(locked);
-                tracing::info!("souris : {:?}", c.capture);
+                tracing::info!("mouse: {:?}", c.capture);
                 let msg = if c.capture == CaptureState::Fallback {
-                    text::MOUSE_FALLBACK.to_owned()
+                    text::MOUSE_FALLBACK.into()
                 } else {
                     text::mouse_captured(self.options.config.hotkeys.host_key)
                 };
@@ -1153,7 +1220,7 @@ impl App {
             }
             CaptureEffect::Ungrab => {
                 if let Err(e) = window.set_cursor_grab(CursorGrabMode::None) {
-                    tracing::warn!("libération de la souris : {e}");
+                    tracing::warn!("mouse not released: {e}");
                 }
                 window.set_cursor_visible(true);
                 self.overlay.osd.info(text::MOUSE_RELEASED, now);
@@ -1179,6 +1246,7 @@ impl App {
                         .unwrap_or_default();
                     self.content_files.push(path);
                     self.overlay.set_notice(text::disk_added(&name));
+                    self.advise_cache();
                 }
                 Some(Err(e)) => self
                     .overlay
@@ -1197,13 +1265,13 @@ impl App {
         let loaded = &self.game_options;
         match loaded.options.save(&self.game_options_path, loaded.locked) {
             Ok(()) => tracing::info!(
-                "options du jeu enregistrées : {}",
-                self.game_options_path.display()
+                "game options saved: {}",
+                text::shown_file_name(&self.game_options_path)
             ),
             Err(e) => {
-                tracing::warn!("options du jeu non enregistrées : {e}");
+                tracing::warn!("game options not saved: {e}");
                 let msg = if loaded.locked {
-                    text::GAME_OPTIONS_LOCKED.to_owned()
+                    text::GAME_OPTIONS_LOCKED.into()
                 } else {
                     text::game_options_failed(&e)
                 };
@@ -1227,7 +1295,7 @@ impl App {
         let work_dir = self.emulator.work_dir();
         let orphans = work_dir.as_ref().filter(|d| d.is_dir()).map(|dir| {
             emu_runtime::orphan_copies(&saves_core_dir, dir).unwrap_or_else(|e| {
-                tracing::warn!("copies non utilisées non listées : {e}");
+                tracing::warn!("unused copies not listed: {}", text::runtime_detail(&e));
                 Vec::new()
             })
         });
@@ -1277,7 +1345,7 @@ impl App {
             .map(|mut d| d.forget_added(copy, delete));
         match result {
             Some(Ok(())) => {
-                tracing::info!("disquette ajoutée retirée : {}", copy.display());
+                tracing::info!("added disk removed: {name}");
                 self.overlay.end_disk_dialog();
                 self.overlay.set_notice(if delete {
                     text::disk_copy_deleted(&name)
@@ -1286,7 +1354,7 @@ impl App {
                 });
             }
             Some(Err(e)) => {
-                tracing::warn!("disquette ajoutée non retirée : {e}");
+                tracing::warn!("added disk not removed: {}", text::runtime_detail(&e));
                 self.overlay.end_disk_dialog();
                 self.overlay
                     .set_notice(self.for_user(&text::disk_error(&e)));
@@ -1309,9 +1377,9 @@ impl App {
     }
 
     /// A message about to be shown in game: one clean line, no absolute path ([`text::display_message`]).
-    fn for_user(&self, message: &str) -> String {
-        let hidden = text::HiddenFolders::of(&self.options.dirs, &self.options.config);
-        text::display_message(message, &hidden)
+    fn for_user(&self, message: &Message) -> Message {
+        let hidden = text::HiddenFolders::of_launch(&self.options);
+        message.map(|m| text::display_message(m, &hidden))
     }
 
     fn adopt_orphan(&mut self, name: &str) {
@@ -1322,7 +1390,10 @@ impl App {
                 self.overlay.set_notice(text::disk_adopted(name));
             }
             Some(Err(e)) => {
-                tracing::warn!("copie {name} non reprise : {e}");
+                tracing::warn!(
+                    "copy {name} not put back in the list: {}",
+                    text::runtime_detail(&e)
+                );
                 self.overlay
                     .set_notice(self.for_user(&text::disk_error(&e)));
             }
@@ -1338,15 +1409,15 @@ impl App {
         };
         match emu_runtime::remove_orphan_copies(&saves_core_dir, &dir, names) {
             Ok(bytes) => {
-                tracing::info!("{} copie(s) non utilisée(s) supprimée(s)", names.len());
+                tracing::info!("unused copies deleted: {}", names.len());
                 self.overlay.end_disk_dialog();
                 self.overlay
                     .set_notice(text::copies_removed(names.len(), bytes));
             }
             Err(e) => {
-                tracing::warn!("nettoyage des copies : {e}");
-                self.overlay
-                    .set_notice(self.for_user(&text::clean_failed(&text::runtime_reason(&e))));
+                tracing::warn!("unused copies not cleaned up: {}", text::runtime_detail(&e));
+                let shown = self.for_user(&text::clean_failed(&text::runtime_reason(&e)));
+                self.overlay.set_notice(shown);
             }
         }
         self.refresh_disks();
@@ -1380,13 +1451,11 @@ impl App {
         match result {
             Ok(i) => {
                 let slots = disks.slots();
-                let label = slots
-                    .iter()
-                    .find(|s| s.index == i)
-                    .map_or(String::new(), |s| s.label.clone());
-                self.overlay
-                    .osd
-                    .info(text::media_inserted(self.disc, i, slots.len(), &label), now);
+                if let Some(slot) = slots.iter().find(|s| s.index == i) {
+                    let inserted =
+                        Message::new(|l| text::media_inserted(l, self.disc, slot, slots.len()));
+                    self.overlay.osd.info(inserted, now);
+                }
                 if self.game_options.options.media.last_disk != Some(i) {
                     self.game_options.options.media.last_disk = Some(i);
                     self.game_options_dirty = true;
@@ -1437,7 +1506,7 @@ impl App {
         }
         let next = toggle_joyport(if joy.port == 1 { "1" } else { "2" });
         if let Err(e) = self.emulator.set_option(JOYPORT_OPTION, next) {
-            let shown = self.for_user(&text::option_failed(&e));
+            let shown = self.for_user(&Message::new(|l| text::option_failed(l, &e)));
             self.overlay.osd.error(shown, Instant::now());
             return;
         }
@@ -1470,7 +1539,7 @@ impl App {
         };
         for port in PAD_PORTS {
             if let Err(e) = self.emulator.set_port_device(port, id) {
-                tracing::debug!("port {port} : périphérique {id} refusé : {e}");
+                tracing::debug!("port {port}: device {id} refused: {e}");
                 if port == PAD_PORTS[0] {
                     self.overlay.osd.error(text::PAD_MODE_REFUSED, now);
                     return;
@@ -1636,15 +1705,18 @@ impl App {
             core,
             self.emulator.input_descriptors(),
         ) {
-            tracing::warn!("noms des boutons non gardés : {e}");
+            tracing::warn!("button names not kept: {e}");
         }
     }
 
-    fn flush_sram(&mut self) {
+    pub(crate) fn flush_sram(&mut self) {
         match self.emulator.flush_sram() {
-            Ok(true) => tracing::info!("SRAM écrite : {}", self.emulator.sram_path().display()),
+            Ok(true) => tracing::info!(
+                "SRAM written: {}",
+                text::shown_file_name(&self.emulator.sram_path())
+            ),
             Ok(false) => {}
-            Err(e) => tracing::warn!("écriture de la SRAM impossible : {e}"),
+            Err(e) => tracing::warn!("cannot write the SRAM: {}", text::runtime_detail(&e)),
         }
     }
 
@@ -1656,19 +1728,26 @@ impl App {
         let now = Instant::now();
         match self.options.config.save(&self.options.dirs.config_file) {
             Ok(()) => {
-                tracing::info!("configuration enregistrée");
+                tracing::info!("configuration saved");
                 self.overlay.osd.info(text::CONFIG_SAVED, now);
             }
             Err(e) => {
-                tracing::warn!("configuration non enregistrée : {e}");
                 let msg = if self.options.config.is_locked() {
-                    text::CONFIG_LOCKED.to_owned()
+                    text::CONFIG_LOCKED.into()
                 } else {
-                    text::config_save_failed(&e)
+                    Message::new(|l| text::config_save_failed(l, &e))
                 };
                 self.overlay.osd.error(msg, now);
             }
         }
+    }
+
+    /// Interface in `lang` from the next frame on, saved at once; the library gets it back with the configuration.
+    pub(crate) fn set_language(&mut self, lang: Lang) {
+        self.options.config.ui.language = Some(lang);
+        self.overlay.osd.set_language(lang);
+        self.config_dirty = true;
+        self.save_config();
     }
 
     fn effective_speed(&self) -> SpeedState {
@@ -1797,16 +1876,16 @@ impl App {
         let config = &self.options.config;
         let mut map = profile_map(config, &self.profile, style, profile);
         let outcome = apply_capture(&mut map, &config.hotkeys, key, port, button);
-        let notice = match outcome {
-            CaptureOutcome::Cancelled => text::KEYS_CANCELLED.to_owned(),
-            CaptureOutcome::Cleared => text::KEYS_CLEARED.to_owned(),
-            CaptureOutcome::Refused(action) => text::keys_refused(key, action),
-            CaptureOutcome::RefusedModifier => text::KEYS_REFUSED_MODIFIER.to_owned(),
+        let notice: Message = match outcome {
+            CaptureOutcome::Cancelled => text::KEYS_CANCELLED.into(),
+            CaptureOutcome::Cleared => text::KEYS_CLEARED.into(),
+            CaptureOutcome::Refused(action) => Message::new(|l| text::keys_refused(l, key, action)),
+            CaptureOutcome::RefusedModifier => text::KEYS_REFUSED_MODIFIER.into(),
             CaptureOutcome::Bound {
                 moved_from: Some(from),
-            } => text::keys_moved(style, key, from, (port, button)),
+            } => Message::new(|l| text::keys_moved(l, style, key, from, (port, button))),
             CaptureOutcome::Bound { moved_from: None } => {
-                text::keys_bound(style, key, port, button)
+                Message::new(|l| text::keys_bound(l, style, key, port, button))
             }
         };
         if matches!(
@@ -1827,8 +1906,15 @@ impl App {
         let now = Instant::now();
         match self.emulator.save_state(self.slot) {
             Ok(path) => {
-                tracing::info!("état {} sauvegardé ({})", self.slot, path.display());
-                self.overlay.osd.info(text::state_saved(self.slot), now);
+                tracing::info!(
+                    "state {} saved ({})",
+                    self.slot,
+                    text::shown_file_name(&path)
+                );
+                let slot = self.slot;
+                self.overlay
+                    .osd
+                    .info(Message::new(|l| text::state_saved(l, slot)), now);
             }
             Err(emu_runtime::RuntimeError::UnprotectedSession) => self.refuse_states(),
             Err(e) => {
@@ -1912,8 +1998,10 @@ impl App {
         match self.emulator.load_state(self.slot) {
             Ok(()) => {
                 self.warn_states_once();
-                tracing::info!("état {} chargé", self.slot);
-                self.overlay.osd.info(text::state_loaded(self.slot), now);
+                tracing::info!("state {} loaded", self.slot);
+                self.overlay
+                    .osd
+                    .info(Message::new(|l| text::state_loaded(l, self.slot)), now);
                 true
             }
             Err(e) => {
@@ -1948,7 +2036,7 @@ impl App {
 
     fn set_option(&mut self, key: &str, value: &str) {
         if let Err(e) = self.emulator.set_option(key, value) {
-            let shown = self.for_user(&text::option_failed(&e));
+            let shown = self.for_user(&Message::new(|l| text::option_failed(l, &e)));
             self.overlay.osd.error(shown, Instant::now());
             return;
         }
@@ -2020,6 +2108,7 @@ impl App {
                     self.confirm_load_state(slot);
                 }
                 UiAction::Open(screen) => self.open_screen(screen),
+                UiAction::SetLanguage(lang) => self.set_language(lang),
                 UiAction::Back => self.go_back(),
                 UiAction::Quit => self.exit(event_loop),
                 UiAction::SetOption { key, value } => {
@@ -2236,17 +2325,17 @@ impl App {
         for notice in notices {
             match notice {
                 GamepadNotice::Connected { name, port } => {
-                    tracing::info!("manette branchée sur le port {port}");
+                    tracing::info!("controller connected on port {port}");
                     self.overlay
                         .osd
                         .info(text::gamepad_connected(&name, port), now);
                 }
                 GamepadNotice::Disconnected { port } => {
-                    tracing::info!("manette du port {port} débranchée");
+                    tracing::info!("controller of port {port} disconnected");
                     let paused_now = pause_on_disconnect && !self.speed.paused && !menu_open;
                     self.overlay.osd.push(
                         if paused_now {
-                            text::GAMEPAD_PAUSED.to_owned()
+                            text::GAMEPAD_PAUSED.into()
                         } else {
                             text::gamepad_disconnected(port)
                         },
@@ -2357,7 +2446,7 @@ impl App {
         }
         let now = Instant::now();
         if status.options_changed {
-            tracing::info!("options du core modifiées par le core");
+            tracing::info!("core options changed by the core");
             if !self.core_options.is_empty() {
                 self.refresh_options();
             }
@@ -2370,9 +2459,11 @@ impl App {
             };
             // Warnings and errors reach the Journal through the OSD (once).
             if level == OsdLevel::Info {
-                tracing::info!("core : {}", m.text);
+                tracing::info!("core: {}", m.text);
             }
-            self.overlay.osd.push(m.text, level, m.duration, now);
+            // The words of the core, in no language of ours.
+            let message = Message::same(m.text.clone());
+            self.overlay.osd.push(message, level, m.duration, now);
         }
         if status.video_updated
             && let Some(w) = &mut self.window
@@ -2401,13 +2492,15 @@ impl App {
     fn finish(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(screen) = self.options.screen {
             if self.egui.is_none() {
-                tracing::warn!("interface egui indisponible : capture sans l'écran {screen:?}");
+                tracing::warn!(
+                    "egui interface not available: capture without the {screen:?} screen"
+                );
             }
             if let (Some(egui), Some(w)) = (&mut self.egui, &self.window) {
                 egui.assume_focused(w.window());
             }
             if screen == Screen::VirtualKeyboard && self.computer.is_none() {
-                tracing::warn!("clavier virtuel : système non ordinateur");
+                tracing::warn!("virtual keyboard: not a computer system");
             }
             self.open_screen(screen);
             self.finishing = Some(SCREEN_CAPTURE_PASSES);
@@ -2483,10 +2576,7 @@ impl App {
             let overlay = &mut self.overlay;
             let mut vkbd = self.computer.as_mut().map(|c| &mut c.vkbd);
             let delay = egui.run(window.window(), |ctx| {
-                actions = ui::show(ctx, overlay, &data);
-                if let Some(v) = &mut vkbd {
-                    v.show(ctx);
-                }
+                actions = game_frame(ctx, overlay, &data, vkbd.as_deref_mut());
             });
             painted = true;
             let mut next = self.overlay.osd.next_expiry();
@@ -2516,8 +2606,8 @@ impl App {
         }
         if capture && let Some(path) = &self.options.dump_window {
             match w.capture().and_then(|f| f.write_png(path)) {
-                Ok(()) => tracing::info!("fenêtre capturée : {}", path.display()),
-                Err(e) => tracing::warn!("capture de la fenêtre impossible : {e}"),
+                Ok(()) => tracing::info!("window captured: {}", text::shown_file_name(path)),
+                Err(e) => tracing::warn!("cannot capture the window: {}", text::runtime_detail(&e)),
             }
         }
         if let Err(e) = w.swap_buffers() {
@@ -2569,10 +2659,10 @@ fn identity_banners(
     core_id: &str,
     options_inherited: bool,
     resolution_failed: bool,
-) -> Vec<String> {
+) -> Vec<Message> {
     let mut out = Vec::new();
     if resolution_failed {
-        out.push(text::IDENTITY_FALLBACK.to_owned());
+        out.push(text::IDENTITY_FALLBACK.into());
     }
     if let Some(notice) = &identity.notice {
         out.push(text::identity_notice(notice, identity.base_name(), core_id));
@@ -2639,11 +2729,11 @@ impl ApplicationHandler for App {
             Err(e) => return self.fail(event_loop, e),
         };
         if let Err(e) = window.set_vsync(self.options.config.video.vsync) {
-            tracing::warn!("vsync non réglable : {e}");
+            tracing::warn!("vsync cannot be set: {e}");
         }
         match EguiLayer::new(&window) {
             Ok(layer) => self.egui = Some(layer),
-            Err(e) => tracing::warn!("interface egui indisponible (menu désactivé) : {e}"),
+            Err(e) => tracing::warn!("egui interface not available (no menu): {e}"),
         }
         self.window = Some(window);
         let mode = match self.options.config.audio.sync {
@@ -2902,9 +2992,10 @@ pub(crate) fn launch_text(
     cli: Option<&str>,
     game: &GameOptions,
     kind: M3uLaunch,
-) -> Result<(Option<String>, Option<String>), String> {
+) -> Result<(Option<String>, Option<Message>), Message> {
     if let Some(text) = cli {
-        validate_launch(kind, text.trim()).map_err(|e| format!("--launch : {e}"))?;
+        validate_launch(kind, text.trim())
+            .map_err(|e| Message::new(|l| labeled(l, "--launch", e.shown(l))))?;
         return Ok((Some(text.trim().to_owned()), None));
     }
     let Some(text) = game.media.launch.as_deref().map(str::trim) else {
@@ -2913,7 +3004,7 @@ pub(crate) fn launch_text(
     match validate_launch(kind, text) {
         Ok(()) => Ok((Some(text.to_owned()), None)),
         Err(e) => {
-            tracing::warn!("[media] launch ignoré : {e}");
+            tracing::warn!("[media] launch ignored: {}", e.log());
             Ok((None, Some(text::launch_ignored(&e))))
         }
     }
@@ -2970,9 +3061,30 @@ fn modifier_shortcut(
     }
 }
 
+/// What to say of copies that take `total` bytes when it is over `limit`, unless it was already `given`.
+fn cache_advice(given: &mut bool, total: Option<u64>, limit: u64) -> Option<Message> {
+    let total = total?;
+    (!std::mem::replace(given, true)).then(|| text::copies_over_limit(total, limit))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cache_too_small_is_said_once() {
+        let mut given = false;
+        assert_eq!(cache_advice(&mut given, None, 500_000_000), None);
+        let advice = cache_advice(&mut given, Some(700_000_000), 500_000_000).unwrap();
+        let (fr, en) = (advice.shown(Lang::Fr), advice.shown(Lang::En));
+        assert!(fr.contains("(700 Mo sur 500 Mo)"), "{fr}");
+        assert!(en.contains("(700 MB of 500 MB)"), "{en}");
+        // A disk added later goes over it again.
+        assert_eq!(
+            cache_advice(&mut given, Some(800_000_000), 500_000_000),
+            None
+        );
+    }
 
     #[test]
     fn identity_banners_of_a_launch() {
@@ -2980,7 +3092,7 @@ mod tests {
         assert!(identity_banners(&id, "hatari", false, false).is_empty());
         assert_eq!(
             identity_banners(&id, "hatari", false, true),
-            vec![text::IDENTITY_FALLBACK.to_owned()]
+            vec![text::IDENTITY_FALLBACK.into()]
         );
         id.notice = Some(emu_runtime::IdentityNotice::Homonym {
             first: PathBuf::from("/jeux/a/Game.st"),
@@ -2989,7 +3101,11 @@ mod tests {
         });
         let banners = identity_banners(&id, "hatari", true, false);
         assert_eq!(banners.len(), 2);
-        assert!(banners[0].starts_with("Deux jeux portent le même nom"));
+        assert!(
+            banners[0]
+                .shown(Lang::Fr)
+                .starts_with("Deux jeux portent le même nom")
+        );
         assert_eq!(banners[1], text::options_inherited("Game"));
     }
 
@@ -3038,7 +3154,7 @@ mod tests {
             .flatten()
             .find(|k| k.key == key("q"))
             .unwrap();
-        assert_eq!(q.legend("fr"), "A");
+        assert_eq!(q.legend("fr", Lang::En), "A");
         let c64 = KeyboardLayout::load("c64").unwrap();
         let user = BTreeMap::from([("Backquote".to_owned(), "end".to_owned())]);
         let remap = KeyRemap::for_layout(&c64, &user);
@@ -3058,6 +3174,7 @@ mod tests {
         assert!(
             launch_text(Some("RUN"), &game, M3uLaunch::None)
                 .unwrap_err()
+                .log()
                 .starts_with("--launch")
         );
         assert_eq!(
@@ -3148,8 +3265,9 @@ mod tests {
             }),
         };
         let why = restart
-            .reset_and_report("Jeu", |m| format!("{m} [net]"))
+            .reset_and_report("Jeu", |m| m.map(|m| format!("{m} [net]")))
             .expect("failed");
+        let why = why.shown(Lang::Fr);
         assert!(why.ends_with(" [net]"), "{why}");
         assert!(!folder.exists());
         assert!(
@@ -3178,8 +3296,9 @@ mod tests {
             }),
         };
         let why = restart
-            .reset_and_report("Jeu\u{202E}x", str::to_owned)
+            .reset_and_report("Jeu\u{202E}x", Message::clone)
             .expect("refused");
+        let why = why.shown(Lang::Fr);
         assert!(
             why.starts_with("La réinitialisation de « Jeu x » a échoué : "),
             "{why}"

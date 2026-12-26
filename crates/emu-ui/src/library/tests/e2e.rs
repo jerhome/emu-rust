@@ -84,11 +84,18 @@ impl Bench {
 
     /// The command line: prepared, then loaded.
     fn play(&self, file: &Path) -> App {
-        let options = options(&self.dirs, &self.core, file);
+        self.play_with(file, Config::default())
+    }
+
+    fn play_with(&self, file: &Path, config: Config) -> App {
+        let options = LaunchOptions {
+            config,
+            ..options(&self.dirs, &self.core, file)
+        };
         let prepared = match prepare_game(&options, &mut |_, _| {}).unwrap() {
             GamePreparation::Ready(game) => Some(*game),
             GamePreparation::NotNeeded => None,
-            GamePreparation::Cancelled => panic!("cancelled"),
+            GamePreparation::Cancelled => panic!("canceled"),
         };
         build(options, prepared)
     }
@@ -257,15 +264,16 @@ fn a_reset_waits_for_the_other_window_and_says_so() {
         };
         // This session plays the role of another window.
         let why = reset
-            .reset_and_report("Game", str::to_owned)
+            .reset_and_report("Game", Message::clone)
             .expect("refused");
+        let why = why.shown(Lang::Fr);
         assert!(why.contains("utilisées par une autre fenêtre"), "{why}");
         let folder = bench.saves().join("Game.disks");
         assert!(folder.is_dir() && save.is_file(), "nothing deleted");
         assert!(!marker.exists());
         // The order of the menu: the game is closed, then reset.
         drop(app);
-        assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
+        assert_eq!(reset.reset_and_report("Game", Message::clone), None);
         assert!(!folder.exists() && !save.exists());
     }
 }
@@ -303,7 +311,11 @@ fn play_anyway(h: &mut Harness, core: &Path, file: &Path, saved: bool) -> App {
     }
     h.frame(Vec::new());
     h.frame(Vec::new());
-    assert_eq!(h.drawn().contains(text::UNPROTECTED_SAVED_KEPT), saved);
+    assert_eq!(
+        h.drawn()
+            .contains(text::UNPROTECTED_SAVED_KEPT.get(Lang::Fr)),
+        saved
+    );
     h.key(egui_key(NavKey::Left));
     let mut events = h.key(egui_key(NavKey::Activate));
     loop {
@@ -343,15 +355,16 @@ fn an_unprotected_copy_is_played_on_a_temporary_one() {
         break_the_lock(&saves);
 
         let refused = prepare_game(&normal, &mut |_, _| {}).unwrap_err();
+        let refused = refused.shown(Lang::Fr);
         assert!(
-            refused.contains(crate::ui::text::LAUNCH_UNPROTECTED),
+            refused.contains(crate::ui::text::LAUNCH_UNPROTECTED.get(Lang::Fr)),
             "{refused}"
         );
         let mut app = play_anyway(&mut h, &bench.core, &file, true);
         assert!(!app.can_reset_disks(), "nothing of this game to reset");
         // Save, then load, from the keyboard or the pad.
         let said = app.try_states();
-        let why = crate::ui::text::STATES_REFUSED;
+        let why = crate::ui::text::STATES_REFUSED.get(Lang::Fr);
         assert_eq!(said.iter().filter(|m| *m == why).count(), 2, "{said:?}");
         assert!(app.reset_restart().is_err());
         assert_eq!(app.emulator().work_dir(), None);
@@ -489,7 +502,10 @@ fn clearing_the_dos_cache_keeps_the_copy_being_played() {
         let config = h.ui.config.clone();
         h.ui = LibraryUi::open(bench.dirs.clone(), config.clone(), false);
         h.ui.clear_dos_cache();
-        assert_eq!(h.ui.dos_cache.message, Some(text::dos_cache_cleared(1)));
+        assert_eq!(
+            h.ui.dos_cache.message,
+            Some(Message::new(|l| text::dos_cache_cleared(l, 1)))
+        );
         assert!(played.is_file() && !unused.exists());
 
         // The command line.
@@ -593,6 +609,7 @@ fn a_dos_archive_too_large_for_the_cache_is_explained() {
         let Some(Dialog::Message(message)) = &h.ui.dialog else {
             panic!("a message expected");
         };
+        let message = message.shown(Lang::Fr);
         assert!(message.contains("« Keen » : Keen.7z : "), "{message}");
         assert!(
             message.contains("augmentez le cache dans les Réglages"),
@@ -609,15 +626,16 @@ fn a_dos_list_of_7z_is_refused_from_every_side() {
         keen(&bench, "Keen.7z");
         let list = bench.root.join("Keen.m3u");
         std::fs::write(&list, "Keen.7z\n").unwrap();
-        let why = crate::ui::text::DOS_7Z_IN_LIST;
+        let why = crate::ui::text::DOS_7Z_IN_LIST.get(Lang::Fr);
 
         let options = options(&bench.dirs, &bench.core, &list);
         let error = prepare_game(&options, &mut |_, _| {}).unwrap_err();
+        let error = error.shown(Lang::Fr);
         assert!(error.contains(why), "{error}");
         let mut h = dos_library(&bench, Preparer::default());
         launch_dos(&mut h, &bench, &list);
         assert!(
-            matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m.contains(why)),
+            matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m.shown(Lang::Fr).contains(why)),
             "refused before anything"
         );
         assert_eq!(left(&copies(&bench.dirs)), Vec::<String>::new());
@@ -630,7 +648,7 @@ fn a_dos_list_of_7z_is_refused_from_every_side() {
         let added = keen(&bench, "Disk2.7z");
         assert_eq!(
             app.add_disk_from_menu(added),
-            Some(crate::ui::text::DOS_7Z_ADDED)
+            Some(crate::ui::text::DOS_7Z_ADDED.get(Lang::Fr))
         );
         assert_eq!(app.emulator().disks().map(|mut d| d.slots()), before);
     }
@@ -667,7 +685,7 @@ fn added_disks_of(bench: &Bench, content: GameContent, extra: &str, offered: boo
         .unwrap();
     lock.lock().unwrap();
     let app = play();
-    let why = crate::ui::text::ADDED_DISKS_NOT_RESTORED;
+    let why = crate::ui::text::ADDED_DISKS_NOT_RESTORED.get(Lang::Fr);
     assert!(
         app.messages().iter().any(|m| m == why),
         "{:?}",
@@ -679,7 +697,7 @@ fn added_disks_of(bench: &Bench, content: GameContent, extra: &str, offered: boo
     assert!(!app.messages().iter().any(|m| m == why));
     drop(app);
 
-    assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
+    assert_eq!(reset.reset_and_report("Game", Message::clone), None);
     assert!(!folder.exists());
 }
 
@@ -715,10 +733,11 @@ fn a_replaced_archive_says_to_rename_it() {
         let file = bench.disks("st");
         drop(bench.play(&file));
         std::fs::write(&file, b"7z of a kind only the core knows").unwrap();
-        let advice = crate::ui::text::REPLACED_ARCHIVE;
+        let advice = crate::ui::text::REPLACED_ARCHIVE.get(Lang::Fr);
 
         let cli = prepare_game(&options(&bench.dirs, &bench.core, &file), &mut |_, _| {});
         let error = cli.unwrap_err();
+        let error = error.shown(Lang::Fr);
         assert!(error.starts_with("Game.7z : "), "{error}");
         assert!(error.ends_with(advice), "{error}");
 
@@ -728,6 +747,7 @@ fn a_replaced_archive_says_to_rename_it() {
         let Some(Dialog::Message(message)) = &h.ui.dialog else {
             panic!("a message expected");
         };
+        let message = message.shown(Lang::Fr);
         assert!(message.contains(advice), "{message}");
 
         // No floppy was ever taken out of it: nothing to rename.
@@ -760,10 +780,10 @@ fn an_archive_changed_during_the_conversion_is_said_in_the_library() {
         let Some(Dialog::Message(message)) = &h.ui.dialog else {
             panic!("a message expected");
         };
+        let message = message.shown(Lang::Fr);
         assert!(
-            message.contains(
-                "« Keen » : Ke en.7z : archive modifiée pendant la conversion : réessayez"
-            ),
+            message
+                .contains("« Keen » : Ke en.7z : archive changed during the conversion: try again"),
             "{message}"
         );
     }
@@ -818,6 +838,7 @@ fn a_dos_archive_that_cannot_be_converted_is_explained_in_the_library() {
             let Some(Dialog::Message(message)) = &h.ui.dialog else {
                 panic!("a message expected");
             };
+            let message = message.shown(Lang::Fr);
             assert!(
                 message.contains(&format!("« Keen » : {expected}")),
                 "{message}"
@@ -827,7 +848,7 @@ fn a_dos_archive_that_cannot_be_converted_is_explained_in_the_library() {
             // The command line.
             let options = options(&bench.dirs, &bench.core, &file);
             let error = prepare_game(&options, &mut |_, _| {}).unwrap_err();
-            assert_eq!(error, expected);
+            assert_eq!(error.shown(Lang::Fr), expected);
         }
     }
 }
@@ -845,6 +866,72 @@ fn a_state_error_shows_no_folder() {
         let root = bench.dirs.root.to_string_lossy().into_owned();
         assert!(said.iter().any(|m| m.contains("impossible")), "{said:?}");
         assert!(!said.iter().any(|m| m.contains(&root)), "{said:?}");
+    }
+}
+
+/// The saves cannot be written: the journal names the file, never its folder.
+#[test]
+fn a_failed_write_of_the_sram_logs_no_folder() {
+    if in_child("a_failed_write_of_the_sram_logs_no_folder", "st|m3u") {
+        use crate::log::{LogBuffer, capture_layer};
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        // The mock writes its SRAM while Start is held.
+        let mut start = emu_runtime::ScriptedInput::new().press(
+            0,
+            emu_runtime::JoypadButton::Start,
+            0..u64::MAX,
+        );
+        app.emulator()
+            .run_frame(&mut start, &mut emu_runtime::NullSink)
+            .unwrap();
+        let sram = app.emulator().sram_path();
+        std::fs::create_dir_all(&sram).unwrap();
+        tracing::subscriber::with_default(
+            tracing_subscriber::registry().with(capture_layer()),
+            || {
+                app.flush_sram();
+                app.emulator().save_state(0).unwrap();
+                app.emulator().load_state(0).unwrap();
+                // Tries again.
+                drop(app);
+            },
+        );
+        let lines = LogBuffer::global().snapshot(0);
+        let said: Vec<_> = lines.into_iter().map(|l| l.message).collect();
+        let name = sram.file_name().unwrap().to_string_lossy();
+        let failed = |m: &String| m.contains("cannot write the SRAM") && m.contains(&*name);
+        assert!(said.iter().any(failed), "{said:?}");
+        for line in ["state saved", "state loaded", "SRAM not saved"] {
+            assert!(said.iter().any(|m| m.contains(line)), "{line}: {said:?}");
+        }
+        let root = bench.root.to_string_lossy();
+        assert!(!said.iter().any(|m| m.contains(&*root)), "{said:?}");
+    }
+}
+
+/// What was said of the CD of a command line, then the advice about the cache: one message each.
+#[test]
+fn the_notices_of_a_cd_are_said_in_the_game_and_the_cache_once() {
+    if in_child(
+        "the_notices_of_a_cd_are_said_in_the_game_and_the_cache_once",
+        "st|m3u",
+    ) {
+        use crate::launch_prepare::DiscNotice;
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        let before = app.messages().len();
+        let full = DiscNotice::OverLimit { bytes: 1_000_000 };
+        app.say_disc_notices(&[full, DiscNotice::Cd32xOtherCore]);
+        assert!(app.cache_advice_given);
+        app.advise_cache();
+        let said = app.messages();
+        let shown = |n: DiscNotice| n.message().shown(Lang::Fr).to_owned();
+        assert_eq!(
+            said[..said.len() - before],
+            [shown(DiscNotice::Cd32xOtherCore), shown(full)]
+        );
     }
 }
 
@@ -871,7 +958,8 @@ fn a_state_of_before_the_note_is_asked_about_for_the_cores_that_keep_paths() {
             let mut app = bench.play(&bench.disks(ext));
             let said = app.try_states();
             assert!(
-                said.iter().any(|m| m == &crate::ui::text::state_loaded(0)),
+                said.iter()
+                    .any(|m| m == &crate::ui::text::state_loaded(Lang::Fr, 0)),
                 "{said:?}"
             );
             // As a version before 8.1 wrote it.
@@ -912,7 +1000,7 @@ fn a_state_of_before_starting_over_is_refused_without_a_question() {
             core_files: None,
         };
         drop(app);
-        assert_eq!(reset.reset_and_report("Game", str::to_owned), None);
+        assert_eq!(reset.reset_and_report("Game", Message::clone), None);
         let mut app = bench.play(&file);
         for from_menu in [true, false] {
             let before = app.messages().len();
@@ -920,7 +1008,7 @@ fn a_state_of_before_starting_over_is_refused_without_a_question() {
             assert!(!loaded);
             let last = &said[..said.len() - before];
             assert!(
-                matches!(last, [m] if m.contains("autres copies des disquettes") && !m.contains("même nom")),
+                matches!(last, [m] if m.contains("other copies of the floppy disks") && !m.contains("same name")),
                 "explained, no question: {last:?}"
             );
         }
@@ -967,10 +1055,113 @@ fn a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad() {
             }
             assert!(!app.overlay.is_open(), "{what}: back to the game");
             let said = app.messages();
-            let expected = crate::ui::text::state_loaded(0);
+            let expected = crate::ui::text::state_loaded(Lang::Fr, 0);
             let last = &said[..said.len() - before];
             assert_eq!(last.contains(&expected), loaded, "{what}: {last:?}");
             assert_eq!(last.len(), usize::from(loaded), "{what}: {last:?}");
         }
+    }
+}
+
+/// Each game has copies over the limit: said in the first one of the session only.
+#[test]
+fn a_cache_too_small_is_said_once_in_a_session() {
+    if in_child("a_cache_too_small_is_said_once_in_a_session", "st|m3u") {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let real = Preparer::default();
+        let small = Preparer {
+            needs: real.needs,
+            run: Arc::new(move |mut input, progress, cancel| {
+                input.options.archive_cache_bytes = 1;
+                (real.run)(input, progress, cancel)
+            }),
+        };
+        let mut h = dos_library(&bench, small);
+        let advised = |h: &mut Harness, name: &str| {
+            let (a, b) = (format!("{name} (Disk 1).st"), format!("{name} (Disk 2).st"));
+            let archive = format!("{name}.7z");
+            let file = bench.archive(&archive, &[(&a, b"disk a"), (&b, b"disk b")]);
+            launch(h, &bench, "hatari", &file);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let game = loop {
+                assert!(Instant::now() < deadline, "never launched");
+                let mut events = h.frame(Vec::new()).into_iter();
+                if let Some(LibraryEvent::LaunchPrepared(_, game)) = events.next() {
+                    break game;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            let mut app = build(options(&bench.dirs, &bench.core, &file), Some(*game));
+            h.ui.advise_cache_in(&mut app);
+            h.ui.cache_advice_from(&app);
+            let said = app.messages();
+            said.iter()
+                .filter(|m| m.contains("augmentez le cache"))
+                .count()
+        };
+        assert_eq!(advised(&mut h, "First"), 1);
+        assert_eq!(advised(&mut h, "Second"), 0);
+        h.ui.cache_advice_given = false;
+        assert_eq!(
+            advised(&mut h, "Third"),
+            1,
+            "the copies are over the limit each time"
+        );
+    }
+}
+
+/// The language is the one of the interface: the core keeps the options it was given.
+#[test]
+fn the_language_chosen_in_game_leaves_the_options_of_the_core() {
+    if in_child(
+        "the_language_chosen_in_game_leaves_the_options_of_the_core",
+        "st|m3u",
+    ) {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        let options = app.emulator().options();
+        let (key, value) = options
+            .iter()
+            .find_map(|o| {
+                let other = o.values.iter().find(|v| v.value != o.current)?;
+                Some((o.key.clone(), other.value.clone()))
+            })
+            .expect("a core with options");
+        app.emulator().set_option(&key, &value).unwrap();
+        let before = app.emulator().options();
+        assert_ne!(before, options);
+        for lang in [Lang::En, Lang::Fr] {
+            app.set_language(lang);
+            assert_eq!(app.emulator().options(), before);
+        }
+    }
+}
+
+/// The choice made in the menu: saved at once, given back to the library; a locked file is not touched.
+#[test]
+fn the_language_chosen_in_game_is_saved_and_given_back() {
+    if in_child(
+        "the_language_chosen_in_game_is_saved_and_given_back",
+        "st|m3u",
+    ) {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let game = bench.disks("st");
+        let file = &bench.dirs.config_file;
+        let mut app = bench.play(&game);
+        app.set_language(Lang::En);
+        assert_eq!(app.messages()[0], "Configuration saved.");
+        assert_eq!(Config::load_or_default(file).language(), Lang::En);
+        assert_eq!(app.detach().config.language(), Lang::En);
+        drop(app);
+
+        std::fs::write(file, "[ui").unwrap();
+        let mut app = bench.play_with(&game, Config::load_or_default(file));
+        app.set_language(Lang::En);
+        assert_eq!(
+            app.messages()[0],
+            crate::ui::text::CONFIG_LOCKED.get(Lang::En)
+        );
+        assert_eq!(app.detach().config.language(), Lang::En);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "[ui");
     }
 }

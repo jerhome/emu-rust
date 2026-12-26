@@ -1,58 +1,60 @@
-//! Hand-written argument parser (no `clap` for a few dozen options). Messages are user-facing French.
+//! Hand-written argument parser (no `clap` for a few dozen options). Everything it says is in English.
 //! Pure: data directories and `config.toml` are resolved afterwards by `main`. Core ids are only checked
 //! syntactically here; `emu_assets::cores::CoreId` validates them when the command runs.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use emu_ui::lang::Message;
+use emu_ui::native_text;
 use emu_ui::{LibraryScreen, MAX_SCALE, MIN_SCALE, Screen};
 
-pub const USAGE: &str = "Usage : emu-rust                         ouvre la bibliothèque de jeux\n\
-                         \x20      emu-rust --core <ID|chemin> [--rom <fichier> [--rom <disquette 2> ...] | --no-game]\n\
+pub const USAGE: &str = "Usage: emu-rust                         opens the game library\n\
+                         \x20      emu-rust --core <ID|path> [--rom <file> [--rom <disk 2> ...] | --no-game]\n\
                          \x20                [--data-dir DIR] [--system-dir DIR] [--save-dir DIR] [--scale N]\n\
-                         \x20                [--no-audio] [--no-gamepad] [--frames N] [--dump-frame sortie.png]\n\
-                         \x20                [--launch <commande|programme>] [--no-auto-fast-load]\n\
+                         \x20                [--no-audio] [--no-gamepad] [--frames N] [--dump-frame output.png]\n\
+                         \x20                [--launch <command|program>] [--no-auto-fast-load]\n\
                          \x20                [--pad-device digital|dualshock]\n\
-                         \x20                [--screen menu|keys|options|disks|computer|vkbd|journal] [--dump-window sortie.png]\n\
+                         \x20                [--screen menu|keys|options|disks|computer|vkbd|journal] [--dump-window output.png]\n\
                          \x20      emu-rust [--data-dir DIR] [--no-audio] [--no-gamepad] [--wizard]\n\
                          \x20                [--screen library|library-settings|library-help|library-log|cores|\n\
                          \x20                          library-launch|library-tidy|library-tidy-report|\n\
                          \x20                          library-tidy-undo|wizard|custom-add|custom-sheet|\n\
                          \x20                          custom-settings|switch-banner|switch-preview]\n\
-                         \x20                [--dump-window sortie.png]\n\
+                         \x20                [--dump-window output.png]\n\
                          \x20      emu-rust [--data-dir DIR] --list-cores | --refresh-cores | --update-cores\n\
                          \x20      emu-rust [--data-dir DIR] --install-core <ID|recommended> [--install-core ...]\n\
                          \x20      emu-rust [--data-dir DIR] --remove-core <ID> | --check-bios [ID] | --list-bios\n\
-                         \x20      emu-rust [--data-dir DIR] --install-bios emutos[:VARIANTE] | generaluser-gs\n\
+                         \x20      emu-rust [--data-dir DIR] --install-bios emutos[:VARIANT] | generaluser-gs\n\
                          \x20                [--replace-user-bios]\n\
                          \x20      emu-rust [--data-dir DIR] --clear-dos-cache\n\
-                         \x20      emu-rust [--data-dir DIR] --import-bios <fichier> [--bios-name <nom> --unverified]\n\
+                         \x20      emu-rust [--data-dir DIR] --import-bios <file> [--bios-name <name> --unverified]\n\
                          \x20                [--replace-user-bios]\n\
                          \x20      emu-rust --version | --help\n\
-                         Windows : les commandes en ligne passent par emu-rust-cli.exe (console) ; emu-rust.exe est\n\
-                         l'interface sans console. Ex. : emu-rust-cli --install-core recommended\n\
-                         --core accepte l'identifiant d'un core installé (ex. gambatte, puae, puae2021) ou le\n\
-                         chemin d'un fichier.\n\
-                         --import-bios copie un BIOS que vous possédez (Kickstart, TOS…) sous le nom attendu, après\n\
-                         vérification de son empreinte ; un fichier inconnu demande --bios-name (nom listé par\n\
-                         --list-bios) et --unverified.\n\
-                         --rom répété : disquettes d'un même jeu, dans l'ordre ; sans --rom : démarrage sans\n\
-                         contenu (bureau d'un ordinateur, ex. --core hatari).\n\
-                         PC-DOS (--core dosbox_pure) : --rom accepte une archive (.zip, .7z), une image, un dossier\n\
-                         de jeu (copié dans le cache, jamais modifié) ou JEU/PROGRAMME.EXE ; les .conf sont refusés.\n\
-                         --clear-dos-cache vide ces copies (sauvegardes conservées).\n\
-                         CD Mega CD, PlayStation ou 3DO : --rom accepte aussi une archive (.zip, .7z) d'un seul CD ;\n\
-                         il est d'abord extrait dans le cache, puis réutilisé.\n\
-                         Amstrad CPC / Commodore 64 : --launch donne la commande de démarrage (ex. RUN\"DISC) ou\n\
-                         le programme de la disquette à lancer (ex. INTRO) ; --no-auto-fast-load désactive le\n\
-                         chargement accéléré demandé par le core.\n\
-                         PlayStation : --pad-device choisit le pad (numérique ou DualShock analogique) pour cette\n\
-                         session, sans le mémoriser.\n\
-                         --wizard : rouvre l'assistant de premier lancement.\n\
-                         --no-gamepad : manettes ignorées (clavier seul). Manette PS4 : PS + Options = menu,\n\
-                         PS + R1 / L1 = sauver / charger l'état, PS + R2 maintenu = avance rapide ;\n\
-                         ordinateurs : PS + R3 = clavier virtuel, PS + L3 = disquette suivante.\n\
-                         Racine de données : --data-dir, sinon EMU_DATA_DIR, sinon le dossier standard.";
+                         Windows: command-line options go through emu-rust-cli.exe (console); emu-rust.exe is the\n\
+                         interface without a console. Example: emu-rust-cli --install-core recommended\n\
+                         --core takes the id of an installed core (such as gambatte, puae, puae2021) or the path of\n\
+                         a file.\n\
+                         --import-bios copies a BIOS you own (Kickstart, TOS...) under the expected name, after\n\
+                         checking its hash; an unknown file needs --bios-name (a name listed by --list-bios) and\n\
+                         --unverified.\n\
+                         --rom repeated: floppy disks of one game, in order; without --rom: start without content\n\
+                         (desktop of a computer, such as --core hatari).\n\
+                         PC-DOS (--core dosbox_pure): --rom takes an archive (.zip, .7z), an image, a game folder\n\
+                         (copied to the cache, never modified) or GAME/PROGRAM.EXE; .conf files are refused.\n\
+                         --clear-dos-cache deletes these copies (saves are kept).\n\
+                         Mega CD, PlayStation or 3DO CDs: --rom also takes an archive (.zip, .7z) of a single CD;\n\
+                         it is first extracted to the cache, then reused.\n\
+                         Amstrad CPC / Commodore 64: --launch gives the startup command (such as RUN\"DISC) or the\n\
+                         program of the floppy disk to launch (such as INTRO); --no-auto-fast-load turns off the\n\
+                         fast loading asked for by the core.\n\
+                         PlayStation: --pad-device chooses the controller (digital, or analog DualShock) for this\n\
+                         session, without remembering it.\n\
+                         --wizard: opens the setup wizard again.\n\
+                         --no-gamepad: controllers are ignored (keyboard only). PS4 controller: PS + Options = menu,\n\
+                         PS + R1 / L1 = save / load state, PS + R2 held = fast-forward;\n\
+                         computers: PS + R3 = virtual keyboard, PS + L3 = next disk.\n\
+                         Data folder: --data-dir, else EMU_DATA_DIR, else the standard folder.";
 
 /// `--core` value: a managed core id, or a path as in 0.1.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,7 +227,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             continue;
         }
         let value = |it: &mut std::iter::Peekable<I::IntoIter>| {
-            it.next().ok_or_else(|| format!("{name} attend une valeur"))
+            it.next().ok_or_else(|| format!("{name} expects a value"))
         };
         let text = |it: &mut std::iter::Peekable<I::IntoIter>| {
             value(it).map(|v| v.to_string_lossy().into_owned())
@@ -251,7 +253,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                     || n.starts_with(['/', '\\'])
                     || n.contains('\\')
                 {
-                    return Err("--bios-name : nom de BIOS invalide".into());
+                    return Err("--bios-name: invalid BIOS name".into());
                 }
                 bios_name = Some(n);
             }
@@ -265,7 +267,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 let ok = |t: &str| looks_like_core_id(t);
                 if !ok(&id) || variant.as_deref().is_some_and(|v| !ok(v)) {
                     return Err(
-                        "--install-bios attend un identifiant de --list-bios (ex. emutos:192fr, generaluser-gs)"
+                        "--install-bios expects an id of --list-bios (such as emutos:192fr, generaluser-gs)"
                             .into(),
                     );
                 }
@@ -287,14 +289,14 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
             "--pad-device" => {
                 let t = text(&mut it)?;
                 if t != "digital" && t != "dualshock" {
-                    return Err("--pad-device attend digital ou dualshock".into());
+                    return Err("--pad-device expects digital or dualshock".into());
                 }
                 pad_device = Some(t);
             }
             "--launch" => {
                 let t = text(&mut it)?;
                 if t.trim().is_empty() {
-                    return Err("--launch attend une commande ou un nom de programme".into());
+                    return Err("--launch expects a command or a program name".into());
                 }
                 launch = Some(t);
             }
@@ -324,10 +326,10 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                     "switch-preview" => ScreenArg::Library(LibraryScreen::SwitchPreview),
                     _ => {
                         return Err(
-                            "--screen attend menu, keys, options, disks, computer, vkbd, journal, library, \
+                            "--screen expects menu, keys, options, disks, computer, vkbd, journal, library, \
                                     library-settings, library-help, library-log, library-launch, library-tidy, \
                                     library-tidy-report, library-tidy-undo, wizard, custom-add, custom-sheet, \
-                                    custom-settings, switch-banner, switch-preview ou cores"
+                                    custom-settings, switch-banner, switch-preview or cores"
                                 .into(),
                         );
                     }
@@ -337,7 +339,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 let n: u32 = number(&name, &value(&mut it)?)?;
                 if !(MIN_SCALE..=MAX_SCALE).contains(&n) {
                     return Err(format!(
-                        "--scale doit être entre {MIN_SCALE} et {MAX_SCALE}"
+                        "--scale must be between {MIN_SCALE} and {MAX_SCALE}"
                     ));
                 }
                 scale = Some(n);
@@ -368,7 +370,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 };
                 actions.push(CoresAction::CheckBios(id));
             }
-            _ => return Err(format!("option inconnue : {name}")),
+            _ => return Err(format!("unknown option: {name}")),
         }
     }
 
@@ -378,9 +380,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 CoresAction::InstallBios { replace, .. } | CoresAction::ImportBios { replace, .. },
             ) => *replace = true,
             _ => {
-                return Err(
-                    "--replace-user-bios s'utilise avec --install-bios ou --import-bios".into(),
-                );
+                return Err("--replace-user-bios goes with --install-bios or --import-bios".into());
             }
         }
     }
@@ -394,28 +394,26 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
                 *name = bios_name.take();
                 *u = unverified;
             }
-            _ => return Err("--bios-name et --unverified s'utilisent avec --import-bios".into()),
+            _ => return Err("--bios-name and --unverified go with --import-bios".into()),
         }
     }
     if no_game && !roms.is_empty() {
-        return Err("--no-game et --rom s'excluent".into());
+        return Err("--no-game and --rom cannot be used together".into());
     }
     if no_game && core.is_none() {
-        return Err("--no-game demande --core".into());
+        return Err("--no-game needs --core".into());
     }
     let rom = roms.first().cloned();
     if let Some(first) = actions.first() {
         if actions.len() > 1 {
-            return Err("une seule commande de gestion des cores à la fois \
-                        (--install-core peut être répété)"
+            return Err("only one core management command at a time \
+                        (--install-core can be repeated)"
                 .into());
         }
         if core.is_some() || rom.is_some() || no_game || screen.is_some() {
-            return Err(
-                "les commandes de gestion des cores ne se combinent pas avec \
-                        --core, --rom ni --screen"
-                    .into(),
-            );
+            return Err("core management commands cannot be used with \
+                        --core, --rom or --screen"
+                .into());
         }
         let ignored: Vec<&str> = [
             (save_dir.is_some(), "--save-dir"),
@@ -435,7 +433,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
         .collect();
         if !ignored.is_empty() {
             return Err(format!(
-                "sans effet avec une commande de gestion des cores : {}",
+                "no effect with a core management command: {}",
                 ignored.join(", ")
             ));
         }
@@ -448,17 +446,17 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
 
     if core.is_none() && rom.is_none() {
         if scale.is_some() || frames.is_some() || dump_frame.is_some() {
-            return Err("--scale, --frames et --dump-frame demandent --core et --rom".into());
+            return Err("--scale, --frames and --dump-frame need --core and --rom".into());
         }
         if launch.is_some() || !auto_fast_load || pad_device.is_some() {
-            return Err("--launch, --no-auto-fast-load et --pad-device demandent --core".into());
+            return Err("--launch, --no-auto-fast-load and --pad-device need --core".into());
         }
         let screen = match screen {
             None => None,
             Some(ScreenArg::Library(s)) => Some(s),
             Some(ScreenArg::Game(_)) => {
                 return Err(
-                    "--screen menu, keys, options, disks, computer et vkbd demandent --core".into(),
+                    "--screen menu, keys, options, disks, computer and vkbd need --core".into(),
                 );
             }
         };
@@ -479,20 +477,20 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Command, Strin
         Some(ScreenArg::Game(s)) => Some(s),
         Some(ScreenArg::Library(_)) => {
             return Err(
-                "--screen library, library-settings, cores, library-launch et library-tidy \
-                        s'utilisent sans --core ni --rom"
+                "--screen library, library-settings, cores, library-launch and library-tidy \
+                        are used without --core or --rom"
                     .into(),
             );
         }
     };
     if launch.is_some() && rom.is_none() {
-        return Err("--launch demande --rom".into());
+        return Err("--launch needs --rom".into());
     }
     if wizard {
-        return Err("--wizard s'utilise sans --core ni --rom".into());
+        return Err("--wizard is used without --core or --rom".into());
     }
     Ok(Command::Run(Box::new(Cli {
-        core: core.ok_or("--core est obligatoire")?,
+        core: core.ok_or("--core is required")?,
         roms,
         data_dir,
         system_dir,
@@ -514,7 +512,7 @@ fn core_id_arg(name: &str, id: String) -> Result<String, String> {
     if looks_like_core_id(&id) {
         Ok(id)
     } else {
-        Err(format!("{name} : identifiant de core invalide"))
+        Err(format!("{name}: invalid core id"))
     }
 }
 
@@ -524,18 +522,18 @@ pub fn resolve_root(
     cli: Option<PathBuf>,
     env: Option<OsString>,
     standard: Option<PathBuf>,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Message> {
     let root = cli
         .or_else(|| env.filter(|v| !v.is_empty()).map(PathBuf::from))
         .or(standard)
-        .ok_or_else(|| "dossier de données introuvable : utiliser --data-dir".to_owned())?;
-    std::path::absolute(&root).map_err(|e| format!("{} : chemin invalide : {e}", root.display()))
+        .ok_or(native_text::NO_DATA_FOLDER)?;
+    std::path::absolute(&root).map_err(|e| native_text::folder_refused("--data-dir", &e))
 }
 
 fn number<T: std::str::FromStr>(name: &str, v: &OsString) -> Result<T, String> {
     v.to_string_lossy()
         .parse()
-        .map_err(|_| format!("{name} attend un nombre entier positif"))
+        .map_err(|_| format!("{name} expects a positive whole number"))
 }
 
 #[cfg(test)]
@@ -762,15 +760,37 @@ mod tests {
         assert!(p(&["--core", "c", "--rom", "r", "--scale", "4294967295"]).is_err());
         assert!(p(&["--core", "c", "--rom", "r", "--frames", "x"]).is_err());
         assert!(p(&["--core", "c", "--rom", "r", "--screen", "x"]).is_err());
-        assert!(p(&["--bogus"]).unwrap_err().contains("inconnue"));
+        assert!(p(&["--bogus"]).unwrap_err().contains("unknown option"));
         assert_eq!(p(&["--help"]).unwrap(), Command::Help);
-        assert!(USAGE.contains(
-            "CD Mega CD, PlayStation ou 3DO : --rom accepte aussi une archive (.zip, .7z)"
-        ));
+        assert!(
+            USAGE.contains(
+                "Mega CD, PlayStation or 3DO CDs: --rom also takes an archive (.zip, .7z)"
+            )
+        );
         assert_eq!(p(&["--version"]).unwrap(), Command::Version);
         assert_eq!(p(&["-V"]).unwrap(), Command::Version);
         assert!(matches!(p(&[]).unwrap(), Command::Library(_)));
         assert!(version_line().starts_with("emu-rust "));
+    }
+
+    /// The terminal is in English whatever the language: no accented letter, no French space before a colon.
+    #[test]
+    fn the_terminal_speaks_english() {
+        let errors = [
+            &["--bogus"][..],
+            &["--core"],
+            &["--rom", "r"],
+            &["--core", "c", "--scale", "99"],
+            &["--core", "c", "--rom", "r", "--frames", "x"],
+            &["--check-bios", "--no-audio"],
+            &["--screen", "x"],
+            &["--remove-core", "a/b"],
+        ]
+        .map(|args| p(args).unwrap_err());
+        for text in errors.iter().map(String::as_str).chain([USAGE]) {
+            assert!(text.is_ascii(), "{text}");
+            assert!(!text.contains(" :"), "{text}");
+        }
     }
 
     #[test]

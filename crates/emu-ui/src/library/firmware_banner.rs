@@ -18,14 +18,15 @@ use std::collections::BTreeMap;
 use super::{LibraryUi, cd32x, grid, text};
 use crate::content::content_spec;
 use crate::game_options::{GameOptions, game_options_path};
+use crate::lang::{Message, Tr};
 use crate::{GameContent, cores_ui};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Banner {
     /// Headline: what the core needs and that emu-rust never downloads it.
-    pub text: String,
+    pub text: Message,
     /// One line per file: name, state, benefit.
-    pub lines: Vec<String>,
+    pub lines: Vec<Message>,
     /// At least one listed file is required (the launch will stop on the firmware dialog).
     pub required: bool,
     /// First file to act on: hint of the import dialog.
@@ -43,18 +44,27 @@ pub(crate) fn banner(advice: &FirmwareAdvice) -> Option<Banner> {
     let required = to_act.iter().any(|f| f.need == AdviceNeed::Required);
     let names: Vec<String> = to_act.iter().map(|f| f.name.clone()).collect();
     Some(Banner {
-        text: text::firmware_advice(&names, required),
+        text: Message::new(|l| text::firmware_advice(l, &names, required)),
         lines: advice
             .files
             .iter()
-            .map(|f| text::firmware_advice_line(&f.name, state_label(&f.state), &f.benefit))
+            .map(|f| {
+                Message::new(|l| {
+                    text::firmware_advice_line(
+                        l,
+                        &f.name,
+                        state_label(&f.state),
+                        l.pick(&f.benefit),
+                    )
+                })
+            })
             .collect(),
         required,
         wanted: first.name.clone(),
     })
 }
 
-fn state_label(state: &FirmwareState) -> &'static str {
+fn state_label(state: &FirmwareState) -> Tr {
     match state {
         FirmwareState::Missing | FirmwareState::CoreFallback { .. } => text::FIRMWARE_STATE_MISSING,
         FirmwareState::WrongHash { .. } => text::FIRMWARE_STATE_WRONG,
@@ -195,7 +205,7 @@ impl LibraryUi {
         match advice {
             Ok(advice) => banner(&advice?),
             Err(e) => {
-                tracing::warn!("fichiers d'origine de {core} : {e}");
+                tracing::warn!("original files of {core}: {e}");
                 None
             }
         }
@@ -205,6 +215,8 @@ impl LibraryUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang;
+    use emu_assets::LocalizedText;
 
     fn advice(files: &[(&str, AdviceNeed, FirmwareState)]) -> FirmwareAdvice {
         FirmwareAdvice {
@@ -214,7 +226,7 @@ mod tests {
                 .map(|(name, need, state)| AdviceFile {
                     name: (*name).into(),
                     need: *need,
-                    benefit: "écran de démarrage".into(),
+                    benefit: LocalizedText::new("écran de démarrage", "startup screen"),
                     state: state.clone(),
                 })
                 .collect(),
@@ -231,11 +243,18 @@ mod tests {
         .unwrap();
         assert!(!b.required);
         assert_eq!(b.wanted, "gba_bios.bin");
-        assert!(b.text.contains("fonctionne mieux avec"), "{}", b.text);
-        assert!(b.text.contains("gba_bios.bin"));
-        assert!(b.text.contains("ne le télécharge pas"));
+        assert!(
+            b.text.shown(Lang::Fr).contains("fonctionne mieux avec"),
+            "{:?}",
+            b.text
+        );
+        assert!(b.text.shown(Lang::Fr).contains("gba_bios.bin"));
+        assert!(b.text.shown(Lang::Fr).contains("ne le télécharge pas"));
         assert_eq!(b.lines.len(), 1);
-        assert!(b.lines[0].contains("absent") && b.lines[0].contains("écran de démarrage"));
+        assert!(
+            b.lines[0].shown(Lang::Fr).contains("absent")
+                && b.lines[0].shown(Lang::Fr).contains("écran de démarrage")
+        );
     }
 
     #[test]
@@ -254,9 +273,17 @@ mod tests {
         ]))
         .unwrap();
         assert!(b.required);
-        assert!(b.text.contains("exige"), "{}", b.text);
-        assert!(b.text.contains("l'un de ces fichiers"), "{}", b.text);
-        assert!(b.text.contains("bios_CD_E.bin, bios_CD_U.bin"));
+        assert!(b.text.shown(Lang::Fr).contains("exige"), "{:?}", b.text);
+        assert!(
+            b.text.shown(Lang::Fr).contains("l'un de ces fichiers"),
+            "{:?}",
+            b.text
+        );
+        assert!(
+            b.text
+                .shown(Lang::Fr)
+                .contains("bios_CD_E.bin, bios_CD_U.bin")
+        );
     }
 
     #[test]
@@ -271,9 +298,17 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(b.wanted, "b.bin");
-        assert!(!b.text.contains("a.bin"), "{}", b.text);
-        assert!(b.lines[0].contains("non vérifié"), "{}", b.lines[0]);
-        assert!(b.lines[1].contains("md5 inattendu"), "{}", b.lines[1]);
+        assert!(!b.text.shown(Lang::Fr).contains("a.bin"), "{:?}", b.text);
+        assert!(
+            b.lines[0].shown(Lang::Fr).contains("non vérifié"),
+            "{:?}",
+            b.lines[0]
+        );
+        assert!(
+            b.lines[1].shown(Lang::Fr).contains("md5 inattendu"),
+            "{:?}",
+            b.lines[1]
+        );
         // Only unverified files that improve the core: nothing to ask.
         assert_eq!(
             banner(&advice(&[(

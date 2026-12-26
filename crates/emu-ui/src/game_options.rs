@@ -76,11 +76,11 @@ pub struct GameOptions {
 /// Why options were not read. The file is left untouched in every case.
 #[derive(Debug, thiserror::Error)]
 pub enum GameOptionsError {
-    #[error("options du jeu illisibles : {0}")]
+    #[error("unreadable game options: {0}")]
     Io(#[from] io::Error),
-    #[error("options du jeu invalides (fichier conservé)")]
+    #[error("invalid game options (file kept)")]
     Invalid,
-    #[error("options du jeu trop volumineuses")]
+    #[error("game options too big")]
     TooLarge,
 }
 
@@ -190,7 +190,10 @@ impl GameOptions {
             },
             Ok(None) => LoadedGameOptions::default(),
             Err(e) => {
-                tracing::warn!("{} ignoré : {e}", path.display());
+                tracing::warn!(
+                    "{} ignored: {e}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                );
                 LoadedGameOptions {
                     options: Self::default(),
                     locked: true,
@@ -220,7 +223,7 @@ impl GameOptions {
     pub fn save(&self, path: &Path, locked: bool) -> io::Result<()> {
         if locked {
             return Err(io::Error::other(
-                "options du jeu invalides : fichier non réécrit",
+                "invalid game options: file not written again",
             ));
         }
         let text = toml::to_string_pretty(self).map_err(io::Error::other)?;

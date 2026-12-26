@@ -509,10 +509,7 @@ fn fresh_index_with_a_corrupt_zip_installs_nothing() {
     refresh(&m).unwrap();
     let err = install(&m, "gambatte").unwrap_err();
     assert!(matches!(err, CoreError::CrcMismatch { .. }), "{err:?}");
-    assert!(
-        err.to_string()
-            .contains("même après mise à jour du catalogue")
-    );
+    assert!(err.to_string().contains("even after updating the catalog"));
     // The renewed index is unchanged: no second download.
     assert_eq!(requests_to(&bot, GAMBATTE_ZIP), 1);
     assert_eq!(requests_to(&bot, INDEX), 2);
@@ -603,7 +600,7 @@ fn install_with_wrong_crc(modified: Option<&str>) -> CoreError {
 fn wrong_crc_with_a_zip_newer_than_the_index_is_buildbot_updating() {
     let err = install_with_wrong_crc(Some(FUTURE));
     assert!(matches!(err, CoreError::BuildbotUpdating(_)), "{err:?}");
-    assert!(err.to_string().contains("en cours de mise à jour"));
+    assert!(err.to_string().contains("being updated"));
     assert!(!err.to_string().contains("CRC"));
 }
 

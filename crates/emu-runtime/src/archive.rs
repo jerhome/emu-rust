@@ -18,49 +18,49 @@ pub const MAX_7Z_DECODER_KIB: usize = 270_336;
 /// Coders of one block (BCJ2 with its three compressors takes four).
 pub const MAX_7Z_CODERS: usize = 4;
 
-/// Why an archive could not be extracted. Messages in French, worded as in the scan report, never with a path.
+/// Why an archive could not be extracted. Messages in English, worded as in the scan report, never with a path.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ArchiveError {
     /// Not an error for the user: see [`crate::RuntimeError::is_cancelled`].
-    #[error("extraction annulée")]
+    #[error("extraction canceled")]
     Cancelled,
     /// Another `.7z` was still being decoded after a short wait, where the wait cannot be cancelled.
-    #[error("analyse d'une autre archive en cours, réessayez dans un instant")]
+    #[error("another archive is being read, try again in a moment")]
     Busy,
-    #[error("archive chiffrée : emu-rust n'ouvre pas les archives à mot de passe")]
+    #[error("encrypted archive: emu-rust does not open password-protected archives")]
     Encrypted,
     /// Name of the method.
-    #[error("compression non prise en charge : {0}")]
+    #[error("unsupported compression: {0}")]
     UnsupportedMethod(String),
     /// Above [`MAX_7Z_DECODER_KIB`].
-    #[error("archive trop gourmande en mémoire : plus de 256 Mio pour la décompresser")]
+    #[error("archive needs too much memory: more than 256 MiB to decompress it")]
     TooMuchMemory,
     /// Archive file above [`MAX_ARCHIVE_FILE_BYTES`].
-    #[error("archive trop grosse")]
+    #[error("archive too large")]
     FileTooLarge,
     /// Declared size of the wanted entries, or of what a solid archive makes decode before them.
-    #[error("archive trop grosse : son contenu décompressé dépasse la limite")]
+    #[error("archive too large: its decompressed contents exceed the limit")]
     ContentTooLarge,
     /// Above [`MAX_7Z_ENTRIES`].
-    #[error("archive illisible : trop d'entrées")]
+    #[error("unreadable archive: too many entries")]
     TooManyEntries,
     /// Above [`MAX_7Z_HEADER_KIB`].
-    #[error("archive trop grosse : sa liste de fichiers demande trop de mémoire")]
+    #[error("archive too large: its file list needs too much memory")]
     HeaderTooLarge,
     /// [`MAX_7Z_LIST_TIME`] passed.
-    #[error("archive trop grosse : sa liste de fichiers est trop longue à lire")]
+    #[error("archive too large: its file list takes too long to read")]
     ListTooLong,
     /// The archive kept changing while it was being converted.
-    #[error("archive modifiée pendant la conversion : réessayez")]
+    #[error("archive changed during the conversion: try again")]
     Changed,
     /// Wrong CRC32, malformed data or a caught panic of the decoder.
-    #[error("archive abîmée")]
+    #[error("damaged archive")]
     Corrupt,
     /// No entry has an extension the core accepts.
-    #[error("aucun fichier de l'archive n'est accepté par le core")]
+    #[error("no file in the archive is accepted by the core")]
     NoContent,
-    #[error("disque plein pendant l'extraction : libérez de la place puis relancez")]
+    #[error("disk full during extraction: free some space and launch again")]
     DiskFull,
     /// Shown as is: must not carry a path (the errors of `tempfile` do).
     #[error("{0}")]

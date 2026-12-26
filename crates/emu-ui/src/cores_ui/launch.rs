@@ -12,6 +12,7 @@ use emu_assets::cores::{
 };
 
 use super::text;
+use crate::lang::Message;
 
 #[derive(Debug)]
 pub(crate) enum LaunchCheck {
@@ -83,12 +84,14 @@ pub(crate) fn custom_launch_steps(
 }
 
 impl LaunchCheck {
-    /// French message for the outcomes that stop the launch.
-    pub fn blocking_message(&self) -> Option<String> {
+    /// Message for the outcomes that stop the launch.
+    pub fn blocking_message(&self) -> Option<Message> {
         match self {
-            LaunchCheck::NoCore => Some(text::no_core_for_system().to_owned()),
+            LaunchCheck::NoCore => Some(text::no_core_for_system().into()),
             LaunchCheck::Failed(e) => Some(text::error(e)),
-            LaunchCheck::HardwareRender { id } => Some(text::hardware_render(id.as_str())),
+            LaunchCheck::HardwareRender { id } => {
+                Some(Message::new(|l| text::hardware_render(l, id.as_str())))
+            }
             _ => None,
         }
     }
@@ -406,6 +409,6 @@ mod steps_tests {
             min_version: None,
         }]);
         let check = hardware_check(Some(&info), &core()).unwrap();
-        assert!(check.blocking_message().unwrap().contains("9.0"));
+        assert!(check.blocking_message().unwrap().log().contains("9.0"));
     }
 }

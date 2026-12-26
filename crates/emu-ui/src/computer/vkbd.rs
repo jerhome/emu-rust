@@ -6,9 +6,11 @@
 use std::collections::BTreeMap;
 
 use egui::{Align2, Button, Context, Id, RichText, Vec2};
+use emu_assets::LocalizedText;
 use emu_runtime::{InputBackend, InputFrame, KeyEvent, KeyModifiers, RetroKey};
 use serde::Deserialize;
 
+use crate::lang::{self, Lang};
 use crate::ui::text;
 
 /// A clicked key stays down this many frames: a press and a release in the same frame may be missed by cores
@@ -24,7 +26,7 @@ const C64: &str = include_str!("../../data/keyboards/c64.toml");
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LayoutKey {
     pub key: RetroKey,
-    pub label: String,
+    pub label: LocalizedText,
     pub legends: BTreeMap<String, String>,
     pub width: f32,
     pub gap: f32,
@@ -32,9 +34,12 @@ pub(crate) struct LayoutKey {
 }
 
 impl LayoutKey {
-    /// Legend in `language` (`fr`, `de`), else the US label.
-    pub fn legend(&self, language: &str) -> &str {
-        self.legends.get(language).unwrap_or(&self.label)
+    /// Printed on the emulated keyboard for its `layout` (`fr`, `de`), whatever the language of the interface; else the
+    /// label, whose words only (« Entrée ») are in that language `l`.
+    pub fn legend(&self, layout: &str, l: Lang) -> &str {
+        self.legends
+            .get(layout)
+            .map_or_else(|| l.pick(&self.label), String::as_str)
     }
 }
 
@@ -68,17 +73,34 @@ struct RawRow {
 #[serde(deny_unknown_fields)]
 struct RawKey {
     key: String,
-    label: String,
-    #[serde(default)]
-    fr: Option<String>,
-    #[serde(default)]
-    de: Option<String>,
+    label: RawLabel,
+    #[serde(default, rename = "fr")]
+    azerty: Option<String>,
+    #[serde(default, rename = "de")]
+    qwertz: Option<String>,
     #[serde(default)]
     width: Option<f32>,
     #[serde(default)]
     gap: Option<f32>,
     #[serde(default)]
     sticky: bool,
+}
+
+/// The same in both languages when it is only a string.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawLabel {
+    Same(String),
+    Words(LocalizedText),
+}
+
+impl From<RawLabel> for LocalizedText {
+    fn from(label: RawLabel) -> Self {
+        match label {
+            RawLabel::Same(text) => Self::same(text),
+            RawLabel::Words(words) => words,
+        }
+    }
 }
 
 impl KeyboardLayout {
@@ -95,7 +117,7 @@ impl KeyboardLayout {
         match Self::parse(text) {
             Ok(l) => Some(l),
             Err(e) => {
-                tracing::error!("disposition {id} invalide : {e}");
+                tracing::error!("invalid layout {id}: {e}");
                 None
             }
         }
@@ -109,21 +131,21 @@ impl KeyboardLayout {
             for k in row.keys {
                 let key = RetroKey::from_name(&k.key)
                     .filter(|r| *r != RetroKey::UNKNOWN)
-                    .ok_or_else(|| format!("touche inconnue : {}", k.key))?;
+                    .ok_or_else(|| format!("unknown key: {}", k.key))?;
                 let width = k.width.unwrap_or(1.0);
                 let gap = k.gap.unwrap_or(0.0);
                 if !(0.5..=10.0).contains(&width) || !(0.0..=10.0).contains(&gap) {
-                    return Err(format!("taille invalide : {}", k.key));
+                    return Err(format!("invalid size: {}", k.key));
                 }
                 let mut legends = BTreeMap::new();
-                for (lang, legend) in [("fr", k.fr), ("de", k.de)] {
+                for (lang, legend) in [("fr", k.azerty), ("de", k.qwertz)] {
                     if let Some(l) = legend {
                         legends.insert(lang.to_owned(), l);
                     }
                 }
                 keys.push(LayoutKey {
                     key,
-                    label: k.label,
+                    label: k.label.into(),
                     legends,
                     width,
                     gap,
@@ -275,7 +297,8 @@ impl VirtualKeyboard {
         let mut close = false;
         let mut pressed: Vec<(RetroKey, bool)> = Vec::new();
         let legend = self.legend.clone();
-        egui::Window::new(text::vkbd_title(&layout.name))
+        let l = lang::of(ctx);
+        egui::Window::new(text::vkbd_title(l, &layout.name))
             .id(Id::unique("virtual-keyboard"))
             .anchor(Align2::CENTER_BOTTOM, [0.0, -8.0])
             .collapsible(false)
@@ -292,7 +315,7 @@ impl VirtualKeyboard {
                             let down = self.sticky.contains(&k.key)
                                 || self.held.iter().any(|(h, _)| *h == k.key);
                             let resp = ui.add(
-                                Button::new(RichText::new(k.legend(&legend)).size(unit * 0.38))
+                                Button::new(RichText::new(k.legend(&legend, l)).size(unit * 0.38))
                                     .selected(down)
                                     .min_size(Vec2::new(k.width * unit - 3.0, unit * 0.9)),
                             );
@@ -306,10 +329,10 @@ impl VirtualKeyboard {
                     });
                 }
                 ui.horizontal(|ui| {
-                    if ui.button(text::VKBD_CLOSE).clicked() {
+                    if ui.button(text::VKBD_CLOSE.get(l)).clicked() {
                         close = true;
                     }
-                    ui.label(RichText::new(text::VKBD_HINT).small().weak());
+                    ui.label(RichText::new(text::VKBD_HINT.get(l)).small().weak());
                 });
             });
         for (key, sticky) in pressed {
@@ -375,8 +398,8 @@ mod tests {
             assert!(seen.insert(k.key), "doublon {:?}", k.key.name());
         }
         let q = all.iter().find(|k| k.key == key("q")).unwrap();
-        assert_eq!(q.legend("fr"), "A");
-        assert_eq!(q.legend("us"), "Q");
+        assert_eq!(q.legend("fr", Lang::En), "A");
+        assert_eq!(q.legend("us", Lang::Fr), "Q");
         assert!(KeyboardLayout::load("amiga").is_some());
         assert!(KeyboardLayout::load("nope").is_none());
         assert!(
@@ -412,11 +435,33 @@ mod tests {
             assert!(seen.insert(k.key), "doublon {:?}", k.key.name());
         }
         let q = all.iter().find(|k| k.key == key("q")).unwrap();
-        assert_eq!(q.legend("fr"), "A");
+        assert_eq!(q.legend("fr", Lang::En), "A");
         let remap = KeyRemap::for_layout(&l, &BTreeMap::new());
         assert_eq!(remap.map(KeyCode::IntlBackslash), Some(key("oem_102")));
         assert_eq!(retro_key(KeyCode::IntlBackslash), Some(key("less")));
         assert_eq!(remap.map(KeyCode::KeyQ), Some(key("q")));
+    }
+
+    /// The words printed on some keys are translated; what a key types is not, and follows the emulated layout.
+    #[test]
+    fn the_language_changes_the_words_only() {
+        let l = KeyboardLayout::load("pc").unwrap();
+        let shown = |name: &str, layout: &str| {
+            let k = l.rows.iter().flatten().find(|k| k.key == key(name));
+            Lang::ALL.map(|l| k.unwrap().legend(layout, l).to_owned())
+        };
+        assert_eq!(shown("return", "fr"), ["Entrée", "Enter"]);
+        assert_eq!(shown("backspace", "us"), ["Retour", "Bksp"]);
+        assert_eq!(shown("q", "fr"), ["A", "A"]);
+        assert_eq!(shown("q", "us"), ["Q", "Q"]);
+        for k in l.rows.iter().flatten() {
+            for layout in ["fr", "de"] {
+                if k.legends.contains_key(layout) {
+                    let [fr, en] = Lang::ALL.map(|l| k.legend(layout, l));
+                    assert_eq!(fr, en, "{:?}", k.key.name());
+                }
+            }
+        }
     }
 
     #[test]

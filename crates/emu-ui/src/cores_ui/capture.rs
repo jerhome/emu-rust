@@ -60,8 +60,11 @@ impl CaptureApp {
         };
         let cores = &mut self.cores;
         let mut back = false;
+        let lang = self.options.config.language();
         let delay = egui.run_ui(window.window(), |ui| {
-            // Footer on every screen outside the game, captures included (ADR 0023 §1); no Journal page here.
+            crate::lang::set(ui.ctx(), lang);
+            // Footer on every screen outside the game, captures included (ADR 0023 §1); no Journal page here,
+            // and nothing to save the language with.
             crate::ui::footer::panel(ui);
             egui::CentralPanel::default().show(ui, |ui| {
                 back = cores.show(ui) == Some(CoresEvent::Back);
@@ -83,8 +86,11 @@ impl CaptureApp {
                 && let Some(path) = &self.options.dump_window
             {
                 match window.capture().and_then(|f| f.write_png(path)) {
-                    Ok(()) => tracing::info!("fenêtre capturée : {}", path.display()),
-                    Err(e) => tracing::warn!("capture de la fenêtre impossible : {e}"),
+                    Ok(()) => {
+                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                        tracing::info!("window captured: {name}");
+                    }
+                    Err(e) => tracing::warn!("cannot capture the window: {e}"),
                 }
                 event_loop.exit();
             }
@@ -123,7 +129,7 @@ impl ApplicationHandler for CaptureApp {
                 self.egui = Some(layer);
             }
             Err(e) => {
-                self.error = Some(UiError::EventLoop(format!("interface egui : {e}")));
+                self.error = Some(UiError::EventLoop(format!("egui interface: {e}")));
                 return event_loop.exit();
             }
         }

@@ -13,6 +13,7 @@ use emu_runtime::{
     PrepareOptions, PrepareProgress, RuntimeError, extract_disc, find_disc,
 };
 
+use crate::lang::Message;
 use crate::ui::text;
 
 /// What the archive of a game holds.
@@ -44,7 +45,7 @@ impl ProbedDisc {
         let folder = content.parent().unwrap_or(content);
         let unread = |e: LibraryError| {
             tracing::warn!(
-                "en-tête du CD extrait illisible : {}",
+                "unreadable header of the extracted CD: {}",
                 e.relative_to(folder)
             );
         };
@@ -62,8 +63,8 @@ impl ProbedDisc {
 #[derive(Debug)]
 pub(crate) enum DiscFailure {
     Cancelled,
-    /// French, with file names but no folder. Untrusted text: clean it before display.
-    Refused(String),
+    /// With file names but no folder. Untrusted text: clean it before display.
+    Refused(Message),
 }
 
 impl From<RuntimeError> for DiscFailure {
@@ -150,11 +151,13 @@ fn with_source<T>(
     let disc = match read_archived_disc(archive, cancel) {
         Ok(None) => return Ok(None),
         Ok(Some(Ok(disc))) => disc,
-        Ok(Some(Err(refusal))) => return Err(DiscFailure::Refused(refusal.message().to_owned())),
+        Ok(Some(Err(refusal))) => return Err(DiscFailure::Refused(text::disc_refusal(refusal))),
         Err(LibraryError::Cancelled) => return Err(DiscFailure::Cancelled),
         Err(e) => {
             let folder = archive.parent().unwrap_or(archive);
-            return Err(DiscFailure::Refused(e.relative_to(folder).to_string()));
+            return Err(DiscFailure::Refused(Message::same(
+                e.relative_to(folder).to_string(),
+            )));
         }
     };
     let entry = |file: emu_library::ArchivedFile| DiscEntry {
