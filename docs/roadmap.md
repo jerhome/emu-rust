@@ -69,6 +69,8 @@ Idées gardées, sans numéro de version : on les place dans une version quand l
 
 - **Jeux d'arcade à disque dur** (demande de l'utilisateur du 2026-12-26, grill de la 8.5) : lire l'image de disque (`.chd`)
   dont ont besoin 30 jeux de MAME 2003-Plus. En 8.5, ces jeux sont marqués « non pris en charge ».
+- **Images des états sauvegardés** (décision de l'utilisateur du 2026-12-26, conception de la 8.5) : une petite image par
+  état, pour toutes les machines. Aujourd'hui, la liste des états ne montre que des dates.
 - **Désarchivage plus « tout terrain »** (demande de l'utilisateur du 2026-12-22, **sans urgence**) : chercher une
   solution plus robuste et plus large que celle de la 8.1. Limites connues de la 8.1 (ADR 0027) : une panique du décodeur
   bzip2 fermerait l'application (risque accepté) ; zstd, lz4, brotli, `.rar`, volumes et archives chiffrées non lus.
