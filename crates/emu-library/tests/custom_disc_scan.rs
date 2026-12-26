@@ -1083,6 +1083,17 @@ fn adding_machines_with_cds_keeps_every_row_as_it_is() {
             sevenz::write(sevenz::Method::Lzma2, true, &files, &[])
         }),
         ("pcenginecd/rom.zip", "megadrive", zip("game.bin", 23)),
+        // Playlists outside the folder of the machine that holds their images.
+        (
+            "Floppies.m3u",
+            "amiga",
+            b"cd32/top/a.adf\ncd32/top/b.adf\n".to_vec(),
+        ),
+        (
+            "Images.m3u",
+            "psx",
+            b"pcenginecd/top/a.pbp\npcenginecd/top/b.pbp\n".to_vec(),
+        ),
         // The folder of an official system inside the one of a machine.
         ("pcenginecd/megadrive/rom.bin", "megadrive", rom(24)),
         ("pcenginecd/psx/disc.cue", "psx", cue.to_vec()),
@@ -1108,6 +1119,10 @@ fn adding_machines_with_cds_keeps_every_row_as_it_is() {
     put("pcenginecd/Side (Disk 2 of 2).adf", &rom(15));
     put("pcenginecd/list/a.adf", &rom(26));
     put("pcenginecd/list/b.adf", &rom(27));
+    put("cd32/top/a.adf", &rom(29));
+    put("cd32/top/b.adf", &rom(30));
+    put("pcenginecd/top/a.pbp", &rom(31));
+    put("pcenginecd/top/b.pbp", &rom(32));
     put("dos/pcenginecd/GAME/GAME.EXE", &rom(28));
     let program = [("d.cue", cue), ("t.bin", &psx), ("SETUP.EXE", b"MZ")];
     put("dos/pcenginecd/game.zip", &zip_bytes(&program));
@@ -1348,5 +1363,69 @@ fn a_file_cut_short_is_not_recognised_by_its_content() {
         env.put(&["pcenginecd", "renamed.cue"], cue.as_bytes());
         env.put(&["pcenginecd", "image.bin"], &whole[..len]);
         assert_eq!(&env.identified(), expected, "{len} bytes");
+    }
+}
+
+#[test]
+fn a_changed_playlist_whose_images_are_in_the_folder_of_the_machine_keeps_its_game() {
+    // Beside its images, or outside the folder.
+    for (list, prefix) in [(&["cd32", "Game.m3u"][..], ""), (&["Game.m3u"], "cd32/")] {
+        let mut env = Env::new();
+        env.put(&["cd32", "a.adf"], &noise(5000, 1));
+        env.put(&["cd32", "b.adf"], &noise(5000, 2));
+        let text = format!("{prefix}a.adf\n{prefix}b.adf\n");
+        let path = env.put(list, text.as_bytes());
+        env.scan();
+        env.play_all();
+        let before = env.only_game();
+        assert_eq!((before.system.as_str(), before.favorite), ("amiga", true));
+
+        env.add(&cd32());
+        env.put(&["cd32", "c.adf"], &noise(5000, 3));
+        write(&path, format!("{text}{prefix}c.adf\n").as_bytes());
+        for scan in ["first", "second"] {
+            let report = env.scan();
+            assert_eq!(env.only_game(), before, "{list:?}, {scan} scan");
+            assert_eq!(
+                report.unclassified_paths,
+                std::slice::from_ref(&path),
+                "{list:?}"
+            );
+        }
+    }
+}
+
+/// Discs of another machine that now takes both: one game again, that keeps what the user did with each.
+#[test]
+fn discs_that_were_two_games_of_another_system_give_their_data_to_the_one_game() {
+    let mut env = Env::new();
+    let names = ["Big (USA) (Disc 1)", "Big (USA) (Disc 2)"];
+    let (one, two) = (sectors(1, 1), sectors(1, 2));
+    env.redump("psx", &[(names[0], &one), (names[1], &two)]);
+    for (name, seed) in names.iter().zip(1..) {
+        env.put(&["pcenginecd", &format!("{name}.chd")], &noise(3000, seed));
+    }
+    env.scan();
+    let games = [
+        env.game("Big (USA) (Disc 1).chd"),
+        env.game("Big (USA) (Disc 2).chd"),
+    ];
+    assert!(games.iter().all(|g| g.system == "psx"), "{games:#?}");
+    env.lib.set_favorite(games[1].id, true).unwrap();
+    env.lib.record_played(games[0].id, 1_700_000_000).unwrap();
+    env.lib.record_played(games[1].id, 1_700_000_500).unwrap();
+    env.lib.record_played(games[1].id, 1_700_000_900).unwrap();
+
+    env.add(&pcecd());
+    for scan in ["first", "second"] {
+        env.scan();
+        let game = env.only_game();
+        assert_eq!((game.id, game.system.as_str()), (games[0].id, "pcenginecd"));
+        assert_eq!(game.media.len(), 2);
+        assert_eq!(
+            (game.favorite, game.play_count, game.last_played_unix),
+            (true, 3, Some(1_700_000_900)),
+            "{scan} scan"
+        );
     }
 }

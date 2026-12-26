@@ -810,6 +810,13 @@ fn in_official_folder(cat: &'static Catalog, ext: &str, folders: &[String]) -> b
 /// `mtime_unix` of the rows that an import of a DAT sends to a new analysis; their files did not change.
 const REANALYSE: i64 = -1;
 
+impl Existing {
+    fn same_file(&self, found: &Found) -> bool {
+        self.file_size == to_i64(found.file_size)
+            && (self.mtime == found.mtime || self.mtime == REANALYSE)
+    }
+}
+
 /// Adding a machine with CDs takes no game from another system (favourite, history, covers): while a file is the one
 /// stored under another system and is no CD of the machine, the folder of the machine does not count for it.
 fn keep_other_systems(
@@ -824,10 +831,7 @@ fn keep_other_systems(
         else {
             continue;
         };
-        if old.system == machine.id
-            || old.file_size != to_i64(f.file_size)
-            || (old.mtime != f.mtime && old.mtime != REANALYSE)
-        {
+        if old.system == machine.id || !old.same_file(f) {
             continue;
         }
         let taken = |name: &str| lower_ext(Path::new(name)).is_some_and(|e| takes(machine, &e));
@@ -846,9 +850,13 @@ fn keep_other_systems(
         }
     }
     for f in found.iter_mut().filter(|f| kept.contains(f.key.as_str())) {
-        while let Some(machine) = cd_machine(cat, &f.folders) {
-            f.folders.retain(|name| *name != machine.id);
-        }
+        leave_cd_machines(cat, &mut f.folders);
+    }
+}
+
+fn leave_cd_machines(cat: &'static Catalog, folders: &mut Vec<String>) {
+    while let Some(machine) = cd_machine(cat, folders) {
+        folders.retain(|name| *name != machine.id);
     }
 }
 
@@ -1034,11 +1042,21 @@ fn entry_folders(found: &Found, entry: &Path) -> Vec<String> {
 
 /// Attribution of a playlist entry; a disc image outside any system folder is attributed by its disc header
 /// (same probe as a lone disc, design v6.0 §3.4: the system of a `.m3u` is the one of its entries).
-fn entry_attribution(cat: &'static Catalog, found: &Found, entry: &Path) -> Option<Attribution> {
+/// `stored`: the system of the row of an unchanged playlist, kept as in [`keep_other_systems`].
+fn entry_attribution(
+    cat: &'static Catalog,
+    found: &Found,
+    entry: &Path,
+    stored: Option<&str>,
+) -> Option<Attribution> {
     let ext = lower_ext(entry)?;
-    let folders = entry_folders(found, entry);
+    let mut folders = entry_folders(found, entry);
     if is_stray(cat, &ext, &folders) {
-        return Some(Attribution::Unclassified);
+        let machine = cd_machine(cat, &folders).map(|m| m.id.as_str());
+        if stored.is_none() || stored == machine {
+            return Some(Attribution::Unclassified);
+        }
+        leave_cd_machines(cat, &mut folders);
     }
     let attribution = attribute_in(cat, &ext, &folders);
     if matches!(attribution, Attribution::Unclassified)
@@ -1152,7 +1170,7 @@ fn playlist_agrees(cat: &'static Catalog, old: &Existing, found: &Found) -> bool
     let mut systems: Vec<&str> = Vec::new();
     for entry in &found.media {
         let path = Path::new(entry);
-        let Some(attribution) = entry_attribution(cat, found, path) else {
+        let Some(attribution) = entry_attribution(cat, found, path, Some(&old.system)) else {
             continue;
         };
         if needs_hashes(&attribution) {
@@ -1708,13 +1726,19 @@ fn hash_file(
 
 /// The entries of a playlist are hashed only when their attribution needs the DATs; an unreadable entry is
 /// left unattributed (the playlist then follows its folder).
-fn playlist_rule(cat: &'static Catalog, found: &Found, max: u64, cancel: &AtomicBool) -> Rule {
+fn playlist_rule(
+    cat: &'static Catalog,
+    found: &Found,
+    max: u64,
+    cancel: &AtomicBool,
+    stored: Option<&str>,
+) -> Rule {
     let entries = found
         .media
         .iter()
         .filter_map(|entry| {
             let path = Path::new(entry);
-            let attribution = entry_attribution(cat, found, path)?;
+            let attribution = entry_attribution(cat, found, path, stored)?;
             let hashes = if needs_hashes(&attribution) {
                 let size = fs::metadata(path).map(|m| m.len()).ok()?;
                 let header = match &attribution {
@@ -1751,7 +1775,20 @@ pub(crate) fn analyze_in(
     discs: &DiscIndex,
     decode: Decode<'_>,
 ) -> Result<Analysis, Failure> {
-    let result = analyze_file(cat, found, max, cancel, discs, decode);
+    analyze_stored(cat, found, max, cancel, discs, decode, None)
+}
+
+/// [`analyze_in`] of a file whose row, of the system `stored`, is still the one of its content.
+fn analyze_stored(
+    cat: &'static Catalog,
+    found: &Found,
+    max: u64,
+    cancel: &AtomicBool,
+    discs: &DiscIndex,
+    decode: Decode<'_>,
+    stored: Option<&str>,
+) -> Result<Analysis, Failure> {
+    let result = analyze_file(cat, found, max, cancel, discs, decode, stored);
     // A read failed by `CancelRead` surfaces as an I/O or archive error: the flag tells them apart.
     if result.is_err() && is_cancelled(cancel) {
         return Err(Failure::Cancelled);
@@ -1766,6 +1803,7 @@ fn analyze_file(
     cancel: &AtomicBool,
     discs: &DiscIndex,
     decode: Decode<'_>,
+    stored: Option<&str>,
 ) -> Result<Analysis, Failure> {
     if found.is_dir {
         return analyze_dir(cat, found, max, cancel);
@@ -1785,7 +1823,7 @@ fn analyze_file(
     }
     let playlist = is_playlist(found);
     let mut rule = if playlist {
-        playlist_rule(cat, found, max, cancel)
+        playlist_rule(cat, found, max, cancel, stored)
     } else {
         rule_of(attribute_in(cat, &ext, &found.folders))?
     };
@@ -2469,7 +2507,7 @@ pub(crate) fn resolve(
 enum Stored {
     Identified,
     Unknown,
-    /// Not stored; a row of an earlier scan is removed.
+    /// Not stored; a row of an earlier scan is removed, unless a machine with CDs is the cause.
     Unclassified,
 }
 
@@ -2488,8 +2526,13 @@ fn store(
     existing: Option<&Existing>,
 ) -> Result<Stored, LibraryError> {
     let Some((id, pinned)) = resolve(conn, names, analysis)? else {
-        conn.execute("DELETE FROM game WHERE path = ?1", [&found.key])
-            .map_err(db_error)?;
+        // The folder of a machine with CDs never costs a stored game, even through the images of a playlist.
+        let in_machine =
+            |image: &String| cd_machine(cat, &entry_folders(found, Path::new(image))).is_some();
+        if !(is_playlist(found) && found.media.iter().any(in_machine)) {
+            conn.execute("DELETE FROM game WHERE path = ?1", [&found.key])
+                .map_err(db_error)?;
+        }
         return Ok(Stored::Unclassified);
     };
     let zip_media = analysis.zip_disks && found.media.is_empty();
@@ -3227,7 +3270,9 @@ fn run_scan(
             }
         } else {
             // No transaction is open here: a slow read never holds the write lock.
-            match analyze_in(cat, f, options.max_file_size, cancel, &discs, decode) {
+            let stored = old.filter(|o| o.same_file(f)).map(|o| o.system.as_str());
+            let max = options.max_file_size;
+            match analyze_stored(cat, f, max, cancel, &discs, decode, stored) {
                 Ok(analysis) => {
                     if analysis.hashes.is_some() {
                         state.hashed += 1;
@@ -3370,15 +3415,29 @@ fn run_scan(
     for heir in &heirs {
         orphan_covers.extend(give_data(&tx, heir.old, heir.new)?);
     }
+    // Discs that were games of their own before a machine with CDs grouped them: disc => first disc.
+    let grouped: HashMap<&String, &String> = found
+        .iter()
+        .filter(|f| !is_playlist(f) && cd_machine(cat, &f.folders).is_some())
+        .flat_map(|f| f.media.iter().skip(1).map(move |disc| (disc, &f.key)))
+        .collect();
     for (path, old) in existing.iter().filter(|_| !prudent) {
         if seen.contains(path) || kept_rows(path) || moved.contains_key(&old.id) {
             continue;
+        }
+        let mut given = merged.contains(&old.id);
+        if !given && let Some(first) = grouped.get(path) {
+            let first = load_twins(&tx, std::slice::from_ref(*first))?;
+            if let Some(first) = first.first() {
+                orphan_covers.extend(give_data(&tx, old.id, first.id)?);
+                given = true;
+            }
         }
         let deleted = tx
             .execute("DELETE FROM game WHERE id = ?1", [old.id])
             .map_err(db_error)? as u64;
         // A row whose data went to its twin is a move, not a removal.
-        if merged.contains(&old.id) {
+        if given {
             report.moved += deleted;
         } else {
             report.removed += deleted;

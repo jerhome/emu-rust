@@ -585,3 +585,26 @@ fn a_text_says_nothing_of_the_systems_already_there() {
         Err(DefinitionError::DuplicateDatabase)
     );
 }
+
+/// An error is shown to the user: what it quotes from the file cannot change how the message reads.
+#[test]
+fn an_error_never_quotes_a_control_or_bidirectional_character() {
+    let bad = "x\u{202E}y\\U00000007z";
+    let texts = [
+        CARTRIDGES.replace("software", bad),
+        CARTRIDGES.replace("dmo", bad),
+        CARTRIDGES.replace("no-intro", bad),
+        CARTRIDGES.replace("list = [\"demo_core\"]", &format!("list = [\"{bad}\"]")),
+        CARTRIDGES.replace("demo/bios.bin", &format!("../{bad}")),
+        CARTRIDGES.replace("[origin]", &format!("[origin]\n\"{bad}\" = 1")),
+        CDS.replace("cue", bad),
+    ];
+    for text in texts {
+        let message = parse_custom(&text).unwrap_err().to_string();
+        assert!(message.contains("xyz"), "{message:?}");
+        assert!(
+            !message.contains(|c: char| c.is_control() || c == '\u{202E}'),
+            "{message:?}"
+        );
+    }
+}

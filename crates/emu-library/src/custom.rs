@@ -164,7 +164,7 @@ pub(crate) fn is_valid_label(s: &str, max: usize) -> bool {
 
 /// At most [`MAX_QUOTED`] characters of untrusted text, for an error message.
 fn clip(s: &str) -> String {
-    s.chars().take(MAX_QUOTED).collect()
+    safe_chars(s).take(MAX_QUOTED).collect()
 }
 
 fn is_unsafe_text_char(c: char) -> bool {
@@ -183,7 +183,11 @@ fn is_unsafe_text_char(c: char) -> bool {
 
 /// Displayed text (`info_name`, `created_by`): control and bidirectional characters removed, nothing else changed.
 fn clean_text(s: &str) -> String {
-    s.chars().filter(|c| !is_unsafe_text_char(*c)).collect()
+    safe_chars(s).collect()
+}
+
+fn safe_chars(s: &str) -> impl Iterator<Item = char> {
+    s.chars().filter(|c| !is_unsafe_text_char(*c))
 }
 
 /// `[a-z0-9]{1,8}`.
@@ -292,7 +296,8 @@ struct RawOrigin {
 
 /// A parse message without the document: bounded, since a definition is a file the user may have edited by hand.
 fn syntax(message: impl std::fmt::Display) -> DefinitionError {
-    DefinitionError::Syntax(message.to_string().chars().take(200).collect())
+    let message = message.to_string().replace('\n', " ");
+    DefinitionError::Syntax(safe_chars(&message).take(200).collect())
 }
 
 /// Text of a definition to a draft (no validation but the format, with the kind of extensions it goes with, the render
