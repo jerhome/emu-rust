@@ -273,8 +273,8 @@ pub(crate) type FoundDat = (DatSource, Option<String>);
 
 /// « Chercher la base d'identification » of a custom system: the DAT named after its libretro `database`, in each
 /// of `sources` under `base_url`; only a 404 means « not there ». The files found are saved where the DAT
-/// update puts them and returned with their ETag. Any other failure (refusal, quota, size limit, disk) stops the
-/// search: nothing is concluded.
+/// update puts them and returned with their ETag. Any other failure (refusal, quota, size limit, disk, an answer
+/// without any game) stops the search: nothing is concluded.
 pub(crate) fn search_dats_from(
     client: &HttpClient,
     base_url: &str,
@@ -291,7 +291,15 @@ pub(crate) fn search_dats_from(
         let dest = dat_file(dest_dir, source, &emu_library::dat_file_stem(database));
         let url = dat_url(&source_base(base_url, source), database);
         match download_dat(client, &url, &dest, None) {
-            Ok(DatDownload::Updated { etag, .. }) => found.push((source, etag)),
+            Ok(DatDownload::Updated { etag, .. }) => {
+                let games = load_dat_file(&dest).map(|dat| dat.entries.len());
+                if !matches!(games, Ok(1..)) {
+                    // Such as the sign-in page of a network: not kept for a later import.
+                    let _ = std::fs::remove_file(&dest);
+                    return Err("the answer is not a DAT with games".to_owned());
+                }
+                found.push((source, etag));
+            }
             Ok(DatDownload::NotModified) => {}
             Err(emu_assets::AssetError::Http { status: 404 }) => {}
             Err(e) => return Err(e.to_string()),

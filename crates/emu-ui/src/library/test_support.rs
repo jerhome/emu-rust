@@ -492,6 +492,16 @@ impl LibraryHarness {
         self.frame();
     }
 
+    /// An installation given up has not ended yet.
+    pub fn install_ending(&self) -> bool {
+        self.ui.install_ending()
+    }
+
+    /// A setting another part of the program changes while a dialog is open.
+    pub fn change_config(&mut self, change: impl Fn(&mut Config) + 'static) {
+        self.ui.change_config(change);
+    }
+
     /// The label of the button that has the keyboard.
     pub fn focused(&mut self) -> Option<String> {
         self.frame();

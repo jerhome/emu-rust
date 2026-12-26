@@ -576,3 +576,159 @@ fn the_search_of_the_settings_asks_redump_alone_for_a_cd_machine() {
         ["/metadat/redump/NEC%20-%20PC%20Engine%20CD%20-%20TurboGrafx-CD.dat"]
     );
 }
+
+/// A second CD machine.
+fn other_disc_draft() -> CustomSystemDraft {
+    let mut disc = draft("cd32", Some("Commodore - CD32"), &["cue", "chd"]);
+    disc.dats = Vec::new();
+    disc
+}
+
+fn dats(root: &Root, id: &str) -> Vec<DatSource> {
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    catalog.system(id).unwrap().dats.clone()
+}
+
+/// Draws until the server was asked `count` files.
+fn wait_asked(
+    h: &mut LibraryHarness,
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    count: usize,
+) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while asked(rt, server).len() < count {
+        assert!(std::time::Instant::now() < deadline, "never asked");
+        h.frame();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_cd_machine_added_during_the_search_of_another_one_does_not_stop_it() {
+    let _guard = lock();
+    // The second one comes before the answer to the first one, or after it but before it was read.
+    for answered in [false, true] {
+        let root = root();
+        let rt = mock_runtime();
+        let server = answering(
+            &rt,
+            wiremock::ResponseTemplate::new(200)
+                .set_body_string(PCECD_DAT)
+                .set_delay(Duration::from_millis(400)),
+        );
+        emu_ui::publish_catalog(&root.dirs);
+        let mut h = harness(&root);
+        h.set_dat_source(&format!("{}/", server.uri()));
+        h.add_systems(vec![disc_draft()]);
+        wait_asked(&mut h, &rt, &server, 1);
+        if answered {
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        h.add_systems(vec![other_disc_draft()]);
+        h.wait_dat_work(WAIT);
+        assert_eq!(asked(&rt, &server).len(), 2);
+        assert_eq!(dats(&root, "pcenginecd"), [DatSource::Redump], "{answered}");
+        assert_eq!(dats(&root, "cd32"), [DatSource::Redump], "{answered}");
+        // Imported, not only written in the definitions.
+        let (db, _) = Library::open(&root.dirs.library_db).unwrap();
+        for id in ["pcenginecd", "cd32"] {
+            let info = db.dat_info_for(id, DatSource::Redump).unwrap();
+            assert!(info.is_some(), "{id} {answered}");
+        }
+    }
+}
+
+#[test]
+fn the_line_left_at_the_end_names_every_machine_without_a_database() {
+    let _guard = lock();
+    let root = root();
+    let rt = mock_runtime();
+    // CD32 is there; the two others are not.
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::path(
+            "/metadat/redump/Commodore%20-%20CD32.dat",
+        ))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(PCECD_DAT))
+        .mount(&server),
+    );
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(&root);
+    h.set_dat_source(&format!("{}/", server.uri()));
+    let mut third = draft("cdtv", Some("Commodore - CDTV"), &["cue", "chd"]);
+    third.dats = Vec::new();
+    h.add_systems(vec![disc_draft(), other_disc_draft()]);
+    wait_asked(&mut h, &rt, &server, 2);
+    h.add_systems(vec![third]);
+    h.wait_dat_work(WAIT);
+    // The scan after the import has its own line: the last word is for the machines.
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let status = h.status().unwrap_or_default();
+        if status.contains("« System pcenginecd »") && status.contains("« System cdtv »") {
+            assert!(!status.contains("System cd32"), "{status}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{status}");
+        h.frame();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(dats(&root, "cd32"), [DatSource::Redump]);
+}
+
+#[test]
+fn an_answer_that_holds_no_game_is_not_a_database() {
+    let _guard = lock();
+    let rt = mock_runtime();
+    for body in [
+        "<html>Sign in to the network</html>",
+        "clrmamepro (\n\tname \"PC Engine CD\"\n)\n",
+    ] {
+        let root = root();
+        let server = answering(
+            &rt,
+            wiremock::ResponseTemplate::new(200).set_body_string(body),
+        );
+        emu_ui::publish_catalog(&root.dirs);
+        let mut h = harness(&root);
+        h.set_dat_source(&format!("{}/", server.uri()));
+        h.add_systems(vec![disc_draft()]);
+        h.wait_dat_work(WAIT);
+        let status = h.status().unwrap();
+        assert!(status.contains("n'a pas pu être cherchée"), "{status}");
+        assert!(dats(&root, "pcenginecd").is_empty(), "{body}");
+        // Nothing is left for a later import.
+        let saved = std::fs::read_dir(&root.dirs.database)
+            .map_or(0, |d| d.flatten().filter(|e| e.path().is_file()).count());
+        assert_eq!(saved, 0, "{body}");
+    }
+}
+
+#[test]
+fn the_database_of_a_name_changed_during_the_search_is_not_taken() {
+    let _guard = lock();
+    let root = root();
+    let rt = mock_runtime();
+    let server = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200)
+            .set_body_string(PCECD_DAT)
+            .set_delay(Duration::from_millis(400)),
+    );
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(&root);
+    h.set_dat_source(&format!("{}/", server.uri()));
+    let mut mine = draft("zzdisc", Some("Zz - Old Name"), &["cue", "chd"]);
+    mine.dats = Vec::new();
+    h.add_systems(vec![mine.clone()]);
+    wait_asked(&mut h, &rt, &server, 1);
+    mine.database = Some("Zz - New Name".into());
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    write_custom(&root.dirs.custom_systems, &mine, &catalog).unwrap();
+    h.wait_dat_work(WAIT);
+    assert!(dats(&root, "zzdisc").is_empty());
+    let status = h.status().unwrap();
+    assert!(status.contains("« System zzdisc »"), "{status}");
+    assert!(status.contains("changé"), "{status}");
+}

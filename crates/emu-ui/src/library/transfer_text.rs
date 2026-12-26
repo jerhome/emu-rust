@@ -1,6 +1,6 @@
 //! Texts of the export and import of an added machine (design v8.4 section 7).
 
-use crate::custom::transfer::TransferError;
+use crate::custom::transfer::{LeftOut, LeftOutKind, TransferError};
 use crate::lang::{Lang, Message, Tr, tr};
 use crate::ui::text::sanitize_core_line;
 
@@ -31,9 +31,24 @@ pub fn exported(l: Lang, file: &str) -> String {
     )
 }
 
-/// Names of options, keys and buttons: never what they hold.
-pub fn left_out(l: Lang, names: &[String]) -> String {
-    let names: Vec<String> = names.iter().map(|n| sanitize_core_line(n)).collect();
+const KEY: Tr = Tr::new("touche", "key");
+const BUTTON: Tr = Tr::new("bouton", "button");
+const OPTION: Tr = Tr::new("option", "option");
+
+/// What each entry is, its name and its core: never what it holds.
+pub fn left_out(l: Lang, entries: &[LeftOut]) -> String {
+    let names: Vec<String> = entries
+        .iter()
+        .map(|entry| {
+            let kind = match entry.kind {
+                LeftOutKind::Key => KEY,
+                LeftOutKind::Button => BUTTON,
+                LeftOutKind::Option => OPTION,
+            };
+            let line = format!("{} {} ({})", kind.get(l), entry.name, entry.core);
+            sanitize_core_line(&line)
+        })
+        .collect();
     tr!(
         l,
         "Laissé de côté (propre à cet ordinateur, ou refusé dans un fichier) : {}",
@@ -144,6 +159,24 @@ pub fn broken_definition(l: Lang, file: &str, cause: &str) -> String {
     )
 }
 
+pub const OTHER_KIND: Tr = Tr::new(
+    "La machine en place et celle du fichier sont de nature différente : l'une a des CD, l'autre des cartouches. Les \
+     jeux en place seraient perdus. Rien n'a été importé.",
+    "The machine already there and the one in the file are of different kinds: one has CDs, the other has cartridges. \
+     The games already there would be lost. Nothing was imported.",
+);
+
+/// The formats of both machines do not fit in one definition.
+pub fn extensions_not_kept(l: Lang, cause: &str) -> String {
+    tr!(
+        l,
+        "La machine aurait trop de formats de fichiers, les siens et ceux du fichier ({cause}). Rien n'a été importé, \
+         pour ne perdre aucun jeu.",
+        "The machine would have too many file formats, its own and those of the file ({cause}). Nothing was imported, \
+         so that no game is lost."
+    )
+}
+
 pub fn definition_refused(l: Lang, cause: &str) -> String {
     tr!(
         l,
@@ -169,9 +202,9 @@ pub fn replace_body(l: Lang, name: &str) -> String {
     tr!(
         l,
         "La machine « {} » est déjà là. La remplacer par celle du fichier ? Ses jeux et leurs sauvegardes ne sont pas \
-         touchés.",
+         touchés. Les formats de fichiers qu'elle accepte déjà sont gardés, en plus de ceux du fichier.",
         "The machine \"{}\" is already there. Replace it with the one from the file? Its games and their saves are not \
-         affected.",
+         affected. The file formats it already accepts are kept, in addition to those of the file.",
         sanitize_core_line(name)
     )
 }

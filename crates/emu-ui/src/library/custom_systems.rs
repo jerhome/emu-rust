@@ -24,7 +24,7 @@ use super::tidy::text as tidy_text;
 use super::worker::{FoundDat, FoundDatabase, search_dats_from, search_sources};
 use super::{Dialog, Level, LibraryUi, notify, text, transfer_text, weak};
 use crate::cores_ui;
-use crate::custom::transfer::{self, Exported, Keep, MachineFile, TransferError};
+use crate::custom::transfer::{self, Exported, Keep, LeftOut, MachineFile, TransferError};
 use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
 use crate::lang::{self, Message, Tr};
 
@@ -330,8 +330,13 @@ pub(super) struct State {
     publish_due: bool,
     after: Vec<AfterPublish>,
     pub(super) edit: Option<Edit>,
-    /// The databases of the CD machines just added, searched without being asked.
-    search: Option<Job<Vec<Searched>>>,
+    /// The databases of the CD machines just added, searched without being asked: one search per addition, read in
+    /// that order.
+    searches: Vec<Job<Vec<Searched>>>,
+    /// What they did not find, said once all are over: the scans and the imports in between have lines of their own.
+    search_failures: Vec<Message>,
+    /// Installations of an import the user gave up, until they end.
+    ending_installs: Vec<Job<Result<CoreId, Message>>>,
     /// Tests: the export and the import choose in the built-in browser, opened here.
     pub(super) browse_from: Option<PathBuf>,
 }
@@ -539,7 +544,7 @@ impl LibraryUi {
         let dest = self.dirs.database.clone();
         let base = self.dat_base_url.clone();
         let http = self.dat_http.clone();
-        self.custom_systems.search = Some(Job::spawn(
+        self.custom_systems.searches.push(Job::spawn(
             "dat-search-added",
             notify(ctx),
             move |_, cancel| {
@@ -565,13 +570,25 @@ impl LibraryUi {
         ));
     }
 
-    /// The result of [`Self::start_added_search`]. It waits for the end of the scan of the addition, whose summary
-    /// would cover its line.
+    /// The result of the oldest [`Self::start_added_search`]. It waits for the end of the scan of the addition, whose
+    /// summary would cover its line, and for the import of the one before: only one runs at a time.
     fn poll_added_search(&mut self) {
-        if self.scan.is_some() {
+        if self.scan.is_some()
+            || self.publication_waits()
+            || self.dat.is_some()
+            || self.dat_download.is_some()
+        {
             return;
         }
-        let Some(job) = &mut self.custom_systems.search else {
+        let Some(job) = self.custom_systems.searches.first_mut() else {
+            let failures = std::mem::take(&mut self.custom_systems.search_failures);
+            if !failures.is_empty() {
+                let all = |l| {
+                    let lines: Vec<&str> = failures.iter().map(|m| m.shown(l)).collect();
+                    lines.join(" ")
+                };
+                self.set_status(Message::new(all), Level::Warn);
+            }
             return;
         };
         let done = job.poll().into_iter().find_map(|e| match e {
@@ -581,9 +598,8 @@ impl LibraryUi {
         if done.is_none() && !job.is_finished() {
             return;
         }
-        self.custom_systems.search = None;
+        self.custom_systems.searches.remove(0);
         let mut found = Vec::new();
-        let mut lines = Vec::new();
         for searched in done.unwrap_or_default() {
             let Searched {
                 id,
@@ -592,19 +608,20 @@ impl LibraryUi {
                 result,
             } = searched;
             match result {
-                Ok(files) if files.is_empty() => lines.push((
-                    Message::new(|l| text::added_database_not_found(l, &name)),
-                    Level::Warn,
-                )),
+                Ok(files) if files.is_empty() => self
+                    .custom_systems
+                    .search_failures
+                    .push(Message::new(|l| text::added_database_not_found(l, &name))),
+                Ok(_) if self.database_changed(&id, &database) => self
+                    .custom_systems
+                    .search_failures
+                    .push(Message::new(|l| text::added_database_changed(l, &name))),
                 Ok(files) => {
                     let sources: Vec<DatSource> = files.iter().map(|f| f.0).collect();
                     if self.list_sources(&id, &sources) {
-                        lines.insert(
-                            0,
-                            (
-                                Message::new(|l| text::added_database_found(l, &name)),
-                                Level::Info,
-                            ),
+                        self.set_status(
+                            Message::new(|l| text::added_database_found(l, &name)),
+                            Level::Info,
                         );
                         found.push(FoundDatabase {
                             id,
@@ -613,18 +630,21 @@ impl LibraryUi {
                         });
                     }
                 }
-                Err(why) => lines.push((
-                    Message::new(|l| text::added_database_failed(l, &name, &why)),
-                    Level::Warn,
-                )),
+                Err(why) => self.custom_systems.search_failures.push(Message::new(|l| {
+                    text::added_database_failed(l, &name, &why)
+                })),
             }
-        }
-        for (line, level) in lines {
-            self.set_status(line, level);
         }
         if !found.is_empty() {
             self.request_catalog_publication(Some(AfterPublish::ImportDats(found)));
         }
+    }
+
+    /// The machine `id` is still there, under another database name than the one searched.
+    fn database_changed(&self, id: &str, searched: &str) -> bool {
+        let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
+        CustomSystemDraft::from_custom(&catalog, id)
+            .is_some_and(|draft| draft.database.as_deref() != Some(searched))
     }
 
     /// Writes `sources` in the definition of `id`, as it is on the disk now. `false`: nothing was written.
@@ -660,7 +680,8 @@ impl LibraryUi {
         self.dat.is_some()
             || self.dat_download.is_some()
             || self.publication_waits()
-            || self.custom_systems.search.is_some()
+            || !self.custom_systems.searches.is_empty()
+            || !self.custom_systems.search_failures.is_empty()
             || self
                 .custom_systems
                 .edit
@@ -1093,6 +1114,7 @@ impl LibraryUi {
     /// Once per frame: the result of a job of the edit form.
     pub(super) fn poll_custom_jobs(&mut self) {
         self.poll_added_search();
+        self.poll_ending_installs();
         let Some(edit) = &mut self.custom_systems.edit else {
             return;
         };
@@ -1666,10 +1688,10 @@ enum Found {
 pub(super) enum Transfer {
     Choosing(Picker, Purpose),
     /// The name of the file written.
-    Writing(Job<Result<String, Message>>, Vec<String>),
+    Writing(Job<Result<String, Message>>, Vec<LeftOut>),
     Exported {
         file: String,
-        left_out: Vec<String>,
+        left_out: Vec<LeftOut>,
     },
     Reading(Job<Result<MachineFile, Message>>),
     /// The name of the machine that is already there.
@@ -1750,6 +1772,25 @@ fn write_export(dir: &Path, id: &str, text: &str) -> std::io::Result<String> {
     Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
 }
 
+/// Name and cores of a definition that is not in the catalog, whatever else is wrong in it.
+fn name_and_cores(file: &Path) -> Option<(Option<String>, Vec<String>)> {
+    use std::io::Read as _;
+    if !std::fs::symlink_metadata(file).ok()?.is_file() {
+        return None;
+    }
+    let mut raw = String::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(emu_library::MAX_DEFINITION_SIZE)
+        .read_to_string(&mut raw)
+        .ok()?;
+    let table = parse_bounded_toml(&raw).ok()?;
+    let name = table.get("system").and_then(|s| s.get("name")?.as_str());
+    let cores = table.get("cores")?.get("list")?.as_array()?;
+    let cores = cores.iter().filter_map(|c| c.as_str().map(str::to_owned));
+    Some((name.map(str::to_owned), cores.collect()))
+}
+
 /// Reads and checks a file chosen by the user: a regular file, never more than the bound.
 fn read_machine(path: &Path) -> Result<MachineFile, Message> {
     use std::io::Read as _;
@@ -1823,6 +1864,23 @@ fn job_result<T: Send + 'static>(job: &mut Job<Result<T, Message>>) -> Option<Re
 }
 
 impl LibraryUi {
+    pub(super) fn install_ending(&self) -> bool {
+        !self.custom_systems.ending_installs.is_empty()
+    }
+
+    /// The user may have given up just after the last check of the installation: the list of cores is read again.
+    fn poll_ending_installs(&mut self) {
+        let installs = &mut self.custom_systems.ending_installs;
+        let before = installs.len();
+        installs.retain_mut(|job| {
+            job.poll();
+            !job.is_finished()
+        });
+        if installs.len() < before {
+            self.cores.mark_dirty();
+        }
+    }
+
     fn open_transfer(&mut self, step: Transfer) {
         let step = match step {
             Transfer::Failed(title, why) => {
@@ -1910,14 +1968,19 @@ impl LibraryUi {
         if self.config.is_locked() {
             return Err(transfer_text::CONFIG_LOCKED.into());
         }
-        if self.tidy.busy() || self.publication_waits() || self.custom_systems.search.is_some() {
+        if self.tidy.busy() || self.publication_waits() || !self.custom_systems.searches.is_empty()
+        {
             return Err(transfer_text::IMPORT_BUSY.into());
         }
         self.read_unread_config()
     }
 
-    /// The machines as they are now, when `draft` may be written among them.
-    fn import_catalog(&mut self, draft: &CustomSystemDraft) -> Result<Catalog, Message> {
+    /// The machines as they are now, and the definition to write among them: the one of the file, with the extensions
+    /// of the machine it replaces (the scan would remove the games of an extension that goes away).
+    fn import_catalog(
+        &mut self,
+        draft: &CustomSystemDraft,
+    ) -> Result<(Catalog, CustomSystemDraft), Message> {
         self.import_allowed()?;
         let database = draft.database.as_deref();
         let official = Catalog::official();
@@ -1951,18 +2014,35 @@ impl LibraryUi {
         if let Some(why) = switch_refusal(open, &draft.id) {
             return Err(why);
         }
-        let creating = catalog.custom(&draft.id).is_none();
-        validate_custom(draft, &catalog, creating).map_err(|e| {
+        let mut draft = draft.clone();
+        let refused = |e: DefinitionError| {
             let e = e.to_string();
             Message::new(|l| transfer_text::definition_refused(l, &e))
-        })?;
-        Ok(catalog)
+        };
+        let Some(mine) = CustomSystemDraft::from_custom(&catalog, &draft.id) else {
+            validate_custom(&draft, &catalog, true).map_err(refused)?;
+            return Ok((catalog, draft));
+        };
+        validate_custom(&draft, &catalog, false).map_err(refused)?;
+        if mine.is_disc() != draft.is_disc() {
+            return Err(transfer_text::OTHER_KIND.into());
+        }
+        for extension in mine.extensions {
+            if !draft.extensions.contains(&extension) {
+                draft.extensions.push(extension);
+            }
+        }
+        if let Err(e) = validate_custom(&draft, &catalog, false) {
+            let e = e.to_string();
+            return Err(Message::new(|l| transfer_text::extensions_not_kept(l, &e)));
+        }
+        Ok((catalog, draft))
     }
 
     /// The file was read: the questions, then the writing.
     fn import_read(&mut self, file: MachineFile) {
         let catalog = match self.import_catalog(&file.draft) {
-            Ok(catalog) => catalog,
+            Ok((catalog, _)) => catalog,
             Err(why) => return self.import_failed(why),
         };
         let there = catalog.custom(&file.draft.id).is_some();
@@ -1983,7 +2063,8 @@ impl LibraryUi {
         }
     }
 
-    /// The machines that use a core, by core: the official ones and the added ones, without the machine `id`.
+    /// The machines that use a core, by core: the official ones and the added ones, without the machine `id`. Those the
+    /// user deleted and may restore count, and those with an error as long as their cores can be read.
     fn core_users(&self, id: &str) -> BTreeMap<String, BTreeSet<String>> {
         let mut users: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut uses = |core: &str, name: &str| {
@@ -1999,7 +2080,20 @@ impl LibraryUi {
                 uses(core.as_str(), &system.name);
             }
         }
-        let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
+        let CatalogLoad {
+            catalog, problems, ..
+        } = Catalog::load(&self.dirs.custom_systems);
+        let retired = retired_customs(&self.dirs.custom_systems)
+            .into_iter()
+            .filter(|r| r.why == Retirement::Removed && catalog.custom(&r.id).is_none())
+            .map(|r| (r.id, r.file));
+        for (other, file) in problems.into_iter().map(|p| (p.id, p.file)).chain(retired) {
+            if other != id {
+                let (name, cores) = name_and_cores(&file).unwrap_or_default();
+                let name = name.unwrap_or(other);
+                cores.iter().for_each(|core| uses(core, &name));
+            }
+        }
         for custom in catalog.customs().filter(|c| c.id != id) {
             let name = catalog.system(&custom.id).map_or(&custom.id, |s| &s.name);
             for core in &custom.cores {
@@ -2129,8 +2223,7 @@ impl LibraryUi {
     }
 
     fn write_import(&mut self, import: &Import) -> Result<(), Message> {
-        let draft = &import.file.draft;
-        let catalog = self.import_catalog(draft)?;
+        let (catalog, draft) = self.import_catalog(&import.file.draft)?;
         if catalog.custom(&draft.id).is_some() != import.replace {
             return Err(transfer_text::MACHINE_CHANGED.into());
         }
@@ -2154,7 +2247,7 @@ impl LibraryUi {
                 let _ = std::fs::remove_dir(&dir);
             }
         };
-        let path = write_custom(&dir, draft, &catalog).map_err(|e| {
+        let path = write_custom(&dir, &draft, &catalog).map_err(|e| {
             remove_new_dir();
             refused(e.to_string())
         })?;
@@ -2196,7 +2289,13 @@ impl LibraryUi {
         let focus = std::mem::take(&mut self.focus_dialog);
         match draw_transfer(ctx, &mut step, focus) {
             None => self.dialog = Some(Dialog::Transfer(Box::new(step))),
-            Some(TransferPick::Close) => self.focus = Some(super::Focus::Grid),
+            Some(TransferPick::Close) => {
+                if let Transfer::Installing(_, job, _) = step {
+                    job.cancel();
+                    self.custom_systems.ending_installs.push(job);
+                }
+                self.focus = Some(super::Focus::Grid);
+            }
             Some(
                 answer @ (TransferPick::Yes | TransferPick::TakeFile | TransferPick::WithoutCore),
             ) => self.import_answered(step, &answer, ctx),

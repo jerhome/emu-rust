@@ -189,13 +189,27 @@ fn names_folder(part: &str) -> bool {
         || percent.is_some_and(|(_, name)| is_name(name))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeftOutKind {
+    Key,
+    Button,
+    Option,
+}
+
+/// An entry that is not in the file: its name, safe to show, never what it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeftOut {
+    pub kind: LeftOutKind,
+    pub core: String,
+    pub name: String,
+}
+
 /// What [`export`] gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Exported {
     pub text: String,
-    /// Names of the options, keys and pad buttons of the machine that are not in the file, safe to show. Never what
-    /// they hold.
-    pub left_out: Vec<String>,
+    /// The options, keys and pad buttons of the machine that are not in the file, each one once.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// The file of the added machine `id`: its definition, its keys, its pad buttons and the options of its cores, but
@@ -215,21 +229,36 @@ pub(crate) fn export(
         gamepad: BTreeMap::new(),
         options: BTreeMap::new(),
     };
-    let mut left_out = Vec::new();
+    let mut left_out: Vec<LeftOut> = Vec::new();
     for core in &draft.cores {
+        let mut leave = |kind, name| {
+            let entry = LeftOut {
+                kind,
+                core: core.clone(),
+                name,
+            };
+            // A key may serve two players.
+            if !left_out.contains(&entry) {
+                left_out.push(entry);
+            }
+        };
         let profile = profile(core, id);
         if let Some(map) = config.input.keyboard.get(&profile)
-            && let Some(keys) = raw_keys(map, &mut left_out)
+            && let Some(keys) = raw_keys(map, |name| leave(LeftOutKind::Key, name))
         {
             raw.keyboard.insert(core.clone(), keys);
         }
         if let Some(table) = config.input.gamepad.bindings.get(&profile) {
-            raw.gamepad
-                .insert(core.clone(), known_buttons(table, &mut left_out));
+            raw.gamepad.insert(
+                core.clone(),
+                known_buttons(table, |name| leave(LeftOutKind::Button, name)),
+            );
         }
         if let Some(options) = config.core_options.get(core) {
-            raw.options
-                .insert(core.clone(), portable_options(options, &mut left_out));
+            raw.options.insert(
+                core.clone(),
+                portable_options(options, |name| leave(LeftOutKind::Option, name)),
+            );
         }
     }
     raw.gamepad.retain(|_, table| !table.is_empty());
@@ -240,9 +269,9 @@ pub(crate) fn export(
     Ok(Exported { text, left_out })
 }
 
-/// Bindings of `map` a file may have; the other keys go to `left_out`. `None`: nothing is left of a table that had
+/// Bindings of `map` a file may have; the other keys go to `leave`. `None`: nothing is left of a table that had
 /// some, and an empty one would unbind every key of the other computer.
-fn raw_keys(map: &KeyMap, left_out: &mut Vec<String>) -> Option<Vec<RawKey>> {
+fn raw_keys(map: &KeyMap, mut leave: impl FnMut(String)) -> Option<Vec<RawKey>> {
     let mut keys = Vec::new();
     for (key, port, button) in map.bindings() {
         let name = format!("{key:?}");
@@ -252,7 +281,7 @@ fn raw_keys(map: &KeyMap, left_out: &mut Vec<String>) -> Option<Vec<RawKey>> {
                 port,
                 button: button.name().to_owned(),
             }),
-            _ => left_out.push(name),
+            _ => leave(name),
         }
     }
     (map.bindings().is_empty() || !keys.is_empty()).then_some(keys)
@@ -261,7 +290,7 @@ fn raw_keys(map: &KeyMap, left_out: &mut Vec<String>) -> Option<Vec<RawKey>> {
 /// The entries `PadMap::from_config` uses, under their exact names: it ignores the others.
 fn known_buttons(
     table: &BTreeMap<String, String>,
-    left_out: &mut Vec<String>,
+    mut leave: impl FnMut(String),
 ) -> BTreeMap<String, String> {
     let exact = |physical: &str, target: &str| {
         let button = PadButton::from_config_name(physical)?;
@@ -278,7 +307,7 @@ fn known_buttons(
             Some((button, target)) => {
                 known.insert(button, target);
             }
-            None => left_out.push(quoted(physical)),
+            None => leave(quoted(physical)),
         }
     }
     known
@@ -286,14 +315,14 @@ fn known_buttons(
 
 fn portable_options(
     options: &BTreeMap<String, String>,
-    left_out: &mut Vec<String>,
+    mut leave: impl FnMut(String),
 ) -> BTreeMap<String, String> {
     let mut portable = BTreeMap::new();
     for (key, value) in options {
         if is_option_key(key) && is_option_value(value) && !holds_path(value) {
             portable.insert(key.clone(), value.clone());
         } else {
-            left_out.push(quoted(key));
+            leave(quoted(key));
         }
     }
     portable
@@ -458,6 +487,11 @@ mod tests {
     use super::*;
     use emu_runtime::JoypadButton;
     use winit::keyboard::KeyCode;
+
+    fn left(kind: LeftOutKind, core: &str, name: &str) -> LeftOut {
+        let (core, name) = (core.to_owned(), name.to_owned());
+        LeftOut { kind, core, name }
+    }
 
     const LYNX: &str = r#"format = 1
 render = "software"
@@ -1064,7 +1098,9 @@ handy_new = "on"
             got.text,
             export(&catalog(), &my_config(), "lynx").unwrap().text
         );
-        let names: Vec<String> = (0..22).map(|i| format!("path{i:02}")).collect();
+        let names: Vec<LeftOut> = (0..22)
+            .map(|i| left(LeftOutKind::Option, "handy", &format!("path{i:02}")))
+            .collect();
         assert_eq!(got.left_out, names);
     }
 
@@ -1115,7 +1151,14 @@ handy_new = "on"
             ]),
         );
         let Exported { text, left_out } = export(&catalog(), &config, "lynx").unwrap();
-        assert_eq!(left_out, ["bogus", "west", "bad key", "bidi", "misleading"]);
+        let wanted = [
+            left(LeftOutKind::Button, "handy", "bogus"),
+            left(LeftOutKind::Button, "handy", "west"),
+            left(LeftOutKind::Option, "handy", "bad key"),
+            left(LeftOutKind::Option, "handy", "bidi"),
+            left(LeftOutKind::Option, "handy", "misleading"),
+        ];
+        assert_eq!(left_out, wanted);
         let cores = parse(text.as_bytes()).unwrap().cores;
         assert_eq!(cores["handy"].keys, Some(KeyMap::default()));
         assert_eq!(
@@ -1228,7 +1271,8 @@ handy_new = "on"
         // Nothing left of this one: an empty table would unbind every key of the other computer.
         config.set_keymap("mednafen_lynx@lynx", KeyMap::new(vec![ctrl]));
         let got = export(&catalog(), &config, "lynx").unwrap();
-        assert_eq!(got.left_out, ["ControlLeft", "ControlLeft"]);
+        let wanted = ["handy", "mednafen_lynx"].map(|c| left(LeftOutKind::Key, c, "ControlLeft"));
+        assert_eq!(got.left_out, wanted);
         let cores = parse(got.text.as_bytes()).unwrap().cores;
         assert_eq!(cores.len(), 1);
         assert_eq!(cores["handy"].keys, Some(KeyMap::new(vec![x])));
