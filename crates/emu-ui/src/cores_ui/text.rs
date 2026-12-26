@@ -839,7 +839,6 @@ pub const ADD_DISC_ONLY: Tr = Tr::new(
     "Discs only: planned for 8.4",
 );
 pub const ADD_ARCADE: Tr = Tr::new("Arcade : prévu en 8.5", "Arcade: planned for 8.5");
-pub const MACHINE_SUPPORTED: Tr = Tr::new("déjà pris en charge", "already supported");
 pub const MACHINE_ADDED: Tr = Tr::new("déjà ajouté", "already added");
 pub const MACHINE_DISC: Tr = Tr::new("disques : prévu en 8.4", "discs: planned for 8.4");
 pub const MACHINE_ARCADE: Tr = Tr::new("arcade : prévu en 8.5", "arcade: planned for 8.5");

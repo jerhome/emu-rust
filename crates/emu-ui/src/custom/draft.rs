@@ -16,8 +16,6 @@ use super::{Addability, addability_with};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MachineState {
     Available,
-    /// An official system already has this machine: not offered.
-    AlreadySupported,
     /// A definition already exists.
     AlreadyAdded,
     /// A disc machine: « prévu en 8.4 ».
@@ -44,7 +42,7 @@ pub(crate) struct AddRow {
     pub license: Option<String>,
 }
 
-/// The machines of `info`, in the order of the `.info`.
+/// The machines of `info` that no official system plays, in the order of the `.info`.
 fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
     if info.databases.is_empty() {
         let raw = info.system_name.as_deref().unwrap_or(&info.display_name);
@@ -73,10 +71,10 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
     };
     info.databases
         .iter()
+        // A machine an official system plays is not offered at all.
+        .filter(|database| !has_database(database, false))
         .map(|database| {
-            let state = if has_database(database, false) {
-                MachineState::AlreadySupported
-            } else if has_database(database, true) {
+            let state = if has_database(database, true) {
                 MachineState::AlreadyAdded
             } else {
                 match known_tier(database) {
@@ -102,8 +100,8 @@ fn is_emulator(info: &CoreInfo) -> bool {
 
 /// The rows of the « add » view. `downloadable` tells whether the buildbot offers the core on this platform (or it
 /// is installed). Default view: emulators that are not experimental; `show_all`: every core that `addability`
-/// accepts, and for a non-emulator nothing greyed. A core whose machines are all already supported is left out.
-/// `search` matches the core, the system name and the machines, ignoring case.
+/// accepts, and for a non-emulator nothing greyed. A core with no machine left to show is left out.
+/// `search` matches the core, the shown machines and, when none is hidden, the system name, ignoring case.
 pub(crate) fn add_rows(
     infos: &BTreeMap<CoreId, CoreInfo>,
     downloadable: &dyn Fn(&CoreId) -> bool,
@@ -130,18 +128,15 @@ pub(crate) fn add_rows(
                 return None;
             }
             let machines = machines_of(info, catalog);
-            if machines
-                .iter()
-                .all(|m| m.state == MachineState::AlreadySupported)
-            {
+            if machines.is_empty() {
                 return None;
             }
             let matches = needle.is_empty() || {
-                let mut texts = vec![
-                    info.display_name.as_str(),
-                    info.id.as_str(),
-                    info.system_name.as_deref().unwrap_or_default(),
-                ];
+                let mut texts = vec![info.display_name.as_str(), info.id.as_str()];
+                // The system name may name a hidden machine: searched only when none is.
+                if machines.len() >= info.databases.len() {
+                    texts.extend(info.system_name.as_deref());
+                }
                 texts.extend(machines.iter().map(|m| m.name.as_str()));
                 texts.iter().any(|t| t.to_lowercase().contains(&needle))
             };
@@ -283,6 +278,52 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].core.as_str(), "stella_like");
         assert_eq!(rows[0].machines[0].state, MachineState::Available);
+    }
+
+    #[test]
+    fn a_supported_machine_is_hidden_and_the_others_of_its_core_stay() {
+        let rows = rows_of(
+            vec![info(
+                "snes9x_like",
+                &["sfc"],
+                &[
+                    "Nintendo - Super Nintendo Entertainment System",
+                    "Nintendo - Sufami Turbo",
+                    "Nintendo - Satellaview",
+                ],
+            )],
+            false,
+            "",
+        );
+        let names: Vec<&str> = rows[0].machines.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Nintendo - Sufami Turbo", "Nintendo - Satellaview"]);
+    }
+
+    #[test]
+    fn search_ignores_a_hidden_machine_and_the_system_name_that_goes_with_it() {
+        let mut mixed = info(
+            "snes9x_like",
+            &["sfc"],
+            &[
+                "Nintendo - Super Nintendo Entertainment System",
+                "Nintendo - Sufami Turbo",
+            ],
+        );
+        mixed.display_name = "Nintendo - SNES (Snes9x)".to_owned();
+        mixed.system_name = Some("Super Nintendo Entertainment System".to_owned());
+        let mut whole = info("other_core", &["xyz"], &["Other - Thing"]);
+        whole.system_name = Some("Gadget Deluxe".to_owned());
+        let list = vec![mixed, whole];
+        let ids = |search: &str| -> Vec<String> {
+            rows_of(list.clone(), false, search)
+                .iter()
+                .map(|r| r.core.to_string())
+                .collect()
+        };
+        assert!(ids("Super Nintendo").is_empty());
+        assert_eq!(ids("sufami"), ["snes9x_like"]);
+        assert_eq!(ids("SNES"), ["snes9x_like"]);
+        assert_eq!(ids("gadget"), ["other_core"]);
     }
 
     #[test]
