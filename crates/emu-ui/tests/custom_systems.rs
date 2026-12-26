@@ -732,3 +732,60 @@ fn the_database_of_a_name_changed_during_the_search_is_not_taken() {
     assert!(status.contains("« System zzdisc »"), "{status}");
     assert!(status.contains("changé"), "{status}");
 }
+
+#[test]
+fn an_answer_without_any_game_leaves_the_database_already_there() {
+    let _guard = lock();
+    let root = root();
+    let rt = mock_runtime();
+    let good = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200).set_body_string(PCECD_DAT),
+    );
+    let mut h = add_and_settle(&root, &format!("{}/", good.uri()), vec![disc_draft()], &[]);
+    let files = |dir: &std::path::Path| {
+        let mut found = Vec::new();
+        let mut folders = vec![dir.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for path in std::fs::read_dir(folder)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+            {
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    found.push((path, text));
+                }
+            }
+        }
+        found
+    };
+    let before = files(&root.dirs.database);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].1, PCECD_DAT);
+    let bad = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200).set_body_string("<html>Sign in</html>"),
+    );
+    h.set_dat_source(&format!("{}/", bad.uri()));
+    h.search_database("pcenginecd");
+    h.wait_dat_work(WAIT);
+    assert_eq!(asked(&rt, &bad).len(), 1);
+    assert_eq!(files(&root.dirs.database), before);
+}
+
+#[test]
+fn a_search_that_stops_without_a_result_says_so() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(&root);
+    h.start_dying_search("System pcenginecd");
+    h.wait_dat_work(WAIT);
+    let status = h.status().unwrap_or_default();
+    assert!(
+        status.contains("« System pcenginecd » n'a pas pu être cherchée"),
+        "{status}"
+    );
+}

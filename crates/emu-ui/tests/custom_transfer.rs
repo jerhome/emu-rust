@@ -1381,3 +1381,108 @@ fn a_machine_that_would_have_too_many_cores_is_refused() {
     let mut h = harness(&root, Config::default());
     refused(&root, &mut h, &text, "ou de cores");
 }
+
+#[test]
+fn a_replaced_machine_whose_own_core_is_missing_says_that_the_saves_will_not_be_found() {
+    let _guard = lock();
+    let text = exported(&draft("zzfic", FIC, &["fic"], &["zz_b"]), Config::default());
+    let Some(bot) = buildbot(&["zz_a", "zz_b"], 200, false) else {
+        return;
+    };
+    let root = root();
+    assert!(install(&root, "zz_b"));
+    add(&root, &draft("zzfic", FIC, &["fic"], &["zz_a"]));
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    h.set_buildbot(&bot.server.uri());
+    let before = snapshot(&root.dirs.root);
+    let warning = "Sinon, ses jeux démarreront avec zz_b, sans retrouver leurs sauvegardes tant que zz_a n'est pas \
+                   réinstallé.";
+    import(&mut h, FILE);
+    h.click("Remplacer");
+    h.wait_text("Installer et importer");
+    assert!(drawn(&h).contains(warning), "{}", drawn(&h));
+    assert_eq!(h.focused().as_deref(), Some("Annuler"));
+    h.key(egui::Key::Enter);
+    assert_eq!(h.dialog(), DialogKind::None);
+    assert_eq!(snapshot(&root.dirs.root), before);
+
+    // Only the core that has the saves is installed.
+    import(&mut h, FILE);
+    h.click("Remplacer");
+    h.click("Installer et importer");
+    h.wait_text("Système ajouté");
+    assert_eq!(bot.cores_asked(), ["zz_a"]);
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert_eq!(catalog.custom("zzfic").unwrap().cores, ["zz_a", "zz_b"]);
+}
+
+#[test]
+fn a_core_in_place_that_does_not_exist_here_is_not_offered() {
+    let _guard = lock();
+    let text = exported(&draft("zzfic", FIC, &["fic"], &["zz_b"]), Config::default());
+    for installed in [true, false] {
+        let Some(bot) = buildbot(&["zz_b"], 200, false) else {
+            return;
+        };
+        let root = root();
+        if installed {
+            install(&root, "zz_b");
+        }
+        add(&root, &draft("zzfic", FIC, &["fic"], &["zz_a"]));
+        offer(&root, FILE, &text);
+        let mut h = harness(&root, Config::default());
+        h.set_buildbot(&bot.server.uri());
+        import(&mut h, FILE);
+        h.click("Remplacer");
+        // The list of cores was never read here: this is where it is.
+        h.click("Installer et importer");
+        h.wait_text("Aucun core en place n'existe pour ce système");
+        assert!(!drawn(&h).contains("Installer et importer"));
+        h.click("Annuler");
+        // Known from now on.
+        import(&mut h, FILE);
+        h.click("Remplacer");
+        h.wait_text("Aucun core en place n'existe pour ce système");
+        let shown = drawn(&h);
+        assert!(!shown.contains("Installer et importer"), "{shown}");
+        let warning = if installed {
+            "ses jeux démarreront avec zz_b, sans retrouver leurs sauvegardes"
+        } else {
+            "ses jeux démarreront avec zz_b une fois installé, sans retrouver leurs sauvegardes"
+        };
+        assert!(shown.contains(warning), "{shown}");
+        assert_eq!(h.focused().as_deref(), Some("Annuler"));
+        h.click("Importer sans installer");
+        h.wait_text("Système ajouté");
+        assert!(bot.cores_asked().is_empty());
+    }
+}
+
+#[test]
+fn a_replaced_machine_keeps_what_the_file_does_not_say() {
+    let _guard = lock();
+    let mut theirs = draft("zzfic", FIC, &["fic"], &["fic_core"]);
+    theirs.database = None;
+    theirs.ignored_firmware = vec!["theirs.rom".into()];
+    let text = exported(&theirs, Config::default());
+    let root = root();
+    if !install(&root, "fic_core") {
+        return;
+    }
+    let mut mine = fic();
+    mine.screenscraper = Some(12);
+    mine.igdb = Some(34);
+    mine.ignored_firmware = vec!["mine.rom".into()];
+    add(&root, &mine);
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    import(&mut h, FILE);
+    h.click("Remplacer");
+    h.wait_text("Système ajouté");
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    let got = CustomSystemDraft::from_custom(&catalog, "zzfic").unwrap();
+    assert_eq!(got.database.as_deref(), Some(FIC));
+    assert_eq!((got.screenscraper, got.igdb), (Some(12), Some(34)));
+    assert_eq!(got.ignored_firmware, ["mine.rom", "theirs.rom"]);
+}

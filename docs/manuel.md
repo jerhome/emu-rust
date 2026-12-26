@@ -195,7 +195,9 @@ Dans **Réglages > Systèmes non testés**, vous pouvez passer une machine ajout
 - Si vous avez réglé autrement ses touches ou les options d'un de ses cores : **Garder les miens** ou
   **Prendre ceux du fichier**. Les options d'un core valent aussi pour les autres machines qui l'utilisent.
 - Si aucun core de la machine n'est installé : **Installer et importer**, **Importer sans installer** ou **Annuler**,
-  avec une nouvelle acceptation du « contenu non vérifié » si emu-rust n'a pas examiné ce core.
+  avec une nouvelle acceptation du « contenu non vérifié » si emu-rust n'a pas examiné ce core. Pour une machine
+  remplacée, seuls ses cores déjà en place comptent : avec un autre core, ses jeux démarrent sans leurs sauvegardes tant
+  que l'ancien n'est pas réinstallé. **Installer et importer** n'est pas proposé si aucun n'existe pour votre système.
 - Un fichier abîmé ou avec une valeur inconnue est refusé en entier. Il est aussi refusé si la machine est prise en
   charge par emu-rust, ou si elle fait double emploi avec une autre machine ajoutée.
 

@@ -290,13 +290,22 @@ pub(crate) fn search_dats_from(
         }
         let dest = dat_file(dest_dir, source, &emu_library::dat_file_stem(database));
         let url = dat_url(&source_base(base_url, source), database);
-        match download_dat(client, &url, &dest, None) {
+        // Checked beside the file already there, which only a DAT with games replaces.
+        let mut name = dest.file_name().unwrap_or_default().to_owned();
+        name.push(".new");
+        let fresh = dest.with_file_name(name);
+        match download_dat(client, &url, &fresh, None) {
             Ok(DatDownload::Updated { etag, .. }) => {
-                let games = load_dat_file(&dest).map(|dat| dat.entries.len());
-                if !matches!(games, Ok(1..)) {
-                    // Such as the sign-in page of a network: not kept for a later import.
-                    let _ = std::fs::remove_file(&dest);
-                    return Err("the answer is not a DAT with games".to_owned());
+                let games = load_dat_file(&fresh).map(|dat| dat.entries.len());
+                let kept = if matches!(games, Ok(1..)) {
+                    std::fs::rename(&fresh, &dest).map_err(|e| e.to_string())
+                } else {
+                    // Such as the sign-in page of a network.
+                    Err("the answer is not a DAT with games".to_owned())
+                };
+                if let Err(why) = kept {
+                    let _ = std::fs::remove_file(&fresh);
+                    return Err(why);
                 }
                 found.push((source, etag));
             }

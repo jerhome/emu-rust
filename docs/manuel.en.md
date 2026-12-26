@@ -190,7 +190,9 @@ In **Settings > Custom systems**, you can move a machine you added from one comp
 - If you have set its keys or the options of one of its cores differently: **Keep mine** or
   **Use those of the file**. The options of a core also apply to the other machines that use it.
 - If no core of the machine is installed: **Install and import**, **Import without installing** or **Cancel**, with a
-  new acceptance of the "unverified content" if emu-rust has not examined that core.
+  new acceptance of the "unverified content" if emu-rust has not examined that core. For a machine you replace, only
+  the cores it already had count: with another core, its games start without their saves until the old one is installed
+  again. **Install and import** is not offered if none of them exists for your system.
 - A damaged file, or one with an unknown value, is rejected as a whole. It is also rejected if emu-rust supports the
   machine, or if it duplicates another machine you added.
 

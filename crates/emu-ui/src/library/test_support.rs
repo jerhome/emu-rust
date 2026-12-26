@@ -492,6 +492,11 @@ impl LibraryHarness {
         self.frame();
     }
 
+    /// The search of the database of the machine `name`, whose task dies.
+    pub fn start_dying_search(&mut self, name: &str) {
+        self.ui.start_dying_search(name);
+    }
+
     /// An installation given up has not ended yet.
     pub fn install_ending(&self) -> bool {
         self.ui.install_ending()

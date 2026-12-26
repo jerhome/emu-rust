@@ -331,12 +331,12 @@ pub(super) struct State {
     after: Vec<AfterPublish>,
     pub(super) edit: Option<Edit>,
     /// The databases of the CD machines just added, searched without being asked: one search per addition, read in
-    /// that order.
-    searches: Vec<Job<Vec<Searched>>>,
+    /// that order. The names of the machines come with it: a task that dies gives nothing back.
+    searches: Vec<(Vec<String>, Job<Vec<Searched>>)>,
     /// What they did not find, said once all are over: the scans and the imports in between have lines of their own.
     search_failures: Vec<Message>,
     /// Installations of an import the user gave up, until they end.
-    ending_installs: Vec<Job<Result<CoreId, Message>>>,
+    ending_installs: Vec<Job<InstallResult>>,
     /// Tests: the export and the import choose in the built-in browser, opened here.
     pub(super) browse_from: Option<PathBuf>,
 }
@@ -544,30 +544,37 @@ impl LibraryUi {
         let dest = self.dirs.database.clone();
         let base = self.dat_base_url.clone();
         let http = self.dat_http.clone();
-        self.custom_systems.searches.push(Job::spawn(
-            "dat-search-added",
-            notify(ctx),
-            move |_, cancel| {
-                let client = emu_assets::http::HttpClient::new(http).map_err(|e| e.to_string());
-                machines
-                    .into_iter()
-                    .map(|(id, name, database)| {
-                        let result = client.as_ref().map_err(Clone::clone).and_then(|client| {
-                            let sources = search_sources(true);
-                            search_dats_from(client, &base, &dest, &database, sources, &|| {
-                                cancel.is_cancelled()
-                            })
-                        });
-                        Searched {
-                            id,
-                            name,
-                            database,
-                            result,
-                        }
-                    })
-                    .collect()
-            },
-        ));
+        let names = machines.iter().map(|(_, name, _)| name.clone()).collect();
+        let job = Job::spawn("dat-search-added", notify(ctx), move |_, cancel| {
+            let client = emu_assets::http::HttpClient::new(http).map_err(|e| e.to_string());
+            machines
+                .into_iter()
+                .map(|(id, name, database)| {
+                    let result = client.as_ref().map_err(Clone::clone).and_then(|client| {
+                        let sources = search_sources(true);
+                        search_dats_from(client, &base, &dest, &database, sources, &|| {
+                            cancel.is_cancelled()
+                        })
+                    });
+                    Searched {
+                        id,
+                        name,
+                        database,
+                        result,
+                    }
+                })
+                .collect()
+        });
+        self.custom_systems.searches.push((names, job));
+    }
+
+    /// For the tests: a search whose task ends without a result.
+    pub(super) fn start_dying_search(&mut self, name: &str) {
+        let job = Job::spawn("dying", std::sync::Arc::new(|| {}), |_, _| {
+            std::panic::resume_unwind(Box::new(()))
+        });
+        let names = vec![name.to_owned()];
+        self.custom_systems.searches.push((names, job));
     }
 
     /// The result of the oldest [`Self::start_added_search`]. It waits for the end of the scan of the addition, whose
@@ -580,7 +587,7 @@ impl LibraryUi {
         {
             return;
         }
-        let Some(job) = self.custom_systems.searches.first_mut() else {
+        let Some((_, job)) = self.custom_systems.searches.first_mut() else {
             let failures = std::mem::take(&mut self.custom_systems.search_failures);
             if !failures.is_empty() {
                 let all = |l| {
@@ -598,7 +605,14 @@ impl LibraryUi {
         if done.is_none() && !job.is_finished() {
             return;
         }
-        self.custom_systems.searches.remove(0);
+        let (names, _) = self.custom_systems.searches.remove(0);
+        if done.is_none() {
+            for name in &names {
+                self.custom_systems.search_failures.push(Message::new(|l| {
+                    text::added_database_failed(l, name, text::TASK_INTERRUPTED.get(l))
+                }));
+            }
+        }
         let mut found = Vec::new();
         for searched in done.unwrap_or_default() {
             let Searched {
@@ -1698,11 +1712,10 @@ pub(super) enum Transfer {
     AskReplace(Import, String),
     /// By core with other options: the other machines that use it.
     AskSettings(Import, Vec<(String, String)>),
-    /// No core of the machine is installed; why the last installation did not work.
-    AskCore(Import, Option<Message>),
+    AskCore(Import, CoreQuestion),
     Installing(
         Import,
-        Job<Result<CoreId, Message>>,
+        Job<InstallResult>,
         Option<emu_assets::http::Progress>,
     ),
     Failed(Tr, Message),
@@ -1718,13 +1731,31 @@ pub(super) enum Purpose {
     Import,
 }
 
+/// `Err(None)`: none of the cores exists for this system.
+type InstallResult = Result<CoreId, Option<Message>>;
+
+/// None of [`Import::cores`] is installed.
+pub(super) struct CoreQuestion {
+    /// One of them may exist for this system.
+    can_install: bool,
+    /// Cores the file adds to a machine already there: the installed ones, else all of them. The saves of its games
+    /// are not theirs.
+    others: Vec<String>,
+    others_installed: bool,
+    /// Why the last installation did not work.
+    why: Option<Message>,
+}
+
 /// A file being imported, and what the user answered so far.
 pub(super) struct Import {
     file: MachineFile,
     /// The machine was already there.
     replace: bool,
     keep: Keep,
-    /// Cores of the definition emu-rust has not examined.
+    /// One of these is enough, and one of these is installed: those of the machine already there, which have its
+    /// saves, else those of the file.
+    cores: Vec<String>,
+    /// Those of them emu-rust has not examined.
     unverified: Vec<String>,
     /// The one of them just installed: the user agreed.
     accepted: Option<CoreId>,
@@ -1828,10 +1859,12 @@ fn install_first(
     cores: &[CoreId],
     progress: &mut dyn FnMut(emu_assets::http::Progress),
     cancel: &emu_assets::http::CancelToken,
-) -> Result<CoreId, Message> {
+) -> InstallResult {
     let failed = |e: &CoreError| {
         let why = cores_ui::text::error(e);
-        Message::new(|l| transfer_text::install_failed(l, why.shown(l)))
+        Some(Message::new(|l| {
+            transfer_text::install_failed(l, why.shown(l))
+        }))
     };
     let first = || {
         let known = manager.catalog()?.cores;
@@ -1842,7 +1875,7 @@ fn install_first(
         // Unknown list, or older than the core.
         None => {
             manager.refresh(progress, cancel).map_err(|e| failed(&e))?;
-            first().ok_or(transfer_text::NO_CORE_HERE)?
+            first().ok_or(None)?
         }
     };
     manager
@@ -1976,8 +2009,8 @@ impl LibraryUi {
     }
 
     /// The machines as they are now, and the definition to write among them: the one of the file, with what
-    /// the machine it replaces has more: extensions (the scan would remove the games of one that goes away), cores and
-    /// databases.
+    /// the machine it replaces has more: extensions (the scan would remove the games of one that goes away), cores,
+    /// databases, and what the file does not say.
     fn import_catalog(
         &mut self,
         draft: &CustomSystemDraft,
@@ -2033,6 +2066,15 @@ impl LibraryUi {
                 draft.extensions.push(extension);
             }
         }
+        draft.database = draft.database.or(mine.database);
+        draft.screenscraper = draft.screenscraper.or(mine.screenscraper);
+        draft.igdb = draft.igdb.or(mine.igdb);
+        let theirs = std::mem::replace(&mut draft.ignored_firmware, mine.ignored_firmware);
+        draft.ignored_firmware.extend(theirs);
+        let mut seen = BTreeSet::new();
+        draft
+            .ignored_firmware
+            .retain(|file| seen.insert(file.clone()));
         // First and in their order: the saves are in the folder of the core, the titles come from the first database.
         let theirs = std::mem::replace(&mut draft.cores, mine.cores);
         draft.cores.extend(theirs);
@@ -2067,9 +2109,12 @@ impl LibraryUi {
         let name = catalog.system(&file.draft.id).map(|s| s.name.clone());
         let builtin = emu_assets::cores::CorePreferences::builtin();
         let examined = |core: &str| CoreId::new(core).is_some_and(|c| builtin.is_examined(&c));
-        let cores = file.draft.cores.iter();
+        let cores = catalog
+            .custom(&file.draft.id)
+            .map_or_else(|| file.draft.cores.clone(), |mine| mine.cores.clone());
         let import = Import {
-            unverified: cores.filter(|c| !examined(c)).cloned().collect(),
+            unverified: cores.iter().filter(|c| !examined(c)).cloned().collect(),
+            cores,
             replace: there,
             file,
             keep: Keep::Mine,
@@ -2150,37 +2195,55 @@ impl LibraryUi {
         self.open_transfer(Transfer::AskSettings(import, shared));
     }
 
-    /// One core of the definition is enough.
     fn ask_core(&mut self, import: Import) {
-        let installed = self
-            .cores
-            .manager()
-            .map(|m| m.installed())
-            .unwrap_or_default();
-        let cores = &import.file.draft.cores;
-        if installed
-            .iter()
-            .any(|i| cores.iter().any(|c| c == i.id.as_str()))
-        {
-            self.finish_import(import);
-        } else {
-            self.open_transfer(Transfer::AskCore(import, None));
+        let installed = self.installed_cores();
+        if import.cores.iter().any(|c| installed.contains(c)) {
+            return self.finish_import(import);
         }
+        // An unknown list is read by the installation.
+        let known = self.cores.manager().map(|m| m.catalog());
+        let can_install = known.is_some_and(|catalog| {
+            catalog.is_none_or(|known| {
+                !import.replace
+                    || import
+                        .cores
+                        .iter()
+                        .filter_map(|c| CoreId::new(c))
+                        .any(|c| known.cores.contains_key(&c))
+            })
+        });
+        self.open_core_question(import, can_install, None);
+    }
+
+    fn installed_cores(&self) -> BTreeSet<String> {
+        let installed = self.cores.manager().map(|m| m.installed());
+        let installed = installed.unwrap_or_default().into_iter();
+        installed.map(|core| core.id.to_string()).collect()
+    }
+
+    fn open_core_question(&mut self, import: Import, can_install: bool, why: Option<Message>) {
+        let installed = self.installed_cores();
+        let mut others = import.file.draft.cores.clone();
+        others.retain(|core| !import.cores.contains(core));
+        let others_installed = others.iter().any(|core| installed.contains(core));
+        if others_installed {
+            others.retain(|core| installed.contains(core));
+        }
+        let question = CoreQuestion {
+            can_install,
+            others,
+            others_installed,
+            why,
+        };
+        self.open_transfer(Transfer::AskCore(import, question));
     }
 
     /// Installs the first core of the list that exists for this system; the machine is written after it.
     fn install_then_import(&mut self, import: Import, ctx: &egui::Context) {
         let Some(manager) = self.cores.manager().cloned() else {
-            let why = transfer_text::NO_CORE_HERE.into();
-            return self.open_transfer(Transfer::AskCore(import, Some(why)));
+            return self.open_core_question(import, false, None);
         };
-        let cores: Vec<CoreId> = import
-            .file
-            .draft
-            .cores
-            .iter()
-            .filter_map(|c| CoreId::new(c))
-            .collect();
+        let cores: Vec<CoreId> = import.cores.iter().filter_map(|c| CoreId::new(c)).collect();
         let job = Job::spawn(
             "machine-core-install",
             notify(ctx),
@@ -2189,7 +2252,7 @@ impl LibraryUi {
         self.open_transfer(Transfer::Installing(import, job, None));
     }
 
-    fn core_installed(&mut self, mut import: Import, result: Result<CoreId, Message>) {
+    fn core_installed(&mut self, mut import: Import, result: InstallResult) {
         self.cores.mark_dirty();
         match result {
             Ok(core) => {
@@ -2197,10 +2260,11 @@ impl LibraryUi {
                 import.accepted = unverified.then_some(core);
                 self.finish_import(import);
             }
-            Err(why) => {
+            Err(None) => self.open_core_question(import, false, None),
+            Err(Some(why)) => {
                 let why = self.for_user(&why);
                 tracing::warn!("import: {}", why.log());
-                self.open_transfer(Transfer::AskCore(import, Some(why)));
+                self.open_core_question(import, true, Some(why));
             }
         }
     }
@@ -2361,7 +2425,7 @@ impl LibraryUi {
                     }
                 }
                 if result.is_none() && job.is_finished() {
-                    result = Some(Err(transfer_text::INTERRUPTED.into()));
+                    result = Some(Err(Some(transfer_text::INTERRUPTED.into())));
                 }
                 let Some(result) = result else {
                     return Some(step);
@@ -2474,16 +2538,39 @@ fn draw_transfer(ctx: &egui::Context, step: &mut Transfer, focus: bool) -> Optio
                 safe = Some((transfer_text::KEEP_MINE, TransferPick::Yes));
                 answers.push((transfer_text::USE_FILE, TransferPick::TakeFile));
             }
-            Transfer::AskCore(import, why) => {
-                let cores = &import.file.draft.cores;
-                ui.label(transfer_text::core_body(l, cores));
-                if !import.unverified.is_empty() {
+            Transfer::AskCore(import, question) => {
+                let can_install = question.can_install;
+                ui.label(if import.replace {
+                    transfer_text::core_in_place(l, &import.cores)
+                } else {
+                    transfer_text::core_missing(l, &import.cores)
+                });
+                ui.label(match (can_install, import.replace) {
+                    (true, _) => transfer_text::CORE_DOWNLOAD.get(l),
+                    (false, true) => transfer_text::NO_CORE_IN_PLACE.get(l),
+                    (false, false) => transfer_text::NO_CORE_HERE.get(l),
+                });
+                if can_install && !import.unverified.is_empty() {
                     ui.label(transfer_text::unverified(l, &import.unverified));
                 }
-                if let Some(why) = why {
+                if question.others.is_empty() {
+                    ui.label(transfer_text::WITHOUT_ANY_CORE.get(l));
+                } else {
+                    let line = transfer_text::other_core(
+                        l,
+                        can_install,
+                        &question.others,
+                        question.others_installed,
+                        &import.cores,
+                    );
+                    ui.colored_label(super::WARNING, line);
+                }
+                if let Some(why) = &question.why {
                     crate::copyable::message(ui, super::ERROR, why.shown(l));
                 }
-                answers.push((transfer_text::INSTALL, TransferPick::Yes));
+                if can_install {
+                    answers.push((transfer_text::INSTALL, TransferPick::Yes));
+                }
                 answers.push((transfer_text::WITHOUT_CORE, TransferPick::WithoutCore));
             }
             Transfer::Installing(_, _, progress) => {

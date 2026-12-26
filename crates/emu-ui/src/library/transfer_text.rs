@@ -246,15 +246,62 @@ pub const NO_CORE_HERE: Tr = Tr::new(
     "Aucun core de cette machine n'existe pour ce système. Vous pouvez l'importer sans installer de core.",
     "No core of this machine exists for this system. You can import it without installing a core.",
 );
+pub const NO_CORE_IN_PLACE: Tr = Tr::new(
+    "Aucun core en place n'existe pour ce système.",
+    "No core already there exists for this system.",
+);
+pub const CORE_DOWNLOAD: Tr = Tr::new(
+    "Le premier qui existe pour ce système sera téléchargé.",
+    "The first one that exists for this system will be downloaded.",
+);
+pub const WITHOUT_ANY_CORE: Tr = Tr::new(
+    "Sans core, la machine est importée mais ses jeux ne peuvent pas être lancés.",
+    "Without a core, the machine is imported but its games cannot be started.",
+);
 
-pub fn core_body(l: Lang, cores: &[String]) -> String {
+pub fn core_missing(l: Lang, cores: &[String]) -> String {
     let cores = sanitize_core_line(&cores.join(", "));
     tr!(
         l,
-        "Aucun core de cette machine n'est installé. Le premier qui existe pour ce système sera téléchargé : {cores}. \
-         Sans core, la machine est importée mais ses jeux ne peuvent pas être lancés.",
-        "No core of this machine is installed. The first one that exists for this system will be downloaded: {cores}. \
-         Without a core, the machine is imported but its games cannot be started."
+        "Aucun core de cette machine n'est installé : {cores}.",
+        "No core of this machine is installed: {cores}."
+    )
+}
+
+/// For a machine that is replaced.
+pub fn core_in_place(l: Lang, cores: &[String]) -> String {
+    let cores = sanitize_core_line(&cores.join(", "));
+    tr!(
+        l,
+        "Aucun core en place de cette machine n'est installé : {cores}.",
+        "No core already there for this machine is installed: {cores}."
+    )
+}
+
+/// The saves are in the folder of a core: another one starts the games without them.
+pub fn other_core(
+    l: Lang,
+    can_install: bool,
+    others: &[String],
+    others_installed: bool,
+    mine: &[String],
+) -> String {
+    const OTHERWISE: Tr = Tr::new("Sinon", "Otherwise");
+    const GOING_ON: Tr = Tr::new("Si vous continuez", "If you go on");
+    const ONCE_INSTALLED: Tr = Tr::new(" une fois installé", " once it is installed");
+    let start = if can_install { OTHERWISE } else { GOING_ON }.get(l);
+    let once = if others_installed {
+        ""
+    } else {
+        ONCE_INSTALLED.get(l)
+    };
+    let others = sanitize_core_line(&others.join(", "));
+    let mine = sanitize_core_line(&mine.join(", "));
+    tr!(
+        l,
+        "{start}, ses jeux démarreront avec {others}{once}, sans retrouver leurs sauvegardes tant que {mine} n'est pas \
+         réinstallé.",
+        "{start}, its games will start with {others}{once}, without their saves until {mine} is installed again."
     )
 }
 
