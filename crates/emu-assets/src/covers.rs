@@ -343,7 +343,7 @@ impl Mirror {
 
     fn name(&self) -> &'static str {
         if self.raw {
-            "libretro (miroir GitHub)"
+            "libretro (GitHub mirror)"
         } else {
             "libretro (thumbnails.libretro.com)"
         }
@@ -388,7 +388,7 @@ impl Mirror {
             404 | 410 => Attempt::Absent,
             403 | 429 => {
                 tracing::warn!(
-                    "jaquettes : {} : HTTP {}, source arrêtée pour la session",
+                    "covers: {}: HTTP {}, source stopped for this session",
                     self.name(),
                     response.status
                 );
@@ -448,7 +448,7 @@ impl Mirror {
             );
         } else {
             tracing::warn!(
-                "jaquettes : {} : {} réponses 404 sans succès, source jugée en panne pour la session",
+                "covers: {}: {} 404 responses without a success, source judged broken for the session",
                 self.name(),
                 self.misses
             );
@@ -706,7 +706,7 @@ impl std::fmt::Debug for ScreenScraperCredentials {
 }
 
 fn set(empty: bool) -> &'static str {
-    if empty { "non défini" } else { "défini" }
+    if empty { "not set" } else { "set" }
 }
 
 /// API v2 `jeuInfos.php` by CRC32 / SHA1 / size / name and system id; one request at a time, stops for the
@@ -798,11 +798,11 @@ impl ScreenScraperSource {
                 retry_after: Some(retry_after.unwrap_or(SS_THREADS_PAUSE)),
             }),
             Err(e @ (AssetError::UrlRefused | AssetError::Unauthorized)) => {
-                tracing::debug!("ScreenScraper : média refusé ({e}), considéré absent");
+                tracing::debug!("ScreenScraper: media refused ({e}), treated as missing");
                 Ok(None)
             }
             Err(AssetError::Http { status }) if (400..500).contains(&status) => {
-                tracing::debug!("ScreenScraper : média en HTTP {status}, considéré absent");
+                tracing::debug!("ScreenScraper: media returned HTTP {status}, treated as missing");
                 Ok(None)
             }
             other => other,
@@ -877,7 +877,7 @@ impl CoverSource for ScreenScraperSource {
         }
         // serde_json messages may quote the body: not kept.
         let root: SsRoot = serde_json::from_slice(&response.body)
-            .map_err(|_| AssetError::InvalidResponse("JSON ScreenScraper illisible".into()))?;
+            .map_err(|_| AssetError::InvalidResponse("unreadable ScreenScraper JSON".into()))?;
         let medias: Vec<SsMedia> = root
             .response
             .and_then(|r| r.jeu)
@@ -897,10 +897,10 @@ impl CoverSource for ScreenScraperSource {
             return Ok(None);
         };
         let media_url = Url::parse(&media.url)
-            .map_err(|_| AssetError::InvalidResponse("URL de média invalide".into()))?;
+            .map_err(|_| AssetError::InvalidResponse("invalid media URL".into()))?;
         let allowed = Url::parse(&self.base_url).is_ok_and(|base| media_allowed(&base, &media_url));
         if !allowed {
-            tracing::warn!("ScreenScraper : média sur un hôte inattendu, ignoré");
+            tracing::warn!("ScreenScraper: media on an unexpected host, ignored");
             return Ok(None);
         }
         self.fetch_media(&media_url)
@@ -1071,12 +1071,12 @@ impl IgdbSource {
             status => return Err(AssetError::Http { status }),
         }
         let parsed: TwitchToken = serde_json::from_slice(&response_body)
-            .map_err(|_| AssetError::InvalidResponse("jeton Twitch illisible".into()))?;
+            .map_err(|_| AssetError::InvalidResponse("unreadable Twitch token".into()))?;
         let expires_in = parsed.expires_in;
         // Moved, not copied, into the `Secret`, which wipes it on drop.
         let token = Secret::new(parsed.access_token);
         if token.is_empty() {
-            return Err(AssetError::InvalidResponse("jeton Twitch vide".into()));
+            return Err(AssetError::InvalidResponse("empty Twitch token".into()));
         }
         let lifetime = Duration::from_secs(expires_in.unwrap_or(3600)).saturating_sub(TOKEN_MARGIN);
         let exposed = Zeroizing::new(token.expose().to_owned());
@@ -1106,8 +1106,9 @@ impl IgdbSource {
             })?;
             match response.status {
                 200 => {
-                    return serde_json::from_slice(&response.body)
-                        .map_err(|_| AssetError::InvalidResponse("réponse IGDB illisible".into()));
+                    return serde_json::from_slice(&response.body).map_err(|_| {
+                        AssetError::InvalidResponse("unreadable IGDB response".into())
+                    });
                 }
                 401 if !renewed => {
                     renewed = true;
@@ -1310,15 +1311,13 @@ impl CoverChain {
                 return Err(AssetError::Cancelled);
             }
             if deadline.is_some_and(|d| Instant::now() >= d) {
-                return Err(
-                    inconclusive.unwrap_or_else(|| AssetError::Network("délai dépassé".into()))
-                );
+                return Err(inconclusive.unwrap_or_else(|| AssetError::Network("timed out".into())));
             }
             let name = slot.source.kind().name();
             match slot.state {
                 SlotState::Off(Off::Refused) => continue,
                 SlotState::Off(Off::Network) => {
-                    inconclusive.get_or_insert(AssetError::Network("hors ligne".into()));
+                    inconclusive.get_or_insert(AssetError::Network("offline".into()));
                     continue;
                 }
                 SlotState::Off(Off::Broken) => {
@@ -1355,11 +1354,11 @@ impl CoverChain {
                     inconclusive.get_or_insert(AssetError::Inconclusive);
                 }
                 Err(e @ (AssetError::Unauthorized | AssetError::UrlRefused)) => {
-                    tracing::warn!("jaquettes : source {name} désactivée : {e}");
+                    tracing::warn!("covers: source {name} disabled: {e}");
                     slot.state = SlotState::Off(Off::Refused);
                 }
                 Err(AssetError::SourceBroken) => {
-                    tracing::warn!("jaquettes : source {name} en panne, sautée pour la session");
+                    tracing::warn!("covers: source {name} broken, skipped for this session");
                     slot.state = SlotState::Off(Off::Broken);
                     inconclusive = Some(AssetError::SourceBroken);
                 }
@@ -1368,14 +1367,14 @@ impl CoverChain {
                         Some(delay) => {
                             let delay = delay.min(MAX_SUSPEND);
                             tracing::info!(
-                                "jaquettes : source {name} en pause {}",
+                                "covers: source {name} paused for {} s",
                                 delay.as_secs()
                             );
                             slot.state = SlotState::Suspended(Instant::now() + delay);
                         }
                         None => {
                             tracing::warn!(
-                                "jaquettes : quota {name} atteint, source coupée pour la session"
+                                "covers: {name} quota reached, source turned off for this session"
                             );
                             slot.state = SlotState::Off(Off::Quota);
                         }
@@ -1384,10 +1383,10 @@ impl CoverChain {
                 }
                 Err(e) if e.is_transient() || matches!(e, AssetError::Io { .. }) => {
                     slot.network_errors += 1;
-                    tracing::debug!("jaquettes : {name} : {e}");
+                    tracing::debug!("covers: {name}: {e}");
                     if slot.network_errors >= MAX_NETWORK_ERRORS {
                         tracing::warn!(
-                            "jaquettes : source {name} injoignable, suspendue pour la session"
+                            "covers: source {name} unreachable, suspended for this session"
                         );
                         slot.state = SlotState::Off(Off::Network);
                     }
@@ -1395,18 +1394,18 @@ impl CoverChain {
                 }
                 // Redirections are never followed: they prove nothing about the cover.
                 Err(e @ AssetError::Http { status: 300..=399 }) => {
-                    tracing::warn!("jaquettes : {name} : {e} (redirection ignorée)");
+                    tracing::warn!("covers: {name}: {e} (redirect ignored)");
                     inconclusive = Some(e);
                 }
                 Err(e) => {
-                    tracing::warn!("jaquettes : {name} : {e} (considérée absente)");
+                    tracing::warn!("covers: {name}: {e} (treated as missing)");
                     slot.network_errors = 0;
                     consulted = true;
                 }
             }
         }
         if self.offline() {
-            return Err(AssetError::Network("hors ligne".into()));
+            return Err(AssetError::Network("offline".into()));
         }
         match inconclusive {
             Some(e) => Err(e),
@@ -1508,7 +1507,7 @@ impl CoverCache {
         if found.bytes.len() as u64 > MAX_COVER_BYTES
             || sniff_format(&found.bytes) != Some(found.format)
         {
-            return Err(AssetError::InvalidImage("contenu incohérent".into()));
+            return Err(AssetError::InvalidImage("inconsistent content".into()));
         }
         let file = format!("{key}.{}", found.format.extension());
         let dest = dir.join(&file);
@@ -1639,7 +1638,7 @@ impl CoverCache {
                 .is_ok_and(|age| age > STALE_TEMPORARY)
                 && let Err(e) = std::fs::remove_file(&path)
             {
-                tracing::warn!("cache de jaquettes : {} : {e}", path.display());
+                tracing::warn!("cover cache: {}: {e}", path.display());
             }
         }
         let mut total: u64 = files.iter().map(|f| f.1).sum();
@@ -1654,7 +1653,7 @@ impl CoverCache {
             }
             match std::fs::remove_file(&path) {
                 Ok(()) => total -= size,
-                Err(e) => tracing::warn!("cache de jaquettes : {} : {e}", path.display()),
+                Err(e) => tracing::warn!("cover cache: {}: {e}", path.display()),
             }
         }
         total

@@ -6,12 +6,12 @@ use std::io::{Cursor, Write};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use emu_assets::AssetError;
 use emu_assets::bios::{
     ArchiveFormat, BiosArchive, BiosError, BiosVariant, FreeBios, FreeBiosKind, FreeBiosManager,
     FreeBiosState, MANIFEST_FILE_NAME, ReplacePolicy,
 };
 use emu_assets::http::{CancelToken, HttpClient, HttpConfig};
+use emu_assets::{AssetError, LocalizedText};
 use md5::Md5;
 use sha2::{Digest, Sha256};
 use wiremock::matchers::{method, path};
@@ -91,7 +91,10 @@ fn fixture_zip() -> Vec<u8> {
 fn variant(id: &str, entry: &str, image: &[u8], language: &str) -> BiosVariant {
     BiosVariant {
         id: id.into(),
-        label: format!("EmuTOS 192 Ko — {language}"),
+        label: LocalizedText::new(
+            format!("EmuTOS 192 Ko — {language}"),
+            format!("EmuTOS 192 KB — {language}"),
+        ),
         language: Some(language.into()),
         archive: "emutos-192k-1.4.zip".into(),
         entry: entry.into(),
@@ -188,7 +191,14 @@ fn install_writes_the_image_and_the_manifest() {
     assert_eq!(installed.len(), 1);
     assert_eq!(installed[0].0, "tos.img");
     assert_eq!(installed[0].1, md5);
-    assert!(installed[0].2.contains("1.4"));
+    // In both languages: the label comes from the catalogue, not from the single text of the manifest.
+    assert_eq!(
+        installed[0].2,
+        LocalizedText::new(
+            "EmuTOS 192 Ko — français (ST/STE), version 1.4",
+            "EmuTOS 192 KB — French (ST/STE), version 1.4"
+        )
+    );
     let manifest = fs::read_to_string(system.join(MANIFEST_FILE_NAME)).unwrap();
     assert!(manifest.contains("variant = \"192fr\""));
     assert!(!manifest.contains("127.0.0.1"));
@@ -585,7 +595,7 @@ fn soundfont(url: &str, pinned: &[u8]) -> FreeBios {
         }],
         variants: vec![BiosVariant {
             id: "sf2".into(),
-            label: "GeneralUser GS".into(),
+            label: LocalizedText::same("GeneralUser GS"),
             language: None,
             archive: "GeneralUser-GS.sf2".into(),
             entry: String::new(),
@@ -713,7 +723,7 @@ fn soundfont_sized_file_declared_as_a_bios_is_refused_before_any_request() {
     assert!(matches!(err, BiosError::InvalidCatalogue(_)), "{err}");
     assert_eq!(
         manager.state(&as_bios),
-        FreeBiosState::Unreadable("catalogue invalide".into())
+        FreeBiosState::Unreadable("invalid catalog".into())
     );
     assert!(listing(&system).is_empty());
     server.verify();

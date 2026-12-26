@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use md5::{Digest, Md5};
 use serde::Deserialize;
 
+use crate::LocalizedText;
+
 use super::info::{is_safe_relative_path, parse_md5};
 use super::select::RequiredFirmware;
 use super::{CoreId, CoreInfo, CorePreferences, FirmwareSpec};
@@ -61,19 +63,19 @@ pub enum FirmwareState {
     /// md5 of a free BIOS from `data/free_bios.toml` (EmuTOS in place of TOS): no "missing / wrong hash"
     /// warning. `label` is shown as is (« EmuTOS 192 Ko — français (ST/STE), version 1.4 »).
     Free {
-        label: String,
+        label: LocalizedText,
     },
     Unreadable(String),
     /// [`check_required`] only: the wanted file is absent but the core declares a fallback
     /// (`required_firmware.fallback` of `data/cores.toml`; puae: built-in AROS). Neither "missing" nor
     /// blocking; `label` is the `builtin_firmware` label of the core.
     CoreFallback {
-        label: String,
+        label: LocalizedText,
     },
     /// [`check_required`] only: the core has `builtin_firmware` and no `required_firmware` table for the
     /// system (ROMs compiled into the core: cap32, VICE). Nothing is expected in the system directory.
     Builtin {
-        label: String,
+        label: LocalizedText,
     },
 }
 
@@ -97,7 +99,7 @@ impl KnownFirmware {
         match Self::parse(BUILTIN) {
             Ok(known) => known,
             Err(e) => {
-                tracing::error!("data/firmware.toml invalide : {e}");
+                tracing::error!("data/firmware.toml is invalid: {e}");
                 Self::default()
             }
         }
@@ -109,7 +111,7 @@ impl KnownFirmware {
         let mut sizes = BTreeMap::new();
         for (path, entry) in file.firmware {
             if !is_safe_relative_path(&path) {
-                return Err(format!("chemin refusé : {path}"));
+                return Err(format!("path refused: {path}"));
             }
             let (hashes, size) = match entry {
                 FirmwareEntry::List(hashes) => (hashes, None),
@@ -119,17 +121,17 @@ impl KnownFirmware {
                 },
             };
             if hashes.is_empty() && size.is_some() {
-                return Err(format!("taille sans md5 pour {path}"));
+                return Err(format!("size without md5 for {path}"));
             }
             if let Some(size) = size {
                 if size == 0 || size > MAX_FIRMWARE_SIZE {
-                    return Err(format!("taille invalide pour {path}"));
+                    return Err(format!("invalid size for {path}"));
                 }
                 sizes.insert(path.clone(), size);
             }
             let hashes = hashes
                 .iter()
-                .map(|h| parse_md5(h).ok_or_else(|| format!("md5 invalide pour {path}")))
+                .map(|h| parse_md5(h).ok_or_else(|| format!("invalid md5 for {path}")))
                 .collect::<Result<Vec<_>, _>>()?;
             by_path.insert(path, hashes);
         }
@@ -181,7 +183,7 @@ pub fn check_required(
     req: &RequiredFirmware,
     variant: Option<&str>,
     known: &KnownFirmware,
-    fallback_label: Option<&str>,
+    fallback_label: Option<&LocalizedText>,
 ) -> Result<FirmwareCheck, FirmwareError> {
     if let Some(path) = req.files.values().find(|p| !is_safe_relative_path(p)) {
         return Err(FirmwareError::UnsafePath(path.clone()));
@@ -199,7 +201,9 @@ pub fn check_required(
     };
     let state = match check_one(system_dir, &spec, known, &[]) {
         FirmwareState::Missing if req.fallback.is_some() => FirmwareState::CoreFallback {
-            label: fallback_label.unwrap_or(DEFAULT_FALLBACK_LABEL).to_owned(),
+            label: fallback_label
+                .cloned()
+                .unwrap_or_else(default_fallback_label),
         },
         state => state,
     };
@@ -220,16 +224,18 @@ pub fn check_required(
 
 /// Label of a `CoreFallback` when the caller has none (a fallback without `builtin_firmware` is refused when
 /// `data/cores.toml` is parsed, so only hand-built tables get it).
-const DEFAULT_FALLBACK_LABEL: &str = "ROM intégrée au core";
+fn default_fallback_label() -> LocalizedText {
+    LocalizedText::new("ROM intégrée au core", "ROM built into the core")
+}
 
 impl FirmwareCheck {
     /// Result for a core with `builtin_firmware` and no `required_firmware` table for the system: nothing is
     /// expected in the system directory.
-    pub fn builtin(label: &str) -> Self {
+    pub fn builtin(label: &LocalizedText) -> Self {
         Self {
             wanted: None,
             state: FirmwareState::Builtin {
-                label: label.to_owned(),
+                label: label.clone(),
             },
             others_present: Vec::new(),
         }
@@ -255,7 +261,7 @@ pub fn check_core_firmware(
             req,
             variant,
             known,
-            builtin.as_ref().map(|b| b.label.as_str()),
+            builtin.as_ref().map(|b| &b.label),
         )),
         None => builtin.map(|b| Ok(FirmwareCheck::builtin(&b.label))),
     }
@@ -275,10 +281,10 @@ fn is_regular_file(path: &Path) -> bool {
 #[non_exhaustive]
 pub enum FirmwareError {
     /// `req.default` is not a key of `req.files` (hand-built table; the embedded one is checked by a test).
-    #[error("table de firmware invalide : variante par défaut inconnue ({0})")]
+    #[error("invalid firmware table: unknown default variant ({0})")]
     UnknownDefault(String),
     /// A file name of the table is not a safe relative path.
-    #[error("table de firmware invalide : chemin refusé ({0})")]
+    #[error("invalid firmware table: path refused ({0})")]
     UnsafePath(String),
 }
 
@@ -292,7 +298,7 @@ pub fn check_firmware(
     system_dir: &Path,
     info: &CoreInfo,
     known: &KnownFirmware,
-    free: &[(String, [u8; 16], String)],
+    free: &[(String, [u8; 16], LocalizedText)],
 ) -> Vec<FirmwareStatus> {
     info.firmware
         .iter()
@@ -307,7 +313,7 @@ fn check_one(
     system_dir: &Path,
     spec: &FirmwareSpec,
     known: &KnownFirmware,
-    free: &[(String, [u8; 16], String)],
+    free: &[(String, [u8; 16], LocalizedText)],
 ) -> FirmwareState {
     check_one_with(system_dir, spec, known, free, super::PS1_BIOS)
 }
@@ -317,12 +323,12 @@ fn check_one_with(
     system_dir: &Path,
     spec: &FirmwareSpec,
     known: &KnownFirmware,
-    free: &[(String, [u8; 16], String)],
+    free: &[(String, [u8; 16], LocalizedText)],
     ps1: &[super::Ps1Bios],
 ) -> FirmwareState {
     // `FirmwareSpec` fields are public: re-checked here, not only at parse time.
     if !is_safe_relative_path(&spec.path) {
-        return FirmwareState::Unreadable("chemin refusé".into());
+        return FirmwareState::Unreadable("path refused".into());
     }
     let path = join_relative(system_dir, &spec.path);
     let meta = match std::fs::metadata(&path) {
@@ -331,10 +337,10 @@ fn check_one_with(
         Err(e) => return FirmwareState::Unreadable(e.to_string()),
     };
     if !meta.is_file() {
-        return FirmwareState::Unreadable("pas un fichier".into());
+        return FirmwareState::Unreadable("not a file".into());
     }
     if meta.len() > MAX_FIRMWARE_SIZE {
-        return FirmwareState::Unreadable("fichier trop volumineux".into());
+        return FirmwareState::Unreadable("file too large".into());
     }
     let md5 = match md5_file(&path) {
         Ok(md5) => md5,
@@ -374,7 +380,7 @@ fn md5_file(path: &Path) -> io::Result<[u8; 16]> {
     // The size may have grown since `metadata`: bounded read anyway.
     let copied = io::copy(&mut file.take(MAX_FIRMWARE_SIZE + 1), &mut hasher)?;
     if copied > MAX_FIRMWARE_SIZE {
-        return Err(io::Error::other("fichier trop volumineux"));
+        return Err(io::Error::other("file too large"));
     }
     Ok(hasher.finalize().into())
 }
@@ -397,8 +403,8 @@ pub struct FirmwareEnhancement {
     /// Key of the `required_firmware` table (`"europe"`, `"A500"`…); `None` for `Optional`.
     pub variant: Option<String>,
     pub kind: EnhancementKind,
-    /// French, shown as is. `Fallback`: « BIOS d'origine : meilleure compatibilité que le remplaçant du core ».
-    pub benefit: String,
+    /// Shown as is. `Fallback`: « BIOS d'origine : meilleure compatibilité que le remplaçant du core ».
+    pub benefit: LocalizedText,
     /// `Ok` / `Missing` / `WrongHash` / `Unverified` (md5 from `firmware.toml`, else the `.info`).
     pub state: FirmwareState,
 }
@@ -429,7 +435,7 @@ pub fn firmware_enhancements(
                 file: file.clone(),
                 variant: Some(variant.clone()),
                 kind: EnhancementKind::Fallback,
-                benefit: FALLBACK_BENEFIT.to_owned(),
+                benefit: fallback_benefit(),
                 state: file_state(system_dir, file, info, known),
             });
         }
@@ -496,7 +502,12 @@ fn file_state(
     check_one(system_dir, &spec, known, &[])
 }
 
-const FALLBACK_BENEFIT: &str = "BIOS d'origine : meilleure compatibilité que le remplaçant du core";
+fn fallback_benefit() -> LocalizedText {
+    LocalizedText::new(
+        "BIOS d'origine : meilleure compatibilité que le remplaçant du core",
+        "Original BIOS: better compatibility than the replacement of the core",
+    )
+}
 
 /// Why an [`AdviceFile`] is listed (ADR 0023 §5, design v7.5 §8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -513,8 +524,8 @@ pub struct AdviceFile {
     /// Relative to the system directory.
     pub name: String,
     pub need: AdviceNeed,
-    /// French, shown as is.
-    pub benefit: String,
+    /// Shown as is.
+    pub benefit: LocalizedText,
     /// `Missing`, `WrongHash`, `Unverified`, `Unreadable` (`Ok` / `Free` files are never listed).
     pub state: FirmwareState,
 }
@@ -527,8 +538,19 @@ pub struct FirmwareAdvice {
     pub files: Vec<AdviceFile>,
 }
 
-const REQUIRED_BENEFIT: &str = "BIOS indispensable : sans lui, le jeu ne démarre pas";
-const OPTIONAL_BENEFIT: &str = "BIOS facultatif : améliore la compatibilité ou la fidélité du core";
+fn required_benefit() -> LocalizedText {
+    LocalizedText::new(
+        "BIOS indispensable : sans lui, le jeu ne démarre pas",
+        "Required BIOS: the game does not start without it",
+    )
+}
+
+fn optional_benefit() -> LocalizedText {
+    LocalizedText::new(
+        "BIOS facultatif : améliore la compatibilité ou la fidélité du core",
+        "Optional BIOS: improves the compatibility or accuracy of the core",
+    )
+}
 
 /// Banner of a core that `cores.toml` does not list (custom system, design 8.0 §2.2, ADR 0025 §6): files of
 /// `info.firmware` minus `ignored` (`CustomSystem::ignored_firmware`); `optional = false` ⇒
@@ -567,14 +589,14 @@ pub fn firmware_advice_from_info(
             continue;
         }
         let (need, benefit, list) = if spec.optional {
-            (AdviceNeed::Improves, OPTIONAL_BENEFIT, &mut improves)
+            (AdviceNeed::Improves, optional_benefit(), &mut improves)
         } else {
-            (AdviceNeed::Required, REQUIRED_BENEFIT, &mut required)
+            (AdviceNeed::Required, required_benefit(), &mut required)
         };
         list.push(AdviceFile {
             name: spec.path.clone(),
             need,
-            benefit: benefit.to_owned(),
+            benefit,
             state,
         });
     }
@@ -611,9 +633,9 @@ pub fn firmware_advice(
     let mut files: Vec<AdviceFile> = Vec::new();
     if let Some(req) = table {
         let (need, benefit) = if req.fallback.is_some() {
-            (AdviceNeed::Improves, FALLBACK_BENEFIT)
+            (AdviceNeed::Improves, fallback_benefit())
         } else {
-            (AdviceNeed::Required, REQUIRED_BENEFIT)
+            (AdviceNeed::Required, required_benefit())
         };
         let wanted = unsatisfied_table_files(req, variant, |file| {
             file_state(system_dir, file, info, known)
@@ -621,7 +643,7 @@ pub fn firmware_advice(
         files.extend(wanted.into_iter().map(|(file, state)| AdviceFile {
             name: file.clone(),
             need,
-            benefit: benefit.to_owned(),
+            benefit: benefit.clone(),
             state,
         }));
     }
@@ -875,8 +897,8 @@ mod tests {
                     notes = \"(!) tos.img (md5): c1c57ce48e8ee4135885cee9e63a68a2\"\n";
         let info = parse_info(CoreId::new("hatari").unwrap(), text).unwrap();
         let free = [
-            ("tos.img".to_owned(), abc, "EmuTOS".to_owned()),
-            ("none.img".to_owned(), abc, "X".to_owned()),
+            ("tos.img".to_owned(), abc, LocalizedText::same("EmuTOS")),
+            ("none.img".to_owned(), abc, LocalizedText::same("X")),
         ];
         let states: Vec<_> = check_firmware(dir.path(), &info, &KnownFirmware::default(), &free)
             .into_iter()
@@ -885,13 +907,17 @@ mod tests {
         assert_eq!(
             states[0],
             FirmwareState::Free {
-                label: "EmuTOS".into()
+                label: LocalizedText::same("EmuTOS")
             }
         );
         // Same content under another name: not the free BIOS's path.
         assert_eq!(states[1], FirmwareState::Unverified);
         assert_eq!(states[2], FirmwareState::Missing);
-        let other = [("tos.img".to_owned(), [0u8; 16], "EmuTOS".to_owned())];
+        let other = [(
+            "tos.img".to_owned(),
+            [0u8; 16],
+            LocalizedText::same("EmuTOS"),
+        )];
         assert!(matches!(
             check_firmware(dir.path(), &info, &KnownFirmware::default(), &other)[0].state,
             FirmwareState::WrongHash { .. }
@@ -1127,7 +1153,7 @@ mod tests {
         ))
         .unwrap();
         let check = |req: &RequiredFirmware, v: Option<&str>| {
-            check_required(system, req, v, &known, Some("AROS")).unwrap()
+            check_required(system, req, v, &known, Some(&LocalizedText::same("AROS"))).unwrap()
         };
         // Nothing present: fallback, or missing without it.
         let c = check(&table(true), Some("A1200"));
@@ -1135,7 +1161,7 @@ mod tests {
         assert_eq!(
             c.state,
             FirmwareState::CoreFallback {
-                label: "AROS".into()
+                label: LocalizedText::same("AROS")
             }
         );
         assert!(c.others_present.is_empty());
@@ -1240,7 +1266,7 @@ mod tests {
         assert_eq!(
             c.state,
             FirmwareState::CoreFallback {
-                label: "AROS (intégré au core)".into()
+                label: LocalizedText::new("AROS (intégré au core)", "AROS (built into the core)")
             }
         );
         // No table, no built-in ROM: the 1.0 `.info` check applies.
@@ -1250,14 +1276,20 @@ mod tests {
         );
         // Built-in ROMs without a table for the system: `Builtin`, nothing expected.
         let p = CorePreferences::builtin_from_text_for_tests(
-            "[systems]\n[cores.cap32]\nbuiltin_firmware = { label = \"ROM Amstrad\", notice = \"N\" }\n",
+            "[systems]\n[cores.cap32]\nbuiltin_firmware = { label = { fr = \"ROM Amstrad\", en = \"Amstrad ROM\" }, notice = { fr = \"N\", en = \"N\" } }\n",
         );
         let cap32 = CoreId::new("cap32").unwrap();
         assert_eq!(
             check_core_firmware(dir.path(), &p, &cap32, "Amstrad - CPC", None, &known),
-            Some(Ok(FirmwareCheck::builtin("ROM Amstrad")))
+            Some(Ok(FirmwareCheck::builtin(&LocalizedText::new(
+                "ROM Amstrad",
+                "Amstrad ROM"
+            ))))
         );
-        assert_eq!(FirmwareCheck::builtin("x").wanted, None);
+        assert_eq!(
+            FirmwareCheck::builtin(&LocalizedText::same("x")).wanted,
+            None
+        );
     }
 
     #[test]
@@ -1341,7 +1373,7 @@ mod tests {
         assert!(matches!(found[0].state, FirmwareState::WrongHash { .. }));
         // No reference at all: Unverified.
         let p = CorePreferences::builtin_from_text_for_tests(
-            "[systems]\n[cores.x.optional_firmware]\n\"S\" = [{ file = \"zz.bin\", benefit = \"b\" }]\n",
+            "[systems]\n[cores.x.optional_firmware]\n\"S\" = [{ file = \"zz.bin\", benefit = { fr = \"b\", en = \"b\" } }]\n",
         );
         let x = CoreId::new("x").unwrap();
         let info = parse_info(
@@ -1428,7 +1460,6 @@ mod tests {
                 for o in prefs.optional_firmware(core, system) {
                     seen += 1;
                     assert!(is_safe_relative_path(&o.file));
-                    assert!(!o.benefit.is_empty());
                 }
             }
         }
@@ -1715,6 +1746,29 @@ mod tests {
                 )],
                 "{core}"
             );
+        }
+    }
+
+    #[test]
+    fn built_in_labels_keep_their_french_version() {
+        let labels = [
+            (default_fallback_label(), "ROM intégrée au core"),
+            (
+                fallback_benefit(),
+                "BIOS d'origine : meilleure compatibilité que le remplaçant du core",
+            ),
+            (
+                required_benefit(),
+                "BIOS indispensable : sans lui, le jeu ne démarre pas",
+            ),
+            (
+                optional_benefit(),
+                "BIOS facultatif : améliore la compatibilité ou la fidélité du core",
+            ),
+        ];
+        for (label, french) in labels {
+            assert_eq!(label.fr, french);
+            assert_ne!(label.fr, label.en, "{french}");
         }
     }
 }

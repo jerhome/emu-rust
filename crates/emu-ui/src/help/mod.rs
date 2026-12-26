@@ -1,4 +1,4 @@
-//! Built-in manual: `docs/manuel.md` embedded at build time, parsed once, shown as a page.
+//! Built-in manual: `docs/manuel.md` and `docs/manuel.en.md` embedded at build time, parsed once, shown as a page.
 
 mod markdown;
 
@@ -7,24 +7,37 @@ use std::sync::OnceLock;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{FontFamily, FontId, Key, Modifiers, RichText, ScrollArea, Ui};
 
+use crate::lang::{self, Lang, Tr};
 use crate::theme;
 use markdown::{Block, Span};
 
 pub(crate) mod text {
-    pub const BUTTON: &str = "Aide";
-    pub const CLOSE: &str = "Fermer";
-    pub const CONTENTS: &str = "Sommaire";
-    pub const KEYS_HINT: &str = "Flèches Haut/Bas : défiler · Gauche/Droite : changer de section · Tab : sommaire · Échap : fermer";
+    use crate::lang::Tr;
+
+    pub const BUTTON: Tr = Tr::new("Aide", "Help");
+    pub const CLOSE: Tr = Tr::new("Fermer", "Close");
+    pub const CONTENTS: Tr = Tr::new("Sommaire", "Contents");
+    pub const KEYS_HINT: Tr = Tr::new(
+        "Flèches Haut/Bas : défiler · Gauche/Droite : changer de section · Tab : sommaire · Échap : fermer",
+        "Up/Down arrows: scroll · Left/Right: change section · Tab: contents · Esc: close",
+    );
 }
 
-const MANUAL: &str = include_str!("../../../../docs/manuel.md");
+/// Marker of the « Clavier » section, opened from the key configuration.
+pub(crate) const KEYBOARD: &str = "keyboard";
+
+const MANUALS: Tr = Tr::new(
+    include_str!("../../../../docs/manuel.md"),
+    include_str!("../../../../docs/manuel.en.md"),
+);
 const SCROLL_STEP: f32 = 60.0;
 const PAGE_STEP: f32 = 420.0;
 
 pub(crate) struct Section {
     pub title: String,
+    /// Name given by the `<!-- section: … -->` marker before the title, the same in every language.
     pub anchor: String,
-    /// Anchors of the `###` titles inside the section.
+    /// Those of the `###` titles inside the section.
     pub sub_anchors: Vec<String>,
     pub blocks: Vec<Block>,
 }
@@ -42,22 +55,25 @@ impl Doc {
             sub_anchors: Vec::new(),
             blocks: Vec::new(),
         }];
+        let mut marker = String::new();
         for block in markdown::parse(src) {
             match &block {
+                Block::Marker(name) => {
+                    marker.clone_from(name);
+                    continue;
+                }
                 Block::Heading { level: 2, spans } => {
-                    let title = markdown::plain(spans);
                     sections.push(Section {
-                        anchor: markdown::anchor(&title),
-                        title,
+                        anchor: std::mem::take(&mut marker),
+                        title: markdown::plain(spans),
                         sub_anchors: Vec::new(),
                         blocks: Vec::new(),
                     });
                     continue;
                 }
-                Block::Heading { level: 3, spans } => {
+                Block::Heading { level: 3, .. } => {
                     if let Some(last) = sections.last_mut() {
-                        last.sub_anchors
-                            .push(markdown::anchor(&markdown::plain(spans)));
+                        last.sub_anchors.push(std::mem::take(&mut marker));
                     }
                 }
                 _ => {}
@@ -72,9 +88,12 @@ impl Doc {
         Self { sections }
     }
 
-    /// Section by anchor (`"clavier"`), by `###` anchor, or by its number prefix ("4").
+    /// Section by anchor (`"keyboard"`), by `###` anchor, or by its number prefix ("4").
     pub(crate) fn find(&self, key: &str) -> Option<usize> {
         let key = key.trim().to_lowercase();
+        if key.is_empty() {
+            return None;
+        }
         self.sections
             .iter()
             .position(|s| s.anchor == key)
@@ -92,10 +111,10 @@ impl Doc {
     }
 }
 
-/// The embedded manual, parsed on first use.
-pub(crate) fn manual() -> &'static Doc {
-    static DOC: OnceLock<Doc> = OnceLock::new();
-    DOC.get_or_init(|| Doc::parse(MANUAL))
+/// The embedded manual, parsed on first use. The sections are the same, in the same order, in every language.
+pub(crate) fn manual(l: Lang) -> &'static Doc {
+    static DOCS: [OnceLock<Doc>; Lang::ALL.len()] = [const { OnceLock::new() }; Lang::ALL.len()];
+    DOCS[l as usize].get_or_init(|| Doc::parse(MANUALS.get(l)))
 }
 
 #[derive(Debug, Default)]
@@ -107,7 +126,9 @@ pub(crate) struct HelpState {
 impl HelpState {
     /// Jumps to the section named by `anchor` (unknown or `None`: first section).
     pub(crate) fn open(&mut self, anchor: Option<&str>) {
-        self.section = anchor.and_then(|a| manual().find(a)).unwrap_or(0);
+        self.section = anchor
+            .and_then(|a| Lang::ALL.iter().find_map(|l| manual(*l).find(a)))
+            .unwrap_or(0);
         self.scroll = 0.0;
     }
 
@@ -135,6 +156,7 @@ pub(crate) fn open_requested(ui: &Ui) -> bool {
 
 /// One frame of the manual page. Returns `true` when the user closes it.
 pub(crate) fn show(ui: &mut Ui, doc: &Doc, state: &mut HelpState) -> bool {
+    let l = lang::of(ui.ctx());
     let mut close = false;
     let last = doc.sections.len().saturating_sub(1);
     state.section = state.section.min(last);
@@ -179,7 +201,7 @@ pub(crate) fn show(ui: &mut Ui, doc: &Doc, state: &mut HelpState) -> bool {
         )
         .show(ui, |ui| {
             ui.label(
-                RichText::new(text::CONTENTS)
+                RichText::new(text::CONTENTS.get(l))
                     .size(theme::FONT_SECTION)
                     .color(theme::TEXT),
             );
@@ -191,7 +213,7 @@ pub(crate) fn show(ui: &mut Ui, doc: &Doc, state: &mut HelpState) -> bool {
                 }
             }
             ui.add_space(theme::SP_L);
-            if ui.button(text::CLOSE).clicked() {
+            if ui.button(text::CLOSE.get(l)).clicked() {
                 close = true;
             }
         });
@@ -200,7 +222,7 @@ pub(crate) fn show(ui: &mut Ui, doc: &Doc, state: &mut HelpState) -> bool {
         .frame(egui::Frame::NONE.fill(theme::BG).inner_margin(theme::SP_L))
         .show(ui, |ui| {
             ui.label(
-                RichText::new(text::KEYS_HINT)
+                RichText::new(text::KEYS_HINT.get(l))
                     .size(theme::FONT_SMALL)
                     .color(theme::TEXT_WEAK),
             );
@@ -272,6 +294,7 @@ fn job(
 fn render_blocks(ui: &mut Ui, blocks: &[Block]) {
     for block in blocks {
         match block {
+            Block::Marker(_) => {}
             Block::Heading { level, spans } => {
                 ui.add_space(theme::SP_M);
                 let (size, color) = match level {
@@ -333,48 +356,82 @@ fn render_blocks(ui: &mut Ui, blocks: &[Block]) {
 mod tests {
     use super::*;
 
+    fn spans(block: &Block) -> Vec<&Span> {
+        match block {
+            Block::Heading { spans, .. } | Block::Paragraph(spans) => spans.iter().collect(),
+            Block::List { items, .. } => items.iter().flatten().collect(),
+            Block::Table { header, rows } => header
+                .iter()
+                .chain(rows.iter().flatten())
+                .flatten()
+                .collect(),
+            Block::Code(_) | Block::Marker(_) => Vec::new(),
+        }
+    }
+
     #[test]
-    fn manual_parses_entirely() {
-        let doc = manual();
-        assert!(doc.sections.len() >= 7, "sections : {}", doc.sections.len());
-        assert!(doc.sections.iter().all(|s| !s.blocks.is_empty()));
-        assert!(doc.sections.iter().all(|s| !s.anchor.is_empty()));
-        // No raw Markdown markers left over from a parser gap.
-        let has_table = doc
-            .sections
-            .iter()
-            .flat_map(|s| &s.blocks)
-            .any(|b| matches!(b, Block::Table { .. }));
-        assert!(has_table);
-        for s in &doc.sections {
-            for b in &s.blocks {
-                if let Block::Paragraph(spans) = b {
-                    let p = markdown::plain(spans);
-                    assert!(
-                        !p.starts_with('|') && !p.starts_with("- "),
-                        "non analysé : {p}"
-                    );
+    fn each_manual_parses_entirely() {
+        for l in Lang::ALL {
+            let doc = manual(l);
+            assert!(doc.sections.len() >= 7, "{l:?}: {}", doc.sections.len());
+            assert!(doc.sections.iter().all(|s| !s.blocks.is_empty()));
+            let blocks: Vec<&Block> = doc.sections.iter().flat_map(|s| &s.blocks).collect();
+            assert!(blocks.iter().any(|b| matches!(b, Block::Table { .. })));
+            // No raw Markdown markers left over from a parser gap (a bold run cut by the end of a line).
+            for block in blocks {
+                assert!(!matches!(block, Block::Marker(_)), "{l:?}: {block:?}");
+                for span in spans(block) {
+                    if let Span::Text(t) = span {
+                        assert!(
+                            !t.contains("**") && !t.contains("<!--") && !t.starts_with('|'),
+                            "{l:?}: {t}"
+                        );
+                    }
                 }
             }
         }
     }
 
+    /// « Aide » opens the same section whatever the language.
+    #[test]
+    fn both_manuals_have_the_same_markers() {
+        let markers = |l| -> Vec<(&str, &[String])> {
+            manual(l)
+                .sections
+                .iter()
+                .map(|s| (s.anchor.as_str(), s.sub_anchors.as_slice()))
+                .collect()
+        };
+        let french = markers(Lang::Fr);
+        assert_eq!(french, markers(Lang::En));
+        let all: Vec<&str> = french
+            .iter()
+            .flat_map(|(a, subs)| std::iter::once(*a).chain(subs.iter().map(String::as_str)))
+            .collect();
+        assert!(
+            all.iter().all(|a| !a.is_empty()),
+            "a title without marker: {all:?}"
+        );
+        let unique: std::collections::BTreeSet<_> = all.iter().collect();
+        assert_eq!(unique.len(), all.len(), "{all:?}");
+    }
+
     #[test]
     fn anchors_resolve() {
-        let doc = manual();
-        assert_eq!(
-            doc.sections[doc.find("clavier").unwrap()].title,
-            "4. Clavier"
-        );
-        assert_eq!(doc.sections[doc.find("4").unwrap()].title, "4. Clavier");
-        assert!(doc.find("la-touche-hote-systemes-ordinateur").is_some());
-        assert!(doc.find("inconnu").is_none());
+        for (l, title) in [(Lang::Fr, "4. Clavier"), (Lang::En, "4. Keyboard")] {
+            let doc = manual(l);
+            assert_eq!(doc.sections[doc.find(KEYBOARD).unwrap()].title, title);
+            assert_eq!(doc.sections[doc.find("4").unwrap()].title, title);
+            assert_eq!(doc.find("host-key"), doc.find("in-game"));
+            assert!(doc.find("inconnu").is_none());
+            assert!(doc.find("").is_none());
+        }
     }
 
     #[test]
     fn open_unknown_goes_to_first() {
         let mut s = HelpState::default();
-        s.open(Some("clavier"));
+        s.open(Some(KEYBOARD));
         assert!(s.section > 0);
         s.open(Some("nope"));
         assert_eq!(s.section, 0);
@@ -392,7 +449,7 @@ mod tests {
     #[test]
     fn renders_without_panic_and_escape_closes() {
         let ctx = egui::Context::default();
-        let doc = manual();
+        let doc = manual(Lang::Fr);
         let mut state = HelpState::default();
         let mut closed = false;
         let mut input = egui::RawInput::default();

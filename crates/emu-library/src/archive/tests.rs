@@ -153,7 +153,7 @@ fn scan(s: &Slow, cancel: &AtomicBool) -> (Result<crate::ScanReport, LibraryErro
     (result, lib.games().unwrap().len())
 }
 
-const TOO_LONG: &str = "archive trop grosse : sa liste de fichiers est trop longue à lire";
+const TOO_LONG: &str = "archive too large: its file list takes too long to read";
 
 #[test]
 fn a_list_too_long_to_read_condemns_one_archive() {

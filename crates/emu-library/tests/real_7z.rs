@@ -93,9 +93,9 @@ fn real_archives_are_recognised_by_the_scan() {
                     && g.identification == Identification::Unknown
             }
             // 4000 files of an extension no system has.
-            ("many", [], [message]) => *message == "aucun jeu reconnu dans l'archive",
+            ("many", [], [message]) => *message == "no game recognized in the archive",
             // Over the bound of 4096 entries, as for a `.zip`.
-            ("dos60k", [], [message]) => *message == "archive illisible : trop d'entrées (60241)",
+            ("dos60k", [], [message]) => *message == "unreadable archive: too many entries (60241)",
             _ => false,
         };
         if !right {

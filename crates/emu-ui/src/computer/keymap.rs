@@ -150,7 +150,7 @@ impl KeyRemap {
                 (Some(code), Some(key)) if key != RetroKey::UNKNOWN => {
                     map.insert(code, key);
                 }
-                _ => tracing::warn!("remap ignoré ({}) : {from} = {to}", layout.id),
+                _ => tracing::warn!("remap ignored ({}): {from} = {to}", layout.id),
             }
         }
         Self(map)

@@ -3,18 +3,22 @@
 emu-rust est un lecteur de jeux rétro. Il range vos jeux dans une bibliothèque, télécharge ce qui est libre et
 lance chaque jeu avec le bon « core » (le programme qui imite la console). Ce manuel décrit l'usage courant.
 
+<!-- section: getting-started -->
 ## 1. Premiers pas
 
+<!-- section: launch -->
 ### Lancer l'application
 
 Ouvrez emu-rust : la bibliothèque s'affiche. Au début, elle est vide.
 
+<!-- section: rom-folder -->
 ### Le dossier des ROMs
 
 1. Copiez vos jeux dans le dossier `roms/`, un sous-dossier par système (par exemple `roms/snes/`).
 2. Vous pouvez aussi ajouter un autre dossier : **Réglages**, puis **Dossiers de ROMs**, puis **Ajouter**.
 3. Cliquez sur **Scanner**. Les jeux apparaissent.
 
+<!-- section: organize-roms -->
 ### Ranger les ROMs
 
 Si vos jeux sont en vrac dans `roms/`, emu-rust peut les ranger pour vous, un sous-dossier par système.
@@ -43,6 +47,7 @@ Si vos jeux sont en vrac dans `roms/`, emu-rust peut les ranger pour vous, un so
   d'emu-rust. Le rangement est refusé pendant un scan, un téléchargement, une partie ou pendant qu'un jeu est tiré
   de son archive.
 
+<!-- section: cores -->
 ### Les cores
 
 Un core est nécessaire pour chaque système. Ouvrez l'écran **Cores** : il propose d'installer les cores
@@ -60,31 +65,32 @@ Sur l'écran **Cores** :
   cherchent sous un autre nom (par exemple `scph5501.bin` pour un BIOS SCPH-7001 américain), l'import en fait une
   copie sous ce nom et l'écran l'indique (« copie de SCPH-7001 »). Un BIOS d'une autre région est signalé.
 
+<!-- section: custom-systems -->
 ### Systèmes non testés
 
 Libretro propose des cores pour beaucoup de machines qu'emu-rust n'a pas testées. Vous pouvez les ajouter vous-même ;
 rien n'est garanti pour eux.
 
-- **Ajouter** : sur l'écran **Cores**, après **Vérifier les mises à jour**, cliquez **Ajouter un système non
-  testé…**. La liste montre les émulateurs non expérimentaux (**Tout afficher** ajoute les moteurs de jeu et les cores
-  expérimentaux) et se filtre par machine. Les cores grisés disent pourquoi : rendu matériel (prévu en 9.0), disques
-  seulement (prévu en 8.4), arcade (prévu en 8.6). Une machine déjà prise en charge par emu-rust n'est pas proposée.
+- **Ajouter** : sur l'écran **Cores**, après **Vérifier les mises à jour**, cliquez
+  **Ajouter un système non testé…**. La liste montre les émulateurs non expérimentaux (**Tout afficher** ajoute les
+  moteurs de jeu et les cores expérimentaux) et se filtre par machine. Les cores grisés disent pourquoi : rendu
+  matériel (prévu en 9.0), disques seulement (prévu en 8.4), arcade (prévu en 8.5). Une machine déjà prise en charge
+  par emu-rust n'est pas proposée.
 - **La fiche** d'un core liste ses machines (une case chacune), sa licence, les fichiers système qu'il annonce
   (jamais téléchargés : **Importer un BIOS…** range les vôtres) et ses avertissements (expérimental, clavier complet
-  prévu en 8.5, pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une
+  prévu en 8.6, pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une
   seule fois par core : il peut contenir des fichiers système d'origine dont le statut n'est pas vérifié. Usage
   personnel seulement.
 - **Ensuite** emu-rust installe le core, lit ses réglages dans un processus à part (un core qui plante n'emporte pas
   l'application), crée le dossier `roms/<identifiant>/`, scanne et vous dit où déposer vos jeux.
 - **Premier lancement de chaque jeu** : un avertissement « système non testé » ; **Essayer puis lancer** fait un essai
-  de quelques secondes dans un processus à part, sur une copie du jeu. Un jeu en plusieurs fichiers, dans une archive
-  ou de plus de 256 Mio n'est pas essayé : seul l'avertissement s'affiche, à chaque lancement. **Ça marche chez moi**
-  supprime l'avertissement et l'essai pour ce système et ce core (pas l'acceptation du core). L'étiquette « non
-  testé » reste.
+  de quelques secondes dans un processus à part, sur une copie du jeu. Un jeu en plusieurs fichiers, dans une archive ou
+  de plus de 256 Mio n'est pas essayé : seul l'avertissement s'affiche, à chaque lancement. **Ça marche chez moi**
+  supprime l'avertissement et l'essai pour ce système et ce core (pas l'acceptation du core).
 - **Réglages > Systèmes non testés** : nom, extensions, cores (l'ordre compte), numéros ScreenScraper et IGDB, fichiers
-  système à ne plus signaler, **Recalculer depuis le core** (relit les extensions du core), **Chercher la base
-  d'identification** (au plus trois requêtes, par le nom libretro de la machine ; sans nom libretro, aucune base ni
-  jaquette n'est cherchée) et **Supprimer**.
+  système à ne plus signaler, **Recalculer depuis le core** (relit les extensions du core),
+  **Chercher la base d'identification** (au plus trois requêtes, par le nom libretro de la machine ;
+  sans nom libretro, aucune base ni jaquette n'est cherchée) et **Supprimer**.
 - **Supprimer** retire la définition (jamais effacée : dossier `systems/.retired/`) ; les fichiers, les sauvegardes et
   le dossier `roms/<identifiant>/` ne sont pas touchés, et les jeux restent dans la bibliothèque, masqués.
   **Systèmes retirés** : **Restaurer** les fait revenir ; **Oublier ses jeux** les retire pour de bon de la
@@ -113,6 +119,7 @@ rien n'est garanti pour eux.
 - **Limite** : un core qui demande le rendu matériel est refusé (« prévu en 9.0 »), même s'il ne l'exigeait qu'en
   option et que le jeu s'est mal chargé pour une autre raison.
 
+<!-- section: downloads -->
 ### Ce que l'application télécharge, et ce que vous fournissez
 
 L'application télécharge seulement :
@@ -126,6 +133,7 @@ Elle ne télécharge **jamais** de jeu ni de BIOS commercial. Les jeux et les BI
 Mega CD, Kickstart de l'Amiga, 3DO...) sont à vous : procurez-vous-les vous-même. L'application reconnaît un
 fichier par son empreinte et le range au bon endroit grâce au bouton **Importer**.
 
+<!-- section: library -->
 ## 2. La bibliothèque
 
 - **Scan** : le bouton **Scanner** parcourt vos dossiers. Vous pouvez aussi scanner à chaque ouverture
@@ -145,6 +153,7 @@ fichier par son empreinte et le range au bon endroit grâce au bouton **Importer
 - **Navigation** : flèches pour choisir, Entrée pour jouer, Tab pour atteindre la barre du haut, Échap pour
   effacer la recherche.
 
+<!-- section: archived-cd -->
 ### CD dans une archive
 
 Un CD de Mega CD, de PlayStation ou de 3DO peut rester dans son `.zip` ou son `.7z`. L'archive contient **un seul
@@ -164,6 +173,7 @@ portent le nom de l'archive.
 - **En ligne de commande** (`--core` et `--rom`), le CD est extrait sans question : la place nécessaire puis la
   progression s'affichent. Ctrl+C arrête l'extraction.
 
+<!-- section: 7z-archives -->
 ### Archives `.7z`
 
 Un jeu peut rester dans son archive `.7z`, comme dans un `.zip` : cartouches, disquettes, jeux DOS et systèmes non
@@ -175,10 +185,10 @@ testés. Votre archive n'est jamais modifiée. Pour les CD, voir « CD dans une 
 - **Disquettes** : comme avec un `.zip`, ce que le jeu y écrit est gardé. Votre archive, elle, ne change pas.
 - **Jeux DOS** : si le core ne lit pas les `.7z`, emu-rust convertit l'archive au premier lancement, puis réutilise
   cette copie. Votre progression est rangée à part.
-- **Copie non protégée** (rare) : si emu-rust ne peut pas protéger la copie de travail, il demande **Jouer quand
-  même** ou **Annuler**. Avec **Jouer quand même**, ce que le jeu écrit sur ses disquettes est perdu en quittant, et
-  il n'y a pas de sauvegarde d'état pendant la partie, ni à enregistrer ni à charger. Les disquettes déjà
-  enregistrées sont gardées, mais cette partie ne les utilise pas.
+- **Copie non protégée** (rare) : si emu-rust ne peut pas protéger la copie de travail, il demande
+  **Jouer quand même** ou **Annuler**. Avec **Jouer quand même**, ce que le jeu écrit sur ses disquettes est perdu
+  en quittant, et il n'y a pas de sauvegarde d'état pendant la partie, ni à enregistrer ni à charger. Les disquettes
+  déjà enregistrées sont gardées, mais cette partie ne les utilise pas.
 - **Même jeu en `.zip` puis en `.7z`** : ce sont deux fichiers différents. Avec le même core, le `.7z` lancé après le
   `.zip` range ses sauvegardes sous « Jeu (2) » et repart de zéro. Celles du `.zip` restent intactes.
 
@@ -197,6 +207,7 @@ Limites :
   leurs jeux de la liste (favoris, historique et jaquettes perdus). Les sauvegardes et les réglages par jeu
   restent sur le disque.
 
+<!-- section: sega-cd-32x -->
 ### Jeux Sega CD 32X
 
 Quelques jeux Mega CD demandent aussi la 32X (par exemple Night Trap en version 32X). Ils ne tournent qu'avec
@@ -206,6 +217,7 @@ s'il manque. Un tel jeu porte la pastille **32X**. Il est reconnu par son disque
 **Ce jeu est un CD 32X**, ou la touche `X`. La marque est gardée dans `config.toml` (`[library] cd32x`) ; les
 sauvegardes faites avec l'autre core ne sont pas reprises. La même touche retire la marque.
 
+<!-- section: original-files -->
 ### Fichiers d'origine du jeu sélectionné
 
 Quand le core qui lancera le jeu sélectionné exige ou gagne à avoir un fichier que vous devez fournir (BIOS,
@@ -213,6 +225,7 @@ Kickstart, ROM MT-32…), un bandeau s'affiche en bas de la bibliothèque. Il di
 **absent**, présent avec un **md5 inattendu** (une autre version) ou **non vérifié**, et ce qu'il apporte.
 Le bouton **Importer…** ouvre l'import ; un fichier inconnu peut être importé quand même, comme « non vérifié ».
 
+<!-- section: footer-log -->
 ### Pied de page et journal
 
 En bas de chaque écran (bibliothèque, Réglages, Cores, Aide, assistant, et le menu en jeu) : la version
@@ -222,8 +235,10 @@ Le **Journal** liste les messages techniques de l'application et des cores, avec
 défiler, Échap revient à l'écran précédent. Le journal est aussi écrit dans `logs/emu-rust.log` (dans le
 dossier de données) ; le fichier de la séance précédente est gardé sous `emu-rust.log.1`.
 
+<!-- section: in-game -->
 ## 3. En jeu
 
+<!-- section: menu -->
 ### Le menu
 
 Appuyez sur **Échap** : le menu s'ouvre et le jeu s'arrête. Vous pouvez y reprendre la partie, sauvegarder,
@@ -232,6 +247,7 @@ charger, changer de disquette, régler la manette ou quitter.
 En bas du menu, **Derniers messages** reprend les messages affichés pendant la partie (avec l'heure) ; **Copier**
 les copie tous. Le bouton **Journal** du pied de page ouvre le journal sans quitter le jeu ; Échap revient au menu.
 
+<!-- section: host-key -->
 ### La touche hôte (systèmes « ordinateur »)
 
 Sur les ordinateurs (Atari ST, Amiga, PC DOS, Amstrad CPC, Commodore 64), le clavier sert au jeu. Un
@@ -243,6 +259,7 @@ raccourci utilise donc une touche à part, la **touche hôte** : **Ctrl droit** 
 Si votre clavier n'a pas de Ctrl droit, une autre touche peut être choisie dans la configuration.
 Sur un Mac, la touche ⌘ de droite est possible.
 
+<!-- section: saves -->
 ### Sauvegardes
 
 Il y a deux sortes de sauvegarde.
@@ -258,11 +275,13 @@ Il y a deux sortes de sauvegarde.
 - **Sauvegarde en jeu** : celle du jeu lui-même (cartouche avec pile, carte mémoire, fichier de sauvegarde).
   Elle se fait par les menus du jeu et est conservée automatiquement.
 
+<!-- section: change-disk -->
 ### Changer de disquette
 
 Pour un jeu à plusieurs disquettes : menu **Disquettes**, ou touche hôte + **D** (disquette suivante).
 Vos jeux d'origine ne sont jamais modifiés : le jeu écrit sur une copie de travail.
 
+<!-- section: keyboard -->
 ## 4. Clavier
 
 Raccourcis par défaut en jeu (sans touche hôte) :
@@ -301,8 +320,10 @@ La souris est capturée au premier clic dans la fenêtre ; la touche hôte la li
 Pour les consoles, le clavier imite la manette. Par défaut : flèches (ou ZQSD) pour la croix, Entrée pour
 Start, Maj droite pour Select. Pour changer les touches, ouvrez le menu puis la configuration des touches.
 
+<!-- section: controllers -->
 ## 5. Manettes
 
+<!-- section: dualshock-4 -->
 ### DualShock 4 (manette PlayStation 4)
 
 Branchez-la en USB, ou en Bluetooth, avant ou pendant l'usage. Une notification indique le joueur attribué.
@@ -324,6 +345,7 @@ puis :
 
 Un appui bref sur PS ne fait rien : pas de menu par accident.
 
+<!-- section: unknown-controller -->
 ### Manette non reconnue (à partir de la version 7.2)
 
 Les manettes USB bon marché (type SNES) ne sont parfois pas reconnues, ou ont des boutons mal placés.
@@ -346,6 +368,7 @@ Select + Start ouvre le menu, Select + R1 sauvegarde l'état, Select + L1 le cha
 Appuyé **seul**, Select reste transmis au jeu (beaucoup de jeux en ont besoin) ; pendant une combinaison, le jeu
 peut le voir une fraction de seconde avant que le second bouton soit pressé.
 
+<!-- section: settings -->
 ## 6. Réglages
 
 Ouvrez **Réglages** depuis la bibliothèque. On y trouve :
@@ -363,6 +386,9 @@ Ouvrez **Réglages** depuis la bibliothèque. On y trouve :
 - **Afficher le terminal** (après redémarrage) : sous Windows, la fenêtre noire est cachée par défaut ;
   cochez la case pour la voir (emu-rust se relance alors avec `emu-rust-cli.exe`, placé à côté). Sur Mac,
   l'application se rouvre dans le Terminal. Utile surtout pour dépanner ;
+- **Langue / Language** : français ou anglais. L'interface change tout de suite et le choix est gardé. On peut aussi
+  la choisir dans l'assistant de démarrage, ou avec le bouton **FR / EN** du pied de page, même en jeu (dans le
+  menu). Le **Journal**, lui, est toujours en anglais ;
 - **Systèmes non testés** : modifier, supprimer et restaurer les systèmes ajoutés (voir « Systèmes non testés ») ;
 - **Ouvrir le journal** : la page **Journal** (voir « Pied de page et journal »).
 
@@ -371,6 +397,7 @@ Sous Windows, les commandes en ligne (`--help`, `--install-core`…) passent par
 
 N'oubliez pas **Enregistrer** après une modification.
 
+<!-- section: extraction-cache -->
 ### Cache d'extraction
 
 C'est la place maximale des copies de disquettes (celles d'un `.zip` comprises), des jeux DOS tirés d'un `.7z` et des
@@ -397,6 +424,7 @@ Le plafond peut donc être dépassé : ces copies comptent dans la place prise. 
 rien n'est supprimé (sauf les anciens CD), le jeu se lance quand même et le **Journal** conseille d'augmenter le
 cache. Seules exceptions : un jeu DOS ou un CD plus gros que tout le cache est refusé, augmentez alors le cache.
 
+<!-- section: troubleshooting -->
 ## 7. Problèmes fréquents
 
 **Copier un message d'erreur.**

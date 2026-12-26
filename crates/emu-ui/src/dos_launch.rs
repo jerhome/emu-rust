@@ -8,6 +8,8 @@ use emu_assets::cores::{CoreId, CorePreferences};
 use emu_runtime::{SnapshotLimits, core_id_from_path, snapshot_folder};
 
 use crate::computer::dos::{self, DosPlan};
+use crate::lang::Message;
+use crate::ui::text::{HiddenFolders, display_message};
 use crate::{Config, DataDirs, GameContent};
 
 /// Content of `--rom <path>` for the core at `core`: a folder game (`JEU/` or `JEU/START.EXE`) for a core that
@@ -16,7 +18,7 @@ pub fn dos_cli_content(
     path: &Path,
     core: &Path,
     config: &Config,
-) -> Option<Result<GameContent, String>> {
+) -> Option<Result<GameContent, Message>> {
     let prefs = crate::cores_ui::preferences(&config.cores);
     let id = CoreId::new(&core_id_from_path(core));
     dos::cli_content(path, &prefs, id.as_ref())
@@ -30,7 +32,7 @@ pub fn prepare_dos_snapshot(
     dirs: &DataDirs,
     config: &Config,
     progress: &mut dyn FnMut(u64, u64),
-) -> Result<bool, String> {
+) -> Result<bool, Message> {
     if !matches!(content, GameContent::Folder { .. }) {
         return Ok(false);
     }
@@ -73,7 +75,10 @@ pub fn clear_dos_cache(dirs: &DataDirs, config: &Config) -> Result<DosCacheClear
     let mut cleared = DosCacheCleared::default();
     for dir in dos::clearable_cache_dirs(&prefs, &dirs.cache_dir()) {
         let size = dos::cache_size(&dir);
-        cleared.in_use += dos::clear_cache(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+        cleared.in_use += dos::clear_cache(&dir).map_err(|e| {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            format!("cannot clear {name}: {e}")
+        })?;
         cleared.freed += size.saturating_sub(dos::cache_size(&dir));
     }
     Ok(cleared)
@@ -103,10 +108,17 @@ pub fn invalidate_core_caches(system_dir: &Path) {
     match emu_assets::bios::invalidate_system_caches(system_dir, &names) {
         Ok(removed) => {
             for p in removed {
-                tracing::info!("cache du core supprimé : {}", p.display());
+                tracing::info!(
+                    "cache of the core deleted: {}",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                );
             }
         }
-        Err(e) => tracing::warn!("caches du dossier système non supprimés : {e}"),
+        Err(e) => {
+            let hidden = HiddenFolders::new(system_dir, &[]);
+            let why = display_message(&e.to_string(), &hidden);
+            tracing::warn!("caches of the system folder not deleted: {why}");
+        }
     }
 }
 
@@ -155,7 +167,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, core.join("from-7z")).unwrap();
         std::fs::write(core.join("Jeu.zip"), b"snapshot").unwrap();
         let error = dos::clear_cache(&core).unwrap_err();
-        assert_eq!(error.to_string(), crate::ui::text::DOS_CACHE_LINK);
+        assert_eq!(error.to_string(), dos::CACHE_LINK);
         assert!(target.join("Keen.zip").is_file());
         assert!(core.join("from-7z").symlink_metadata().is_ok());
         assert!(!core.join("Jeu.zip").exists());

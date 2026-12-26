@@ -18,6 +18,7 @@ use crate::bios_import::{
 use crate::file_picker::{
     BrowserOutcome, FileBrowser, PickerBackend, pick_file_in_background, picker_backend,
 };
+use crate::lang::{self, Lang, Message};
 
 const WARNING: Color32 = crate::theme::WARN;
 const ERROR: Color32 = crate::theme::ERROR;
@@ -25,7 +26,7 @@ const ERROR: Color32 = crate::theme::ERROR;
 const MAX_LISTED_NAMES: usize = 60;
 
 enum Work {
-    Identified(PathBuf, Result<BiosIdentified, String>),
+    Identified(PathBuf, Result<BiosIdentified, Message>),
     Imported(BiosImportReport),
 }
 
@@ -42,7 +43,7 @@ enum State {
         filter: String,
         choice: Option<String>,
     },
-    Failed(String),
+    Failed(Message),
     Done(BiosImportReport),
 }
 
@@ -65,6 +66,8 @@ pub(crate) struct ImportUi {
     installed: bool,
     /// Tests: forces the built-in browser.
     backend: Option<PickerBackend>,
+    /// Language of the last frame, for the title of the native dialog.
+    lang: Lang,
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -74,7 +77,7 @@ fn home_dir() -> Option<PathBuf> {
 }
 
 impl ImportUi {
-    pub(crate) fn new(system_dir: PathBuf, manager: Option<Arc<CoreManager>>) -> Self {
+    pub(crate) fn new(system_dir: PathBuf, manager: Option<Arc<CoreManager>>, lang: Lang) -> Self {
         let start_dir = home_dir().unwrap_or_else(|| system_dir.clone());
         Self {
             system_dir,
@@ -85,6 +88,7 @@ impl ImportUi {
             focus: false,
             installed: false,
             backend: None,
+            lang,
         }
     }
 
@@ -99,6 +103,10 @@ impl ImportUi {
         !matches!(self.state, State::Idle)
     }
 
+    pub(crate) fn set_language(&mut self, lang: Lang) {
+        self.lang = lang;
+    }
+
     /// Opens the picker. `wanted`: name of the missing file (dialog of a launch), shown as a hint.
     pub(crate) fn start(&mut self, wanted: Option<String>) {
         if self.is_active() {
@@ -108,9 +116,10 @@ impl ImportUi {
         self.installed = false;
         self.focus = true;
         self.state = match self.backend.unwrap_or_else(picker_backend) {
-            PickerBackend::Native => {
-                State::Native(pick_file_in_background(text::IMPORT_TITLE, &[]))
-            }
+            PickerBackend::Native => State::Native(pick_file_in_background(
+                text::IMPORT_TITLE.get(self.lang),
+                &[],
+            )),
             PickerBackend::Builtin => {
                 State::Browser(FileBrowser::new(self.start_dir.clone(), Vec::new()))
             }
@@ -143,7 +152,7 @@ impl ImportUi {
             });
         self.state = match spawned {
             Ok(_) => State::Working(rx),
-            Err(e) => State::Failed(e.to_string()),
+            Err(e) => State::Failed(text::cause(&e)),
         };
     }
 
@@ -166,7 +175,7 @@ impl ImportUi {
             });
         self.state = match spawned {
             Ok(_) => State::Working(rx),
-            Err(e) => State::Failed(e.to_string()),
+            Err(e) => State::Failed(text::cause(&e)),
         };
         self.focus = true;
     }
@@ -209,13 +218,14 @@ impl ImportUi {
                 self.installed |= report.installed > 0;
                 self.state = State::Done(report);
             }
-            Some(None) => self.state = State::Failed(text::IMPORT_INTERRUPTED.to_owned()),
+            Some(None) => self.state = State::Failed(text::cause(&"task interrupted")),
             None => {}
         }
     }
 
     /// Draws the dialog when active. `Some` once it is closed.
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Option<ImportClosed> {
+        let l = lang::of(ctx);
         self.poll(ctx);
         if !self.is_active() {
             return None;
@@ -227,16 +237,16 @@ impl ImportUi {
         let wanted = self.wanted.clone();
         egui::Modal::new(egui::Id::unique("bios-import-dialog")).show(ctx, |ui| {
             ui.set_max_width(640.0);
-            ui.heading(text::IMPORT_TITLE);
+            ui.heading(text::IMPORT_TITLE.get(l));
             if let Some(w) = &wanted {
-                ui.label(text::import_wanted(w));
+                ui.label(text::import_wanted(l, w));
             }
             match &mut self.state {
                 State::Idle => {}
                 State::Native(_) => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(text::IMPORT_NATIVE_OPEN);
+                        ui.label(text::IMPORT_NATIVE_OPEN.get(l));
                     });
                 }
                 State::Browser(browser) => match browser.show(ui) {
@@ -247,7 +257,7 @@ impl ImportUi {
                 State::Working(_) => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(text::IMPORT_WORKING);
+                        ui.label(text::IMPORT_WORKING.get(l));
                     });
                 }
                 State::Review {
@@ -260,8 +270,8 @@ impl ImportUi {
                     action = review_ui(ui, identified, forcing, filter, choice, focus, escape);
                 }
                 State::Failed(e) => {
-                    crate::copyable::message(ui, ERROR, &text::import_failed(e));
-                    let ok = ui.button(text::OK);
+                    crate::copyable::message(ui, ERROR, &text::import_failed(l, e.shown(l)));
+                    let ok = ui.button(text::OK.get(l));
                     if focus {
                         ok.request_focus();
                     }
@@ -274,15 +284,15 @@ impl ImportUi {
                         ui.visuals().text_color()
                     };
                     if report.lines.is_empty() && report.warnings.is_empty() {
-                        ui.label(text::IMPORT_NOTHING);
+                        ui.label(text::IMPORT_NOTHING.get(l));
                     }
                     for line in &report.lines {
-                        ui.colored_label(color, line);
+                        ui.colored_label(color, line.shown(l));
                     }
                     for warning in &report.warnings {
-                        crate::copyable::message(ui, WARNING, warning);
+                        crate::copyable::message(ui, WARNING, warning.shown(l));
                     }
-                    let ok = ui.button(text::OK);
+                    let ok = ui.button(text::OK.get(l));
                     if focus {
                         ok.request_focus();
                     }
@@ -353,15 +363,16 @@ enum Action {
 }
 
 fn target_line(
+    l: Lang,
     t: &ExpectedFirmware,
-    state: &Result<TargetState, String>,
+    state: &Result<TargetState, Message>,
 ) -> (String, Option<Color32>) {
     match state {
-        Ok(TargetState::Absent) => (text::target_new(&t.name, &t.label), None),
-        Ok(TargetState::FreeInstalled) => (text::target_free(&t.name), None),
-        Ok(TargetState::Same) => (text::target_same(&t.name), None),
-        Ok(TargetState::Other { .. }) => (text::target_other(&t.name), Some(WARNING)),
-        Err(e) => (format!("{} : {e}", t.name), Some(ERROR)),
+        Ok(TargetState::Absent) => (text::target_new(l, &t.name, &t.label), None),
+        Ok(TargetState::FreeInstalled) => (text::target_free(l, &t.name), None),
+        Ok(TargetState::Same) => (text::target_same(l, &t.name), None),
+        Ok(TargetState::Other { .. }) => (text::target_other(l, &t.name), Some(WARNING)),
+        Err(e) => (text::labeled(l, &t.name, e.shown(l)), Some(ERROR)),
     }
 }
 
@@ -374,12 +385,13 @@ fn review_ui(
     focus: bool,
     escape: bool,
 ) -> Option<Action> {
+    let l = lang::of(ui.ctx());
     let mut action = escape.then_some(Action::Cancel);
     match identified {
         BiosIdentified::Known { targets, .. } => {
-            ui.label(text::IMPORT_KNOWN);
+            ui.label(text::IMPORT_KNOWN.get(l));
             for (t, state) in targets {
-                let (line, color) = target_line(t, state);
+                let (line, color) = target_line(l, t, state);
                 match color {
                     Some(c) => ui.colored_label(c, line),
                     None => ui.label(line),
@@ -391,17 +403,17 @@ fn review_ui(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let first = writable.then(|| {
-                    let b = ui.button(text::IMPORT_DO);
+                    let b = ui.button(text::IMPORT_DO.get(l));
                     if b.clicked() {
                         action = Some(Action::ImportKnown { replace: false });
                     }
                     b
                 });
-                let cancel = ui.button(text::CANCEL);
+                let cancel = ui.button(text::CANCEL.get(l));
                 if cancel.clicked() {
                     action = Some(Action::Cancel);
                 }
-                if replaceable && ui.button(text::IMPORT_REPLACE).clicked() {
+                if replaceable && ui.button(text::IMPORT_REPLACE.get(l)).clicked() {
                     action = Some(Action::ImportKnown { replace: true });
                 }
                 if focus {
@@ -409,34 +421,38 @@ fn review_ui(
                 }
             });
             if replaceable {
-                ui.label(RichText::new(text::IMPORT_REPLACE_NOTE).small().weak());
+                ui.label(
+                    RichText::new(text::IMPORT_REPLACE_NOTE.get(l))
+                        .small()
+                        .weak(),
+                );
             }
         }
         BiosIdentified::Encrypted { .. } => {
-            ui.colored_label(WARNING, crate::bios_import::text::ROM_KEY_NOTE);
+            ui.colored_label(WARNING, crate::bios_import::text::ROM_KEY_NOTE.get(l));
             action = names_ui(ui, identified.unverified_names(), filter, choice, focus).or(action);
         }
         BiosIdentified::Unknown {
             md5, size, rom_key, ..
         } => {
             if *rom_key {
-                ui.label(text::IMPORT_ROM_KEY);
+                ui.label(text::IMPORT_ROM_KEY.get(l));
             } else {
-                ui.colored_label(WARNING, text::import_unknown(md5, *size));
+                ui.colored_label(WARNING, text::import_unknown(l, md5, *size));
             }
             if *forcing || *rom_key {
                 action =
                     names_ui(ui, identified.unverified_names(), filter, choice, focus).or(action);
             } else {
                 ui.horizontal(|ui| {
-                    let cancel = ui.button(text::CANCEL);
+                    let cancel = ui.button(text::CANCEL.get(l));
                     if focus {
                         cancel.request_focus();
                     }
                     if cancel.clicked() {
                         action = Some(Action::Cancel);
                     }
-                    if ui.button(text::IMPORT_FORCE).clicked() {
+                    if ui.button(text::IMPORT_FORCE.get(l)).clicked() {
                         action = Some(Action::Force);
                     }
                 });
@@ -454,12 +470,13 @@ fn names_ui(
     choice: &mut Option<String>,
     focus: bool,
 ) -> Option<Action> {
+    let l = lang::of(ui.ctx());
     let mut action = None;
-    ui.label(text::IMPORT_CHOOSE_NAME);
+    ui.label(text::IMPORT_CHOOSE_NAME.get(l));
     if names.len() > 1 {
         ui.add(
             egui::TextEdit::singleline(filter)
-                .hint_text(text::IMPORT_FILTER_HINT)
+                .hint_text(text::IMPORT_FILTER_HINT.get(l))
                 .desired_width(280.0),
         );
     }
@@ -487,8 +504,8 @@ fn names_ui(
     ui.horizontal(|ui| {
         let chosen = choice.clone().filter(|c| names.contains(c));
         let label = chosen.as_deref().map_or_else(
-            || text::IMPORT_UNVERIFIED.to_owned(),
-            text::import_unverified_as,
+            || text::IMPORT_UNVERIFIED.get(l).to_owned(),
+            |name| text::import_unverified_as(l, name),
         );
         if ui
             .add_enabled(chosen.is_some(), egui::Button::new(label))
@@ -497,7 +514,7 @@ fn names_ui(
         {
             action = Some(Action::ImportUnverified(c));
         }
-        if ui.button(text::CANCEL).clicked() {
+        if ui.button(text::CANCEL.get(l)).clicked() {
             action = Some(Action::Cancel);
         }
     });
@@ -559,7 +576,7 @@ mod tests {
         std::fs::write(pick.join("my-kick.rom"), b"not a known kickstart").unwrap();
         let system = dir.path().join("system");
         let ctx = egui::Context::default();
-        let mut ui = ImportUi::new(system.clone(), None).with_builtin_browser(pick);
+        let mut ui = ImportUi::new(system.clone(), None, Lang::Fr).with_builtin_browser(pick);
         ui.start(Some("kick34005.A500".into()));
         assert!(matches!(ui.state, State::Browser(_)));
         // The folder is listed on a worker thread: wait for the list, then let the first entry take the focus.
@@ -615,7 +632,7 @@ mod tests {
     fn escape_in_the_browser_cancels() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
-        let mut ui = ImportUi::new(dir.path().join("system"), None)
+        let mut ui = ImportUi::new(dir.path().join("system"), None, Lang::Fr)
             .with_builtin_browser(dir.path().to_owned());
         ui.start(None);
         frame(&ctx, &mut ui, Vec::new());

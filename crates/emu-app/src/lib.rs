@@ -7,11 +7,13 @@ mod diagnostics;
 mod logging;
 #[cfg(any(test, target_os = "macos"))]
 mod terminal_macos;
-mod text;
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use emu_ui::lang::{Lang, Message};
+use emu_ui::native_text;
 
 /// Exit code of a command-line usage error (unknown option, missing value...), in both flavors.
 const USAGE_ERROR_CODE: u8 = 2;
@@ -78,7 +80,7 @@ fn console_sibling() -> Result<PathBuf, String> {
     if sibling.is_file() {
         Ok(sibling)
     } else {
-        Err(format!("{} est introuvable", sibling.display()))
+        Err("emu-rust-cli not found next to this program".to_owned())
     }
 }
 
@@ -94,9 +96,12 @@ fn relaunch_with_console() -> Result<(), String> {
 }
 
 /// What a graphical executable without standard output says to a command-line use.
-fn cli_refused(flavor: Flavor, code: ExitCode) -> ExitCode {
+fn cli_refused(flavor: Flavor, lang: Lang, code: ExitCode) -> ExitCode {
     if flavor == Flavor::Gui && !has_stdout() {
-        emu_ui::fatal_dialog(text::TITLE, text::USE_CLI_EXECUTABLE);
+        emu_ui::fatal_dialog(
+            native_text::TITLE.get(lang),
+            native_text::USE_CLI_EXECUTABLE.get(lang),
+        );
     }
     code
 }
@@ -105,15 +110,20 @@ fn standard_root() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "emu-rust").map(|d| d.data_dir().to_path_buf())
 }
 
-/// Data root of a command, before tracing is set up (log file, `[app] show_terminal`); `None` without one.
-fn early_root(command: &cli::Command) -> Option<PathBuf> {
+/// Data root of a command, before tracing is set up (language, log file, `[app] show_terminal`). `command`: `None` when
+/// it could not be read; without a folder of its own, that of the user, for the language. Nothing is created.
+fn early_root(
+    command: Option<&cli::Command>,
+    env: Option<OsString>,
+    standard: Option<PathBuf>,
+) -> Option<PathBuf> {
     let data_dir = match command {
-        cli::Command::Cores(c) => c.data_dir.clone(),
-        cli::Command::Library(l) => l.data_dir.clone(),
-        cli::Command::Run(c) => c.data_dir.clone(),
-        cli::Command::Help | cli::Command::Version => return None,
+        Some(cli::Command::Cores(c)) => c.data_dir.clone(),
+        Some(cli::Command::Library(l)) => l.data_dir.clone(),
+        Some(cli::Command::Run(c)) => c.data_dir.clone(),
+        Some(cli::Command::Help | cli::Command::Version) | None => None,
     };
-    cli::resolve_root(data_dir, std::env::var_os("EMU_DATA_DIR"), standard_root()).ok()
+    cli::resolve_root(data_dir, env, standard).ok()
 }
 
 /// Data directories (overrides applied, folders created) and `config.toml`.
@@ -121,29 +131,28 @@ fn prepare(
     data_dir: Option<PathBuf>,
     system_dir: Option<PathBuf>,
     save_dir: Option<PathBuf>,
-) -> Result<(emu_ui::DataDirs, emu_ui::Config), String> {
+) -> Result<(emu_ui::DataDirs, emu_ui::Config), Message> {
     let root = cli::resolve_root(data_dir, std::env::var_os("EMU_DATA_DIR"), standard_root())?;
-    tracing::info!("racine des données : {}", root.display());
     let mut dirs = emu_ui::DataDirs::under(&root);
     if let Some(d) = system_dir {
         dirs.system =
-            std::path::absolute(&d).map_err(|e| format!("--system-dir {} : {e}", d.display()))?;
+            std::path::absolute(&d).map_err(|e| native_text::folder_refused("--system-dir", &e))?;
     }
     if let Some(d) = save_dir {
         dirs.saves =
-            std::path::absolute(&d).map_err(|e| format!("--save-dir {} : {e}", d.display()))?;
+            std::path::absolute(&d).map_err(|e| native_text::folder_refused("--save-dir", &e))?;
     }
     dirs.create_all()
-        .map_err(|e| format!("impossible de créer {} : {e}", dirs.root.display()))?;
+        .map_err(|e| native_text::data_folder_not_created(&e))?;
     let config = emu_ui::Config::load_or_default(&dirs.config_file);
     Ok((dirs, config))
 }
 
-fn build_options(cli: cli::Cli) -> Result<emu_ui::LaunchOptions, String> {
+fn build_options(cli: cli::Cli, lang: Lang) -> Result<emu_ui::LaunchOptions, Message> {
     let (dirs, config) = prepare(cli.data_dir, cli.system_dir, cli.save_dir)?;
     // The game's path may be one an interrupted ROM tidying moved (ADR 0023 §4.5); a capture never moves files.
     start_up(&dirs, cli.dump_window.is_none());
-    let config = reread_config(&dirs, config);
+    let config = settled_config(&dirs, config, lang);
     let core = match cli.core {
         cli::CoreSpec::Path(path) => path,
         cli::CoreSpec::Managed(id) => cores_cli::managed_core_path(&id, &dirs, &config)?,
@@ -205,7 +214,7 @@ impl Percent {
             return;
         };
         if self.0.replace(percent) != Some(percent) {
-            eprint!("\rPréparation du jeu : {percent} %   ");
+            eprint!("\rPreparing the game: {percent}%   ");
         }
     }
 
@@ -222,38 +231,62 @@ const INTERRUPTED_CODE: u8 = 130;
 
 /// Stopped before the game started: not an error.
 fn interrupted() -> ExitCode {
-    tracing::info!("préparation du jeu annulée");
+    tracing::info!("preparation of the game canceled");
     ExitCode::from(INTERRUPTED_CODE)
 }
 
 /// Extracts the game if it is the CD of a console in an archive, or in a `.7z` (percentage on stderr), then opens its
 /// window.
 fn run_game(flavor: Flavor, mut options: emu_ui::LaunchOptions) -> ExitCode {
+    let lang = options.config.language();
     let mut percent = Percent::default();
+    let mut notices = Vec::new();
     let disc = emu_ui::prepare_archived_disc(
         &mut options,
-        &mut |notice| eprintln!("{}", notice.message()),
+        &mut |notice| match notice {
+            // Before a wait; the others are said once the game is shown, like every warning of a launch.
+            emu_ui::DiscNotice::Extracting { .. } => eprintln!("{}", notice.message().log()),
+            other => notices.push(other),
+        },
         &mut |done, total| percent.show(done, total),
     );
     percent.end();
     match disc {
         Ok(emu_ui::DiscPreparation::Cancelled) => return interrupted(),
         Ok(_) => {}
-        Err(e) => return fail(flavor, &e),
+        Err(e) => {
+            emu_ui::log_disc_notices(&notices);
+            return fail(flavor, lang, &e);
+        }
     }
     let mut percent = Percent::default();
     let prepared = emu_ui::prepare_game(&options, &mut |done, total| percent.show(done, total));
     percent.end();
     let shown = options.clone();
-    let clean =
-        |message: &str| emu_ui::user_message(&shown.dirs, &shown.config, &shown.content, message);
+    let clean = |message: &Message| {
+        emu_ui::user_message(
+            &shown.dirs,
+            &shown.config,
+            Some(&shown.core),
+            &shown.content,
+            message,
+        )
+    };
     match prepared {
-        Ok(emu_ui::GamePreparation::NotNeeded) => report(flavor, emu_ui::run(options), clean),
-        Ok(emu_ui::GamePreparation::Ready(game)) => {
-            report(flavor, emu_ui::run_prepared(options, *game), clean)
+        Ok(emu_ui::GamePreparation::NotNeeded) => {
+            report(flavor, lang, emu_ui::run(options, &notices), clean)
         }
+        Ok(emu_ui::GamePreparation::Ready(game)) => report(
+            flavor,
+            lang,
+            emu_ui::run_prepared(options, *game, &notices),
+            clean,
+        ),
         Ok(emu_ui::GamePreparation::Cancelled) => interrupted(),
-        Err(e) => fail(flavor, &e),
+        Err(e) => {
+            emu_ui::log_disc_notices(&notices);
+            fail(flavor, lang, &e)
+        }
     }
 }
 
@@ -263,49 +296,57 @@ fn run_game(flavor: Flavor, mut options: emu_ui::LaunchOptions) -> ExitCode {
 fn install_signal_handler() {
     let result = ctrlc::set_handler(|| {
         if emu_ui::request_shutdown() {
-            eprintln!("arrêt forcé");
+            eprintln!("forced stop");
             std::process::exit(130);
         }
-        eprintln!(
-            "arrêt demandé : fermeture propre et écriture des sauvegardes (Ctrl+C de nouveau pour forcer)"
-        );
+        eprintln!("stopping: closing cleanly and writing the saves (Ctrl+C again to force)");
     });
     if let Err(e) = result {
-        tracing::warn!("gestionnaire d'arrêt non installé : {e}");
+        tracing::warn!("stop handler not installed: {e}");
     }
 }
 
-/// Fatal error: journal (hence the log file), stderr, and a native box when nobody can read stderr.
-fn fail(flavor: Flavor, message: &str) -> ExitCode {
+/// Fatal error: journal (hence the log file) and stderr in English, and a native box in the language of the interface
+/// when nobody can read stderr.
+fn fail(flavor: Flavor, lang: Lang, message: &Message) -> ExitCode {
     // The tracing stderr layer already prints it when it is active: print once.
-    tracing::error!("{message}");
+    tracing::error!("{}", message.log());
     if !logging::stderr_layer_active() {
-        eprintln!("erreur : {message}");
+        eprintln!("error: {}", message.log());
     }
     if flavor == Flavor::Gui && !has_stdout() {
-        emu_ui::fatal_dialog(text::TITLE, message);
+        emu_ui::fatal_dialog(native_text::TITLE.get(lang), message.shown(lang));
     }
     ExitCode::FAILURE
 }
 
 fn report(
     flavor: Flavor,
+    lang: Lang,
     result: Result<(), emu_ui::UiError>,
-    clean: impl Fn(&str) -> String,
+    clean: impl Fn(&Message) -> Message,
 ) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            if let Some(message) = emu_ui::extraction_error(&e) {
-                return fail(flavor, &message);
-            }
-            let mut message = e.to_string();
-            if matches!(e, emu_ui::UiError::Runtime(_)) {
-                message = format!("{message}\n{}", diagnostics::failure_hint(e.core_error()));
-            }
-            fail(flavor, &clean(&message))
-        }
+        Err(e) => fail(flavor, lang, &failure_message(&e, clean)),
     }
+}
+
+/// What a game or the library that ended on an error says; `clean` leaves the folders of the user out.
+fn failure_message(e: &emu_ui::UiError, clean: impl Fn(&Message) -> Message) -> Message {
+    if let Some(message) = emu_ui::extraction_error(e) {
+        return message;
+    }
+    let message = match e {
+        emu_ui::UiError::Content(message) => message.clone(),
+        // The cause stays in English in both languages; the advice does not.
+        emu_ui::UiError::Runtime(_) => Message::new(|l| {
+            let hint = native_text::failure_hint(l, diagnostics::CORE_EXTENSION, e.core_error());
+            format!("{e}\n{hint}")
+        }),
+        other => Message::same(other.to_string()),
+    };
+    clean(&message)
 }
 
 /// « Afficher le terminal » before anything else: Windows relaunches `emu-rust-cli.exe` for a window mode, macOS
@@ -330,7 +371,7 @@ fn relaunch_for_terminal(
     if plan == ConsolePlan::Relaunch {
         return relaunch_with_console()
             .map(|()| true)
-            .map_err(|e| format!("console non ouverte, démarrage sans console : {e}"));
+            .map_err(|e| format!("console not opened, starting without it: {e}"));
     }
     #[cfg(not(target_os = "macos"))]
     let _ = args;
@@ -370,6 +411,22 @@ fn reread_config(dirs: &emu_ui::DataDirs, loaded: emu_ui::Config) -> emu_ui::Con
     emu_ui::Config::load(&dirs.config_file).unwrap_or(loaded)
 }
 
+/// `config.toml` as it is before anything writes under `root`, with the language settled (ADR 0028).
+fn early_config(root: &Path, system_locale: Option<&str>) -> emu_ui::Config {
+    let dirs = emu_ui::DataDirs::under(root);
+    let mut config = emu_ui::Config::load_or_default(&dirs.config_file);
+    emu_ui::lang::settle_language(&dirs, &mut config, system_locale);
+    config
+}
+
+/// [`reread_config`], with the language of [`early_config`] when the file does not say: by now the folder no longer
+/// tells a new installation from an old one.
+fn settled_config(dirs: &emu_ui::DataDirs, loaded: emu_ui::Config, lang: Lang) -> emu_ui::Config {
+    let mut config = reread_config(dirs, loaded);
+    config.ui.language.get_or_insert(lang);
+    config
+}
+
 /// The whole program; `flavor` says which executable runs it.
 pub fn run(flavor: Flavor) -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -381,14 +438,20 @@ pub fn run(flavor: Flavor) -> ExitCode {
     }
     emu_ui::log::install_panic_hook();
     let parsed = cli::parse(args.clone());
-    let root = parsed.as_ref().ok().and_then(early_root);
+    let root = early_root(
+        parsed.as_ref().ok(),
+        std::env::var_os("EMU_DATA_DIR"),
+        standard_root(),
+    );
     // Read again by `prepare`; a broken file is reported there, once tracing is up. The 7.1.0-rc.1 key
     // `[interface] console` is read as `show_terminal` by `Config::load`.
-    let show_terminal = root.as_deref().is_some_and(|r| {
-        emu_ui::Config::load_or_default(&emu_ui::DataDirs::under(r).config_file)
-            .app
-            .show_terminal
-    });
+    let locale = emu_ui::lang::system_locale();
+    let early = root.as_deref().map(|r| early_config(r, locale.as_deref()));
+    let lang = early.as_ref().map_or_else(
+        || Lang::of_system(locale.as_deref()),
+        emu_ui::Config::language,
+    );
+    let show_terminal = early.is_some_and(|c| c.app.show_terminal);
     let relaunch = relaunch_for_terminal(flavor, parsed.as_ref().ok(), &args, show_terminal);
     if relaunch == Ok(true) {
         return ExitCode::SUCCESS;
@@ -405,40 +468,41 @@ pub fn run(flavor: Flavor) -> ExitCode {
     match parsed {
         Ok(cli::Command::Help) => {
             println!("{}", cli::USAGE);
-            cli_refused(flavor, ExitCode::SUCCESS)
+            cli_refused(flavor, lang, ExitCode::SUCCESS)
         }
         Ok(cli::Command::Version) => {
             println!("{}", cli::version_line());
-            cli_refused(flavor, ExitCode::SUCCESS)
+            cli_refused(flavor, lang, ExitCode::SUCCESS)
         }
         Ok(cli::Command::Cores(c)) => {
             if flavor == Flavor::Gui && !has_stdout() {
                 // Unlike --help/--version (informational, SUCCESS), the requested action was not run: FAILURE.
-                return cli_refused(flavor, ExitCode::FAILURE);
+                return cli_refused(flavor, lang, ExitCode::FAILURE);
             }
             match prepare(c.data_dir, c.system_dir, None).and_then(|(dirs, config)| {
                 // Publishes the catalog only: this command resumes no tidying.
                 start_up(&dirs, false);
-                cores_cli::run(&c.action, &dirs, &config)
+                cores_cli::run(&c.action, &dirs, &config).map_err(Message::same)
             }) {
                 Ok(true) => ExitCode::SUCCESS,
                 Ok(false) => ExitCode::FAILURE,
-                Err(e) => fail(flavor, &e),
+                Err(e) => fail(flavor, lang, &e),
             }
         }
         Ok(cli::Command::Library(l)) => match prepare(l.data_dir, l.system_dir, l.save_dir) {
             Ok((dirs, config)) => {
                 // An interrupted ROM tidying is finished before the library opens (ADR 0023 §4.5).
                 start_up(&dirs, l.dump_window.is_none());
-                let config = reread_config(&dirs, config);
+                let config = settled_config(&dirs, config, lang);
                 install_signal_handler();
                 let shown = (dirs.clone(), config.clone());
-                let clean = |message: &str| {
+                let clean = |message: &Message| {
                     let nothing = emu_ui::GameContent::NoGame;
-                    emu_ui::user_message(&shown.0, &shown.1, &nothing, message)
+                    emu_ui::user_message(&shown.0, &shown.1, None, &nothing, message)
                 };
                 report(
                     flavor,
+                    lang,
                     emu_ui::run_library(emu_ui::LibraryOptions {
                         dirs,
                         config,
@@ -451,19 +515,19 @@ pub fn run(flavor: Flavor) -> ExitCode {
                     clean,
                 )
             }
-            Err(e) => fail(flavor, &e),
+            Err(e) => fail(flavor, lang, &e),
         },
-        Ok(cli::Command::Run(c)) => match build_options(*c) {
+        Ok(cli::Command::Run(c)) => match build_options(*c, lang) {
             Ok(options) => {
                 // Before the extraction: Ctrl+C stops it cleanly too.
                 install_signal_handler();
                 run_game(flavor, options)
             }
-            Err(e) => fail(flavor, &e),
+            Err(e) => fail(flavor, lang, &e),
         },
         Err(e) => {
-            eprintln!("erreur : {e}\n\n{}", cli::USAGE);
-            cli_refused(flavor, ExitCode::from(USAGE_ERROR_CODE))
+            eprintln!("error: {e}\n\n{}", cli::USAGE);
+            cli_refused(flavor, lang, ExitCode::from(USAGE_ERROR_CODE))
         }
     }
 }
@@ -503,11 +567,65 @@ mod tests {
             assert_eq!(
                 format!(
                     "{:?}",
-                    cli_refused(flavor, ExitCode::from(USAGE_ERROR_CODE))
+                    cli_refused(flavor, Lang::En, ExitCode::from(USAGE_ERROR_CODE))
                 ),
                 format!("{:?}", ExitCode::from(2))
             );
         }
+    }
+
+    #[test]
+    fn the_language_settled_at_the_start_survives_the_second_reading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = emu_ui::DataDirs::under(tmp.path());
+        let write = |text: &str| std::fs::write(&dirs.config_file, text).unwrap();
+        let early = early_config(tmp.path(), Some("en-US"));
+        assert_eq!(early.language(), Lang::En);
+        // Nothing written, then a file written by the start-up, without a language.
+        let settled = || settled_config(&dirs, emu_ui::Config::default(), early.language());
+        assert_eq!(settled().ui.language, Some(Lang::En));
+        write("[ui]\nwizard_done = true\n");
+        assert_eq!(settled().ui.language, Some(Lang::En));
+        assert!(settled().ui.wizard_done);
+        write("[ui]\nlanguage = \"fr\"\n");
+        assert_eq!(settled().ui.language, Some(Lang::Fr));
+        // An installation of 8.1, on the same English system.
+        write("[ui]\nwizard_done = true\n");
+        let early = early_config(tmp.path(), Some("en-US"));
+        assert_eq!(early.language(), Lang::Fr);
+    }
+
+    /// Their native box is in the language chosen in the interface, and the folder is left as it is.
+    #[test]
+    fn commands_without_a_folder_follow_the_language_of_the_interface() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config.toml");
+        std::fs::write(&config, "[ui]\nlanguage = \"fr\"\n").unwrap();
+        let absent = tmp.path().join("absent");
+        for args in ["--help", "--version", "--no-such-option"] {
+            let command = cli::parse([OsString::from(args)]).ok();
+            let root = |standard: &Path| early_root(command.as_ref(), None, Some(standard.into()));
+            let early = root(tmp.path()).map(|r| early_config(&r, Some("en-US")));
+            assert_eq!(early.map(|c| c.language()), Some(Lang::Fr), "{args}");
+            let early = root(&absent).map(|r| early_config(&r, Some("en-US")));
+            assert_eq!(early.map(|c| c.language()), Some(Lang::En), "{args}");
+        }
+        assert!(!absent.exists());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    /// The native box follows the language; the terminal and the journal stay in English.
+    #[test]
+    fn a_failure_is_shown_in_the_language_and_logged_in_english() {
+        let e = emu_ui::UiError::Runtime(emu_runtime::RuntimeError::NoDiskControl);
+        let message = failure_message(&e, Message::clone);
+        assert!(message.shown(Lang::Fr).contains("Vérifiez que le core"));
+        assert!(message.shown(Lang::En).contains("Check that the core"));
+        assert_eq!(message.log(), message.shown(Lang::En));
+        // The cause is the same in both.
+        let cause = e.to_string();
+        assert!(message.shown(Lang::Fr).starts_with(&cause));
+        assert!(message.log().starts_with(&cause));
     }
 
     #[test]

@@ -27,11 +27,14 @@ mod help;
 mod hotkeys;
 mod input_descriptors;
 mod keyboard;
+/// The two languages of the interface (ADR 0028).
+pub mod lang;
 mod launch_firmware;
 mod launch_prepare;
 mod library;
 /// Log capture for the « Journal » page and `logs/emu-rust.log` (ADR 0023 §3).
 pub mod log;
+pub mod native_text;
 mod pad_mode;
 mod platform;
 mod ps1_bios;
@@ -92,9 +95,11 @@ pub use crate::gamepad::{
 };
 pub use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 pub use crate::keyboard::{KeyMap, KeyboardInput, PadStyle, is_computer_profile, profile_key_for};
+pub use crate::lang::{Lang, Message, Tr};
 pub use crate::launch_firmware::{FirmwareSetup, prepare_launch_firmware};
 pub use crate::launch_prepare::{
-    DiscNotice, DiscPreparation, GamePreparation, PreparedGame, prepare_archived_disc, prepare_game,
+    DiscNotice, DiscPreparation, GamePreparation, PreparedGame, log_disc_notices,
+    prepare_archived_disc, prepare_game,
 };
 /// Headless driver of the library screen for the tests of `tests/` (not part of the program).
 #[doc(hidden)]
@@ -117,8 +122,8 @@ pub fn publish_catalog(dirs: &DataDirs) -> library_db::CatalogLoad {
     let load = library_db::Catalog::load(&dirs.custom_systems);
     for problem in &load.problems {
         tracing::warn!(
-            "système personnalisé {} ignoré : {}",
-            problem.file.display(),
+            "custom system {} ignored: {}",
+            ui::text::shown_file_name(&problem.file),
             problem.error
         );
     }
@@ -179,10 +184,7 @@ pub fn finish_pending_identities(dirs: &DataDirs) {
     if let Some(done) = &out.switched {
         // The end of a switch changed the definitions and the settings file: the catalog is published again, and the
         // caller reads the settings after this call.
-        tracing::info!(
-            "bascule vers {} terminée au démarrage",
-            done.switch.official_id
-        );
+        tracing::info!("switch to {} finished at startup", done.switch.official_id);
         publish_catalog(dirs);
     }
 }
@@ -280,9 +282,9 @@ pub enum UiError {
     #[error("event loop error: {0}")]
     EventLoop(String),
     /// Content refused before loading (DOS: `.conf`, folder for a core that does not read folders, bad start
-    /// program). The message is in French, ready to show.
-    #[error("{0}")]
-    Content(String),
+    /// program). The message is ready to show.
+    #[error("{}", .0.log())]
+    Content(lang::Message),
 }
 
 impl UiError {
@@ -361,32 +363,34 @@ pub fn run_library(options: LibraryOptions) -> Result<(), UiError> {
 
 /// Opens the window and runs the emulator until the window is closed, the quit shortcut is pressed, the core
 /// requests shutdown, or `exit_after_frames` is reached. Must be called on the main thread.
-pub fn run(options: LaunchOptions) -> Result<(), UiError> {
-    app::run(options, None)
+/// `notices`: what [`prepare_archived_disc`] had to say, shown at the start of the game.
+pub fn run(options: LaunchOptions, notices: &[DiscNotice]) -> Result<(), UiError> {
+    app::run(options, None, notices)
 }
 
 /// [`run`] with the game made ready by [`prepare_game`] from the same `options`.
-pub fn run_prepared(options: LaunchOptions, prepared: PreparedGame) -> Result<(), UiError> {
-    app::run(options, Some(prepared))
+pub fn run_prepared(
+    options: LaunchOptions,
+    prepared: PreparedGame,
+    notices: &[DiscNotice],
+) -> Result<(), UiError> {
+    app::run(options, Some(prepared), notices)
 }
 
-/// `message` without the data, ROM, temporary and content folders, for what the command line shows.
+/// `message` without the data, ROM, temporary, core and content folders, for what the command line shows.
 pub fn user_message(
     dirs: &DataDirs,
     config: &config::Config,
+    core: Option<&std::path::Path>,
     content: &GameContent,
-    message: &str,
-) -> String {
-    let files = match content {
-        GameContent::Files(files) => files.as_slice(),
-        _ => &[],
-    };
-    let hidden = ui::text::HiddenFolders::for_files(dirs, config, files);
-    ui::text::display_message(message, &hidden)
+    message: &lang::Message,
+) -> lang::Message {
+    let hidden = ui::text::HiddenFolders::of_game(dirs, config, core, content);
+    message.map(|m| ui::text::display_message(m, &hidden))
 }
 
-/// French message, ready to show, for an error about the file taken out of an archive; `None` for the other errors.
-pub fn extraction_error(e: &UiError) -> Option<String> {
+/// Message, ready to show, for an error about the file taken out of an archive; `None` for the other errors.
+pub fn extraction_error(e: &UiError) -> Option<lang::Message> {
     match e {
         UiError::Runtime(e) => ui::text::extraction_error(e),
         _ => None,

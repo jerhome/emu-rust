@@ -24,9 +24,11 @@ pub(crate) enum Block {
         header: Vec<Vec<Span>>,
         rows: Vec<Vec<Vec<Span>>>,
     },
+    /// `<!-- section: x -->`: names the title that follows, never shown.
+    Marker(String),
 }
 
-/// Plain text of a span run (used for anchors and titles).
+/// Plain text of a span run (used for titles).
 pub(crate) fn plain(spans: &[Span]) -> String {
     spans
         .iter()
@@ -81,6 +83,14 @@ fn heading(line: &str) -> Option<(u8, &str)> {
         .then(|| (hashes as u8, rest.trim()))
 }
 
+fn marker(line: &str) -> Option<&str> {
+    let name = line
+        .trim()
+        .strip_prefix("<!-- section:")?
+        .strip_suffix("-->")?;
+    Some(name.trim()).filter(|n| !n.is_empty())
+}
+
 fn bullet(line: &str) -> Option<&str> {
     let t = line.trim_start();
     t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))
@@ -130,6 +140,9 @@ pub(crate) fn parse(src: &str) -> Vec<Block> {
             }
             i += 1; // closing fence (or end of input for an unclosed block)
             blocks.push(Block::Code(code.join("\n")));
+        } else if let Some(name) = marker(line) {
+            blocks.push(Block::Marker(name.to_owned()));
+            i += 1;
         } else if let Some((level, title)) = heading(line) {
             blocks.push(Block::Heading {
                 level,
@@ -173,6 +186,7 @@ pub(crate) fn parse(src: &str) -> Vec<Block> {
                 let l = lines[i];
                 if l.trim().is_empty()
                     || heading(l).is_some()
+                    || marker(l).is_some()
                     || l.trim_start().starts_with("```")
                     || bullet(l).is_some()
                     || numbered(l).is_some()
@@ -195,31 +209,6 @@ pub(crate) fn parse(src: &str) -> Vec<Block> {
         }
     }
     blocks
-}
-
-/// Anchor of a title: lowercase ASCII, accents folded, words joined by `-`, leading "N." number dropped.
-pub(crate) fn anchor(title: &str) -> String {
-    let t = title.trim();
-    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
-    let t = t[digits..].strip_prefix('.').map_or(t, str::trim_start);
-    let mut out = String::new();
-    for c in t.chars().flat_map(char::to_lowercase) {
-        let c = match c {
-            'à' | 'â' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            c => c,
-        };
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.trim_end_matches('-').to_string()
 }
 
 #[cfg(test)]
@@ -339,14 +328,24 @@ mod tests {
     }
 
     #[test]
-    fn anchors() {
-        assert_eq!(anchor("4. Clavier"), "clavier");
-        assert_eq!(anchor("1. Premiers pas"), "premiers-pas");
-        assert_eq!(anchor("7. Problèmes fréquents"), "problemes-frequents");
+    fn a_section_marker_is_a_block_of_its_own() {
         assert_eq!(
-            anchor("Ce que l'application télécharge"),
-            "ce-que-l-application-telecharge"
+            parse("un\n<!-- section: deux -->\n## Deux\n- a\n<!-- section: x -->"),
+            vec![
+                Block::Paragraph(vec![t("un")]),
+                Block::Marker("deux".into()),
+                Block::Heading {
+                    level: 2,
+                    spans: vec![t("Deux")]
+                },
+                Block::List {
+                    ordered: false,
+                    items: vec![vec![t("a")]]
+                },
+                Block::Marker("x".into()),
+            ]
         );
-        assert_eq!(anchor("???"), "");
+        assert_eq!(marker("<!-- autre -->"), None);
+        assert_eq!(marker("<!-- section: -->"), None);
     }
 }

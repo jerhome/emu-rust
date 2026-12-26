@@ -1669,7 +1669,7 @@ fn a_link_that_is_not_one_never_removes_the_source() {
         report
             .errors
             .iter()
-            .any(|(_, m)| m.contains("ne désignent pas le même fichier")),
+            .any(|(_, m)| m.contains("do not designate the same file")),
         "{report:?}"
     );
     assert!(report.moved.is_empty());

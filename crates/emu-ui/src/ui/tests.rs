@@ -113,7 +113,10 @@ fn options_grouping() {
     assert_eq!(
         keys,
         vec![
-            (text::OPTIONS_GENERAL.to_owned(), vec!["b", "c"]),
+            (
+                text::OPTIONS_GENERAL.get(Lang::Fr).to_owned(),
+                vec!["b", "c"]
+            ),
             ("Cat video".to_owned(), vec!["a"]),
         ]
     );
@@ -130,7 +133,7 @@ fn amiga_main_options_come_first() {
     ];
     let cats = vec![cat("system"), cat("video"), cat("media")];
     let groups = group_options(&options, &cats);
-    assert_eq!(groups[0].0, text::OPTIONS_MAIN);
+    assert_eq!(groups[0].0, text::OPTIONS_MAIN.get(Lang::Fr));
     let main: Vec<&str> = groups[0].1.iter().map(|o| o.key.as_str()).collect();
     assert_eq!(
         main,
@@ -168,7 +171,7 @@ fn osd_history_is_bounded_recent_first_and_copyable() {
     let now = Instant::now();
     let mut osd = Osd::default();
     for i in 0..12 {
-        osd.info(format!("msg {i}"), now);
+        osd.info(Message::same(format!("msg {i}")), now);
     }
     let texts: Vec<_> = osd.history().map(|e| e.text.clone()).collect();
     assert_eq!(texts.len(), 10);
@@ -181,6 +184,43 @@ fn osd_history_is_bounded_recent_first_and_copyable() {
     osd.prune(now + Duration::from_secs(60));
     assert!(osd.is_empty());
     assert_eq!(osd.history().count(), 10);
+}
+
+#[test]
+fn a_message_is_shown_in_the_language_of_the_player_and_logged_in_english() {
+    use crate::log::{LogBuffer, capture_layer};
+    use tracing_subscriber::layer::SubscriberExt as _;
+    let now = Instant::now();
+    let failure = Message::new(|l| {
+        crate::lang::tr!(
+            l,
+            "Disquette « {d} » illisible",
+            "Cannot read \"{d}\"",
+            d = "osd-lang"
+        )
+    });
+    let mut osd = Osd::default();
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(capture_layer()), || {
+        osd.error(failure.clone(), now);
+        osd.set_language(Lang::En);
+        osd.info(failure, now);
+    });
+    let texts: Vec<_> = osd.history().map(|e| e.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Cannot read \"osd-lang\"",
+            "Disquette « osd-lang » illisible"
+        ],
+        "what was said stays as it was"
+    );
+    let logged: Vec<_> = LogBuffer::global()
+        .snapshot(0)
+        .into_iter()
+        .filter(|l| l.message.contains("osd-lang"))
+        .map(|l| l.message)
+        .collect();
+    assert_eq!(logged, ["Cannot read \"osd-lang\""]);
 }
 
 #[test]
@@ -198,7 +238,7 @@ fn osd_expiry_and_cap() {
     let mut osd = Osd::default();
     for i in 0..8 {
         osd.push(
-            format!("m{i}"),
+            Message::same(format!("m{i}")),
             OsdLevel::Info,
             Duration::from_millis(1),
             now,
@@ -286,7 +326,9 @@ impl Fixture {
         let data = self.data(slot);
         let mut actions = Vec::new();
         self.ctx
-            .run_pass(raw, |ctx| actions = show(ctx, overlay, &data))
+            .run_pass(raw, |ctx| {
+                actions = crate::app::game_frame(ctx, overlay, &data, None);
+            })
             .drop_without_applying_deltas();
         actions
     }
@@ -303,7 +345,7 @@ impl Fixture {
                 ..RawInput::default()
             };
             let mut out = self.ctx.run_pass(raw, |ctx| {
-                show(ctx, overlay, &data);
+                crate::app::game_frame(ctx, overlay, &data, None);
             });
             out.textures_delta.clear();
             texts.clear();
@@ -391,6 +433,34 @@ fn opened(screen: Screen, f: &Fixture) -> Overlay {
     f.pass(&mut o, 0, &[]);
     f.pass(&mut o, 0, &[]);
     o
+}
+
+/// The footer of the menu, reached with the directions of a pad.
+#[test]
+fn the_menu_offers_the_other_language() {
+    let mut f = Fixture::new();
+    for (lang, title) in [(Lang::Fr, "Journal"), (Lang::En, "Log")] {
+        f.config.ui.language = Some(lang);
+        let mut o = opened(Screen::Menu, &f);
+        let mut reached = false;
+        for key in [Key::ArrowDown, Key::ArrowLeft].iter().cycle().take(80) {
+            let painted = f.painted(&mut o);
+            assert!(painted.iter().any(|p| p.text.starts_with(title)));
+            let place = painted.iter().find(|p| p.text == "FR / EN").unwrap().pos;
+            let focused = f.ctx.memory(|m| m.focused());
+            let focused = focused.and_then(|id| f.ctx.read_response(id));
+            reached = focused.is_some_and(|r| r.rect.expand(1.0).contains(place));
+            if reached {
+                break;
+            }
+            f.keys(&mut o, 0, &[*key]);
+        }
+        assert!(reached, "{lang:?}");
+        assert_eq!(
+            f.keys(&mut o, 0, &[Key::Enter]),
+            vec![UiAction::SetLanguage(lang.other())]
+        );
+    }
 }
 
 #[test]
@@ -481,14 +551,14 @@ fn featured_options_come_first_under_their_title() {
     ];
     let cats = vec![cat("performance"), cat("audio")];
     let featured = Featured {
-        title: "Réglages DOS".into(),
+        title: Message::same("Réglages DOS"),
         keys: vec![
             "dosbox_pure_midi".into(),
             "dosbox_pure_cycles".into(),
             "absent".into(),
         ],
     };
-    let groups = group_options_with(&options, &cats, Some(&featured));
+    let groups = group_options_with(Lang::Fr, &options, &cats, Some(&featured));
     assert_eq!(groups[0].0, "Réglages DOS");
     let keys: Vec<&str> = groups[0].1.iter().map(|o| o.key.as_str()).collect();
     assert_eq!(keys, ["dosbox_pure_midi", "dosbox_pure_cycles"]);
@@ -575,7 +645,7 @@ fn key_labels(painted: &[Painted]) -> Vec<&Painted> {
     labels
         .into_iter()
         .skip_while(|p| !is_up(p))
-        .take_while(|p| p.text != text::KEYS_HINT)
+        .take_while(|p| p.text != text::KEYS_HINT.get(Lang::Fr))
         .collect()
 }
 
@@ -602,7 +672,7 @@ fn keys_screen_shows_the_names_of_handy_then_the_unused_buttons_in_grey() {
         "Start — Pause",
         "Select — Rotate screen",
     ];
-    let header = at(text::KEYS_UNUSED_BY_CORE);
+    let header = at(text::KEYS_UNUSED_BY_CORE.get(Lang::Fr));
     for label in named {
         assert!(
             at(label) < header,
@@ -631,10 +701,14 @@ fn keys_screen_without_names_is_unchanged() {
     let expected: Vec<&str> = PadStyle::Generic
         .buttons()
         .iter()
-        .map(|b| PadStyle::Generic.button_name(*b))
+        .map(|b| PadStyle::Generic.button_name(Lang::Fr, *b))
         .collect();
     assert_eq!(texts, expected);
-    assert!(painted.iter().all(|p| p.text != text::KEYS_UNUSED_BY_CORE));
+    assert!(
+        painted
+            .iter()
+            .all(|p| p.text != text::KEYS_UNUSED_BY_CORE.get(Lang::Fr))
+    );
     assert!(key_labels(&painted).iter().all(|p| !p.weak));
 }
 
@@ -730,35 +804,81 @@ fn computer_fixture() -> Fixture {
     f
 }
 
+/// Every screen of the game follows the language, except what the core says: its options stay as they are.
+#[test]
+fn the_screens_of_a_game_follow_the_language_and_leave_the_words_of_the_core() {
+    let mut f = computer_fixture();
+    for slot in &mut f.disks.as_mut().unwrap().slots {
+        slot.label = format!("Disk {}", slot.index + 1);
+    }
+    let french =
+        |text: &str| text.contains(" :") || text.chars().any(|c| "àâçéèêëîïôùûœÀÉÈÊ«»".contains(c));
+    for screen in [
+        Screen::Menu,
+        Screen::Keys,
+        Screen::CoreOptions,
+        Screen::Disks,
+        Screen::Computer,
+    ] {
+        let [fr, en] = Lang::ALL.map(|lang| {
+            f.config.ui.language = Some(lang);
+            let mut o = opened(screen, &f);
+            let painted = f.painted(&mut o);
+            painted.into_iter().map(|p| p.text).collect::<Vec<_>>()
+        });
+        assert!(fr.iter().any(|t| french(t)), "{screen:?}: {fr:?}");
+        let left: Vec<_> = en.iter().filter(|t| french(t)).collect();
+        assert!(left.is_empty(), "{screen:?}: {left:?}");
+        let said = |texts: &[String], what: &str| texts.iter().any(|t| t.contains(what));
+        if screen == Screen::CoreOptions {
+            for word in ["mock_color", "RED"] {
+                assert!(said(&fr, word) && said(&en, word), "{word}: {fr:?} {en:?}");
+            }
+        }
+        if screen == Screen::Disks {
+            assert!(said(&fr, "Disque 1") && said(&en, "Disk 1"), "{en:?}");
+        }
+    }
+}
+
 #[test]
 fn disc_systems_say_cd() {
-    assert_eq!(text::disks_menu(true), "CD…");
+    assert_eq!(text::disks_menu(true).get(Lang::Fr), "CD…");
     assert_eq!(text::disks_menu(false), text::DISKS);
-    assert_eq!(text::disks_title(true), "CD");
-    assert_eq!(text::disks_none(true), "Aucun CD dans la liste.");
+    assert_eq!(text::disks_title(true).get(Lang::Fr), "CD");
     assert_eq!(
-        text::media_inserted(true, 1, 2, "Disc 2"),
-        "CD 2/2 : Disc 2"
+        text::disks_none(true).get(Lang::Fr),
+        "Aucun CD dans la liste."
     );
-    assert_eq!(
-        text::media_inserted(false, 0, 1, "A"),
-        text::disk_inserted(0, 1, "A")
-    );
-    assert!(!text::disks_hint(true).contains("disquette"));
+    let slot = |index, label: &str| DiskSlot {
+        index,
+        label: label.to_owned(),
+        path: None,
+    };
+    let (cd, disk) = (slot(1, "Disc 2"), slot(0, "A"));
+    for (l, two, one) in [
+        (Lang::Fr, "CD 2/2 : Disc 2", "Disquette 1/1 : A"),
+        (Lang::En, "CD 2/2: Disc 2", "Disk 1/1: A"),
+    ] {
+        assert_eq!(text::media_inserted(l, true, &cd, 2), two);
+        assert_eq!(text::media_inserted(l, false, &disk, 1), one);
+    }
+    assert!(!text::disks_hint(true).get(Lang::Fr).contains("disquette"));
+    assert!(!text::disks_hint(true).get(Lang::En).contains("disk"));
 }
 
 #[test]
 fn featured_sections_have_short_titles() {
     assert_eq!(
-        text::featured_title("Sega - Mega-CD - Sega CD"),
+        text::featured_title(Lang::Fr, "Sega - Mega-CD - Sega CD"),
         "Réglages Mega CD"
     );
     assert_eq!(
-        text::featured_title("Nintendo - Game Boy Advance"),
+        text::featured_title(Lang::Fr, "Nintendo - Game Boy Advance"),
         "Réglages GBA"
     );
-    assert_eq!(text::featured_title("Sega - 32X"), "Réglages 32X");
-    assert_eq!(text::featured_title("DOS"), "Réglages DOS");
+    assert_eq!(text::featured_title(Lang::Fr, "Sega - 32X"), "Réglages 32X");
+    assert_eq!(text::featured_title(Lang::Fr, "DOS"), "Réglages DOS");
 }
 
 #[test]
@@ -913,15 +1033,18 @@ fn state_confirmation_defaults_to_no() {
 #[test]
 fn a_state_confirmation_says_every_risk_at_once() {
     let said = |other_content, other_disks| {
-        text::state_confirm(&ConfirmLoad {
-            slot: 2,
-            from_menu: true,
-            has_disks: true,
-            doubts: StateDoubts {
-                other_content,
-                other_disks,
+        text::state_confirm(
+            Lang::Fr,
+            &ConfirmLoad {
+                slot: 2,
+                from_menu: true,
+                has_disks: true,
+                doubts: StateDoubts {
+                    other_content,
+                    other_disks,
+                },
             },
-        })
+        )
     };
     let (name, disks) = (
         "autre fichier du même nom",
@@ -935,7 +1058,11 @@ fn a_state_confirmation_says_every_risk_at_once() {
 
 #[test]
 fn starting_over_says_what_becomes_of_the_states() {
-    assert!(text::DISKS_RESET_CONFIRM.contains("sauvegardes d'état faites avant"));
+    assert!(
+        text::DISKS_RESET_CONFIRM
+            .get(Lang::Fr)
+            .contains("sauvegardes d'état faites avant")
+    );
 }
 
 #[test]
@@ -1209,6 +1336,21 @@ fn states_refused_are_greyed_and_explained() {
     assert!(
         f.painted(&mut o)
             .iter()
-            .any(|t| t.text == text::STATES_REFUSED)
+            .any(|t| t.text == text::STATES_REFUSED.get(Lang::Fr))
+    );
+}
+
+#[test]
+fn key_messages_name_the_keys_and_buttons_in_the_language() {
+    use winit::keyboard::KeyCode;
+    let (style, up, left) = (PadStyle::Snes, JoypadButton::Up, JoypadButton::Left);
+    let moved = |l| text::keys_moved(l, style, KeyCode::Space, (0, up), (1, left));
+    assert_eq!(
+        moved(Lang::Fr),
+        "Conflit : Espace était liée à Joueur 1 Haut ; elle passe à Joueur 2 Gauche."
+    );
+    assert_eq!(
+        moved(Lang::En),
+        "Conflict: Space was assigned to Player 1 Up; it is now assigned to Player 2 Left."
     );
 }

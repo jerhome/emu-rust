@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use emu_runtime::ArchiveError;
 
 use super::*;
+use crate::lang::Lang;
 use crate::test_dir::TestDir;
 
 fn options(dir: &TestDir, core: &str, file: PathBuf) -> LaunchOptions {
@@ -76,6 +77,17 @@ fn fake(end: fn() -> Result<(), RuntimeError>) -> Preparer {
     }
 }
 
+/// `<file>: <cause>`: the file named once, without its folder, then the cause as the other crate says it, in English
+/// whatever the language. The space before the colon is the only thing the language decides.
+#[track_caller]
+fn names_the_file_and_the_cause(error: &str, folder: &Path, file: &str, cause: &str) {
+    let between = error
+        .strip_prefix(file)
+        .and_then(|rest| rest.strip_suffix(cause));
+    assert_eq!(between.map(str::trim), Some(":"), "{error}");
+    assert!(!error.contains(folder.to_str().unwrap()), "{error}");
+}
+
 fn extraction(source: ArchiveError) -> RuntimeError {
     RuntimeError::Extraction {
         archive: "Zelda.7z".to_owned(),
@@ -98,8 +110,11 @@ fn the_command_line_extracts_reports_and_explains() {
     assert!(matches!(done, GamePreparation::Ready(_)), "{done:?}");
     assert_eq!(steps, [(0, 10), (10, 10)]);
 
-    let error = run(|| Err(extraction(ArchiveError::Corrupt)), &mut steps).unwrap_err();
-    assert_eq!(error, "Zelda.7z : archive abîmée");
+    let error = run(|| Err(extraction(ArchiveError::Corrupt)), &mut steps)
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
+    names_the_file_and_the_cause(&error, dir.path(), "Zelda.7z", "damaged archive");
     let cancelled = run(|| Err(extraction(ArchiveError::Cancelled)), &mut steps).unwrap();
     assert!(matches!(cancelled, GamePreparation::Cancelled));
 }
@@ -118,8 +133,10 @@ fn no_message_of_the_command_line_shows_the_folder_of_the_file() {
         let text = format!("cannot read {}", path.display());
         Err(extraction(ArchiveError::Io(std::io::Error::other(text))))
     });
-    let error =
-        prepare_with(&preparer, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    let error = prepare_with(&preparer, &options, &mut |_, _| {}, &AtomicBool::new(false))
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     assert!(error.contains("Zelda.7z"), "{error}");
     let folder = folder.display().to_string().replace('\\', "/");
     assert!(!error.contains(&folder), "{error}");
@@ -148,17 +165,21 @@ fn the_errors_after_the_extraction_are_in_french_and_clean() {
         name: "a\u{202E}b\n.sfc".to_owned(),
     };
     let shown = text::launch_error(&UiError::Runtime(refused));
+    let shown = shown.shown(Lang::Fr);
     assert!(shown.contains("n'accepte pas le fichier"), "{shown}");
     assert!(shown.contains("a b .sfc"), "{shown}");
     // A load without preparation while the scan decodes: the user can only try again.
     let busy = UiError::Runtime(extraction(ArchiveError::Busy));
-    let expected = "Zelda.7z : analyse d'une autre archive en cours, réessayez dans un instant";
-    assert_eq!(text::launch_error(&busy), expected);
-    assert_eq!(crate::extraction_error(&busy).as_deref(), Some(expected));
+    let cause = "another archive is being read, try again in a moment";
+    let shown = text::launch_error(&busy);
+    assert_eq!(shown.shown(Lang::Fr), format!("Zelda.7z : {cause}"));
+    assert_eq!(shown.shown(Lang::En), format!("Zelda.7z: {cause}"));
+    assert_eq!(crate::extraction_error(&busy), Some(shown));
     let full = RuntimeError::DiskFull {
         path: PathBuf::from("private").join("copy.st"),
     };
     let shown = text::preparation_error(&full);
+    let shown = shown.shown(Lang::Fr);
     assert!(
         shown.contains("copy.st") && !shown.contains("private"),
         "{shown}"
@@ -212,8 +233,11 @@ fn a_cartridge_is_really_extracted_and_a_damaged_one_explained() {
     let bytes = crate::sevenz::wrong_crc("Zelda.sfc", b"rom").build();
     std::fs::write(&damaged, bytes).unwrap();
     options.content = GameContent::Files(vec![damaged]);
-    let error = run(&options, &cancel).unwrap_err();
-    assert_eq!(error, "Damaged.7z : archive abîmée");
+    let error = run(&options, &cancel)
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
+    names_the_file_and_the_cause(&error, dir.path(), "Damaged.7z", "damaged archive");
     assert!(steps > 0, "progress reported");
 }
 
@@ -287,8 +311,13 @@ fn the_command_line_refuses_an_unprotected_copy_and_points_to_the_library() {
             &mut |_, _| {},
             &AtomicBool::new(false),
         )
-        .unwrap_err();
-        assert_eq!(error, format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED));
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
+        assert_eq!(
+            error,
+            format!("Zelda.7z : {}", text::LAUNCH_UNPROTECTED.get(Lang::Fr))
+        );
     }
 }
 
@@ -309,7 +338,7 @@ fn recording() -> (Preparer, Arc<Mutex<Vec<ContentSpec>>>) {
     (preparer, seen)
 }
 
-fn prepared_spec(options: &LaunchOptions) -> Result<Option<ContentSpec>, String> {
+fn prepared_spec(options: &LaunchOptions) -> Result<Option<ContentSpec>, Message> {
     let (preparer, seen) = recording();
     prepare_with(&preparer, options, &mut |_, _| {}, &AtomicBool::new(false))?;
     let spec = seen.lock().unwrap().pop();
@@ -378,7 +407,7 @@ fn a_dos_playlist_of_7z_is_refused_unless_the_core_reads_them() {
     let refused = |options: &LaunchOptions| {
         resolve_launch(&ContentInput::from(options))
             .err()
-            .is_some_and(|e| e.to_string().contains(text::DOS_7Z_IN_LIST))
+            .is_some_and(|e| e.to_string().contains(text::DOS_7Z_IN_LIST.get(Lang::En)))
     };
     for extensions in ["zip|m3u|bat", "zip|m3u|bat|7z"] {
         write_info(&options, "dosbox_pure", extensions);
@@ -389,8 +418,14 @@ fn a_dos_playlist_of_7z_is_refused_unless_the_core_reads_them() {
         );
     }
     write_info(&options, "dosbox_pure", "zip|m3u|bat");
-    let error = prepared_spec(&options).unwrap_err();
-    assert!(error.contains(text::DOS_7Z_IN_LIST), "{error}");
+    let error = prepared_spec(&options)
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
+    assert!(
+        error.contains(text::DOS_7Z_IN_LIST.get(Lang::Fr)),
+        "{error}"
+    );
     // From the menu, during the game.
     let added = |name: &str, path: &str| {
         refuses_added_disk(&options.dirs, &options.config, name, Path::new(path))
@@ -416,8 +451,10 @@ fn the_command_line_explains_a_cache_too_small() {
             (real.run)(input, progress, cancel)
         }),
     };
-    let error =
-        prepare_with(&small, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    let error = prepare_with(&small, &options, &mut |_, _| {}, &AtomicBool::new(false))
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     assert!(error.starts_with("Keen.7z : "), "{error}");
     assert!(error.contains("augmentez le cache"), "{error}");
 }
@@ -464,8 +501,10 @@ fn the_command_line_says_a_read_that_failed_for_now() {
             })
         }),
     };
-    let error =
-        prepare_with(&failing, &options, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+    let error = prepare_with(&failing, &options, &mut |_, _| {}, &AtomicBool::new(false))
+        .unwrap_err()
+        .shown(Lang::Fr)
+        .to_owned();
     assert!(
         error.starts_with("Keen.7z : lecture ou écriture impossible"),
         "{error}"
@@ -477,13 +516,28 @@ fn the_command_line_says_a_read_that_failed_for_now() {
 fn an_error_of_a_direct_launch_shows_no_folder() {
     let dir = TestDir::new();
     let file = dir.path().join("roms-elsewhere").join("Game.st");
-    let options = options(&dir, "hatari", file.clone());
-    let message = format!(
-        "cannot read {} nor {}",
-        options.dirs.saves.join("a.srm").display(),
-        file.display()
+    let mut options = options(&dir, "hatari", file.clone());
+    options.core = dir
+        .path()
+        .join("cores-elsewhere")
+        .join("hatari_libretro.so");
+    options.dirs.saves = dir.path().join("saves-elsewhere");
+    let message = Message::new(|_| {
+        format!(
+            "cannot read {}, {} nor {}",
+            options.core.display(),
+            options.dirs.saves.join("a.srm").display(),
+            file.display()
+        )
+    });
+    let shown = crate::user_message(
+        &options.dirs,
+        &options.config,
+        Some(&options.core),
+        &options.content,
+        &message,
     );
-    let shown = crate::user_message(&options.dirs, &options.config, &options.content, &message);
+    let shown = shown.log();
     let folder = dir
         .path()
         .join("roms-elsewhere")
@@ -494,6 +548,7 @@ fn an_error_of_a_direct_launch_shows_no_folder() {
         !shown.contains(&folder) && !shown.contains(&data),
         "{shown}"
     );
+    assert_eq!(shown, "cannot read hatari_libretro.so, a.srm nor Game.st");
 }
 
 mod archived_disc {
@@ -530,7 +585,7 @@ mod archived_disc {
     }
 
     struct Seen {
-        result: Result<DiscPreparation, String>,
+        result: Result<DiscPreparation, Message>,
         notices: Vec<DiscNotice>,
         steps: usize,
     }
@@ -648,12 +703,14 @@ mod archived_disc {
             let mut o = options(&dir, "genesis_plus_gx", file);
             let error = run(&DiscPreparer::default(), &mut o, false)
                 .result
-                .unwrap_err();
-            assert_eq!(
-                error,
-                format!(
-                    "Two.{format} : Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD."
-                )
+                .unwrap_err()
+                .shown(Lang::Fr)
+                .to_owned();
+            names_the_file_and_the_cause(
+                &error,
+                dir.path(),
+                &format!("Two.{format}"),
+                "Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD.",
             );
             // The name is not said twice when the reason already has it.
             let sheet: &[u8] = b"FILE \"gone.bin\" BINARY\r\n";
@@ -662,7 +719,9 @@ mod archived_disc {
             let mut o = options(&dir, "genesis_plus_gx", file);
             let error = run(&DiscPreparer::default(), &mut o, false)
                 .result
-                .unwrap_err();
+                .unwrap_err()
+                .shown(Lang::Fr)
+                .to_owned();
             assert_eq!(
                 error.matches(&format!("Gone.{format}")).count(),
                 1,
@@ -696,8 +755,13 @@ mod archived_disc {
                 },
             ]
         );
-        assert!(seen.notices[0].message().contains("(2 Mo)"));
-        assert!(seen.notices[1].message().contains("2501 Mo"));
+        assert!(seen.notices[0].message().shown(Lang::Fr).contains("(2 Mo)"));
+        assert!(
+            seen.notices[1]
+                .message()
+                .shown(Lang::Fr)
+                .contains("2501 Mo")
+        );
     }
 
     /// The data track of a fake Mega CD disc; `region`: byte of its header.
@@ -796,8 +860,12 @@ mod archived_disc {
                 let mut o = options(&dir, "pcsx_rearmed", file.clone());
                 let error = run(&DiscPreparer::default(), &mut o, false)
                     .result
-                    .unwrap_err();
-                let why = crate::content::LaunchRefusal::ForeignDisc.message();
+                    .unwrap_err()
+                    .shown(Lang::Fr)
+                    .to_owned();
+                let why = crate::content::LaunchRefusal::ForeignDisc
+                    .message()
+                    .get(Lang::Fr);
                 assert_eq!(error, format!("Dune.{format} : {why}"));
                 assert_eq!(o.spec, None);
             }

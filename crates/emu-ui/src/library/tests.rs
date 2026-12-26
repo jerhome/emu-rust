@@ -10,6 +10,7 @@ use emu_library::{Game, GameId, Identification, Library, ScanOptions, systems};
 use super::grid::{Nav, columns_for, detect_dat_system, launch_extension, step, system_counts};
 use super::settings::{SecretField, secret_label, source_rows, sources_from_rows};
 use super::*;
+use crate::lang::{Lang, Message};
 use emu_assets::Secret;
 
 fn repo_root() -> PathBuf {
@@ -174,9 +175,113 @@ impl Harness {
         out
     }
 
+    /// One frame and the texts it shows, with their place. The screen is tall enough for the whole settings page: what
+    /// is scrolled out of view is not drawn.
+    fn texts(&mut self, events: Vec<Event>) -> Vec<(String, egui::Rect)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let raw = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 4000.0),
+            )),
+            focused: true,
+            time: Some(self.ctx.cumulative_pass_nr() as f64 * 0.016),
+            events,
+            ..RawInput::default()
+        };
+        let ui = &mut self.ui;
+        let mut run = self.ctx.run_ui(raw, |root| {
+            ui.show(root);
+        });
+        run.textures_delta.clear();
+        let mut out = Vec::new();
+        run.shapes.iter().for_each(|c| collect(&c.shape, &mut out));
+        out
+    }
+
+    /// The first frame of a window only measures it.
+    fn read(&mut self) -> String {
+        self.texts(Vec::new());
+        let texts = self.texts(Vec::new());
+        texts.into_iter().map(|(t, _)| t + "\n").collect()
+    }
+
+    /// Goes to the button `label` with `keys`, pressed in turn.
+    fn focus(&mut self, label: &str, keys: &[Key]) {
+        for key in keys.iter().cycle().take(400) {
+            let texts = self.texts(Vec::new());
+            let place = texts.iter().find(|(t, _)| t == label).map(|(_, r)| *r);
+            let focused = self.ctx.memory(|m| m.focused());
+            if let Some(place) = place {
+                if focused
+                    .and_then(|id| self.ctx.read_response(id))
+                    .is_some_and(|r| r.rect.contains(place.center()) && r.rect.height() < 60.0)
+                {
+                    return;
+                }
+                for pressed in [true, false] {
+                    self.texts(vec![Event::Key {
+                        key: *key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }]);
+                }
+            }
+        }
+        panic!("never focused: {label}\n{}", self.read());
+    }
+
     fn selected_title(&self) -> String {
         self.ui.selected_game().unwrap().title.clone()
     }
+}
+
+/// What `emu-app` does before it opens the library.
+fn started(root: &Path, system: &str, capture: bool) -> LibraryUi {
+    let dirs = DataDirs::under(root);
+    dirs.create_all().unwrap();
+    let mut config = Config::load_or_default(&dirs.config_file);
+    crate::lang::settle_language(&dirs, &mut config, Some(system));
+    config.library.scan_on_start = false;
+    // Already purged: the purge would write the file too.
+    config.library.covers_missing_reset = COVERS_MISSING_RESET;
+    LibraryUi::open(dirs, config, capture)
+}
+
+#[test]
+fn a_new_installation_closed_at_once_keeps_its_language() {
+    let tmp = tempfile::tempdir().unwrap();
+    drop(started(tmp.path(), "en-US", false));
+    let again = started(tmp.path(), "fr-FR", false);
+    assert_eq!(again.config.language(), Lang::En);
+}
+
+#[test]
+fn an_existing_installation_stays_in_french_without_a_first_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = DataDirs::under(tmp.path());
+    drop(Library::open(&dirs.library_db).unwrap());
+    let ui = started(tmp.path(), "en-US", false);
+    assert_eq!(ui.config.language(), Lang::Fr);
+    assert!(!dirs.config_file.exists());
+}
+
+#[test]
+fn a_capture_does_not_write_the_language() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ui = started(tmp.path(), "en-US", true);
+    assert_eq!(ui.config.language(), Lang::En);
+    assert!(!ui.dirs.config_file.exists());
 }
 
 #[test]
@@ -324,10 +429,10 @@ fn game_over_returns_home_and_records_history() {
     h.ui.game_started(&request);
     let mut config = h.ui.config.clone();
     config.video.scale = 5;
-    h.ui.game_over(Some(config), Some("boom".into()));
+    h.ui.game_over(Some(config), Some(Message::same("boom")));
     assert_eq!(h.ui.page, Page::Home);
     assert_eq!(h.ui.config.video.scale, 5);
-    assert!(matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m == "boom"));
+    assert!(matches!(&h.ui.dialog, Some(Dialog::Message(m)) if m.log() == "boom"));
     h.ui.view = View::Recent;
     h.ui.refilter(None);
     assert_eq!(h.ui.visible.len(), 1);
@@ -360,7 +465,7 @@ fn secrets_are_never_prefilled_nor_drawn() {
     out.textures_delta.clear();
     let drawn = format!("{:?}", out.shapes);
     assert!(!drawn.contains("hunter2"));
-    assert!(drawn.contains(text::SECRET_SET) || drawn.contains("défini"));
+    assert!(drawn.contains(text::SECRET_SET.get(Lang::Fr)) || drawn.contains("défini"));
     // « Modifier » opens an empty masked field.
     *h.ui.secret_mut(SecretField::SsPassword) = Secret::new("hunter2-ui");
     h.ui.settings.editing = Some(SecretField::SsPassword);
@@ -547,14 +652,14 @@ fn covers_are_off_by_default_and_never_on_in_captures() {
 fn untrusted_titles_are_sanitized_in_messages() {
     let evil = format!("Jeu\u{1b}[2J\u{7}{}", "x".repeat(4000));
     for msg in [
-        text::game_failed(&evil, &evil),
-        text::install_question(&evil, &evil),
-        text::firmware_question(&evil, std::slice::from_ref(&evil)),
-        text::dat_imported(&evil, 1),
-        text::dat_unknown_system(&evil),
-        text::tampered(&evil),
+        text::game_failed(Lang::Fr, &evil, &evil),
+        text::install_question(Lang::Fr, &evil, &evil),
+        text::firmware_question(Lang::Fr, &evil, std::slice::from_ref(&evil)),
+        text::dat_imported(Lang::Fr, &evil, 1),
+        text::dat_unknown_system(Lang::Fr, &evil),
+        text::tampered(Lang::Fr, &evil),
         text::game_title(&evil),
-        text::dat_download_done(0, 0, &[(evil.clone(), evil.clone())], false),
+        text::dat_download_done(Lang::Fr, 0, 0, &[(evil.clone(), evil.clone())], false),
     ] {
         assert!(!msg.contains('\u{1b}') && !msg.contains('\u{7}'), "{msg}");
         assert!(msg.len() < 2 * 512 + 400, "{}", msg.len());
@@ -689,6 +794,7 @@ fn firmware_dialog(h: &Harness) -> (&FirmwareDecision, &FirmwareInfo, bool) {
 #[test]
 fn firmware_texts_name_the_file_the_region_and_the_system() {
     let title = text::firmware_missing_title(
+        Lang::Fr,
         "bios_CD_E.bin",
         Some("Mega CD / Sega CD"),
         Some("Europe"),
@@ -698,7 +804,8 @@ fn firmware_texts_name_the_file_the_region_and_the_system() {
         title,
         "BIOS manquant : bios_CD_E.bin (Mega CD / Sega CD, Europe)"
     );
-    let body = text::firmware_missing_body("Dune", Some("Europe"), "bios_CD_E.bin", &[], &[]);
+    let body =
+        text::firmware_missing_body(Lang::Fr, "Dune", Some("Europe"), "bios_CD_E.bin", &[], &[]);
     assert!(body.contains("« Dune » est un jeu Europe"), "{body}");
     assert!(body.contains("nom exact bios_CD_E.bin"), "{body}");
     assert!(
@@ -707,6 +814,7 @@ fn firmware_texts_name_the_file_the_region_and_the_system() {
     );
     assert!(!body.contains("présent"), "no other BIOS: {body}");
     let body = text::firmware_missing_body(
+        Lang::Fr,
         "Dune",
         Some("Europe"),
         "bios_CD_E.bin",
@@ -718,10 +826,22 @@ fn firmware_texts_name_the_file_the_region_and_the_system() {
         "{body}"
     );
     // Untrusted titles are cleaned; never an offer to download a BIOS.
-    let body = text::firmware_missing_body("A\u{1b}[2J", Some("USA"), "bios_CD_U.bin", &[], &[]);
+    let body = text::firmware_missing_body(
+        Lang::Fr,
+        "A\u{1b}[2J",
+        Some("USA"),
+        "bios_CD_U.bin",
+        &[],
+        &[],
+    );
     assert!(!body.contains('\u{1b}'));
-    assert!(!body.contains("Télécharg") && !text::FIRMWARE_NO_DOWNLOAD.contains("Télécharg"));
-    let plain = text::firmware_missing_body("X", None, "scph5501.bin", &[], &[]);
+    assert!(
+        !body.contains("Télécharg")
+            && !text::FIRMWARE_NO_DOWNLOAD
+                .get(Lang::Fr)
+                .contains("Télécharg")
+    );
+    let plain = text::firmware_missing_body(Lang::Fr, "X", None, "scph5501.bin", &[], &[]);
     assert!(
         plain.contains("a besoin du fichier scph5501.bin"),
         "{plain}"
@@ -741,7 +861,7 @@ fn firmware_info_gives_region_system_and_other_files() {
             wanted: "bios_CD_E.bin".into()
         }
     );
-    assert_eq!(info.region, Some("Europe"));
+    assert_eq!(info.region, Some(DiscRegion::Europe));
     assert_eq!(info.system.as_deref(), Some("Mega CD / Sega CD"));
     assert_eq!(info.others_present, vec!["bios_CD_U.bin".to_owned()]);
     assert!(info.alternatives.is_empty());
@@ -751,13 +871,23 @@ fn firmware_info_gives_region_system_and_other_files() {
     open_megacd_dialog(&mut h, "Dune.chd", None);
     let (_, info, _) = firmware_dialog(&h);
     assert_eq!(info.region, None);
-    let body = text::firmware_missing_body("X", None, "bios_CD_U.bin", &info.alternatives, &[]);
+    let alternatives: Vec<String> = (info.alternatives.iter())
+        .map(|(file, r)| text::file_with_region(file, r.map(|r| text::region_name(Lang::Fr, r))))
+        .collect();
+    let body =
+        text::firmware_missing_body(Lang::Fr, "X", None, "bios_CD_U.bin", &alternatives, &[]);
     assert!(
         body.contains("bios_CD_E.bin (Europe), bios_CD_U.bin (USA) ou bios_CD_J.bin (Japon)"),
         "{body}"
     );
     assert_eq!(
-        text::firmware_missing_title("bios_CD_U.bin", info.system.as_deref(), None, true),
+        text::firmware_missing_title(
+            Lang::Fr,
+            "bios_CD_U.bin",
+            info.system.as_deref(),
+            None,
+            true
+        ),
         "BIOS manquant (Mega CD / Sega CD)"
     );
 }
@@ -866,8 +996,9 @@ fn zipped_cd_is_refused_before_loading() {
     h.ui.launch_game(g);
     match &h.ui.dialog {
         Some(Dialog::Message(m)) => assert!(
-            m.contains(crate::LaunchRefusal::ArchivedDisc.message()),
-            "{m}"
+            m.shown(Lang::Fr)
+                .contains(crate::LaunchRefusal::ArchivedDisc.message().get(Lang::Fr)),
+            "{m:?}"
         ),
         _ => panic!("refusal message expected"),
     }
@@ -1116,7 +1247,7 @@ fn missing_kickstart_warns_once_then_launches_with_aros() {
         GameContent::Files(vec![game.clone()]),
         true,
     );
-    let request = |core: CoreId, core_path: PathBuf, warnings: Vec<String>| LaunchRequest {
+    let request = |core: CoreId, core_path: PathBuf, warnings: Vec<Message>| LaunchRequest {
         game: None,
         title: "Game".into(),
         core,
@@ -1178,7 +1309,7 @@ fn consoles_keep_the_info_check() {
         GameContent::Files(vec![PathBuf::from("/r/g.gb")]),
         false,
     );
-    let request = |core: CoreId, core_path: PathBuf, warnings: Vec<String>| LaunchRequest {
+    let request = |core: CoreId, core_path: PathBuf, warnings: Vec<Message>| LaunchRequest {
         game: None,
         title: "G".into(),
         core,
@@ -1203,7 +1334,7 @@ fn consoles_keep_the_info_check() {
 
 #[test]
 fn unclassified_files_are_listed_with_their_folders() {
-    let line = text::unclassified_line(Path::new("/jeux/Game.ipf"));
+    let line = text::unclassified_line(Lang::Fr, Path::new("/jeux/Game.ipf"));
     assert!(line.contains("roms/atarist/"), "{line}");
     assert!(line.contains("roms/amiga/"), "{line}");
     let mut h = harness(false);
@@ -1366,10 +1497,7 @@ fn dos_cache_size_and_clear() {
     h.ui.clear_dos_cache();
     assert!(!cache.exists());
     assert!(copies.join("dosbox_pure.so").is_file());
-    assert_eq!(
-        h.ui.dos_cache.message.as_deref(),
-        Some(text::DOS_CACHE_CLEARED)
-    );
+    assert_eq!(h.ui.dos_cache.message, Some(text::DOS_CACHE_CLEARED.into()));
 }
 
 /// « Lancer un autre programme… » (design v4.0 §2.2), keyboard only: P on a folder game, Enter on a program, then
@@ -1549,7 +1677,7 @@ impl CoverProvider for ResetSpy {
         None
     }
     fn visible(&mut self, _games: &[GameId]) {}
-    fn status(&self) -> Option<String> {
+    fn status(&self) -> Option<Message> {
         None
     }
     fn reset(&mut self, game: Option<GameId>) {
@@ -1651,11 +1779,11 @@ fn badge_32x_only_on_32x_discs() {
     // Manual mark (`[library] cd32x`): same badge.
     assert_eq!(
         grid::badges(&g, &["night trap.cue".to_owned()]),
-        vec![text::BADGE_32X]
+        vec![grid::BADGE_32X]
     );
     g.needs_32x = true;
-    assert_eq!(grid::badges(&g, &[]), vec![text::BADGE_32X]);
-    let q = text::install_question_32x("PicoDrive", "Night Trap");
+    assert_eq!(grid::badges(&g, &[]), vec![grid::BADGE_32X]);
+    let q = text::install_question_32x(Lang::Fr, "PicoDrive", "Night Trap");
     assert!(q.contains("32X") && q.contains("PicoDrive"));
 }
 
@@ -1702,13 +1830,14 @@ fn cd32x_key_marks_saves_and_unmarks() {
     let Some(Dialog::Notice(m)) = &h.ui.dialog else {
         panic!("message expected");
     };
+    let m = m.shown(Lang::Fr);
     assert!(m.contains("picodrive") && m.contains(".brm"), "{m}");
     assert!(m.contains("autres disques"), "{m}");
     assert_eq!(h.ui.cd32x_help(), Some(text::CD32X_KEY_OFF));
     let game = h.ui.selected_game().unwrap().clone();
     assert_eq!(
         grid::badges(&game, &h.ui.config.library.cd32x),
-        [text::BADGE_32X]
+        [grid::BADGE_32X]
     );
     h.key(Key::Escape);
     assert!(h.ui.dialog.is_none());
@@ -1731,6 +1860,7 @@ fn cd32x_message_counts_games_sharing_the_file_name() {
     let Some(Dialog::Notice(m)) = &h.ui.dialog else {
         panic!("message expected");
     };
+    let m = m.shown(Lang::Fr);
     assert!(
         m.contains("2 jeux Mega CD portent ce nom de fichier"),
         "{m}"
@@ -1911,7 +2041,7 @@ fn three_hundred_definitions_make_one_line_and_a_folded_list_of_forty_four_names
         summary
             .lines
             .iter()
-            .any(|l| l.starts_with("broken.toml : "))
+            .any(|l| l.log().starts_with("broken.toml: "))
     );
     assert!(
         summary.lines.len() <= 2,
@@ -1919,7 +2049,7 @@ fn three_hundred_definitions_make_one_line_and_a_folded_list_of_forty_four_names
         summary.lines
     );
     assert_eq!(
-        text::too_many_definitions(summary.too_many.len(), 256),
+        text::too_many_definitions(Lang::Fr, summary.too_many.len(), 256),
         "45 définitions ignorées au-delà de 256"
     );
     // The page draws without panicking, the list folded.
@@ -2009,7 +2139,7 @@ fn a_form_saved_after_its_system_was_deleted_writes_nothing() {
             .edit
             .as_ref()
             .expect("the form stays open");
-    assert_eq!(edit.error.as_deref(), Some(text::EDIT_DEFINITION_GONE));
+    assert_eq!(edit.error, Some(text::EDIT_DEFINITION_GONE.into()));
     assert!(
         !dir.join("fine.toml").exists(),
         "the definition is not written back"
@@ -2030,6 +2160,7 @@ fn a_switch_journal_blocks_only_its_own_definition_and_unreadable_journals_block
     assert!(
         switch_refusal(open("mine"), "mine")
             .unwrap()
+            .shown(Lang::Fr)
             .contains("bascule")
     );
     assert!(switch_refusal(open("mine"), "other").is_none());
@@ -2038,6 +2169,7 @@ fn a_switch_journal_blocks_only_its_own_definition_and_unreadable_journals_block
     assert!(
         switch_refusal(failed, "mine")
             .unwrap()
+            .shown(Lang::Fr)
             .contains("pas pu être lu")
     );
     // No journal folder at all: nothing blocks.
@@ -2249,23 +2381,58 @@ fn the_edit_form_turns_into_a_draft_or_says_what_is_wrong() {
     assert!(apply_edit(without_core, "A", "fic", "", "").is_err());
 }
 
+/// The same failure: in the language of the player on screen, in English in the Journal, without the data folder.
+#[test]
+fn a_failure_is_shown_in_the_language_of_the_player_and_logged_in_english() {
+    let mut h = harness(true);
+    let root = h.ui.dirs.root.clone();
+    let game = root.join("roms").join("snes").join("lost-game.sfc");
+    let failure = Message::new(|l| {
+        crate::lang::tr!(
+            l,
+            "Lecture impossible : {}",
+            "Cannot read the file: {}",
+            game.display()
+        )
+    });
+    let journal = archived_disc::journal_of(|| {
+        h.ui.set_status(failure.clone(), Level::Error);
+    });
+    let line = journal
+        .iter()
+        .find(|l| l.message.contains("lost-game.sfc"))
+        .expect("logged");
+    assert!(line.message.starts_with("Cannot read the file: "));
+    let hidden = root.to_string_lossy().into_owned();
+    assert!(!line.message.contains(&hidden), "{}", line.message);
+    let shown = h.ui.status.clone().unwrap().0;
+    assert!(shown.starts_with("Lecture impossible : "), "{shown}");
+    assert!(!shown.contains(&hidden), "{shown}");
+
+    h.ui.config.ui.language = Some(Lang::En);
+    h.ui.set_status(failure, Level::Error);
+    let shown = &h.ui.status.as_ref().unwrap().0;
+    assert!(shown.starts_with("Cannot read the file: "), "{shown}");
+}
+
 #[test]
 fn messages_shown_to_the_user_leave_out_the_data_folder() {
     let mut h = harness(true);
     let root = h.ui.dirs.root.clone();
     let inside = root.join("roms").join("snes").join("a.sfc");
     let msg = format!("{} : illisible", inside.display());
-    h.ui.set_status(msg.clone(), Level::Warn);
+    h.ui.set_status(Message::same(msg.clone()), Level::Warn);
     let shown = h.ui.status.as_ref().unwrap().0.clone();
     assert!(
         !shown.contains(&root.to_string_lossy().into_owned()),
         "{shown}"
     );
     assert!(shown.contains("a.sfc"), "{shown}");
-    h.ui.open_dialog(Dialog::Message(msg));
+    h.ui.open_dialog(Dialog::Message(Message::same(msg)));
     let Some(Dialog::Message(shown)) = &h.ui.dialog else {
         panic!("message expected");
     };
+    let shown = shown.shown(Lang::Fr);
     assert!(
         !shown.contains(&root.to_string_lossy().into_owned()),
         "{shown}"
@@ -2276,6 +2443,7 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
 mod archived_disc;
 #[cfg(unix)]
 mod e2e;
+mod language;
 mod prepare;
 mod tidy_7z;
 
@@ -2331,8 +2499,8 @@ fn amiga_banner_tells_a_wrong_kickstart() {
     assert_eq!(banner.wanted, "kick34005.A500");
     assert_eq!(banner.lines.len(), 1);
     assert!(
-        banner.lines[0].contains("md5 inattendu"),
-        "{}",
+        banner.lines[0].shown(Lang::Fr).contains("md5 inattendu"),
+        "{:?}",
         banner.lines[0]
     );
 }

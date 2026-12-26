@@ -2,45 +2,45 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// Never contains a URL, a header or a response body: they may carry credentials (ScreenScraper puts them in the
-/// query string). Messages are user-facing French.
+/// query string). Messages are user-facing English.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum AssetError {
     /// DNS, connection, TLS or timeout (`reqwest::Error::without_url`).
-    #[error("réseau : {0}")]
+    #[error("network: {0}")]
     Network(String),
-    #[error("réponse HTTP {status}")]
+    #[error("HTTP response {status}")]
     Http { status: u16 },
-    #[error("réponse trop volumineuse (limite {limit} octets)")]
+    #[error("response too large (limit {limit} bytes)")]
     TooLarge { limit: u64 },
     /// Wrong or missing credentials (the source is disabled for the session).
-    #[error("identifiants refusés")]
+    #[error("credentials refused")]
     Unauthorized,
     /// Quota or rate limit reached; `retry_after` when the server said so.
-    #[error("quota atteint")]
+    #[error("quota reached")]
     Quota { retry_after: Option<Duration> },
-    #[error("réponse invalide : {0}")]
+    #[error("invalid response: {0}")]
     InvalidResponse(String),
-    #[error("image invalide : {0}")]
+    #[error("invalid image: {0}")]
     InvalidImage(String),
     /// Only `https://` (and `http://127.0.0.1` when `HttpConfig::allow_loopback_http`).
-    #[error("adresse refusée")]
+    #[error("address refused")]
     UrlRefused,
     /// Stopped through a `CancelToken`; partial data is discarded, nothing is written.
-    #[error("annulé")]
+    #[error("canceled")]
     Cancelled,
     /// `CoverChain`: no source could be asked (none configured, or all refused their credentials).
-    #[error("aucune source de jaquettes disponible")]
+    #[error("no cover source available")]
     NoSource,
     /// A cover source answered only 404 many times in a row, witness covers included: judged down for the session.
-    /// The result is inconclusive (nothing must be recorded as « absent »); no URL.
-    #[error("source de jaquettes en panne")]
+    /// The result is inconclusive (nothing must be recorded as "absent"); no URL.
+    #[error("cover source broken")]
     SourceBroken,
     /// Nothing was proven about a cover (witness cover unreadable, search time spent): nothing must be recorded as
-    /// « absent », and it says nothing against the source.
+    /// "absent", and it says nothing against the source.
     #[error("cover search not concluded")]
     Inconclusive,
-    #[error("{path} : {source}")]
+    #[error("{path}: {source}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
@@ -109,10 +109,10 @@ mod tests {
         let shown = err(inside).relative_to(&root).to_string();
         assert_eq!(
             shown,
-            format!("{} : boom", Path::new("cores").join("a.so").display())
+            format!("{}: boom", Path::new("cores").join("a.so").display())
         );
-        assert_eq!(err(outside).relative_to(&root).to_string(), "b.so : boom");
-        assert_eq!(err(root.clone()).relative_to(&root).to_string(), ". : boom");
+        assert_eq!(err(outside).relative_to(&root).to_string(), "b.so: boom");
+        assert_eq!(err(root.clone()).relative_to(&root).to_string(), ".: boom");
     }
 
     #[test]
@@ -126,7 +126,7 @@ mod tests {
         }
         .relative_to(&root)
         .to_string();
-        assert_eq!(shown, ". : boom");
+        assert_eq!(shown, ".: boom");
     }
 
     #[test]
@@ -139,7 +139,7 @@ mod tests {
             source: std::io::Error::other("boom"),
         }
         .relative_to(&root);
-        assert_eq!(core.to_string(), "x.rom : boom");
+        assert_eq!(core.to_string(), "x.rom: boom");
         let bios = crate::bios::BiosError::UserFileExists(far).relative_to(&root);
         assert!(!bios.to_string().contains("elsewhere"), "{bios}");
     }

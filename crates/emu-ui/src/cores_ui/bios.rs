@@ -16,17 +16,18 @@ use emu_assets::jobs::{Job, JobEvent};
 
 use super::{DOWNLOAD_TIMEOUT, ERROR, GOOD, WARNING, text};
 use crate::config::DataDirs;
+use crate::lang::{self, Message};
 
 /// Opens the free BIOS manager of the system directory (no network). Shared with the CLI.
-pub fn open_free_bios_manager(dirs: &DataDirs) -> Result<Arc<FreeBiosManager>, String> {
+pub fn open_free_bios_manager(dirs: &DataDirs) -> Result<Arc<FreeBiosManager>, Message> {
     let http = HttpClient::new(HttpConfig {
         timeout: DOWNLOAD_TIMEOUT,
         ..HttpConfig::default()
     })
-    .map_err(|e| format!("client HTTP : {e}"))?;
+    .map_err(|e| Message::new(|l| text::http_client_failed(l, &e)))?;
     FreeBiosManager::open(&dirs.system, http)
         .map(Arc::new)
-        .map_err(|e| format!("BIOS libres : {e}"))
+        .map_err(|e| Message::new(|l| text::free_bios_failed(l, &e)))
 }
 
 struct Install {
@@ -42,7 +43,7 @@ pub(crate) struct BiosDone {
     pub bios: String,
     pub variant: String,
     pub ok: bool,
-    pub error: Option<String>,
+    pub error: Option<Message>,
 }
 
 pub(crate) struct BiosUi {
@@ -53,7 +54,7 @@ pub(crate) struct BiosUi {
     selected: Vec<usize>,
     install: Option<Install>,
     confirm_replace: Option<usize>,
-    messages: Vec<Option<(String, Color32)>>,
+    messages: Vec<Option<(Message, Color32)>>,
     done: Vec<BiosDone>,
     dirty: bool,
     /// « Utiliser pour tous les jeux DOS » clicked: `(core, option, value)` for `[core_options]` (cores screen).
@@ -63,14 +64,22 @@ pub(crate) struct BiosUi {
 impl BiosUi {
     /// `preferred`: variant id from `[computer] emutos_variant` or the system language.
     pub(crate) fn new(manager: Option<Arc<FreeBiosManager>>, preferred: Option<&str>) -> Self {
+        Self::for_locale(manager, preferred, sys_locale::get_locale().as_deref())
+    }
+
+    /// `locale`: language of the system, never the one of the interface.
+    fn for_locale(
+        manager: Option<Arc<FreeBiosManager>>,
+        preferred: Option<&str>,
+        locale: Option<&str>,
+    ) -> Self {
         let catalogue = builtin_free_bios();
-        let locale = sys_locale::get_locale();
         let selected = catalogue
             .iter()
             .map(|b| {
                 let wanted = preferred
                     .and_then(|id| b.variant(id))
-                    .or_else(|| b.preferred_variant(locale.as_deref()));
+                    .or_else(|| b.preferred_variant(locale));
                 wanted
                     .and_then(|v| b.variants.iter().position(|x| x.id == v.id))
                     .unwrap_or(0)
@@ -175,7 +184,7 @@ impl BiosUi {
             }
         }
         if result.is_none() && install.job.is_finished() {
-            result = Some(Err(BiosError::Archive("tâche interrompue".into())));
+            result = Some(Err(BiosError::Archive("task interrupted".into())));
         }
         let Some(result) = result else {
             return;
@@ -185,22 +194,26 @@ impl BiosUi {
         };
         let i = install.bios;
         let id = self.catalogue[i].id.clone();
-        let error = result.as_ref().err().map(text::bios_error);
+        let error = result
+            .as_ref()
+            .err()
+            .map(|e| Message::new(|l| text::bios_error(l, e)));
         let soundfont = self.catalogue[i].kind == FreeBiosKind::SoundFont;
         self.messages[i] = Some(match &error {
-            None if soundfont => (text::SOUNDFONT_INSTALLED_OK.to_owned(), GOOD),
-            None => (text::BIOS_INSTALLED_OK.to_owned(), GOOD),
+            None if soundfont => (text::SOUNDFONT_INSTALLED_OK.into(), GOOD),
+            None => (text::BIOS_INSTALLED_OK.into(), GOOD),
             Some(e) => (e.clone(), ERROR),
         });
         match &result {
             Ok(path) => {
-                tracing::info!("BIOS libre installé : {}", path.display());
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                tracing::info!("free BIOS installed: {name}");
                 // A new SoundFont is listed by dosbox_pure only once its MIDI cache is gone.
                 if let Some(dir) = path.parent() {
                     crate::dos_launch::invalidate_core_caches(dir);
                 }
             }
-            Err(e) => tracing::warn!("installation du BIOS libre {id} : {e}"),
+            Err(e) => tracing::warn!("installation of the free BIOS {id}: {e}"),
         }
         self.done.push(BiosDone {
             bios: id,
@@ -218,9 +231,10 @@ impl BiosUi {
         i: usize,
         enabled: bool,
     ) -> egui::Response {
+        let l = lang::of(ui.ctx());
         let label = self
             .variant(i)
-            .map_or_else(String::new, |v| v.label.clone());
+            .map_or_else(String::new, |v| l.pick(&v.label).to_owned());
         let resp = ui.add_enabled(enabled, Button::new(format!("<  {label}  >")));
         let delta = crate::ui::stepper(ui, &resp);
         let n = self.catalogue.get(i).map_or(0, |b| b.variants.len());
@@ -234,6 +248,7 @@ impl BiosUi {
 
     /// Section of the cores screen.
     pub(crate) fn show(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let l = lang::of(ui.ctx());
         self.poll();
         if self.dirty {
             self.refresh();
@@ -241,14 +256,15 @@ impl BiosUi {
         if self.catalogue.is_empty() || self.manager.is_none() {
             return;
         }
-        ui.label(RichText::new(text::BIOS_SECTION).strong());
+        ui.label(RichText::new(text::BIOS_SECTION.get(l)).strong());
         for i in 0..self.catalogue.len() {
             self.row(ui, ctx, i);
         }
-        ui.label(RichText::new(text::BIOS_NOTE).small().weak());
+        ui.label(RichText::new(text::bios_note(l)).small().weak());
     }
 
     fn row(&mut self, ui: &mut Ui, ctx: &egui::Context, i: usize) {
+        let l = lang::of(ui.ctx());
         let bios = self.catalogue[i].clone();
         let state = self.states[i].clone();
         let busy = self.install.is_some();
@@ -257,6 +273,7 @@ impl BiosUi {
             let soundfont = bios.kind == FreeBiosKind::SoundFont;
             if soundfont {
                 ui.label(text::soundfont_header(
+                    l,
                     &bios.name,
                     &bios.version,
                     &bios.license,
@@ -264,6 +281,7 @@ impl BiosUi {
                 ));
             } else {
                 ui.label(text::bios_header(
+                    l,
                     &bios.name,
                     &bios.version,
                     &bios.license,
@@ -272,29 +290,30 @@ impl BiosUi {
                 ));
             }
             let (status, color) = match &state {
-                FreeBiosState::Missing => (text::BIOS_MISSING.to_owned(), Color32::GRAY),
+                FreeBiosState::Missing => (text::BIOS_MISSING.get(l).to_owned(), Color32::GRAY),
                 FreeBiosState::Installed { variant } => (
                     text::bios_installed(
+                        l,
                         &bios
                             .variant(variant)
-                            .map_or_else(|| variant.clone(), |v| bios.label(v)),
+                            .map_or_else(|| variant.clone(), |v| l.pick(&bios.label(v)).to_owned()),
                     ),
                     GOOD,
                 ),
                 FreeBiosState::UserFile { md5 } => {
                     match bios.variants.iter().find(|v| v.md5 == *md5) {
                         // A free image copied by hand: fine for the cores, just not managed here.
-                        Some(v) => (text::bios_user_copy(&bios.label(v)), GOOD),
-                        None => (text::bios_user_file(&bios.install_as), WARNING),
+                        Some(v) => (text::bios_user_copy(l, l.pick(&bios.label(v))), GOOD),
+                        None => (text::bios_user_file(l, &bios.install_as), WARNING),
                     }
                 }
-                FreeBiosState::Modified => (text::bios_modified(&bios.install_as), WARNING),
-                FreeBiosState::Unreadable(e) => (text::bios_unreadable(e), ERROR),
+                FreeBiosState::Modified => (text::bios_modified(l, &bios.install_as), WARNING),
+                FreeBiosState::Unreadable(e) => (text::bios_unreadable(l, e), ERROR),
             };
             ui.colored_label(color, status);
             if bios.variants.len() > 1 {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(text::BIOS_VARIANT);
+                    ui.label(text::BIOS_VARIANT.get(l));
                     self.variant_picker(ui, i, !busy);
                 });
             }
@@ -303,14 +322,14 @@ impl BiosUi {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(if soundfont {
-                        text::SOUNDFONT_INSTALLING
+                        text::SOUNDFONT_INSTALLING.get(l)
                     } else {
-                        text::BIOS_INSTALLING
+                        text::BIOS_INSTALLING.get(l)
                     });
                     if let Some(p) = progress {
-                        ui.label(text::progress(p.done, p.total));
+                        ui.label(text::progress(l, p.done, p.total));
                     }
-                    if ui.button(text::CANCEL).clicked() {
+                    if ui.button(text::CANCEL.get(l)).clicked() {
                         self.cancel();
                     }
                 });
@@ -318,18 +337,18 @@ impl BiosUi {
                 ui.colored_label(
                     WARNING,
                     if soundfont {
-                        text::SOUNDFONT_REPLACE_CONFIRM
+                        text::SOUNDFONT_REPLACE_CONFIRM.get(l)
                     } else {
-                        text::BIOS_REPLACE_CONFIRM
+                        text::BIOS_REPLACE_CONFIRM.get(l)
                     },
                 );
                 ui.horizontal(|ui| {
-                    let no = ui.button(text::CONFIRM_REMOVE_NO);
+                    let no = ui.button(text::CONFIRM_REMOVE_NO.get(l));
                     no.request_focus();
                     if no.clicked() {
                         self.confirm_replace = None;
                     }
-                    if ui.button(text::BIOS_REPLACE_YES).clicked() {
+                    if ui.button(text::BIOS_REPLACE_YES.get(l)).clicked() {
                         self.confirm_replace = None;
                         self.start_install(i, ReplacePolicy::BackupAndReplace, ctx);
                     }
@@ -338,9 +357,9 @@ impl BiosUi {
                 ui.horizontal_wrapped(|ui| {
                     let user_file = is_user_owned(&state);
                     let label = match state {
-                        FreeBiosState::Missing => text::BIOS_INSTALL,
-                        _ if user_file => text::BIOS_REPLACE,
-                        _ => text::BIOS_REINSTALL,
+                        FreeBiosState::Missing => text::BIOS_INSTALL.get(l),
+                        _ if user_file => text::BIOS_REPLACE.get(l),
+                        _ => text::BIOS_REINSTALL.get(l),
                     };
                     if ui.add_enabled(!busy, Button::new(label)).clicked() {
                         if user_file {
@@ -351,7 +370,7 @@ impl BiosUi {
                     }
                     let removable = matches!(state, FreeBiosState::Installed { .. });
                     if ui
-                        .add_enabled(!busy && removable, Button::new(text::BIOS_REMOVE))
+                        .add_enabled(!busy && removable, Button::new(text::BIOS_REMOVE.get(l)))
                         .clicked()
                     {
                         self.remove(i);
@@ -360,7 +379,7 @@ impl BiosUi {
                         && removable
                         && let Some(core) = dos_core_for(&bios.system)
                         && ui
-                            .add_enabled(!busy, Button::new(text::SOUNDFONT_USE_FOR_ALL))
+                            .add_enabled(!busy, Button::new(text::SOUNDFONT_USE_FOR_ALL.get(l)))
                             .clicked()
                     {
                         self.use_for_all = Some((
@@ -368,12 +387,12 @@ impl BiosUi {
                             crate::computer::dos::MIDI_OPTION.to_owned(),
                             bios.install_as.clone(),
                         ));
-                        self.messages[i] = Some((text::SOUNDFONT_USED_FOR_ALL.to_owned(), GOOD));
+                        self.messages[i] = Some((text::SOUNDFONT_USED_FOR_ALL.into(), GOOD));
                     }
                 });
             }
             if let Some((msg, color)) = &self.messages[i] {
-                ui.colored_label(*color, msg);
+                ui.colored_label(*color, msg.shown(l));
             }
         });
     }
@@ -384,9 +403,9 @@ impl BiosUi {
             return;
         };
         self.messages[i] = Some(match m.remove(&self.catalogue[i]) {
-            Ok(true) => (text::BIOS_REMOVED.to_owned(), GOOD),
-            Ok(false) => (text::BIOS_NOT_REMOVED.to_owned(), WARNING),
-            Err(e) => (text::bios_error(&e), ERROR),
+            Ok(true) => (text::BIOS_REMOVED.into(), GOOD),
+            Ok(false) => (text::BIOS_NOT_REMOVED.into(), WARNING),
+            Err(e) => (Message::new(|l| text::bios_error(l, &e)), ERROR),
         });
         self.dirty = true;
     }
@@ -476,5 +495,32 @@ mod tests {
         let ui = BiosUi::new(None, Some("nope"));
         let i = ui.for_missing("Atari - ST", &[missing("tos.img")]).unwrap();
         assert!(ui.variant(i).is_some());
+    }
+
+    /// EmuTOS follows the language of the system: its keyboard is the one of the machine, not of the interface.
+    #[test]
+    fn emutos_ignores_the_language_of_the_interface() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::under(dir.path());
+        for (locale, id) in [("fr-FR", "fr"), ("de-DE", "de"), ("en-US", "us")] {
+            for lang in lang::Lang::ALL {
+                let manager = open_free_bios_manager(&dirs).ok();
+                let mut ui = BiosUi::for_locale(manager, None, Some(locale));
+                let ctx = egui::Context::default();
+                lang::set(&ctx, lang);
+                let mut out = ctx.run_ui(egui::RawInput::default(), |root| {
+                    let ctx = root.ctx().clone();
+                    ui.show(root, &ctx);
+                });
+                out.textures_delta.clear();
+                let emutos = ui
+                    .catalogue
+                    .iter()
+                    .position(|b| b.variants.len() > 1)
+                    .unwrap();
+                let chosen = ui.variant(emutos).unwrap().id.clone();
+                assert!(chosen.ends_with(id), "{locale}, {lang:?}: {chosen}");
+            }
+        }
     }
 }

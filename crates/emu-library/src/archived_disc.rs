@@ -68,24 +68,24 @@ pub enum ArchivedDiscRefusal {
 }
 
 impl ArchivedDiscRefusal {
-    /// French, without any path.
+    /// English, without any path.
     pub fn message(self) -> &'static str {
         match self {
             Self::SeveralDiscs => {
-                "Plusieurs CD dans l'archive : décompressez-la, ou convertissez chaque CD en CHD."
+                "several CDs in the archive: extract it, or convert each CD to CHD"
             }
             Self::TrackWithoutCue => {
-                "Piste de CD sans fichier .cue dans l'archive : ajoutez le .cue, ou décompressez-la."
+                "CD track without a .cue file in the archive: add the .cue, or extract the archive"
             }
             Self::NoTrack => {
-                "Fichier .cue sans piste lisible dans l'archive (pistes .ecm, par exemple) : remettez les pistes en \
-                 .bin, ou convertissez le CD en CHD."
+                ".cue file without a readable track in the archive (.ecm tracks, for instance): convert the tracks back \
+                 to .bin, or convert the CD to CHD"
             }
             Self::SameName => {
-                "Deux fichiers du CD auraient le même nom une fois extraits : décompressez l'archive et \
-                 renommez-les."
+                "two files of the CD would have the same name once extracted: extract the archive and \
+                 rename them"
             }
-            Self::TooLarge => "CD trop gros : 2 Gio au plus une fois extrait.",
+            Self::TooLarge => "CD too large: 2 GiB at most once extracted",
         }
     }
 }
@@ -170,7 +170,7 @@ pub fn read_archived_disc(
     let path = || archive.to_path_buf();
     let format = format_of(archive).ok_or_else(|| LibraryError::Archive {
         path: path(),
-        message: "format inconnu".to_owned(),
+        message: "unknown format".to_owned(),
     })?;
     if is_cancelled(cancel) {
         return Err(LibraryError::Cancelled);
@@ -248,10 +248,10 @@ pub struct RewrittenCue {
 }
 
 /// Replaces the names of the `FILE` lines only. `files`: (raw entry, name on disk). A line names a file by its last
-/// component: the path written in the `.cue` is never followed. Err: French, without any path.
+/// component: the path written in the `.cue` is never followed. Err: English, without any path.
 pub fn rewrite_cue(cue: &[u8], files: &[(String, String)]) -> Result<RewrittenCue, String> {
     if cue.len() as u64 > MAX_CUE_SIZE {
-        return Err("le fichier .cue est trop gros".to_owned());
+        return Err("the .cue file is too large".to_owned());
     }
     let (bom, body) = match cue.strip_prefix(UTF8_BOM) {
         Some(body) => (UTF8_BOM, body),
@@ -274,7 +274,7 @@ pub fn rewrite_cue(cue: &[u8], files: &[(String, String)]) -> Result<RewrittenCu
         let line = text.trim_end_matches(['\r', '\n']);
         let Some(name) = file_line_name(line) else {
             if is_file_line(line) {
-                return Err("le fichier .cue a une ligne FILE illisible".to_owned());
+                return Err("the .cue file has an unreadable FILE line".to_owned());
             }
             lines.push((raw, None));
             continue;
@@ -283,14 +283,14 @@ pub fn rewrite_cue(cue: &[u8], files: &[(String, String)]) -> Result<RewrittenCu
         file_lines += 1;
         if file_lines > MAX_CUE_FILE_LINES {
             return Err(format!(
-                "le fichier .cue a plus de {MAX_CUE_FILE_LINES} lignes FILE"
+                "the .cue file has more than {MAX_CUE_FILE_LINES} FILE lines"
             ));
         }
         let index = cited_file(name, files)?;
         if !cited.contains(&index) {
             if cited.len() == MAX_CUE_REFERENCES {
                 return Err(format!(
-                    "le fichier .cue cite plus de {MAX_CUE_REFERENCES} pistes"
+                    "the .cue file references more than {MAX_CUE_REFERENCES} tracks"
                 ));
             }
             cited.push(index);
@@ -301,7 +301,7 @@ pub fn rewrite_cue(cue: &[u8], files: &[(String, String)]) -> Result<RewrittenCu
             continue;
         }
         if disk.contains('"') || disk.chars().any(char::is_control) {
-            return Err("nom de piste impossible à écrire dans le fichier .cue".to_owned());
+            return Err("track name cannot be written into the .cue file".to_owned());
         }
         // `name` is a slice of `line`, itself the start of `text`.
         let at = name.as_ptr() as usize - line.as_ptr() as usize;
@@ -314,7 +314,7 @@ pub fn rewrite_cue(cue: &[u8], files: &[(String, String)]) -> Result<RewrittenCu
         lines.push((raw, Some(new)));
     }
     if cited.is_empty() {
-        return Err("le fichier .cue ne cite aucune piste".to_owned());
+        return Err("the .cue file references no track".to_owned());
     }
     let latin1 = !utf8
         && lines
@@ -444,7 +444,7 @@ fn cited_file(name: &str, files: &[(String, String)]) -> Result<usize, String> {
                 .chars()
                 .map(|c| if c.is_control() { '_' } else { c })
                 .collect();
-            format!("le fichier .cue cite « {shown} », absent de l'archive")
+            format!("the .cue file references \"{shown}\", missing from the archive")
         })
 }
 

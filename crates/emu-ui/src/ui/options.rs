@@ -8,6 +8,7 @@ use super::{
     screen_window, stepper, text,
 };
 use crate::computer::eightbit::validate_launch;
+use crate::lang;
 
 const ROW_HEIGHT: f32 = 24.0;
 
@@ -17,7 +18,8 @@ pub(super) fn show(
     data: &UiData<'_>,
     actions: &mut Vec<UiAction>,
 ) {
-    screen_window(ctx, text::CORE_OPTIONS, |ui, max_height| {
+    let l = lang::of(ctx);
+    screen_window(ctx, text::CORE_OPTIONS.get(l), |ui, max_height| {
         locked_banner(ui, data, overlay, actions);
         let w = ui.available_width();
         if let Some(launch) = &data.eightbit.launch
@@ -26,12 +28,12 @@ pub(super) fn show(
             return;
         }
         let scope = if data.game_scope {
-            text::SCOPE_GAME
+            text::SCOPE_GAME.get(l)
         } else {
-            text::SCOPE_ALL
+            text::SCOPE_ALL.get(l)
         };
         ui.horizontal(|ui| {
-            ui.label(text::OPTIONS_SCOPE);
+            ui.label(text::OPTIONS_SCOPE.get(l));
             let resp = ui
                 .add(Button::new(format!("<  {scope}  >")).min_size([w * 0.45, ROW_HEIGHT].into()));
             nav(&resp, &mut false);
@@ -39,18 +41,18 @@ pub(super) fn show(
                 actions.push(UiAction::SetGameScope(!data.game_scope));
             }
         });
-        let groups = group_options_with(data.options, data.categories, data.featured);
+        let groups = group_options_with(l, data.options, data.categories, data.featured);
         let mut focused_info: Option<String> = None;
         // Design 5.0 §4: the launch row follows the system's featured group (« Réglages CPC / C64 »); without
         // such a group it comes first.
         let launch_in_grid = data.featured.is_some_and(|f| {
-            !f.keys.is_empty() && groups.first().is_some_and(|(t, _)| *t == f.title)
+            !f.keys.is_empty() && groups.first().is_some_and(|(t, _)| t == f.title.shown(l))
         });
         if !launch_in_grid {
             ui.horizontal(|ui| launch_row_ui(ui, data, overlay, w, false));
         }
         if groups.is_empty() {
-            ui.label(text::OPTIONS_NONE);
+            ui.label(text::OPTIONS_NONE.get(l));
         } else {
             ScrollArea::vertical()
                 .max_height((max_height - 170.0).max(80.0))
@@ -66,7 +68,10 @@ pub(super) fn show(
                                 for opt in opts {
                                     let label = text::sanitize_core_text(&opt.label);
                                     if data.game_overrides.contains_key(&opt.key) {
-                                        ui.label(format!("{label} {}", text::OPTION_GAME_MARK));
+                                        ui.label(format!(
+                                            "{label} {}",
+                                            text::OPTION_GAME_MARK.get(l)
+                                        ));
                                     } else {
                                         ui.label(label);
                                     }
@@ -89,7 +94,8 @@ pub(super) fn show(
                                         && data.soundfont_hint
                                         && opt.key == crate::computer::dos::MIDI_OPTION
                                     {
-                                        focused_info = Some(text::DOS_SOUNDFONT_HINT.to_owned());
+                                        focused_info =
+                                            Some(text::DOS_SOUNDFONT_HINT.get(l).to_owned());
                                     }
                                     let delta = stepper(ui, &resp);
                                     if delta != 0
@@ -112,27 +118,31 @@ pub(super) fn show(
         }
         ui.separator();
         // Shown for the focused row: no hover needed.
-        ui.label(RichText::new(focused_info.as_deref().unwrap_or(text::OPTIONS_HINT)).weak());
+        ui.label(
+            RichText::new(focused_info.as_deref().unwrap_or(text::OPTIONS_HINT.get(l))).weak(),
+        );
         if !groups.is_empty() {
-            let resp = ui.add(Button::new(text::OPTIONS_DEFAULTS).min_size([w, ROW_HEIGHT].into()));
+            let resp =
+                ui.add(Button::new(text::OPTIONS_DEFAULTS.get(l)).min_size([w, ROW_HEIGHT].into()));
             nav(&resp, &mut false);
             if resp.clicked() {
                 actions.push(UiAction::DefaultOptions);
             }
         }
         if data.hosted {
-            let resp = ui.add(Button::new(text::RESTART_GAME).min_size([w, ROW_HEIGHT].into()));
+            let resp =
+                ui.add(Button::new(text::RESTART_GAME.get(l)).min_size([w, ROW_HEIGHT].into()));
             nav(&resp, &mut false);
             if resp.clicked() {
                 actions.push(UiAction::Restart);
             }
         }
-        let resp = ui.add(Button::new(text::BACK).min_size([w, ROW_HEIGHT].into()));
+        let resp = ui.add(Button::new(text::BACK.get(l)).min_size([w, ROW_HEIGHT].into()));
         nav(&resp, &mut overlay.focus_first);
         if resp.clicked() {
             actions.push(UiAction::Back);
         }
-        ui.label(RichText::new(text::NAV_HINT).small().weak());
+        ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
     });
 }
 
@@ -145,12 +155,19 @@ fn launch_editor(
     w: f32,
     actions: &mut Vec<UiAction>,
 ) -> bool {
+    let l = lang::of(ui.ctx());
     let Some(buffer) = overlay.launch_edit.as_mut() else {
         return false;
     };
     let (title, hint) = match launch.kind {
-        M3uLaunch::Program => (text::LAUNCH_PROGRAM, text::LAUNCH_PROGRAM_HINT),
-        _ => (text::LAUNCH_COMMAND, text::LAUNCH_COMMAND_HINT),
+        M3uLaunch::Program => (
+            text::LAUNCH_PROGRAM.get(l),
+            text::LAUNCH_PROGRAM_HINT.get(l),
+        ),
+        _ => (
+            text::LAUNCH_COMMAND.get(l),
+            text::LAUNCH_COMMAND_HINT.get(l),
+        ),
     };
     ui.label(RichText::new(title).strong());
     ui.label(RichText::new(hint).weak());
@@ -165,24 +182,24 @@ fn launch_editor(
     }
     let checked = validate_launch(launch.kind, buffer.trim());
     if let Err(e) = &checked {
-        ui.colored_label(crate::theme::WARN, e);
+        ui.colored_label(crate::theme::WARN, e.shown(l));
     }
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let save = ui.add_enabled(
         checked.is_ok(),
-        Button::new(text::LAUNCH_SAVE).min_size([w, ROW_HEIGHT].into()),
+        Button::new(text::LAUNCH_SAVE.get(l)).min_size([w, ROW_HEIGHT].into()),
     );
     if (save.clicked() || enter) && checked.is_ok() {
         actions.push(UiAction::SetLaunch(buffer.trim().to_owned()));
         overlay.launch_edit = None;
         overlay.focus_first = true;
     }
-    let back = ui.add(Button::new(text::BACK).min_size([w, ROW_HEIGHT].into()));
+    let back = ui.add(Button::new(text::BACK.get(l)).min_size([w, ROW_HEIGHT].into()));
     if back.clicked() {
         overlay.launch_edit = None;
         overlay.focus_first = true;
     }
-    ui.label(RichText::new(text::NAV_HINT).small().weak());
+    ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
     true
 }
 
@@ -195,12 +212,13 @@ fn launch_row_ui(
     w: f32,
     in_grid: bool,
 ) {
+    let l = lang::of(ui.ctx());
     let Some(launch) = &data.eightbit.launch else {
         return;
     };
     let label = match launch.kind {
-        M3uLaunch::Program => text::LAUNCH_PROGRAM,
-        _ => text::LAUNCH_COMMAND,
+        M3uLaunch::Program => text::LAUNCH_PROGRAM.get(l),
+        _ => text::LAUNCH_COMMAND.get(l),
     };
     let resp = if in_grid {
         ui.label(label);

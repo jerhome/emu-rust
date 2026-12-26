@@ -82,7 +82,7 @@ impl fmt::Debug for Request<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The URL may carry credentials in its query string (ScreenScraper): only scheme, host and path.
         let url = Url::parse(self.url).map_or_else(
-            |_| "<invalide>".to_owned(),
+            |_| "<invalid>".to_owned(),
             |u| {
                 format!(
                     "{}://{}{}",
@@ -124,7 +124,7 @@ impl HttpClient {
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .and_then(|b| b.with_platform_verifier())
-            .map_err(|e| AssetError::Network(format!("TLS : {e}")))?
+            .map_err(|e| AssetError::Network(format!("TLS: {e}")))?
             .with_no_client_auth();
         let mut builder = reqwest::blocking::Client::builder()
             .tls_backend_preconfigured(tls)
@@ -366,26 +366,26 @@ impl HttpClient {
                 return Ok(response);
             };
             if hops == MAX_REDIRECTS {
-                return Err(AssetError::Network("trop de redirections".into()));
+                return Err(AssetError::Network("too many redirects".into()));
             }
             hops += 1;
             let location = location
                 .to_str()
-                .map_err(|_| AssetError::InvalidResponse("redirection invalide".into()))?;
+                .map_err(|_| AssetError::InvalidResponse("invalid redirect".into()))?;
             let next = current.join(location).map_err(|_| AssetError::UrlRefused)?;
             let next = self.check_url(next.as_str())?;
             let same_origin = same_origin(&next, &origin);
             if !same_origin {
                 if self.config.same_host_redirects {
                     tracing::warn!(
-                        "redirection vers un autre hôte refusée ({})",
+                        "redirect to another host refused ({})",
                         next.host_str().unwrap_or("?")
                     );
                     return Err(AssetError::UrlRefused);
                 }
                 // 307 / 308 replay the body: it may hold credentials (form fields) meant for the origin.
                 if body.is_some() && matches!(status.as_u16(), 307 | 308) {
-                    tracing::warn!("redirection 307/308 avec corps vers un autre hôte refusée");
+                    tracing::warn!("307/308 redirect with a body to another host refused");
                     return Err(AssetError::UrlRefused);
                 }
                 keep_headers = false;
@@ -453,7 +453,7 @@ fn same_origin(a: &Url, b: &Url) -> bool {
 }
 
 fn timed_out() -> AssetError {
-    AssetError::Network("délai dépassé".into())
+    AssetError::Network("timed out".into())
 }
 
 /// Never includes the URL (ADR 0014 §4: query strings may carry credentials). The source chain is kept for
@@ -466,7 +466,7 @@ fn network_error(error: reqwest::Error, url: Option<&Url>) -> AssetError {
     let mut message = error.to_string();
     let mut source = std::error::Error::source(&error);
     while let Some(s) = source {
-        message.push_str(" : ");
+        message.push_str(": ");
         message.push_str(&s.to_string());
         source = s.source();
     }
@@ -492,14 +492,14 @@ fn body_error(error: &io::Error) -> AssetError {
     if error.kind() == io::ErrorKind::TimedOut {
         return timed_out();
     }
-    AssetError::Network(format!("connexion interrompue ({:?})", error.kind()))
+    AssetError::Network(format!("connection interrupted ({:?})", error.kind()))
 }
 
 /// Makes the rename durable (Unix); best effort, the data itself is already synced.
 pub(crate) fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
-        tracing::debug!("fsync de {} impossible : {e}", dir.display());
+        tracing::debug!("cannot fsync {}: {e}", dir.display());
     }
     #[cfg(not(unix))]
     let _ = dir;

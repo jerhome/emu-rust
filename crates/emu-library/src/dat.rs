@@ -63,7 +63,7 @@ pub fn load_dat_file(path: &Path) -> Result<Dat, LibraryError> {
                 .iter()
                 .filter(|&&b| b == b'\n')
                 .count();
-            return Err(dat_error(line, "texte non UTF-8"));
+            return Err(dat_error(line, "text is not UTF-8"));
         }
     };
     parse_clrmamepro(text.strip_prefix('\u{FEFF}').unwrap_or(text))
@@ -140,7 +140,7 @@ impl<'a> Lexer<'a> {
         loop {
             match bytes.get(i) {
                 None | Some(b'\n') | Some(b'\r') => {
-                    return Err(dat_error(self.line, "chaîne non terminée"));
+                    return Err(dat_error(self.line, "unterminated string"));
                 }
                 Some(b'"') => break,
                 Some(b'\\') if matches!(bytes.get(i + 1), Some(b'"' | b'\\')) => {
@@ -201,8 +201,8 @@ fn parse_value<'a>(
     budget: &mut usize,
 ) -> Result<Node<'a>, LibraryError> {
     match lexer.next()? {
-        None => Err(dat_error(key_line, "valeur manquante")),
-        Some((Token::Close, line)) => Err(dat_error(line, "valeur manquante")),
+        None => Err(dat_error(key_line, "missing value")),
+        Some((Token::Close, line)) => Err(dat_error(line, "missing value")),
         Some((Token::Text(t), _)) => Ok(Node::Atom(t)),
         Some((Token::Open, line)) => parse_block(lexer, depth + 1, line, budget),
     }
@@ -215,17 +215,17 @@ fn parse_block<'a>(
     budget: &mut usize,
 ) -> Result<Node<'a>, LibraryError> {
     if depth > MAX_DEPTH {
-        return Err(dat_error(open_line, "imbrication trop profonde"));
+        return Err(dat_error(open_line, "nesting too deep"));
     }
     let mut items = Vec::new();
     loop {
         match lexer.next()? {
-            None => return Err(dat_error(open_line, "bloc non fermé")),
+            None => return Err(dat_error(open_line, "unclosed block")),
             Some((Token::Close, _)) => return Ok(Node::Block(items)),
-            Some((Token::Open, line)) => return Err(dat_error(line, "clé attendue")),
+            Some((Token::Open, line)) => return Err(dat_error(line, "key expected")),
             Some((Token::Text(key), line)) => {
                 let Some(left) = budget.checked_sub(1) else {
-                    return Err(dat_error(line, "bloc trop long"));
+                    return Err(dat_error(line, "block too long"));
                 };
                 *budget = left;
                 let value = parse_value(lexer, depth, line, budget)?;
@@ -238,8 +238,8 @@ fn parse_block<'a>(
 /// Consumes the value after an ignored key without building it: same syntax checks as `parse_value`, no memory.
 fn skip_value(lexer: &mut Lexer<'_>, key_line: usize) -> Result<(), LibraryError> {
     let open_line = match lexer.next()? {
-        None => return Err(dat_error(key_line, "valeur manquante")),
-        Some((Token::Close, line)) => return Err(dat_error(line, "valeur manquante")),
+        None => return Err(dat_error(key_line, "missing value")),
+        Some((Token::Close, line)) => return Err(dat_error(line, "missing value")),
         Some((Token::Text(_), _)) => return Ok(()),
         Some((Token::Open, line)) => line,
     };
@@ -248,15 +248,15 @@ fn skip_value(lexer: &mut Lexer<'_>, key_line: usize) -> Result<(), LibraryError
     let mut want_value = false;
     while let Some(&innermost) = opens.last() {
         match (lexer.next()?, want_value) {
-            (None, _) => return Err(dat_error(innermost, "bloc non fermé")),
-            (Some((Token::Close, line)), true) => return Err(dat_error(line, "valeur manquante")),
+            (None, _) => return Err(dat_error(innermost, "unclosed block")),
+            (Some((Token::Close, line)), true) => return Err(dat_error(line, "missing value")),
             (Some((Token::Close, _)), false) => {
                 opens.pop();
             }
-            (Some((Token::Open, line)), false) => return Err(dat_error(line, "clé attendue")),
+            (Some((Token::Open, line)), false) => return Err(dat_error(line, "key expected")),
             (Some((Token::Open, line)), true) => {
                 if opens.len() >= MAX_DEPTH {
-                    return Err(dat_error(line, "imbrication trop profonde"));
+                    return Err(dat_error(line, "nesting too deep"));
                 }
                 opens.push(line);
                 want_value = false;
@@ -320,7 +320,7 @@ fn rom_entry(game: &Node<'_>, rom: &Node<'_>) -> Option<DatEntry> {
 /// syntax (unterminated string or block) is `LibraryError::Dat`.
 pub fn parse_clrmamepro(text: &str) -> Result<Dat, LibraryError> {
     if text.len() as u64 > MAX_DAT_SIZE {
-        return Err(dat_error(0, "fichier trop gros"));
+        return Err(dat_error(0, "file too large"));
     }
     let mut lexer = Lexer {
         text,
@@ -334,9 +334,9 @@ pub fn parse_clrmamepro(text: &str) -> Result<Dat, LibraryError> {
         let (key, line) = match lexer.next()? {
             None => break,
             Some((Token::Text(key), line)) => (key, line),
-            Some((Token::Open, line)) => return Err(dat_error(line, "clé attendue")),
+            Some((Token::Open, line)) => return Err(dat_error(line, "key expected")),
             Some((Token::Close, line)) => {
-                return Err(dat_error(line, "parenthèse fermante en trop"));
+                return Err(dat_error(line, "unmatched closing parenthesis"));
             }
         };
         if !matches!(&*key, "clrmamepro" | "game" | "machine") {

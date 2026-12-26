@@ -346,7 +346,7 @@ pub(crate) fn parse_m3u(text: &str, dir: &Path) -> Result<Vec<PathBuf>, String> 
             continue;
         }
         if entry.chars().any(char::is_control) {
-            return Err("caractère de contrôle dans le .m3u".to_owned());
+            return Err("control character in the .m3u".to_owned());
         }
         let entry = if cfg!(windows) {
             PathBuf::from(entry)
@@ -354,7 +354,7 @@ pub(crate) fn parse_m3u(text: &str, dir: &Path) -> Result<Vec<PathBuf>, String> 
             PathBuf::from(entry.replace('\\', "/"))
         };
         if entry.components().any(|c| c == Component::ParentDir) {
-            return Err(format!("`..` refusé dans le .m3u : {}", entry.display()));
+            return Err(format!("`..` refused in the .m3u: {}", entry.display()));
         }
         let path = if entry.is_absolute() {
             entry
@@ -364,14 +364,14 @@ pub(crate) fn parse_m3u(text: &str, dir: &Path) -> Result<Vec<PathBuf>, String> 
                 .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
             {
                 return Err(format!(
-                    "préfixe de lecteur ou racine refusé dans le .m3u : {}",
+                    "drive prefix or root refused in the .m3u: {}",
                     entry.display()
                 ));
             }
             dir.join(entry)
         };
         if out.len() >= MAX_MEDIA_IMAGES {
-            return Err(format!(".m3u : plus de {MAX_MEDIA_IMAGES} images"));
+            return Err(format!(".m3u: more than {MAX_MEDIA_IMAGES} images"));
         }
         out.push(path);
     }

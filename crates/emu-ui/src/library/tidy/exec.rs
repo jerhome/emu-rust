@@ -14,6 +14,7 @@ use emu_library::{
 
 use super::text;
 use crate::config::DataDirs;
+use crate::lang::{Lang, Message, Tr};
 use crate::library::worker::{Notify, Task};
 
 /// What the worker ran.
@@ -27,7 +28,7 @@ pub(crate) enum RunKind {
     Switch,
 }
 
-/// Everything the report screen shows. Strings are French and already sanitized where they come from paths.
+/// Everything the report screen shows. Strings are already sanitized where they come from paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Outcome {
     pub kind: RunKind,
@@ -36,7 +37,7 @@ pub(crate) struct Outcome {
     /// `RelocateReport::skipped` of every identity step (identity collisions, unreadable registries).
     pub skipped: Vec<(PathBuf, String)>,
     /// Errors and notes, in order.
-    pub messages: Vec<String>,
+    pub messages: Vec<Message>,
     /// `last_tidy` after the run: drives « Annuler le dernier rangement ».
     pub last: LastTidy,
     /// Canonical roms root, to show paths relative to it.
@@ -78,28 +79,35 @@ pub(crate) trait TidySteps {
     fn pending_switch(&mut self) -> Result<Option<PendingSwitch>, LibraryError> {
         Ok(None)
     }
-    /// Keys and core of the switch, in the settings file (`Err`: French reason, the end is postponed).
-    fn settle_switch(&mut self, _pending: &PendingSwitch) -> Result<(), String> {
+    /// Keys and core of the switch, in the settings file (`Err`: the reason, the end is postponed).
+    fn settle_switch(&mut self, _pending: &PendingSwitch) -> Result<(), Message> {
         Ok(())
     }
     fn complete_switch(&mut self, _pending: &PendingSwitch) -> Result<(), LibraryError> {
         Ok(())
     }
     /// Why the undo of this switch journal is refused in advance (`check_switch_undo`), if it is.
-    fn switch_undo_refusal(&mut self, _journal: &Path, _custom_id: &str) -> Option<String> {
+    fn switch_undo_refusal(&mut self, _journal: &Path, _custom_id: &str) -> Option<Message> {
         None
     }
 }
 
-/// French text of a tidy error (TidyBusy, unreadable journal, other root; anything else as is).
-pub(crate) fn error_text(e: &LibraryError) -> String {
+/// Text of a tidy error (TidyBusy, unreadable journal, other root; anything else as is).
+pub(crate) fn error_text(e: &LibraryError) -> Message {
     match e {
-        LibraryError::TidyBusy => text::BUSY.to_owned(),
-        LibraryError::Journal { path, message } => text::journal_unreadable(path, message),
-        LibraryError::TidyRefused { reason, .. } => text::refused(&reason.to_string()),
-        LibraryError::Io { path, source } => text::write_error(path, source),
-        LibraryError::TidyRootMismatch { journal } => text::other_root(journal),
-        e => crate::ui::text::sanitize_core_text(&e.to_string()),
+        LibraryError::TidyBusy => text::BUSY.into(),
+        LibraryError::Journal { path, message } => {
+            Message::new(|l| text::journal_unreadable(l, path, message))
+        }
+        LibraryError::TidyRefused { reason, .. } => {
+            let reason = reason.to_string();
+            Message::new(|l| text::refused(l, &reason))
+        }
+        LibraryError::Io { path, source } => Message::new(|l| text::write_error(l, path, source)),
+        LibraryError::TidyRootMismatch { journal } => {
+            Message::new(|l| text::other_root(l, journal))
+        }
+        e => Message::same(crate::ui::text::sanitize_core_text(&e.to_string())),
     }
 }
 
@@ -107,12 +115,12 @@ pub(crate) fn error_text(e: &LibraryError) -> String {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LastTidy {
     pub info: Option<TidyJournalInfo>,
-    /// French text of the `last_tidy` error.
-    pub error: Option<String>,
+    /// Text of the `last_tidy` error.
+    pub error: Option<Message>,
     /// An unreadable journal blocks tidying and undoing until the file is removed.
     pub blocked: bool,
     /// The undo of a switch journal is refused in advance (a unit cannot return, definition recreated…).
-    pub undo_refusal: Option<String>,
+    pub undo_refusal: Option<Message>,
 }
 
 impl LastTidy {
@@ -185,18 +193,21 @@ fn identities<S: TidySteps>(
                 out.messages.push(error_text(&e));
             }
         }
-        Err(e) => out.messages.push(text::relocate_failed(&e)),
+        Err(e) => out
+            .messages
+            .push(Message::new(|l| text::relocate_failed(l, &e))),
     }
 }
 
 fn defer_note(out: &mut Outcome) {
-    if !out.messages.iter().any(|m| m == text::IDENTITIES_DEFERRED) {
-        out.messages.push(text::IDENTITIES_DEFERRED.to_owned());
+    let note = Message::from(text::IDENTITIES_DEFERRED);
+    if !out.messages.contains(&note) {
+        out.messages.push(note);
     }
 }
 
 /// What `recover_tidy` closed, from `TidyReport::closed` (an interrupted undo is now final).
-fn recovered_texts(report: &TidyReport) -> Vec<&'static str> {
+fn recovered_texts(report: &TidyReport) -> Vec<Tr> {
     let mut v = Vec::new();
     let mut add = |t| {
         if !v.contains(&t) {
@@ -228,12 +239,16 @@ pub(crate) fn complete_pending_switch<S: TidySteps>(steps: &mut S, out: &mut Out
         }
     };
     if let Err(reason) = steps.settle_switch(&pending) {
-        out.messages.push(text::switch_settings_failed(&reason));
+        out.messages.push(Message::new(|l| {
+            text::switch_settings_failed(l, reason.shown(l))
+        }));
         return;
     }
     match steps.complete_switch(&pending) {
         Ok(()) => out.switched = Some(pending),
-        Err(e) => out.messages.push(text::switch_end_failed(&error_text(&e))),
+        Err(e) => out.messages.push(Message::new(|l| {
+            text::switch_end_failed(l, error_text(&e).shown(l))
+        })),
     }
 }
 
@@ -242,7 +257,7 @@ pub(crate) fn finish_pending<S: TidySteps>(steps: &mut S, out: &mut Outcome) {
     match steps.recover() {
         Ok(Some(report)) => {
             out.messages
-                .extend(recovered_texts(&report).into_iter().map(str::to_owned));
+                .extend(recovered_texts(&report).into_iter().map(Message::from));
             if out.report.is_none() {
                 out.report = Some(report);
             }
@@ -251,9 +266,9 @@ pub(crate) fn finish_pending<S: TidySteps>(steps: &mut S, out: &mut Outcome) {
         // Another window holds the lock and does this work itself; at start-up, say it is only postponed.
         Err(LibraryError::TidyBusy) => {
             out.messages.push(if out.kind == RunKind::Recovery {
-                text::RECOVERY_BUSY.to_owned()
+                text::RECOVERY_BUSY.into()
             } else {
-                text::BUSY.to_owned()
+                text::BUSY.into()
             });
             return;
         }
@@ -293,7 +308,7 @@ pub(crate) fn after_run<S: TidySteps>(
             if !busy {
                 finish_pending(steps, &mut out);
                 if out.report.is_none() {
-                    out.messages.push(text::AFTER_ERROR.to_owned());
+                    out.messages.push(text::AFTER_ERROR.into());
                 }
             }
         }
@@ -335,14 +350,14 @@ impl TidySteps for RealSteps<'_> {
     fn pending_switch(&mut self) -> Result<Option<PendingSwitch>, LibraryError> {
         self.library.pending_switch(self.options)
     }
-    fn settle_switch(&mut self, pending: &PendingSwitch) -> Result<(), String> {
+    fn settle_switch(&mut self, pending: &PendingSwitch) -> Result<(), Message> {
         super::switch::settle_on_disk(self.dirs, pending)
     }
     fn complete_switch(&mut self, pending: &PendingSwitch) -> Result<(), LibraryError> {
         self.library
             .complete_switch(self.options, pending, &self.dirs.custom_systems)
     }
-    fn switch_undo_refusal(&mut self, journal: &Path, custom_id: &str) -> Option<String> {
+    fn switch_undo_refusal(&mut self, journal: &Path, custom_id: &str) -> Option<Message> {
         undo_refusal(
             self.library
                 .check_switch_undo(self.options, journal, &self.dirs.custom_systems),
@@ -409,7 +424,7 @@ pub(crate) fn run_job(
     progress: &mut dyn FnMut(&TidyProgress),
 ) -> Outcome {
     let kind = job.kind();
-    let fail = |msg: String| {
+    let fail = |msg: Message| {
         let mut out = Outcome::new(kind);
         out.messages.push(msg);
         out
@@ -457,7 +472,7 @@ pub(crate) fn run_job(
                 run,
             } = &job
             else {
-                return fail(String::new());
+                return Outcome::new(kind);
             };
             let rows_move = matches!(run, SwitchRun::Direct { rows_move: true });
             super::switch::run_direct(
@@ -482,28 +497,43 @@ pub(crate) fn run_job(
         && let Some(r) = &out.report
     {
         if !r.left.is_empty() {
-            out.messages
-                .push(text::switch_incomplete(r.left.len(), &switch.custom_id));
+            out.messages.push(Message::new(|l| {
+                text::switch_incomplete(l, r.left.len(), &switch.custom_id)
+            }));
         } else if r.cancelled {
-            out.messages.push(text::SWITCH_INTERRUPTED.to_owned());
+            out.messages.push(text::SWITCH_INTERRUPTED.into());
         }
     }
     out.root = Some(options.roms_root().to_path_buf());
+    // The journals, the database and `systems/` are in the data folder: left out too.
+    let hidden = crate::ui::text::HiddenFolders::new(&dirs.root, &[]);
     for m in &mut out.messages {
-        *m = text::relativize_as(&text::relativize(m, options.roms_root()), &saves, "saves");
+        *m = m.map(|m| {
+            let m = text::relativize_as(&text::relativize(m, options.roms_root()), &saves, "saves");
+            crate::ui::text::display_message(&m, &hidden)
+        });
     }
+    let shown = WithoutFolders::above(&[options.roms_root(), &dirs.tidy_journals]);
+    out.last = shown.last(std::mem::take(&mut out.last));
     out.saves = Some(saves);
     out
 }
 
-/// `roms/…` or `saves/…` when `p` is under one of them, otherwise `p`.
+/// `roms/…` or `saves/…` when `p` is under one of them. Elsewhere, never the full path: the file name, with its folder
+/// for a journal.
 pub(crate) fn shown_path(out: &Outcome, p: &Path) -> PathBuf {
     for (base, name) in [(&out.root, "roms"), (&out.saves, "saves")] {
         if let Some(rel) = base.as_deref().and_then(|b| strip_root(p, b)) {
             return Path::new(name).join(rel);
         }
     }
-    p.to_path_buf()
+    if is_journal_file(p) {
+        return text::journal_name(p);
+    }
+    match p.file_name() {
+        Some(name) if p.has_root() => name.into(),
+        _ => p.to_path_buf(),
+    }
 }
 
 /// `m` with every absolute form of the roms folder or the saves folder replaced by `roms` / `saves`: plain or
@@ -571,12 +601,13 @@ fn replace_root(m: &str, base: &Path, name: &str) -> String {
         out.push_str(&m[at..start]);
         out.push_str(name);
         out.push('/');
-        // The rest of the recognised path is shown with `/` too; it ends at a quote, a line break or « : ».
+        // The rest of the recognised path is shown with `/` too; it ends at a quote, a line break or `: `.
+        // Only the separators are changed: a name that contains `: ` is still whole.
         let tail = &m[end + 1..];
         let stop = tail
             .find(['\n', '"', '\''])
             .into_iter()
-            .chain(tail.find(" : "))
+            .chain(tail.find(": "))
             .min();
         let next_root = forms
             .iter()
@@ -597,8 +628,8 @@ fn replace_root(m: &str, base: &Path, name: &str) -> String {
 }
 
 /// One « skipped » line: the path and the message, both relative.
-pub(crate) fn skipped_line(out: &Outcome, p: &Path, m: &str) -> String {
-    text::error_line(&shown_path(out, p), &shown_message(out, m))
+pub(crate) fn skipped_line(l: Lang, out: &Outcome, p: &Path, m: &str) -> String {
+    text::error_line(l, &shown_path(out, p), &shown_message(out, m))
 }
 
 /// `p` relative to `base`. Falls back to a textual comparison that ignores the Windows verbatim prefix
@@ -608,15 +639,6 @@ pub(crate) fn strip_root(p: &Path, base: &Path) -> Option<PathBuf> {
     if let Ok(rel) = p.strip_prefix(base) {
         return Some(rel.to_path_buf());
     }
-    let plain = |x: &Path| {
-        let s = x.to_string_lossy().replace('\\', "/");
-        // `\\?\UNC\srv\share` is the verbatim form of `\\srv\share`; test it before the plain `\\?\` prefix.
-        if let Some(unc) = s.strip_prefix("//?/UNC/") {
-            format!("//{unc}")
-        } else {
-            s.strip_prefix("//?/").map_or(s.clone(), str::to_owned)
-        }
-    };
     let (p, base) = (plain(p), plain(base));
     let base = base.trim_end_matches('/');
     let rest = if cfg!(windows) && p.len() >= base.len() && p.is_char_boundary(base.len()) {
@@ -631,24 +653,52 @@ pub(crate) fn strip_root(p: &Path, base: &Path) -> Option<PathBuf> {
     (!base.is_empty()).then(|| rest.split('/').filter(|c| !c.is_empty()).collect())
 }
 
+/// `p` with `/` and without the Windows verbatim prefix.
+fn plain(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    // `\\?\UNC\srv\share` is the verbatim form of `\\srv\share`; test it before the plain `\\?\` prefix.
+    if let Some(unc) = s.strip_prefix("//?/UNC/") {
+        format!("//{unc}")
+    } else {
+        s.strip_prefix("//?/").map_or(s.clone(), str::to_owned)
+    }
+}
+
+/// What follows `<p>: ` in `message`. Compared with the known path, at each `: `: a file name may contain one.
+fn after_path<'m>(message: &'m str, p: &Path) -> Option<&'m str> {
+    let known = plain(p);
+    message.match_indices(": ").find_map(|(i, sep)| {
+        let head = plain(Path::new(&message[..i]));
+        let same = if cfg!(windows) {
+            head.eq_ignore_ascii_case(&known)
+        } else {
+            head == known
+        };
+        same.then(|| &message[i + sep.len()..])
+    })
+}
+
 /// One line of `TidyReport::errors`. A `LibraryError::Io` text starts with the absolute path it is about
-/// (`<path> : <cause>`): shown relative like the entry, or dropped when it is the entry itself.
-pub(crate) fn error_entry(out: &Outcome, p: &Path, message: &str) -> String {
+/// (`<path>: <cause>`): shown relative like the entry, or dropped when it is the entry itself.
+pub(crate) fn error_entry(l: Lang, out: &Outcome, p: &Path, message: &str) -> String {
     let shown = shown_path(out, p);
-    let message = match message.split_once(" : ") {
-        Some((head, cause)) if Path::new(head).is_absolute() => {
-            let head = shown_path(out, Path::new(head));
-            if head == shown {
-                cause.to_owned()
-            } else {
-                format!("{} : {cause}", text::path(&head))
+    let message = match after_path(message, p) {
+        Some(cause) => cause.to_owned(),
+        None => {
+            let message = shown_message(out, message);
+            match message.split_once(": ") {
+                // Neither the entry nor under a known folder: its file name only.
+                Some((head, cause)) if Path::new(head).is_absolute() => {
+                    let head = text::path(&shown_path(out, Path::new(head)));
+                    crate::lang::tr!(l, "{head} : {cause}", "{head}: {cause}")
+                }
+                _ => message,
             }
         }
-        _ => message.to_owned(),
     };
-    let line = text::error_line(&shown, &message);
+    let line = text::error_line(l, &shown, &message);
     if is_journal_file(p) {
-        format!("{line} — {}", text::KEEP_JOURNAL_HINT)
+        format!("{line} — {}", text::KEEP_JOURNAL_HINT.get(l))
     } else {
         line
     }
@@ -674,7 +724,7 @@ pub(crate) struct ReportLines {
     pub left_title: &'static str,
 }
 
-pub(crate) fn report_lines(kind: RunKind, r: &TidyReport) -> ReportLines {
+pub(crate) fn report_lines(l: Lang, kind: RunKind, r: &TidyReport) -> ReportLines {
     match kind {
         RunKind::Undo => ReportLines {
             // `moved` is the net list of the whole journal, not what came back: not shown as a count.
@@ -683,108 +733,125 @@ pub(crate) fn report_lines(kind: RunKind, r: &TidyReport) -> ReportLines {
                 && r.extra_names.is_empty()
                 && !r.cancelled
             {
-                text::UNDO_ALL_BACK.to_owned()
+                text::UNDO_ALL_BACK.get(l).to_owned()
             } else {
-                text::UNDO_SOME_LEFT.to_owned()
+                text::UNDO_SOME_LEFT.get(l).to_owned()
             },
-            cancelled: r.cancelled.then_some(text::UNDO_CANCELLED),
-            left_title: text::UNDO_LEFT_TITLE,
+            cancelled: r.cancelled.then_some(text::UNDO_CANCELLED.get(l)),
+            left_title: text::UNDO_LEFT_TITLE.get(l),
         },
         RunKind::Tidy | RunKind::Recovery | RunKind::Switch => ReportLines {
-            headline: text::moved(r.moved.len(), r.dirs_created, r.dirs_removed),
-            cancelled: r.cancelled.then_some(text::CANCELLED),
-            left_title: text::LEFT_TITLE,
+            headline: text::moved(l, r.moved.len(), r.dirs_created, r.dirs_removed),
+            cancelled: r.cancelled.then_some(text::CANCELLED.get(l)),
+            left_title: text::LEFT_TITLE.get(l),
         },
     }
 }
 
 /// One line per extra name left behind (`TidyReport::extra_names`), paths relative to the roms folder.
-pub(crate) fn extra_name_lines(out: &Outcome, r: &TidyReport) -> Vec<String> {
+pub(crate) fn extra_name_lines(l: Lang, out: &Outcome, r: &TidyReport) -> Vec<String> {
     r.extra_names
         .iter()
-        .map(|n| text::extra_name(&shown_path(out, &n.remove), &shown_path(out, &n.keep)))
+        .map(|n| extra_name_line(l, out, n))
         .collect()
 }
 
-/// « Bascule faite » / « Bascule annulée » when the run reached the end of a switch.
+fn extra_name_line(l: Lang, out: &Outcome, n: &emu_library::TidyExtraName) -> String {
+    text::extra_name(l, &shown_path(out, &n.remove), &shown_path(out, &n.keep))
+}
+
 /// A run that may have written `config.toml` (a switch, its undo, the end of a switch replayed): the settings are read
 /// again, even when the run did not reach the end of the switch.
 pub(crate) fn settings_may_have_changed(out: &Outcome) -> bool {
     out.switched.is_some() || matches!(out.kind, RunKind::Switch | RunKind::Recovery)
 }
 
-pub(crate) fn switched_line(out: &Outcome) -> Option<String> {
+/// « Bascule faite » / « Bascule annulée » when the run reached the end of a switch.
+pub(crate) fn switched_line(l: Lang, out: &Outcome) -> Option<String> {
     let p = out.switched.as_ref()?;
     Some(match p.direction {
-        SwitchDirection::Undo => text::switch_undone(&text::system_name(&p.switch.custom_id)),
-        _ => text::switch_done(&text::system_name(&p.switch.official_id)),
+        SwitchDirection::Undo => text::switch_undone(l, &text::system_name(&p.switch.custom_id)),
+        _ => text::switch_done(l, &text::system_name(&p.switch.official_id)),
     })
 }
 
 /// The whole report as plain text, what « Copier le rapport » puts in the clipboard.
-pub(crate) fn report_text(out: &Outcome) -> String {
-    let mut lines: Vec<String> = out.messages.iter().map(|m| shown_message(out, m)).collect();
-    lines.extend(switched_line(out));
+pub(crate) fn report_text(l: Lang, out: &Outcome) -> String {
+    let mut lines: Vec<String> = out
+        .messages
+        .iter()
+        .map(|m| shown_message(out, m.shown(l)))
+        .collect();
+    lines.extend(switched_line(l, out));
     if let Some(r) = &out.report {
-        let l = report_lines(out.kind, r);
-        lines.push(l.headline.clone());
-        lines.extend(l.cancelled.map(str::to_owned));
+        let report = report_lines(l, out.kind, r);
+        lines.push(report.headline.clone());
+        lines.extend(report.cancelled.map(str::to_owned));
         if !r.left.is_empty() {
-            lines.push(l.left_title.to_owned());
+            lines.push(report.left_title.to_owned());
             lines.extend(
                 r.left
                     .iter()
-                    .map(|(p, b)| text::left(&shown_path(out, p), b)),
+                    .map(|(p, b)| text::left(l, &shown_path(out, p), b)),
             );
         }
         if !r.extra_names.is_empty() {
-            lines.push(text::EXTRA_NAMES_TITLE.to_owned());
-            lines.extend(extra_name_lines(out, r));
+            lines.push(text::EXTRA_NAMES_TITLE.get(l).to_owned());
+            lines.extend(extra_name_lines(l, out, r));
         }
         if !r.errors.is_empty() {
-            lines.push(text::ERRORS_TITLE.to_owned());
-            lines.extend(r.errors.iter().map(|(p, m)| error_entry(out, p, m)));
+            lines.push(text::ERRORS_TITLE.get(l).to_owned());
+            lines.extend(r.errors.iter().map(|(p, m)| error_entry(l, out, p, m)));
         }
     }
     if !out.skipped.is_empty() {
-        lines.push(text::SKIPPED_TITLE.to_owned());
-        lines.extend(out.skipped.iter().map(|(p, m)| skipped_line(out, p, m)));
+        lines.push(text::SKIPPED_TITLE.get(l).to_owned());
+        lines.extend(out.skipped.iter().map(|(p, m)| skipped_line(l, out, p, m)));
     }
     crate::copyable::joined(&lines)
 }
 
-/// Problems of a run, an undo or the start-up recovery, written to the « Journal »: failures as errors, games
-/// left in place, save collisions and messages as warnings. Nothing is written for a clean run.
+/// Problems of a run, an undo or the start-up recovery, written to the « Journal » (in English): failures as errors,
+/// games left in place, save collisions and messages as warnings. Nothing is written for a clean run.
 pub(crate) fn log_outcome(out: &Outcome) {
-    let errors: Vec<String> = out
+    let errors: Vec<Message> = out
         .report
         .iter()
-        .flat_map(|r| r.errors.iter().map(|(p, m)| error_entry(out, p, m)))
+        .flat_map(|r| r.errors.iter())
+        .map(|(p, m)| Message::new(|l| error_entry(l, out, p, m)))
         .collect();
     for line in recovery_log(out) {
         if errors.contains(&line) {
-            tracing::error!("{}", text::journal_line(out.kind, &line));
-        } else if line != text::SKIPPED_TITLE {
-            tracing::warn!("{}", text::journal_line(out.kind, &line));
+            tracing::error!("{}", text::journal_line(out.kind, line.log()));
+        } else if line != Message::from(text::SKIPPED_TITLE) {
+            tracing::warn!("{}", text::journal_line(out.kind, line.log()));
         }
     }
 }
 
 /// Lines logged after the start-up recovery: messages, what was left or failed, identity collisions.
-pub(crate) fn recovery_log(out: &Outcome) -> Vec<String> {
-    let mut lines: Vec<String> = out.messages.iter().map(|m| shown_message(out, m)).collect();
+fn recovery_log(out: &Outcome) -> Vec<Message> {
+    let mut lines: Vec<Message> = out
+        .messages
+        .iter()
+        .map(|m| m.map(|m| shown_message(out, m)))
+        .collect();
     if let Some(r) = &out.report {
-        lines.extend(
-            r.left
-                .iter()
-                .map(|(p, b)| text::left(&shown_path(out, p), b)),
-        );
-        lines.extend(r.errors.iter().map(|(p, m)| error_entry(out, p, m)));
-        lines.extend(extra_name_lines(out, r));
+        for (p, b) in &r.left {
+            lines.push(Message::new(|l| text::left(l, &shown_path(out, p), b)));
+        }
+        for (p, m) in &r.errors {
+            lines.push(Message::new(|l| error_entry(l, out, p, m)));
+        }
+        for name in &r.extra_names {
+            lines.push(Message::new(|l| extra_name_line(l, out, name)));
+        }
     }
     if !out.skipped.is_empty() {
-        lines.push(text::SKIPPED_TITLE.to_owned());
-        lines.extend(out.skipped.iter().map(|(p, m)| skipped_line(out, p, m)));
+        lines.push(text::SKIPPED_TITLE.into());
+        for (p, m) in &out.skipped {
+            lines.push(Message::new(|l| skipped_line(l, out, p, m)));
+        }
     }
     lines
 }
@@ -812,10 +879,9 @@ pub(crate) fn demo_outcome(dirs: &DataDirs) -> Outcome {
         ],
         errors: vec![(
             root.join("Myst.iso"),
-            // The `LibraryError::Io` text of a sharing violation on a French Windows, as the library reports it.
+            // The `LibraryError::Io` text of a sharing violation on Windows, as the library reports it.
             format!(
-                "{} : Le processus ne peut pas accéder au fichier car ce fichier est utilisé par un autre \
-                 processus. (os error 32)",
+                "{}: The process cannot access the file because it is being used by another process. (os error 32)",
                 root.join("Myst.iso").display()
             ),
         )],
@@ -826,7 +892,8 @@ pub(crate) fn demo_outcome(dirs: &DataDirs) -> Outcome {
     });
     out.skipped.push((
         dirs.saves.join("snes9x/.emu-rust-games"),
-        "snes/Zelda.sfc est déjà le chemin d'un autre jeu : sauvegarde laissée sous l'ancien chemin".to_owned(),
+        "snes/Zelda.sfc is already the path of another game: save left under the old path"
+            .to_owned(),
     ));
     out.last = LastTidy::from_result(Ok(Some(TidyJournalInfo {
         path: dirs.tidy_journals.join("journal-1763840000.txt"),
@@ -841,6 +908,45 @@ pub(crate) fn demo_outcome(dirs: &DataDirs) -> Outcome {
     out.root = Some(root);
     out.saves = Some(dirs.saves.clone());
     out
+}
+
+/// Leaves the data folder out of what a worker says: the text of an unreadable folder starts with its full path.
+pub(crate) struct WithoutFolders(crate::ui::text::HiddenFolders);
+
+impl WithoutFolders {
+    /// The folders `inside` keep their own name, what is above them goes away.
+    pub(crate) fn above(inside: &[&Path]) -> Self {
+        // The library reports the canonical form of the ROM folder, which may be a link.
+        let parents: Vec<PathBuf> = inside
+            .iter()
+            .flat_map(|p| {
+                let parent = p.parent();
+                let real = p.canonicalize().ok();
+                [
+                    parent.map(Path::to_path_buf),
+                    parent.and_then(|p| p.canonicalize().ok()),
+                    real.and_then(|p| p.parent().map(Path::to_path_buf)),
+                ]
+            })
+            .flatten()
+            .collect();
+        let data = parents.first().cloned().unwrap_or_default();
+        Self(crate::ui::text::HiddenFolders::new(&data, &parents))
+    }
+
+    pub(crate) fn message(&self, m: &Message) -> Message {
+        m.map(|m| crate::ui::text::display_message(m, &self.0))
+    }
+
+    pub(crate) fn last(&self, mut last: LastTidy) -> LastTidy {
+        for m in [&mut last.error, &mut last.undo_refusal]
+            .into_iter()
+            .flatten()
+        {
+            *m = self.message(m);
+        }
+        last
+    }
 }
 
 pub(crate) type RunTask = Task<TidyProgress, Outcome>;
@@ -862,7 +968,7 @@ pub(crate) fn read_last(
 ) -> LastTidy {
     let mut last = LastTidy::from_result(emu_library::last_tidy(options));
     if let Some(m) = &mut last.error {
-        *m = text::relativize(m, options.roms_root());
+        *m = m.map(|m| text::relativize(m, options.roms_root()));
     }
     if let (Some(library), Some(info)) = (library, &last.info)
         && info.can_undo()
@@ -878,7 +984,7 @@ pub(crate) fn read_last(
     last
 }
 
-/// French reason of a refused undo of a switch journal (`None`: the undo is possible).
+/// Reason of a refused undo of a switch journal (`None`: the undo is possible).
 /// The cause of a refusal (`SwitchNotReversible` groups three) is read from the names in `systems/`, like
 /// `switch::end_block`.
 fn undo_refusal(
@@ -886,25 +992,25 @@ fn undo_refusal(
     custom_id: &str,
     systems_dir: &Path,
     roms_root: &Path,
-) -> Option<String> {
+) -> Option<Message> {
     match checked {
         Ok(()) => None,
         Err(LibraryError::TidyRefused { .. }) => Some(undo_refusal_text(custom_id, systems_dir)),
-        Err(e) => Some(text::relativize(&error_text(&e), roms_root)),
+        Err(e) => Some(error_text(&e).map(|m| text::relativize(m, roms_root))),
     }
 }
 
-fn undo_refusal_text(custom_id: &str, systems_dir: &Path) -> String {
+fn undo_refusal_text(custom_id: &str, systems_dir: &Path) -> Message {
     if systems_dir.join(format!("{custom_id}.toml")).exists() {
-        return text::switch_undo_recreated(custom_id);
+        return Message::new(|l| text::switch_undo_recreated(l, custom_id));
     }
     let retired = emu_library::retired_customs(systems_dir)
         .iter()
         .any(|r| r.id == custom_id && r.why == emu_library::Retirement::Replaced);
     if retired {
-        text::SWITCH_UNDO_REFUSED_UNIT.to_owned()
+        text::SWITCH_UNDO_REFUSED_UNIT.into()
     } else {
-        text::SWITCH_UNDO_REFUSED_MISSING.to_owned()
+        text::SWITCH_UNDO_REFUSED_MISSING.into()
     }
 }
 
@@ -912,6 +1018,10 @@ fn undo_refusal_text(custom_id: &str, systems_dir: &Path) -> String {
 mod tests {
     use super::*;
     use emu_library::TidyBlock;
+
+    fn shown(out: &Outcome) -> Vec<&str> {
+        out.messages.iter().map(|m| m.shown(Lang::Fr)).collect()
+    }
 
     #[test]
     fn settings_are_read_again_after_a_switch_or_a_recovery_even_incomplete() {
@@ -937,7 +1047,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let systems = dir.path();
         let roms = Path::new("/r/roms");
-        let say = || undo_refusal(refused(), "mine", systems, roms).unwrap();
+        let say = || {
+            let why = undo_refusal(refused(), "mine", systems, roms).unwrap();
+            why.shown(Lang::Fr).to_owned()
+        };
         // Nothing retired, nothing recreated: the retired file is missing.
         assert!(say().contains("remettez-le"), "{}", say());
         // The retired file is there (replaced): same text, the units are the cause.
@@ -959,6 +1072,60 @@ mod tests {
         }
         assert!(say().contains("remettez-le"), "{}", say());
         assert_eq!(undo_refusal(Ok(()), "mine", systems, roms), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_real_place_of_a_linked_rom_folder_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("disk").join("games");
+        std::fs::create_dir_all(&real).unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let roms = data.join("roms");
+        std::os::unix::fs::symlink(&real, &roms).unwrap();
+        // The temporary folder is always hidden: look at what is left of the path inside it.
+        let real = roms.canonicalize().unwrap();
+        let said = Message::new(|_| format!("{}: denied", real.join("snes").display()));
+        let shown = WithoutFolders::above(&[&roms]).message(&said);
+        assert_eq!(shown.log(), "games/snes: denied");
+    }
+
+    /// What the task of the preview, and the end of a run, say of a journal folder that cannot be read.
+    #[test]
+    fn a_journal_folder_that_cannot_be_read_is_named_without_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::under(dir.path());
+        std::fs::create_dir_all(roms_root(&dirs)).unwrap();
+        // A file where the folder is expected.
+        std::fs::write(&dirs.tidy_journals, b"").unwrap();
+        Library::open(&dirs.library_db).unwrap();
+        let folder = dirs.tidy_journals.file_name().unwrap().to_str().unwrap();
+        let check = |m: &Message| {
+            for l in [Lang::Fr, Lang::En] {
+                let m = m.shown(l);
+                assert!(m.contains(folder), "{m}");
+                assert!(!m.contains(dir.path().to_str().unwrap()), "{m}");
+            }
+        };
+        let out = run_job(&dirs, Job::Recovery, &AtomicBool::new(false), &mut |_| {});
+        check(out.last.error.as_ref().expect("unreadable"));
+        out.messages.iter().for_each(check);
+
+        let shown = WithoutFolders::above(&[&roms_root(&dirs), &dirs.tidy_journals]);
+        let options = TidyOptions::new(&roms_root(&dirs), &dirs.tidy_journals).unwrap();
+        let last = shown.last(read_last(&options, None, &dirs.custom_systems));
+        check(last.error.as_ref().expect("unreadable"));
+        let unreadable = Err(LibraryError::Io {
+            path: dirs.tidy_journals.clone(),
+            source: std::io::Error::other("denied"),
+        });
+        let refusal = undo_refusal(unreadable, "mine", &dirs.custom_systems, &roms_root(&dirs));
+        let last = shown.last(LastTidy {
+            undo_refusal: refusal,
+            ..LastTidy::default()
+        });
+        check(last.undo_refusal.as_ref().expect("refused"));
     }
 
     #[derive(Default)]
@@ -1080,7 +1247,7 @@ mod tests {
             ]
         );
         assert!(out.report.is_some());
-        assert!(out.messages[1].contains(text::RUN_INTERRUPTED_RECOVERED));
+        assert!(shown(&out)[1].contains(text::RUN_INTERRUPTED_RECOVERED.get(Lang::Fr)));
     }
 
     #[test]
@@ -1088,7 +1255,7 @@ mod tests {
         let mut f = Fake::default();
         let out = after_run(RunKind::Tidy, Err(LibraryError::TidyBusy), &mut f);
         assert_eq!(f.calls, ["last"]);
-        assert_eq!(out.messages, [text::BUSY]);
+        assert_eq!(shown(&out), [text::BUSY.get(Lang::Fr)]);
     }
 
     #[test]
@@ -1099,7 +1266,7 @@ mod tests {
         };
         let mut out = Outcome::new(RunKind::Recovery);
         finish_pending(&mut f, &mut out);
-        assert_eq!(out.messages, [text::UNDO_INTERRUPTED_FINAL]);
+        assert_eq!(shown(&out), [text::UNDO_INTERRUPTED_FINAL.get(Lang::Fr)]);
     }
 
     #[test]
@@ -1111,7 +1278,7 @@ mod tests {
         };
         let mut out = Outcome::new(RunKind::Recovery);
         finish_pending(&mut f, &mut out);
-        assert_eq!(out.messages, [text::INTERRUPTED_RECOVERED]);
+        assert_eq!(shown(&out), [text::INTERRUPTED_RECOVERED.get(Lang::Fr)]);
         // A run and an undo closed together: both are said, once each.
         let mut both = closed(TidySection::Tidy);
         both.closed
@@ -1125,10 +1292,10 @@ mod tests {
         let mut out = Outcome::new(RunKind::Recovery);
         finish_pending(&mut f, &mut out);
         assert_eq!(
-            out.messages,
+            shown(&out),
             [
-                text::RUN_INTERRUPTED_RECOVERED,
-                text::UNDO_INTERRUPTED_FINAL
+                text::RUN_INTERRUPTED_RECOVERED.get(Lang::Fr),
+                text::UNDO_INTERRUPTED_FINAL.get(Lang::Fr)
             ]
         );
     }
@@ -1150,9 +1317,9 @@ mod tests {
         };
         let out = after_run(RunKind::Tidy, Err(err), &mut f);
         assert_eq!(out.report.as_ref().unwrap().errors.len(), 1);
-        assert!(out.messages[0].contains("Erreur de fichier"));
-        assert!(out.messages[0].contains("disque plein"));
-        assert!(!out.messages.iter().any(|m| m == text::AFTER_ERROR));
+        assert!(shown(&out)[0].contains("Erreur de fichier"));
+        assert!(shown(&out)[0].contains("disque plein"));
+        assert!(!shown(&out).contains(&text::AFTER_ERROR.get(Lang::Fr)));
     }
 
     #[test]
@@ -1161,30 +1328,35 @@ mod tests {
         out.root = Some(PathBuf::from("/data/roms"));
         let mut r = report(Some("/j/journal-1.txt"));
         assert_eq!(
-            report_lines(RunKind::Undo, &r).headline,
-            text::UNDO_ALL_BACK
+            report_lines(Lang::Fr, RunKind::Undo, &r).headline,
+            text::UNDO_ALL_BACK.get(Lang::Fr)
         );
         r.extra_names.push(emu_library::TidyExtraName {
             remove: PathBuf::from("/data/roms/snes/a.sfc"),
             keep: PathBuf::from("/data/roms/a.sfc"),
         });
         assert_eq!(
-            report_lines(RunKind::Undo, &r).headline,
-            text::UNDO_SOME_LEFT
+            report_lines(Lang::Fr, RunKind::Undo, &r).headline,
+            text::UNDO_SOME_LEFT.get(Lang::Fr)
         );
-        let lines = extra_name_lines(&out, &r);
+        let lines = extra_name_lines(Lang::Fr, &out, &r);
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("roms/snes/a.sfc"));
         assert!(lines[0].contains("roms/a.sfc est gardé"));
         assert!(!lines[0].contains("/data"));
         assert!(!lines[0].contains("supprimez"));
         out.report = Some(r);
-        assert!(recovery_log(&out).iter().any(|l| l.contains("est gardé")));
+        assert!(
+            recovery_log(&out)
+                .iter()
+                .any(|l| l.log().contains("is kept"))
+        );
     }
 
     #[test]
     fn write_error_texts_are_neutral_and_relative() {
         let t = text::write_error(
+            Lang::Fr,
             Path::new(r"\\?\C:\d\roms\a.iso"),
             &std::io::Error::from_raw_os_error(32),
         );
@@ -1194,6 +1366,7 @@ mod tests {
         );
         assert!(t.contains("ouvert par un autre programme"), "{t}");
         let stale = text::write_error(
+            Lang::Fr,
             Path::new("/r"),
             &std::io::Error::new(std::io::ErrorKind::InvalidInput, "x"),
         );
@@ -1203,6 +1376,7 @@ mod tests {
             "C:/d/roms/a.iso : x".replace("C:/d/roms/", "roms/")
         );
         let j = error_entry(
+            Lang::Fr,
             &Outcome::new(RunKind::Recovery),
             Path::new("/j/journal-9.txt"),
             "illisible",
@@ -1211,7 +1385,7 @@ mod tests {
             j.contains("déplacez ce journal") && j.contains("gardez-le"),
             "{j}"
         );
-        let t = text::block(&TidyBlock::NotWritable { dir: "a".into() });
+        let t = text::block(Lang::Fr, &TidyBlock::NotWritable { dir: "a".into() });
         assert!(t.contains("ouvert dans un autre programme"), "{t}");
     }
 
@@ -1228,21 +1402,27 @@ mod tests {
                 dir: PathBuf::from("snes"),
             },
         ] {
-            let t = text::block(&b);
+            let t = text::block(Lang::Fr, &b);
             assert!(t.contains("jamais"), "{t}");
             assert!(t.contains("relancez"), "{t}");
             assert!(!t.contains("supprimez"), "{t}");
         }
-        let t = text::block(&TidyBlock::NotWritable {
-            dir: PathBuf::from("."),
-        });
+        let t = text::block(
+            Lang::Fr,
+            &TidyBlock::NotWritable {
+                dir: PathBuf::from("."),
+            },
+        );
         assert!(
             t.contains("le dossier roms") && !t.contains("roms/."),
             "{t}"
         );
-        let t = text::block(&TidyBlock::ReadOnlyFile {
-            path: PathBuf::from("a/Sonic.md"),
-        });
+        let t = text::block(
+            Lang::Fr,
+            &TidyBlock::ReadOnlyFile {
+                path: PathBuf::from("a/Sonic.md"),
+            },
+        );
         assert!(t.contains("roms/a/Sonic.md"), "{t}");
     }
 
@@ -1256,7 +1436,7 @@ mod tests {
         let mut out = Outcome::new(RunKind::Recovery);
         finish_pending(&mut f, &mut out);
         assert_eq!(f.calls, ["recover"]);
-        assert_eq!(out.messages, [text::RECOVERY_BUSY]);
+        assert_eq!(shown(&out), [text::RECOVERY_BUSY.get(Lang::Fr)]);
     }
 
     #[test]
@@ -1272,14 +1452,14 @@ mod tests {
         let mut out = Outcome::new(RunKind::Recovery);
         finish_pending(&mut f, &mut out);
         assert_eq!(f.calls, ["recover", "pending"]);
-        assert_eq!(out.messages, [text::IDENTITIES_DEFERRED]);
+        assert_eq!(shown(&out), [text::IDENTITIES_DEFERRED.get(Lang::Fr)]);
         let mut f = Fake {
             deferred: true,
             ..Fake::default()
         };
         let out = after_run(RunKind::Tidy, Ok(report(Some("/j/journal-1.txt"))), &mut f);
         assert_eq!(f.calls, ["last"]);
-        assert_eq!(out.messages, [text::IDENTITIES_DEFERRED]);
+        assert_eq!(shown(&out), [text::IDENTITIES_DEFERRED.get(Lang::Fr)]);
     }
 
     /// An absolute path of the platform (a drive letter on Windows) from a `/` path.
@@ -1325,13 +1505,14 @@ mod tests {
         out.root = Some(PathBuf::from(r"\\?\C:\data\roms"));
         let entry = Path::new(r"\\?\C:\data\roms\Myst.iso");
         let line = error_entry(
+            Lang::Fr,
             &out,
             entry,
-            r"C:\data\roms\Myst.bin : accès refusé (os error 5)",
+            r"C:\data\roms\Myst.bin: access denied (os error 5)",
         );
         assert_eq!(
             line,
-            "roms/Myst.iso : roms/Myst.bin : accès refusé (os error 5)"
+            "roms/Myst.iso : roms/Myst.bin: access denied (os error 5)"
         );
     }
 
@@ -1350,24 +1531,87 @@ mod tests {
         out.root = Some(root.clone());
         let entry = root.join("Myst.iso");
         let entry = entry.as_path();
-        let io = |name: &str, cause: &str| format!("{} : {cause}", root.join(name).display());
+        let io = |name: &str, cause: &str| format!("{}: {cause}", root.join(name).display());
         let line = error_entry(
+            Lang::Fr,
             &out,
             entry,
             &io("Myst.iso", "fichier utilisé (os error 32)"),
         );
         assert!(line.starts_with("roms/Myst.iso : fichier utilisé (os error 32)"));
-        assert!(line.contains(text::SHARING_HINT));
+        assert!(line.contains(text::SHARING_HINT.get(Lang::Fr)));
         assert!(!line.contains("home/u"));
-        let line = error_entry(&out, entry, &io("Myst.bin", "accès refusé (os error 13)"));
+        let line = error_entry(
+            Lang::Fr,
+            &out,
+            entry,
+            &io("Myst.bin", "accès refusé (os error 13)"),
+        );
         assert_eq!(
             line,
-            "roms/Myst.iso : roms/Myst.bin : accès refusé (os error 13)"
+            "roms/Myst.iso : roms/Myst.bin: accès refusé (os error 13)"
         );
-        let line = error_entry(&out, entry, "aucun système choisi : laissé en place");
+        let line = error_entry(
+            Lang::Fr,
+            &out,
+            entry,
+            "aucun système choisi : laissé en place",
+        );
         assert_eq!(
             line,
             "roms/Myst.iso : aucun système choisi : laissé en place"
+        );
+    }
+
+    #[test]
+    fn no_full_path_is_shown_when_a_file_name_contains_a_colon() {
+        let mut out = Outcome::new(RunKind::Tidy);
+        let root = abs("/home/u/data/roms");
+        out.root = Some(root.clone());
+        out.saves = Some(abs("/home/u/data/saves"));
+        let entry = root.join("Zelda: Link.sfc");
+        let (other, outside) = (root.join("Zelda: Oracle.sfc"), abs("/home/u/other/x.toml"));
+        let mut r = report(None);
+        for about in [&entry, &other, &outside] {
+            let text = format!("{}: access denied (os error 13)", about.display());
+            r.errors.push((entry.clone(), text));
+        }
+        out.report = Some(r);
+        let shown = report_text(Lang::En, &out);
+        let lines: Vec<&str> = shown.lines().collect();
+        assert_eq!(
+            lines[lines.len() - 3..],
+            [
+                "roms/Zelda: Link.sfc: access denied (os error 13)",
+                "roms/Zelda: Link.sfc: roms/Zelda: Oracle.sfc: access denied (os error 13)",
+                "roms/Zelda: Link.sfc: x.toml: access denied (os error 13)",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_report_is_copied_in_the_language_of_the_interface() {
+        let mut out = demo_outcome(&DataDirs::under(&abs("/data")));
+        out.messages.push(text::IDENTITIES_DEFERRED.into());
+        let (fr, en) = (report_text(Lang::Fr, &out), report_text(Lang::En, &out));
+        assert!(
+            fr.contains("Laissés en place :\n") && fr.contains("Erreurs :\n"),
+            "{fr}"
+        );
+        assert_eq!(
+            en,
+            "Saves not updated for the organized games: another saves folder is used (--save-dir). It will be done at \
+             the next start without --save-dir.\n\
+             Files moved: 4 · folders created: 3 · folders removed: 0\n\
+             Left in place:\n\
+             roms/Tetris.gb: another file is already at roms/gb/Tetris.gb\n\
+             roms/Doom: changed since the preview\n\
+             Errors:\n\
+             roms/Myst.iso: The process cannot access the file because it is being used by another process. (os error \
+             32) — file open in another program: close it, then start organizing again (the game stayed in its place)\n\
+             Saves not updated:\n\
+             saves/snes9x/.emu-rust-games: snes/Zelda.sfc is already the path of another game: save left under the old \
+             path"
         );
     }
 
@@ -1377,8 +1621,8 @@ mod tests {
         let out = demo_outcome(&dirs);
         let r = out.report.as_ref().unwrap();
         let (p, m) = &r.errors[0];
-        let line = error_entry(&out, p, m);
-        assert!(line.contains(text::SHARING_HINT));
+        let line = error_entry(Lang::Fr, &out, p, m);
+        assert!(line.contains(text::SHARING_HINT.get(Lang::Fr)));
         assert!(!line.contains("data/"));
         assert!(!line.contains("data\\"));
     }
@@ -1398,7 +1642,7 @@ mod tests {
             f.calls,
             ["recover", "pending", "relocate 0", "mark /j/journal-1.txt"]
         );
-        assert!(out.messages[0].contains("autre dossier des ROMs"));
+        assert!(shown(&out)[0].contains("autre dossier des ROMs"));
     }
 
     #[test]
@@ -1419,7 +1663,10 @@ mod tests {
         }));
         assert!(other.undo_target().is_none());
         assert!(other.blocked);
-        assert!(unreadable.error.as_deref().unwrap().contains("déplacez-le"));
+        assert!({
+            let error = unreadable.error.as_ref().unwrap();
+            error.shown(Lang::Fr).contains("déplacez-le")
+        });
     }
 
     #[test]
@@ -1433,7 +1680,7 @@ mod tests {
     #[test]
     fn recovery_log_lists_messages_left_and_collisions() {
         let mut out = Outcome::new(RunKind::Recovery);
-        out.messages.push(text::UNDO_INTERRUPTED_FINAL.to_owned());
+        out.messages.push(text::UNDO_INTERRUPTED_FINAL.into());
         let mut r = report(Some("/j/journal-1.txt"));
         r.left.push((
             PathBuf::from("/r/b.sfc"),
@@ -1443,9 +1690,10 @@ mod tests {
         out.skipped
             .push((PathBuf::from("/s/x"), "chemin déjà pris".into()));
         let log = recovery_log(&out);
-        assert_eq!(log[0], text::UNDO_INTERRUPTED_FINAL);
-        assert!(log[1].contains("modifié depuis l'aperçu"));
-        assert_eq!(log[2], text::SKIPPED_TITLE);
+        let log: Vec<&str> = log.iter().map(Message::log).collect();
+        assert_eq!(log[0], text::UNDO_INTERRUPTED_FINAL.get(Lang::En));
+        assert!(log[1].contains("changed since the preview"));
+        assert_eq!(log[2], text::SKIPPED_TITLE.get(Lang::En));
         assert!(log[3].contains("chemin déjà pris"));
     }
 
@@ -1457,7 +1705,10 @@ mod tests {
             message: "écriture impossible".into(),
         };
         let out = after_run(RunKind::Tidy, Err(err), &mut f);
-        assert_eq!(out.messages.last().unwrap(), text::AFTER_ERROR);
+        assert_eq!(
+            *shown(&out).last().unwrap(),
+            text::AFTER_ERROR.get(Lang::Fr)
+        );
     }
 
     #[test]
@@ -1471,15 +1722,30 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_is_reported_in_the_chosen_language_and_logged_in_english() {
+        let mut out = Outcome::new(RunKind::Tidy);
+        out.root = Some(PathBuf::from("/d/roms"));
+        out.messages.push(Message::new(|l| {
+            crate::lang::tr!(l, "Illisible : {p}", "Unreadable: {p}", p = "/d/roms/a.sfc")
+        }));
+        assert_eq!(report_text(Lang::Fr, &out), "Illisible : roms/a.sfc");
+        assert_eq!(report_text(Lang::En, &out), "Unreadable: roms/a.sfc");
+        assert_eq!(recovery_log(&out)[0].log(), "Unreadable: roms/a.sfc");
+    }
+
+    #[test]
     fn report_text_has_every_section() {
         let mut out = Outcome::new(RunKind::Tidy);
         out.root = Some(PathBuf::from("/d/roms"));
         out.saves = Some(PathBuf::from("/d/saves"));
-        out.messages.push("note".into());
+        out.messages.push(Message::same("note"));
         out.skipped
             .push((PathBuf::from("/d/saves/a/.reg"), "illisible".into()));
-        let t = report_text(&out);
-        assert!(t.contains("note") && t.contains(text::SKIPPED_TITLE), "{t}");
+        let t = report_text(Lang::Fr, &out);
+        assert!(
+            t.contains("note") && t.contains(text::SKIPPED_TITLE.get(Lang::Fr)),
+            "{t}"
+        );
         assert!(t.contains("saves/a/.reg") && !t.contains("/d/saves"), "{t}");
     }
 
@@ -1495,10 +1761,10 @@ mod tests {
         };
         out.skipped
             .push((abs("/Users/u/data/saves/c64/.reg"), m.into()));
-        let t = report_text(&out);
+        let t = report_text(Lang::Fr, &out);
         assert!(t.contains("roms/c64/Maniac Mansion.zip"), "{t}");
         assert!(!t.contains("?") && !t.contains("Users"), "{t}");
-        let line = skipped_line(&out, &out.skipped[0].0, m);
+        let line = skipped_line(Lang::Fr, &out, &out.skipped[0].0, m);
         assert!(!line.contains("Users"), "{line}");
     }
 
@@ -1535,55 +1801,76 @@ mod tests {
             shown_path(&out, Path::new("/home/u/data/saves/snes9x/.emu-rust-games")),
             Path::new("saves/snes9x/.emu-rust-games")
         );
-        assert_eq!(
-            shown_path(&out, Path::new("/elsewhere/x")),
-            Path::new("/elsewhere/x")
-        );
+        assert_eq!(shown_path(&out, Path::new("/elsewhere/x")), Path::new("x"));
     }
 
     #[test]
     fn undo_report_has_its_own_wording() {
         let mut r = report(Some("/j/journal-1.txt"));
-        let undo = report_lines(RunKind::Undo, &r);
-        assert_eq!(undo.headline, text::UNDO_ALL_BACK);
-        assert_eq!(undo.left_title, text::UNDO_LEFT_TITLE);
+        let undo = report_lines(Lang::Fr, RunKind::Undo, &r);
+        assert_eq!(undo.headline, text::UNDO_ALL_BACK.get(Lang::Fr));
+        assert_eq!(undo.left_title, text::UNDO_LEFT_TITLE.get(Lang::Fr));
         r.cancelled = true;
-        let undo = report_lines(RunKind::Undo, &r);
-        assert_eq!(undo.cancelled, Some(text::UNDO_CANCELLED));
-        assert_eq!(undo.headline, text::UNDO_SOME_LEFT);
+        let undo = report_lines(Lang::Fr, RunKind::Undo, &r);
+        assert_eq!(undo.cancelled, Some(text::UNDO_CANCELLED.get(Lang::Fr)));
+        assert_eq!(undo.headline, text::UNDO_SOME_LEFT.get(Lang::Fr));
         r.cancelled = false;
         r.errors
             .push((PathBuf::from("/r/b.sfc"), "accès refusé".into()));
         assert_eq!(
-            report_lines(RunKind::Undo, &r).headline,
-            text::UNDO_SOME_LEFT
+            report_lines(Lang::Fr, RunKind::Undo, &r).headline,
+            text::UNDO_SOME_LEFT.get(Lang::Fr)
         );
         r.cancelled = true;
-        let tidy = report_lines(RunKind::Tidy, &r);
-        assert_eq!(tidy.cancelled, Some(text::CANCELLED));
+        let tidy = report_lines(Lang::Fr, RunKind::Tidy, &r);
+        assert_eq!(tidy.cancelled, Some(text::CANCELLED.get(Lang::Fr)));
         assert!(tidy.headline.contains("Fichiers déplacés : 1"));
     }
 
     #[test]
     fn undo_confirmation_recalls_date_and_files() {
-        let t = text::undo_confirm(4, 1_763_840_000);
+        let t = text::undo_confirm(Lang::Fr, 4, 1_763_840_000);
         // Local time: the day may shift with the zone, not the month (2025-11-22 19:33 UTC).
         assert!(t.contains("11/2025 à "));
+        let en = text::undo_confirm(Lang::En, 4, 1_763_840_000);
+        assert!(en.contains(" of 2025-11-2"), "{en}");
+        let (_, time) = en.split_once(" at ").unwrap();
+        let time = time.split(' ').next().unwrap();
+        assert!(time.len() == 5 && time.contains(':'), "24 hours: {en}");
         assert!(t.contains("4 fichier(s)"));
-        assert_eq!(text::apply(3), "Ranger 3 jeu(x)");
-        assert_eq!(text::CLOSE_WITHOUT_TIDY, "Fermer sans ranger");
-        assert!(text::UNDO.ends_with('…'));
+        assert_eq!(text::apply(Lang::Fr, 3), "Ranger 3 jeu(x)");
+        let checked = |n| text::summary(Lang::En, n, n, 12, n);
+        assert_eq!(
+            [checked(1), checked(2)],
+            [
+                "Checked: 1 game, 1 file, 12 bytes · 1 destination folder",
+                "Checked: 2 games, 2 files, 12 bytes · 2 destination folders"
+            ]
+        );
+        let left = |n| text::switch_incomplete(Lang::En, n, "x");
+        assert!(left(1).contains("1 game is still") && left(1).contains("sort it out"));
+        assert!(left(2).contains("2 games are still") && left(2).contains("sort them out"));
+        assert_eq!(text::CLOSE_WITHOUT_TIDY.get(Lang::Fr), "Fermer sans ranger");
+        assert!(text::UNDO.get(Lang::Fr).ends_with('…'));
     }
 
     #[test]
-    fn error_texts_are_french() {
-        assert_eq!(error_text(&LibraryError::TidyBusy), text::BUSY);
-        assert!(text::BUSY.contains("une autre fenêtre d'emu-rust range déjà"));
+    fn error_texts_name_the_file_without_its_folder() {
+        let error_text = |e: &LibraryError| error_text(e).shown(Lang::Fr).to_owned();
+        assert_eq!(
+            error_text(&LibraryError::TidyBusy),
+            text::BUSY.get(Lang::Fr)
+        );
+        assert!(
+            text::BUSY
+                .get(Lang::Fr)
+                .contains("une autre fenêtre d'emu-rust range déjà")
+        );
         let t = error_text(&LibraryError::Journal {
             path: PathBuf::from("/data/rangement/journal-5.txt"),
             message: "ligne 3 invalide".into(),
         });
-        assert!(t.contains("/data/rangement/journal-5.txt"));
+        assert!(t.contains("rangement/journal-5.txt") && !t.contains("/data"));
         assert!(t.contains("ligne 3 invalide"));
         assert!(t.contains("illisible") && t.contains("déplacez-le"));
         assert!(!t.contains("supprimez"));
@@ -1591,7 +1878,7 @@ mod tests {
             journal: PathBuf::from("/j/journal-5.txt"),
             reason: emu_library::TidyRefusal::AlreadyUndone,
         });
-        assert!(t.contains("ce rangement est déjà annulé"));
+        assert!(t.contains("this reorganization has already been undone"));
         assert!(!t.contains("illisible"));
         let t = error_text(&LibraryError::Io {
             path: PathBuf::from("/j/journal-5.txt"),

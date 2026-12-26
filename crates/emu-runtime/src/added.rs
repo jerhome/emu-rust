@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::content::io_error;
 use crate::emulator::Emulator;
-use crate::error::RuntimeError;
+use crate::error::{RuntimeError, file_name};
 use crate::media::{Disks, MediaPolicy, has_ext, is_disk_file_name, list_full, lock_folder};
 use crate::prepare::Means;
 use crate::saves::{game_name_from_str, read_bounded};
@@ -74,11 +74,6 @@ pub(crate) fn session_work_dir(emu: &Emulator) -> Option<PathBuf> {
             .join(&emu.core_id)
             .join(format!("{}.disks", emu.game_name)),
     )
-}
-
-/// For the log: no full path.
-fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
-    path.file_name().unwrap_or_default().to_string_lossy()
 }
 
 fn read_manifest(dir: &Path) -> Result<Option<Manifest>, RuntimeError> {

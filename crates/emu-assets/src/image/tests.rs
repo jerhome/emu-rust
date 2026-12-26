@@ -170,7 +170,7 @@ const YUV420: &[u8] = &[0x22, 0x11, 0x11];
 const YUV444: &[u8] = &[0x11, 0x11, 0x11];
 
 fn too_large(result: Result<CoverImage, AssetError>) -> bool {
-    matches!(result, Err(AssetError::InvalidImage(m)) if m.contains("mémoire"))
+    matches!(result, Err(AssetError::InvalidImage(m)) if m.contains("memory"))
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn smuggled_frames_are_refused() {
         let Err(AssetError::InvalidImage(reason)) = result else {
             panic!("the smuggled frame must be refused as an invalid image");
         };
-        assert!(reason.contains("trop grand"), "{reason}");
+        assert!(reason.contains("too large"), "{reason}");
     }
 }
 

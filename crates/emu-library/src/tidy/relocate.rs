@@ -58,11 +58,11 @@ pub(super) fn run(
             if !plain_relative(p) {
                 return Err(invalid(
                     p,
-                    "chemin de rangement invalide (relatif sans « .. » attendu)",
+                    "invalid organizing path (relative without \"..\" expected)",
                 ));
             }
             if root.join(p).to_str().is_none() {
-                return Err(invalid(p, "chemin non UTF-8"));
+                return Err(invalid(p, "non UTF-8 path"));
             }
         }
         abs.push((root.join(from), root.join(to)));
@@ -112,7 +112,7 @@ pub(super) fn run(
                 path: PathBuf::from(new),
                 source: std::io::Error::new(
                     std::io::ErrorKind::AlreadyExists,
-                    "un autre jeu de la bibliothèque occupe déjà cet emplacement",
+                    "another game of the library already uses this location",
                 ),
             });
         }

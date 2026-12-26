@@ -50,7 +50,10 @@ pub(crate) fn resolve_game_with(
     let (identity, resolution_failed) = match resolve_game_identity(&request) {
         Ok(identity) => (identity, false),
         Err(e) => {
-            tracing::warn!("identité du jeu non résolue ({e}) : nom 2.0 utilisé");
+            tracing::warn!(
+                "identity of the game not resolved ({}): 2.0 name used",
+                crate::ui::text::runtime_detail(&e)
+            );
             (request.fallback_identity(), true)
         }
     };
@@ -63,7 +66,7 @@ pub(crate) fn resolve_game_with(
         ) {
             Ok(copied) => copied,
             Err(e) => {
-                tracing::warn!("options du jeu non reprises : {e}");
+                tracing::warn!("game options not carried over: {e}");
                 false
             }
         };

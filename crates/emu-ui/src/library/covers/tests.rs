@@ -10,6 +10,7 @@ use emu_library::ScanOptions;
 
 use super::*;
 use crate::config_library::{IgdbConfig, ScreenScraperConfig};
+use crate::lang::Lang;
 
 type Answers = Arc<Mutex<VecDeque<Result<Option<CoverFound>, AssetError>>>>;
 
@@ -462,17 +463,20 @@ fn status_lines() {
     }))
     .unwrap();
     covers.poll(&ctx);
-    assert_eq!(covers.status().as_deref(), Some(text::COVERS_OFFLINE));
+    assert_eq!(covers.status(), Some(Message::new(text::covers_offline)));
     tx.send(Reply::Status(WorkerStatus {
         queued: 3,
         ..WorkerStatus::default()
     }))
     .unwrap();
     covers.poll(&ctx);
-    assert_eq!(covers.status(), Some(text::covers_queued(3)));
+    assert_eq!(
+        covers.status(),
+        Some(Message::new(|l| text::covers_queued(l, 3)))
+    );
     drop(tx);
     covers.poll(&ctx);
-    assert_eq!(covers.status().as_deref(), Some(text::COVERS_UNAVAILABLE));
+    assert_eq!(covers.status(), Some(text::COVERS_UNAVAILABLE.into()));
 }
 
 #[test]
@@ -568,7 +572,7 @@ fn summary_status_when_the_queue_is_empty() {
     .unwrap();
     covers.poll(&ctx);
     assert_eq!(
-        covers.status().as_deref(),
+        covers.status().as_ref().map(|m| m.shown(Lang::Fr)),
         Some("Jaquettes : 12 trouvées, 3 introuvables")
     );
     tx.send(Reply::Status(WorkerStatus {
@@ -579,7 +583,7 @@ fn summary_status_when_the_queue_is_empty() {
     .unwrap();
     covers.poll(&ctx);
     assert_eq!(
-        covers.status().as_deref(),
+        covers.status().as_ref().map(|m| m.shown(Lang::Fr)),
         Some("Jaquettes : 0 trouvées, 3 introuvables, source injoignable")
     );
     tx.send(Reply::Status(WorkerStatus {
@@ -589,7 +593,10 @@ fn summary_status_when_the_queue_is_empty() {
     }))
     .unwrap();
     covers.poll(&ctx);
-    assert_eq!(covers.status(), Some(text::covers_queued(4)));
+    assert_eq!(
+        covers.status(),
+        Some(Message::new(|l| text::covers_queued(l, 4)))
+    );
 }
 
 #[test]

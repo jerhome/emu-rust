@@ -926,7 +926,7 @@ fn read_playlist(path: &Path) -> Option<Result<Vec<PathBuf>, String>> {
     let dir = path.parent().unwrap_or(Path::new(""));
     Some(parse_m3u(&text, dir).map_err(|message| {
         message
-            .rsplit_once(" : ")
+            .split_once(": ")
             .map_or(message.clone(), |(_, entry)| entry.to_owned())
     }))
 }
@@ -1162,7 +1162,7 @@ impl Classifier<'_> {
                 let status = if m == SEGA_TRACK_ALONE || m == AUDIO_TRACK_ALONE {
                     TidyStatus::Blocked(TidyBlock::UngroupedTracks)
                 } else {
-                    tracing::warn!("tidy: cannot analyse {}: {m}", found.path.display());
+                    tracing::warn!("tidy: cannot analyze {}: {m}", found.path.display());
                     TidyStatus::Unknown
                 };
                 return Ok(Some((Classified::status(status), false)));
@@ -2053,4 +2053,20 @@ pub(super) fn is_plain_relative(path: &Path) -> bool {
         && path
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_m3u_entry_is_kept_whole_when_its_name_has_a_colon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let list = tmp.path().join("game.m3u");
+        fs::write(&list, "../Game: Part 2.st\n").unwrap();
+        assert_eq!(
+            read_playlist(&list),
+            Some(Err("../Game: Part 2.st".to_owned()))
+        );
+    }
 }

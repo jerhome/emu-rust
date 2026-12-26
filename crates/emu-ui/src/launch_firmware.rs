@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use emu_assets::LocalizedText;
 use emu_assets::cores::{
     CoreId, CorePreferences, FirmwareCheck, FirmwareState, FirmwareVariant, KnownFirmware,
     check_core_firmware,
@@ -15,6 +16,7 @@ use crate::computer::amiga::{
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
 use crate::game_options::GameOptions;
+use crate::lang::Message;
 use crate::{Config, DataDirs, GameContent};
 
 /// Defaults of the model options of puae / puae2021 (core option definitions).
@@ -51,7 +53,7 @@ pub(crate) enum FirmwareDecision {
     Launch,
     /// File absent, the core's built-in ROM is used; first launch of this game: warn once.
     FallbackFirstTime {
-        label: String,
+        label: LocalizedText,
         wanted: String,
         /// Other files of the table present (`FirmwareCheck::others_present`: a BIOS of another region).
         others: Vec<String>,
@@ -325,7 +327,7 @@ pub(crate) fn check_launch_firmware(
             variant_known,
         }),
         Err(e) => {
-            tracing::warn!("contrôle du BIOS de {core} impossible : {e}");
+            tracing::warn!("cannot check the BIOS of {core}: {e}");
             None
         }
     }
@@ -365,7 +367,7 @@ pub(crate) fn decide(check: &FirmwareCheck, aros_acknowledged: bool) -> Firmware
         KickstartPlan::Aros { first_time: true } => {
             let label = match &check.state {
                 FirmwareState::CoreFallback { label } => label.clone(),
-                _ => String::new(),
+                _ => LocalizedText::same(""),
             };
             FirmwareDecision::FallbackFirstTime {
                 label,
@@ -397,7 +399,7 @@ pub struct FirmwareSetup {
     /// configuration, never written.
     pub computed: Vec<(String, String)>,
     /// OSD message for the start of the game (fallback first time, wrong or missing file).
-    pub notice: Option<String>,
+    pub notice: Option<Message>,
     /// The fallback warning was given now: `aros_acknowledged` was set in the game's options.
     pub acknowledged_now: bool,
 }
@@ -482,7 +484,7 @@ pub(crate) fn firmware_setup_for(
         };
     };
     tracing::info!(
-        "BIOS de {core_id} ({}, variante {:?}) : {:?}",
+        "BIOS of {core_id} ({}, variant {:?}): {:?}",
         lf.system,
         lf.variant,
         lf.check.state
@@ -531,7 +533,7 @@ pub fn prepare_launch_firmware(
     if setup.acknowledged_now
         && let Err(e) = loaded.options.save(options_path, loaded.locked)
     {
-        tracing::warn!("options du jeu non enregistrées : {e}");
+        tracing::warn!("game options not saved: {e}");
     }
     setup
 }
@@ -697,7 +699,7 @@ mod tests {
         assert_eq!(
             decide(
                 &check(FirmwareState::Builtin {
-                    label: "ROM".into()
+                    label: LocalizedText::same("ROM")
                 }),
                 false
             ),
@@ -951,7 +953,11 @@ mod tests {
             &prefs,
             &mut options,
         );
-        assert!(setup.notice.is_some_and(|n| n.contains("bios_CD_J.bin")));
+        assert!(
+            setup
+                .notice
+                .is_some_and(|n| n.log().contains("bios_CD_J.bin"))
+        );
     }
 
     #[test]
@@ -1021,7 +1027,7 @@ mod tests {
         let missing = Path::new("/nonexistent/Sonic.7z");
         assert_eq!(setup("genesis_plus_gx", missing).notice, None);
         let cue = setup("genesis_plus_gx", Path::new("/nonexistent/Dune.cue"));
-        assert!(cue.notice.is_some_and(|n| n.contains("bios_CD_")));
+        assert!(cue.notice.is_some_and(|n| n.log().contains("bios_CD_")));
     }
 
     #[test]

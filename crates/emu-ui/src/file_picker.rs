@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
+use crate::lang::{self, Message};
 use crate::platform::running_in_container;
 
 /// Entries shown at most in one folder (a pathological folder must not freeze the interface).
@@ -117,7 +118,7 @@ pub(crate) struct FileBrowser {
     filter: Vec<String>,
     entries: Vec<BrowserEntry>,
     /// Why the folder could not be listed (shown instead of the entries).
-    error: Option<String>,
+    error: Option<Message>,
     /// Content of the path text field.
     pub typed: String,
     /// Give the keyboard focus to the first entry on the next frame (opening, folder change).
@@ -132,7 +133,7 @@ pub(crate) struct FileBrowser {
 
 struct Listing {
     entries: Vec<BrowserEntry>,
-    error: Option<String>,
+    error: Option<Message>,
     truncated: bool,
     hidden_only: bool,
 }
@@ -158,7 +159,7 @@ fn list_dir(dir: &Path, filter: &[String]) -> Listing {
     let read = match std::fs::read_dir(dir) {
         Ok(r) => r,
         Err(e) => {
-            listing.error = Some(e.to_string());
+            listing.error = Some(Message::same(e.to_string()));
             return listing;
         }
     };
@@ -222,8 +223,8 @@ impl FileBrowser {
         &self.entries
     }
 
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+    pub fn error(&self) -> Option<&Message> {
+        self.error.as_ref()
     }
 
     /// Starts listing the current folder on a worker thread (the UI thread never touches the disk); the result is
@@ -248,7 +249,7 @@ impl FileBrowser {
             Ok(_) => self.loading = Some(rx),
             Err(e) => {
                 self.loading = None;
-                self.error = Some(e.to_string());
+                self.error = Some(Message::same(e.to_string()));
             }
         }
     }
@@ -270,7 +271,7 @@ impl FileBrowser {
             Err(mpsc::TryRecvError::Empty) => true,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.loading = None;
-                self.error = Some(crate::ui::text::BROWSER_LIST_FAILED.to_owned());
+                self.error = Some(crate::ui::text::BROWSER_LIST_FAILED.into());
                 false
             }
         }
@@ -324,7 +325,7 @@ impl FileBrowser {
         {
             Some(BrowserOutcome::Picked(path))
         } else {
-            self.error = Some(format!("introuvable : {text}"));
+            self.error = Some(crate::ui::text::browser_not_found(text));
             None
         }
     }
@@ -335,6 +336,7 @@ impl FileBrowser {
     /// opens a folder or picks a file, Retour arrière goes up (outside the path field), Échap cancels.
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<BrowserOutcome> {
         use crate::ui::text;
+        let l = lang::of(ui.ctx());
         let mut outcome = None;
         let loading = self.poll();
         if loading {
@@ -352,21 +354,21 @@ impl FileBrowser {
         let mut go_up = back;
         let mut submit = false;
         ui.horizontal(|ui| {
-            go_up |= ui.button(text::BROWSER_UP).clicked();
+            go_up |= ui.button(text::BROWSER_UP.get(l)).clicked();
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.typed)
                     .desired_width(360.0)
-                    .hint_text(text::BROWSER_PATH_HINT),
+                    .hint_text(text::BROWSER_PATH_HINT.get(l)),
             );
             submit |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            submit |= ui.button(text::BROWSER_GO).clicked();
+            submit |= ui.button(text::BROWSER_GO.get(l)).clicked();
         });
         if let Some(e) = self.error() {
-            crate::copyable::message(ui, crate::theme::ERROR, e);
+            crate::copyable::message(ui, crate::theme::ERROR, e.shown(l));
         }
         if !self.filter.is_empty() {
             ui.label(
-                egui::RichText::new(text::browser_filter(&self.filter))
+                egui::RichText::new(text::browser_filter(l, &self.filter))
                     .small()
                     .weak(),
             );
@@ -379,12 +381,12 @@ impl FileBrowser {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 if loading {
-                    ui.label(text::BROWSER_LOADING);
+                    ui.label(text::BROWSER_LOADING.get(l));
                 } else if self.entries().is_empty() && self.error().is_none() {
                     ui.label(if self.hidden_only {
-                        text::BROWSER_ONLY_HIDDEN
+                        text::BROWSER_ONLY_HIDDEN.get(l)
                     } else {
-                        text::BROWSER_EMPTY
+                        text::BROWSER_EMPTY.get(l)
                     });
                 }
                 for (i, entry) in self.entries().iter().enumerate() {
@@ -403,14 +405,14 @@ impl FileBrowser {
                 }
                 if self.truncated {
                     ui.label(
-                        egui::RichText::new(text::browser_truncated(MAX_ENTRIES))
+                        egui::RichText::new(text::browser_truncated(l, MAX_ENTRIES))
                             .small()
                             .weak(),
                     );
                 }
             });
         ui.add_space(6.0);
-        let cancel = ui.button(text::BROWSER_CANCEL);
+        let cancel = ui.button(text::BROWSER_CANCEL.get(l));
         if focus_first && self.entries.is_empty() {
             cancel.request_focus();
         }

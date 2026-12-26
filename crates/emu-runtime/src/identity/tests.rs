@@ -1481,7 +1481,7 @@ fn working_copies_in_use_are_left_by_the_tidying() {
         let report = relocate_identities(&top_saves(&fx), &moves).unwrap();
         assert_eq!(report.manifests, 0);
         assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
-        assert!(report.skipped[0].1.contains("autre fenêtre"));
+        assert!(report.skipped[0].1.contains("another window"));
         assert_eq!(manifest_sources(&work), vec![src.clone()]);
         drop(playing);
     }
@@ -1511,7 +1511,7 @@ fn working_copies_that_cannot_be_locked_are_said_as_such() {
     assert_eq!(report.manifests, 0);
     assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
     let why = &report.skipped[0].1;
-    assert!(why.contains("verrou") && !why.contains("fenêtre"), "{why}");
+    assert!(why.contains("lock") && !why.contains("window"), "{why}");
     assert_eq!(fs::read(work.join(workcopy::MANIFEST_NAME)).unwrap(), text);
 }
 

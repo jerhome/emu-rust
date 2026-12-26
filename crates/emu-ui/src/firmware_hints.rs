@@ -53,7 +53,7 @@ pub(crate) fn core_enhancements(
                     });
                 }
             }
-            Err(e) => tracing::warn!("fichiers d'origine de {core} ({database}) : {e}"),
+            Err(e) => tracing::warn!("original files of {core} ({database}): {e}"),
         }
     }
     out

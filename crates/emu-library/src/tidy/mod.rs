@@ -329,7 +329,7 @@ pub struct TidyReport {
     /// returns of the undone units. `relocate_identities` is idempotent, so replaying it on the same list is safe.
     pub moved: AbsoluteMoves,
     pub left: Vec<(PathBuf, TidyBlock)>,
-    /// French messages.
+    /// English messages.
     pub errors: Vec<(PathBuf, String)>,
     pub dirs_created: u64,
     pub dirs_removed: u64,

@@ -10,6 +10,8 @@ use emu_runtime::{
     MultiDisc, SaveScope,
 };
 
+use crate::lang::Tr;
+
 /// What to boot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameContent {
@@ -245,15 +247,17 @@ pub enum LaunchRefusal {
 }
 
 impl LaunchRefusal {
-    /// User-facing message (French).
-    pub fn message(self) -> &'static str {
+    /// User-facing message.
+    pub fn message(self) -> Tr {
         match self {
-            LaunchRefusal::ArchivedDisc => {
-                "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD."
-            }
-            LaunchRefusal::ForeignDisc => {
-                "Ce disque appartient à un autre système que celui du jeu : rangez-le dans le bon dossier de roms."
-            }
+            LaunchRefusal::ArchivedDisc => Tr::new(
+                "Les CD ne se lisent pas dans une archive : décompressez-la ou convertissez le CD en CHD.",
+                "CDs cannot be read from an archive: extract it or convert the CD to CHD.",
+            ),
+            LaunchRefusal::ForeignDisc => Tr::new(
+                "Ce disque appartient à un autre système que celui du jeu : rangez-le dans le bon dossier de roms.",
+                "This disc belongs to a different system than the game: move it to the right ROM folder.",
+            ),
         }
     }
 }
@@ -428,12 +432,15 @@ pub(crate) fn adopt_memory_card(
     match emu_runtime::adopt_family_save(saves_dir, core.as_str(), &cores, &save_rel) {
         Ok(source) => {
             if let Some(source) = &source {
-                tracing::info!("carte mémoire de {save_name} reprise de {source}");
+                tracing::info!("memory card of {save_name} taken from {source}");
             }
             source
         }
         Err(e) => {
-            tracing::warn!("carte mémoire non reprise : {e}");
+            tracing::warn!(
+                "memory card not carried over: {}",
+                crate::ui::text::runtime_detail(&e)
+            );
             None
         }
     }
@@ -1034,7 +1041,6 @@ mod tests {
         let mut game = disc_game("/nowhere/Game.cue", &[], None);
         game.system = "psx".into();
         assert!(plan_disc_launch(&game, None, &core, &prefs).is_ok());
-        assert!(!LaunchRefusal::ForeignDisc.message().is_empty());
     }
 
     /// 7.0: the card of another PlayStation core is copied once; a core without `save_family` copies nothing.

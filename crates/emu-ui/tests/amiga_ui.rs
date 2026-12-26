@@ -15,6 +15,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use emu_runtime::{ContentSpec, Emulator, EmulatorOptions, NullSink, ScriptedInput};
 use emu_ui::assets::cores::CorePreferences;
+use emu_ui::lang::Lang;
 use emu_ui::{
     BiosIdentified, Config, DataDirs, FolderOutcome, GameContent, ROM_KEY_NAME, content_spec,
     firmware_catalogue, identify_bios, import_bios, prepare_launch_firmware, resolve_game,
@@ -113,6 +114,7 @@ fn missing_kickstart_falls_back_to_aros_and_warns_once() {
         assert_eq!(setup.computed, vec![aros()], "launch {launch}");
         if launch == 0 {
             let notice = setup.notice.expect("warning on the first launch");
+            let notice = notice.shown(Lang::Fr);
             assert!(notice.contains("kick34005.A500"), "{notice}");
             assert!(setup.acknowledged_now);
             let saved = fs::read_to_string(&resolved.options_path).unwrap();
@@ -179,7 +181,13 @@ fn bios_import_end_to_end_on_fake_files() {
         &resolved.options_path,
     );
     assert!(setup.computed.is_empty(), "a file is there: no AROS");
-    assert!(setup.notice.unwrap().contains("kick34005.A500"));
+    assert!(
+        setup
+            .notice
+            .unwrap()
+            .shown(Lang::Fr)
+            .contains("kick34005.A500")
+    );
 
     // rom.key of Amiga Forever: only under its fixed name.
     let key = env.root.join("downloads/rom.key");

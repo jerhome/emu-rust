@@ -74,6 +74,7 @@ fn firmware_fallback_options(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use emu_assets::LocalizedText;
 
     fn check(state: FirmwareState) -> FirmwareCheck {
         FirmwareCheck {
@@ -93,7 +94,7 @@ mod tests {
     #[test]
     fn fallback_switches_kickstart_to_aros() {
         let c = check(FirmwareState::CoreFallback {
-            label: "AROS".into(),
+            label: LocalizedText::same("AROS"),
         });
         assert_eq!(
             firmware_fallback_options(Some(&c), Some(&aros())),
@@ -107,7 +108,9 @@ mod tests {
             FirmwareState::Ok,
             FirmwareState::Unverified,
             FirmwareState::Missing,
-            FirmwareState::Builtin { label: "x".into() },
+            FirmwareState::Builtin {
+                label: LocalizedText::same("x"),
+            },
         ] {
             assert!(firmware_fallback_options(Some(&check(state)), Some(&aros())).is_empty());
         }
@@ -117,7 +120,7 @@ mod tests {
     #[test]
     fn no_override_without_declared_fallback() {
         let c = check(FirmwareState::CoreFallback {
-            label: "AROS".into(),
+            label: LocalizedText::same("AROS"),
         });
         assert!(firmware_fallback_options(Some(&c), None).is_empty());
     }

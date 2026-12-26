@@ -72,6 +72,31 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | CD archivé | Un CD (`.cue` et ses pistes, `.iso`, `.chd`, `.pbp`) rangé seul dans un `.zip` ou un `.7z`. Refusé au lancement jusqu'à la 8.1.1, qui propose de l'extraire. |
 | CD extrait | La copie d'un CD archivé, gardée dans le cache d'extraction pour y jouer. À la différence d'une copie de travail, le jeu n'y écrit jamais : elle peut toujours être supprimée, sauf pendant la partie, puis refaite. |
 
+## Interface en anglais (8.2)
+
+| Terme | Sens |
+| --- | --- |
+| Langue de l'interface | La langue des textes d'emu-rust à l'écran : français ou anglais (US), au choix. À ne pas confondre avec la langue du système. |
+| Langue du système | La langue réglée dans Windows, macOS ou Linux. Elle choisit la langue de l'interface à la première installation, et toujours celle des machines émulées (EmuTOS, claviers). |
+| Cause (d'une erreur) | La fin d'un message d'erreur, qui dit ce qui a échoué dans le détail ; toujours en anglais. Le début, traduit, dit ce qui n'a pas marché (« Lancement impossible »). |
+
+Termes employés dans l'interface anglaise :
+
+| Français | Anglais |
+| --- | --- |
+| Bibliothèque | Library |
+| Core | Core |
+| Save state (état sauvegardé) | Save state |
+| Emplacement (d'un état) | Slot |
+| Manette | Controller |
+| Jaquette | Cover |
+| Journal (page) | Log |
+| Ranger les ROMs | Organize ROMs |
+| Système personnalisé | Custom system |
+| Copie de travail | Working copy |
+| Cache d'extraction | Extraction cache |
+| Touche hôte | Host key |
+
 ## Confort au quotidien (8.3)
 
 | Terme | Sens |

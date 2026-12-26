@@ -1,7 +1,8 @@
 # ADR 0026 — Rendu matériel (9.x) : contexte OpenGL du core, interface toujours en OpenGL
 
 Statut : **accepté, amendé pour la fusion le 2026-11-25**, puis **le 2026-11-26** (ordre : la 9.0 après toute la
-8.x ; « Amendement du 2026-11-26 » ci-dessous ; les amendements **priment**). Historique :
+8.x ; « Amendement du 2026-11-26 » ci-dessous ; les amendements **priment**) ; 8.5 et 8.6 échangées le 2026-12-25
+(ADR 0025). Historique :
 accepté le 2026-11-25 par l'utilisateur, sur la ligne PC (`wip-7.2`), après la revue indépendante et trois relectures courtes ;
 réponses Q-A à Q-F et 7 questions du §11 intégrées). Questions restantes Q-G à Q-J (`docs/design/v9.0-rendu-materiel.md`
 §12) : à poser avant GX1, elles ne remettent pas en cause l'ADR. Mineurs de la dernière relecture : fin de la conception. Étude : `docs/etude-9.0-rendu-materiel.md` (les marques [V], [C], [M] y
@@ -27,8 +28,9 @@ Décision de l'utilisateur du 2026-11-26 (18:14). Elle **remplace la réponse Q-
 l'amendement de fusion et sur le §12.
 
 - **Ordre** : la 9.0 part de `main` **après la livraison de la 8.6**, donc après 8.0 (systèmes personnalisés,
-  cartouches), 8.1 (archives `.7z`), 8.2 (interface en anglais), 8.3 (core jgenesis), 8.4 (CD), 8.5 (ordinateurs)
-  et 8.6 (arcade). Numérotation : ADR 0025, amendement du même jour.
+  cartouches), 8.1 (archives `.7z`), 8.2 (interface en anglais), 8.3 (core jgenesis), 8.4 (CD), 8.5 (arcade)
+  et 8.6 (ordinateurs). Numérotation : ADR 0025, amendement du même jour ; 8.5 et 8.6 échangées le 2026-12-25
+  (auparavant : ordinateurs en 8.5, arcade en 8.6).
 - **Ce qui peut toujours partir avant** : le prototype (branche `proto-9.0`, accord Q-F) et l'image Docker / CI
   (`EMU_RUST_DOCKER`, paquets EGL), qui ne touchent aucun fichier des 8.x.
 - **Conséquences** : les types de la 8.0 (`HwRenderRequest`, `HwContextKind`, `FrameKind`) et le point unique de
@@ -47,8 +49,8 @@ Après la fusion des lignes PC et Mac (`.claude/fusion-plan.md`, D1-D15) :
   livraison de la **8.0** (la « 7.2 » PC est livrée en 7.5 ; la 7.6 rangement précède la 8.0). **Numérotation du
   2026-11-26** (décision de l'utilisateur, ADR 0025, amendement du
   même jour) : les archives `.7z` (ex-7.7) et l'interface en anglais (ex-7.8) ne précèdent plus la 8.0, elles
-  deviennent la **8.1** et la **8.2** ; 8.3 = core jgenesis, CD 8.4, ordinateurs 8.5, arcade 8.6 ; la 9.0
-  garde son numéro. Le « point unique de refus » (§1, §12) renvoie à ces numéros. La 8.1 (ADR 0027, acceptée) touche la
+  deviennent la **8.1** et la **8.2** ; 8.3 = core jgenesis, CD 8.4, ordinateurs 8.5, arcade 8.6 (échangées le
+  2026-12-25 : arcade 8.5, ordinateurs 8.6) ; la 9.0 garde son numéro. Le « point unique de refus » (§1, §12) renvoie à ces numéros. La 8.1 (ADR 0027, acceptée) touche la
   copie de travail et `scan.rs`, pas le rendu ; son réglage `[library] archive_cache_mb` vit dans `config.toml`,
   comme les réglages de la 9.0.
 - **Recalage du code (lot L10)** : les relevés « dans le code de `wip-7.2` » [C] sont à revérifier contre `main`

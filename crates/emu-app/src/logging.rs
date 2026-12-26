@@ -62,7 +62,7 @@ pub(crate) fn init_tracing(root: Option<&Path>, show_terminal: bool) {
     match emu_ui::log::LogBuffer::global().attach_file(&log_file_path(root)) {
         // Another instance holds the log: the buffer already shows its own warning in the « Journal » panel.
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-        Err(e) => tracing::warn!("fichier journal indisponible : {e}"),
+        Err(e) => tracing::warn!("log file unavailable: {e}"),
         Ok(()) => {}
     }
 }

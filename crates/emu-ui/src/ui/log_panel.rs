@@ -6,6 +6,7 @@ use std::sync::mpsc::Receiver;
 use egui::{Key, RichText, ScrollArea, Ui};
 
 use super::text;
+use crate::lang;
 use crate::log::{LogBuffer, LogLevel, LogOrigin, LogRecord, MAX_LOG_RECORDS, format_time};
 use crate::platform::{FolderOutcome, spawn_open_folder};
 
@@ -41,6 +42,7 @@ pub(crate) struct LogPanel {
     records: Vec<LogRecord>,
     last_seq: u64,
     folder: Option<Receiver<FolderOutcome>>,
+    /// Folder that could not be opened, shown as a text.
     folder_note: Option<String>,
     focus_first: bool,
     /// The host draws the title itself (in-game window): no heading inside.
@@ -75,7 +77,7 @@ impl LogPanel {
         match rx.try_recv() {
             Ok(FolderOutcome::Opened) => self.folder = None,
             Ok(FolderOutcome::ShowPath { path, .. }) => {
-                self.folder_note = Some(text::log_folder_path(&path.display().to_string()));
+                self.folder_note = Some(path.display().to_string());
                 self.folder = None;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -104,14 +106,15 @@ impl LogPanel {
     /// Draws the panel in `ui`; `Close` when « Retour » was used or Escape pressed.
     /// `escape`: the panel closes itself on Escape (the in-game overlay routes that key through `Overlay::back`).
     pub(crate) fn show(&mut self, ui: &mut Ui, escape: bool) -> Option<LogEvent> {
+        let l = lang::of(ui.ctx());
         self.refresh();
         self.poll_folder();
         let mut event = None;
         if !self.no_heading {
-            ui.heading(text::LOG_TITLE);
+            ui.heading(text::LOG_TITLE.get(l));
         }
         ui.horizontal_wrapped(|ui| {
-            let back = ui.button(text::BACK);
+            let back = ui.button(text::BACK.get(l));
             if std::mem::take(&mut self.focus_first) {
                 back.request_focus();
             }
@@ -123,14 +126,17 @@ impl LogPanel {
                 (LogFilter::Warnings, text::LOG_FILTER_WARNINGS),
                 (LogFilter::All, text::LOG_FILTER_ALL),
             ] {
-                if ui.selectable_label(self.filter == filter, label).clicked() {
+                if ui
+                    .selectable_label(self.filter == filter, label.get(l))
+                    .clicked()
+                {
                     self.filter = filter;
                 }
             }
             let dir = LogBuffer::global().log_dir();
             let button = ui.add_enabled(
                 dir.is_some() && self.folder.is_none(),
-                egui::Button::new(text::LOG_OPEN_FOLDER),
+                egui::Button::new(text::LOG_OPEN_FOLDER.get(l)),
             );
             if button.clicked()
                 && let Some(dir) = dir
@@ -139,11 +145,11 @@ impl LogPanel {
             }
             let all = self.visible_text();
             if !all.is_empty() {
-                crate::copyable::copy_button_labelled(ui, text::LOG_COPY_ALL, &all);
+                crate::copyable::copy_button_labelled(ui, text::LOG_COPY_ALL.get(l), &all);
             }
         });
         if let Some(note) = &self.folder_note {
-            ui.label(RichText::new(note).small());
+            ui.label(RichText::new(text::log_folder_path(l, note)).small());
         }
         ui.separator();
         let (page_up, page_down, home, end) = ui.input(|i| {
@@ -178,10 +184,10 @@ impl LogPanel {
                     ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                 }
                 if !shown {
-                    ui.label(RichText::new(text::LOG_EMPTY).weak());
+                    ui.label(RichText::new(text::LOG_EMPTY.get(l)).weak());
                 }
             });
-        ui.label(RichText::new(text::LOG_HINT).small().weak());
+        ui.label(RichText::new(text::LOG_HINT.get(l)).small().weak());
         if escape && ui.input(|i| i.key_pressed(Key::Escape)) {
             event = Some(LogEvent::Close);
         }
@@ -218,6 +224,7 @@ fn row(r: &LogRecord) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang;
 
     #[test]
     fn filters_admit_the_expected_levels() {
@@ -255,11 +262,20 @@ mod tests {
 
     #[test]
     fn button_label_counts_unread_messages() {
-        assert_eq!(text::log_button_label(0, 0), "Journal");
-        assert_eq!(text::log_button_label(1, 0), "Journal (1 erreur)");
+        let label =
+            |errors, warnings| Lang::ALL.map(|l| text::log_button_label(l, errors, warnings));
+        assert_eq!(label(0, 0), ["Journal", "Log"]);
+        assert_eq!(label(1, 0), ["Journal (1 erreur)", "Log (1 error)"]);
         assert_eq!(
-            text::log_button_label(2, 3),
-            "Journal (2 erreurs, 3 avertissements)"
+            label(0, 2),
+            ["Journal (2 avertissements)", "Log (2 warnings)"]
+        );
+        assert_eq!(
+            label(2, 3),
+            [
+                "Journal (2 erreurs, 3 avertissements)",
+                "Log (2 errors, 3 warnings)"
+            ]
         );
     }
 

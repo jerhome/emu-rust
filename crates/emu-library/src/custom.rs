@@ -297,7 +297,7 @@ fn syntax(message: impl std::fmt::Display) -> DefinitionError {
 
 /// Text of a definition to a draft (no validation but the format, the render and the DAT names).
 fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| syntax("texte non UTF-8"))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| syntax("text is not UTF-8"))?;
     let table: toml::Table = toml::from_str(text).map_err(|e| syntax(e.message()))?;
     match table.get("format").and_then(toml::Value::as_integer) {
         Some(1) => {}
@@ -306,7 +306,7 @@ fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> 
                 u32::try_from(n).unwrap_or(u32::MAX),
             ));
         }
-        _ => return Err(syntax("format absent ou invalide")),
+        _ => return Err(syntax("format missing or invalid")),
     }
     if let Some(render) = table.get("render").and_then(toml::Value::as_str)
         && render != "software"
@@ -467,7 +467,7 @@ pub(crate) fn move_no_overwrite_with(
     let taken = |at: &Path| {
         io_error(
             at,
-            std::io::Error::new(std::io::ErrorKind::AlreadyExists, "place déjà prise"),
+            std::io::Error::new(std::io::ErrorKind::AlreadyExists, "place already taken"),
         )
     };
     match (
@@ -766,7 +766,7 @@ pub(crate) fn validate_fields(
     }
     if draft.extensions.len() > MAX_EXTENSIONS {
         return Err(DefinitionError::InvalidExtension(format!(
-            "plus de {MAX_EXTENSIONS} extensions"
+            "more than {MAX_EXTENSIONS} extensions"
         )));
     }
     for ext in &draft.extensions {
@@ -973,11 +973,11 @@ fn retire_custom_inner(
     unix: u64,
 ) -> Result<PathBuf, LibraryError> {
     if !is_valid_id_syntax(id) {
-        return Err(invalid(dir, "identifiant de système invalide"));
+        return Err(invalid(dir, "invalid system identifier"));
     }
     let from = dir.join(format!("{id}.toml"));
     if !is_regular_file(&from) {
-        return Err(invalid(&from, "définition introuvable"));
+        return Err(invalid(&from, "definition not found"));
     }
     let kept = retired_dir(dir);
     fs::create_dir_all(&kept).map_err(|e| io_error(&kept, e))?;
@@ -1040,21 +1040,18 @@ fn restore_custom_inner(
     let kept = retired_dir(dir);
     let name = retired.file_name().and_then(|n| n.to_str());
     let Some((id, _, _)) = name.and_then(parse_retired_name) else {
-        return Err(invalid(retired, "nom de fichier retiré inconnu"));
+        return Err(invalid(retired, "unknown retired file name"));
     };
     if retired.parent() != Some(kept.as_path()) {
-        return Err(invalid(
-            retired,
-            "fichier hors du dossier des systèmes retirés",
-        ));
+        return Err(invalid(retired, "file outside the retired systems folder"));
     }
     if !is_regular_file(retired) {
-        return Err(invalid(retired, "fichier retiré introuvable"));
+        return Err(invalid(retired, "retired file not found"));
     }
     if catalog.system(&id).is_some() {
         return Err(invalid(
             retired,
-            "un système actif porte déjà cet identifiant",
+            "an active system already has this identifier",
         ));
     }
     if crate::catalog::definition_count(dir) >= MAX_DEFINITION_FILES {
@@ -1340,50 +1337,50 @@ pub fn is_safe_relative_path(path: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum DefinitionError {
-    #[error("syntaxe invalide : {0}")]
+    #[error("invalid syntax: {0}")]
     Syntax(String),
-    #[error("définition trop grande")]
+    #[error("definition too large")]
     TooLarge,
-    #[error("ce n'est pas un fichier ordinaire")]
+    #[error("not a regular file")]
     NotRegularFile,
-    #[error("format {0} plus récent que cette version")]
+    #[error("format {0} is newer than this version")]
     NewerFormat(u32),
-    #[error("rendu non géré : {0}")]
+    #[error("unsupported rendering: {0}")]
     UnsupportedRender(String),
-    #[error("identifiant invalide")]
+    #[error("invalid identifier")]
     InvalidId,
-    #[error("identifiant réservé")]
+    #[error("reserved identifier")]
     ReservedId,
-    #[error("l'identifiant n'est pas le nom du fichier")]
+    #[error("the identifier is not the file name")]
     IdNotFileName,
-    #[error("identifiant déjà pris")]
+    #[error("identifier already taken")]
     DuplicateId,
-    #[error("base d'identification déjà prise")]
+    #[error("identification database already taken")]
     DuplicateDatabase,
-    #[error("nom invalide")]
+    #[error("invalid name")]
     InvalidName,
-    #[error("nom de base invalide")]
+    #[error("invalid database name")]
     InvalidDatabase,
-    #[error("aucune extension")]
+    #[error("no extension")]
     NoExtension,
-    #[error("extension invalide : {0}")]
+    #[error("invalid extension: {0}")]
     InvalidExtension(String),
-    #[error("extension interdite : {0}")]
+    #[error("forbidden extension: {0}")]
     ForbiddenExtension(String),
-    #[error("source de DAT non gérée : {0}")]
+    #[error("unsupported DAT source: {0}")]
     UnsupportedDat(String),
-    #[error("aucun core")]
+    #[error("no core")]
     NoCore,
-    #[error("trop de cores")]
+    #[error("too many cores")]
     TooManyCores,
-    #[error("core invalide : {0}")]
+    #[error("invalid core: {0}")]
     InvalidCore(String),
-    #[error("origine invalide")]
+    #[error("invalid origin")]
     InvalidOrigin,
-    #[error("chemin de firmware refusé : {0}")]
+    #[error("firmware path refused: {0}")]
     UnsafeFirmwarePath(String),
-    #[error("trop de fichiers de firmware")]
+    #[error("too many firmware files")]
     TooManyFirmware,
-    #[error("trop de définitions : fichier ignoré")]
+    #[error("too many definitions: file ignored")]
     TooManyDefinitions,
 }
