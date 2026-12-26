@@ -15,7 +15,7 @@ Ouvrez emu-rust : la bibliothèque s'affiche. Au début, elle est vide.
 ### Le dossier des ROMs
 
 1. Copiez vos jeux dans le dossier `roms/`, un sous-dossier par système (par exemple `roms/snes/`).
-2. Vous pouvez aussi ajouter un autre dossier : **Réglages**, puis **Dossiers de ROMs**, puis **Ajouter**.
+2. Vous pouvez aussi ajouter un autre dossier : **Réglages > Jeux**, rubrique **Dossiers de ROMs**, puis **Ajouter**.
 3. Cliquez sur **Scanner**. Les jeux apparaissent.
 
 <!-- section: organize-roms -->
@@ -23,7 +23,7 @@ Ouvrez emu-rust : la bibliothèque s'affiche. Au début, elle est vide.
 
 Si vos jeux sont en vrac dans `roms/`, emu-rust peut les ranger pour vous, un sous-dossier par système.
 
-- **Réglages**, section des dossiers de ROMs : **Créer les dossiers des systèmes** crée les sous-dossiers vides
+- **Réglages > Jeux** : **Créer les dossiers des systèmes** crée les sous-dossiers vides
   (rien n'est déplacé) ; **Ranger les ROMs…** analyse le dossier `roms/` d'emu-rust (pas les dossiers ajoutés).
 - **Aperçu** : rien n'est encore déplacé. Les jeux sûrs sont cochés ; les suggestions ne le sont pas, avec leur
   raison. Décochez ce que vous voulez garder en place, puis cliquez sur **Ranger**. Les fichiers sont déplacés,
@@ -53,11 +53,22 @@ Si vos jeux sont en vrac dans `roms/`, emu-rust peut les ranger pour vous, un so
 Un core est nécessaire pour chaque système. Ouvrez l'écran **Cores** : il propose d'installer les cores
 recommandés. Si un core manque au lancement d'un jeu, l'application propose de l'installer.
 
-Sur l'écran **Cores** :
+L'écran **Cores** a trois onglets : **Cores** (affiché à la première ouverture), **Core par système** et **BIOS**.
+Les boutons du haut de l'écran restent les mêmes dans les trois.
+
+Un onglet peut porter un signal, le symbole ⚠ suivi d'un nombre :
+
+- **BIOS ⚠ 2** : il manque deux fichiers BIOS obligatoires pour des cores installés. Un fichier facultatif ne compte
+  pas. Le haut de l'onglet liste chaque fichier manquant, les cores qui le demandent et un bouton **Importer…** ;
+- **Core par système** avec un ⚠ : un core plus adapté à cet ordinateur est conseillé.
+
+Dans l'onglet **Core par système**, tous les systèmes sont listés ; ceux qui n'ont qu'un seul core l'affichent sans
+choix. L'onglet **BIOS** permet aussi d'installer les BIOS libres et la SoundFont libre.
+
+Dans l'onglet **Cores** :
 
 - le champ de recherche trouve un core par son nom **ou par le système** qu'il fait tourner (tapez « 3DO » ou
   « PlayStation ») ;
-- **Core utilisé par système** liste tous les systèmes ; ceux qui n'ont qu'un seul core l'affichent sans choix ;
 - sous un core installé, **Peut être amélioré par un fichier d'origine** liste les fichiers facultatifs (par
   exemple `gba_bios.bin`, ou les ROM MT-32 pour le PC DOS) : absent, présent et vérifié, md5 inattendu, ou non
   vérifiable ; le bouton **Importer** range le vôtre ;
@@ -102,7 +113,8 @@ rien n'est garanti pour eux.
   jamais touchés. La suppression avec oubli est refusée tant qu'un de ces jeux reste dans `roms/<identifiant>/` :
   déplacez-les. Une archive qui ne peut pas être lue est comptée comme un jeu.
 - **Bascule vers un système officiel** : quand une version d'emu-rust prend en charge officiellement un système que
-  vous aviez ajouté, un bandeau en bas de la bibliothèque (et un bouton **Basculer…** dans les Réglages) le propose.
+  vous aviez ajouté, un bandeau en bas de la bibliothèque (et un bouton **Basculer…** dans
+  **Réglages > Systèmes non testés**) le propose.
   Jamais de bascule automatique. L'aperçu dit ce qui change avant toute action. Trois cas : **même dossier** (aucun
   fichier déplacé, définitive), **autre dossier** (les jeux sont rangés dans le dossier du système officiel par le
   rangement ; annulable tant que vous ne rangez rien d'autre avec **Annuler la bascule…**) et **incertain** (un
@@ -136,22 +148,63 @@ fichier par son empreinte et le range au bon endroit grâce au bouton **Importer
 <!-- section: library -->
 ## 2. La bibliothèque
 
+- **Barre du haut** : la recherche, les vues **Tous les jeux**, **Favoris** et **Récents**, le tri (par titre ou
+  **Tri : récents**), **Scanner**, **Dossier des ROMs**, le menu **Ordinateurs**, **Cores**, **Aide**, **Réglages**
+  et **Quitter**.
+- **Menu Ordinateurs** : il démarre une machine sans jeu (bureau Atari ST, Workbench / AROS de l'Amiga, BASIC de
+  l'Amstrad CPC ou du Commodore 64). Flèches Haut et Bas pour choisir, Entrée pour lancer, Échap pour fermer.
 - **Scan** : le bouton **Scanner** parcourt vos dossiers. Vous pouvez aussi scanner à chaque ouverture
-  (**Réglages**). Les jeux sont reconnus par leur contenu, pas seulement par leur nom.
-- **Jaquettes** : elles sont désactivées au départ. Activez-les dans **Réglages**, rubrique **Jaquettes**.
+  (**Réglages > Jeux**). Les jeux sont reconnus par leur contenu, pas seulement par leur nom.
+- **Jaquettes** : elles sont désactivées au départ. Activez-les dans **Réglages > Jaquettes**.
   Pour réessayer celles qui manquent : **Rechercher à nouveau les jaquettes absentes**.
 - **Chercher** : tapez `/` (ou Ctrl+F) puis le nom du jeu.
-- **Favoris** : sélectionnez un jeu et appuyez sur `F` (ou cliquez l'étoile). L'onglet **Favoris** les regroupe.
-  L'onglet **Récemment joués** garde les derniers jeux lancés.
+- **Favoris** : sélectionnez un jeu et appuyez sur `F` (ou cliquez l'étoile). La vue **Favoris** les regroupe.
+  La vue **Récents** garde les derniers jeux lancés.
 - **Fichiers non lus** : après un scan, **Voir les fichiers non lus** donne la raison pour chaque fichier que le
   scan n'a pas pu lire ou dans lequel il n'a reconnu aucun jeu. Le **Journal** les liste tous.
 - **Jeux à plusieurs disquettes** : un jeu en plusieurs disquettes (fichier `.m3u`) n'apparaît qu'une fois.
   Des disquettes numérotées par leur dernier chiffre (`MANIACD0.D64`, `MANIACD1.D64`) sont aussi regroupées.
   Vous changerez de disquette en cours de partie (voir plus bas).
-- **Clic droit sur une vignette** : un seul menu, **Réinitialiser la jaquette** (touche `R`) et, pour un jeu
-  Mega CD, **Ce jeu est un CD 32X** ou **Ce n'est pas un CD 32X** (touche `X`).
-- **Navigation** : flèches pour choisir, Entrée pour jouer, Tab pour atteindre la barre du haut, Échap pour
-  effacer la recherche.
+- **Clic droit sur une vignette** : un seul menu, **Infos** (touche `I`), **Réinitialiser la jaquette**
+  (touche `R`) et, pour un jeu Mega CD, **Ce jeu est un CD 32X** ou **Ce n'est pas un CD 32X** (touche `X`).
+- **Navigation** : flèches pour choisir, Entrée pour jouer, Échap pour effacer la recherche. Pour atteindre la barre
+  du haut : Tab, ou flèche Haut depuis la première rangée de jeux. Dans la barre, Gauche et Droite passent d'un bouton
+  à l'autre et Bas revient au même jeu. Depuis la dernière rangée, Bas mène au bouton **Replier** ou **Déplier** du
+  volet, et Haut en revient.
+
+<!-- section: bottom-pane -->
+### Le volet du bas
+
+La zone du bas de la bibliothèque montre les actions attendues, ce qui est en cours, des notes sur le jeu choisi et
+l'aide des touches. Vous pouvez la réduire à une ligne avec le bouton **Replier**, la touche `V` ou le bouton Carré
+de la manette, et la rouvrir avec **Déplier**. Elle est dépliée au premier lancement, puis votre choix est gardé.
+
+Replié, le volet montre ce qui est en cours (mise à jour des bases, scan, jaquettes) et, si besoin, un signal :
+
+| Signal | Ce qui attend |
+|---|---|
+| ⚠ Erreur | Une erreur à lire |
+| ⚠ BIOS manquant | Un fichier obligatoire manque pour le jeu choisi |
+| ⚠ Bascule en attente | Une bascule vers un système officiel est à faire ou à terminer |
+| ⚠ Fichiers non lus | Le scan n'a pas pu lire des fichiers |
+| ⚠ Manette non reconnue | Une manette branchée est à configurer |
+
+S'il y en a plusieurs, le plus urgent est affiché, suivi de « +1 », « +2 »… Cliquez sur le signal pour déplier le
+volet. Il ne se déplie jamais tout seul.
+
+<!-- section: game-info -->
+### Infos sur un jeu
+
+Choisissez un jeu, puis appuyez sur `I` ou sur le bouton Triangle de la manette, ou faites un clic droit puis
+**Infos**. Sans Triangle, utilisez le bouton **Infos** en haut du volet déplié.
+
+La fenêtre donne le titre, le système, le core utilisé (et s'il n'est pas installé), la façon dont le jeu a été
+reconnu, sa région, la marque **CD 32X** le cas échéant, et ses fichiers. Les chemins partent du dossier des ROMs ;
+pour un fichier rangé ailleurs, seul son nom est montré.
+
+- **Copier** copie le texte de la fenêtre.
+- **Ouvrir le dossier** ouvre le dossier du jeu (bouton absent sous Docker).
+- **Fermer**, Échap ou le bouton Rond de la manette revient à la bibliothèque, sur le même jeu.
 
 <!-- section: archived-cd -->
 ### CD dans une archive
@@ -167,8 +220,8 @@ portent le nom de l'archive.
 - **Changement de disque** : il n'est pas possible pendant la partie. Pour un jeu à plusieurs CD, décompressez-les,
   ou convertissez chacun en `.chd`.
 - **Place** : 2 Gio au plus par CD, archive comme contenu extrait. Un CD plus gros que le cache est refusé : augmentez
-  le cache (voir « Cache d'extraction »). **Réglages**, **Supprimer les CD extraits** libère la place, après
-  confirmation ; ils seront extraits de nouveau au besoin, et vos sauvegardes sont gardées.
+  le cache (voir « Cache d'extraction »). **Réglages > Stockage**, **Supprimer les CD extraits** libère la place,
+  après confirmation ; ils seront extraits de nouveau au besoin, et vos sauvegardes sont gardées.
 - Les systèmes non testés ne lisent pas les CD dans une archive.
 - **En ligne de commande** (`--core` et `--rom`), le CD est extrait sans question : la place nécessaire puis la
   progression s'affichent. Ctrl+C arrête l'extraction.
@@ -221,7 +274,8 @@ sauvegardes faites avec l'autre core ne sont pas reprises. La même touche retir
 ### Fichiers d'origine du jeu sélectionné
 
 Quand le core qui lancera le jeu sélectionné exige ou gagne à avoir un fichier que vous devez fournir (BIOS,
-Kickstart, ROM MT-32…), un bandeau s'affiche en bas de la bibliothèque. Il dit, pour chaque fichier, s'il est
+Kickstart, ROM MT-32…), un bandeau s'affiche dans le volet, en bas de la bibliothèque (volet replié : signal
+**⚠ BIOS manquant** si un fichier obligatoire manque). Il dit, pour chaque fichier, s'il est
 **absent**, présent avec un **md5 inattendu** (une autre version) ou **non vérifié**, et ce qu'il apporte.
 Le bouton **Importer…** ouvre l'import ; un fichier inconnu peut être importé quand même, comme « non vérifié ».
 
@@ -320,8 +374,30 @@ La souris est capturée au premier clic dans la fenêtre ; la touche hôte la li
 Pour les consoles, le clavier imite la manette. Par défaut : flèches (ou ZQSD) pour la croix, Entrée pour
 Start, Maj droite pour Select. Pour changer les touches, ouvrez le menu puis la configuration des touches.
 
+Hors d'une partie :
+
+| Touche | Action |
+|---|---|
+| Ctrl + Tab | Onglet suivant (Réglages, Cores) |
+| Ctrl + Maj + Tab | Onglet précédent (Réglages, Cores) |
+| I | Infos du jeu choisi (bibliothèque) |
+| V | Replier ou déplier le volet (bibliothèque) |
+
+Ces touches ne font rien pendant une saisie ou quand une fenêtre ou un menu est ouvert. Vous pouvez aussi atteindre
+les onglets avec Tab, puis passer de l'un à l'autre avec les flèches Gauche et Droite ; Bas entre dans l'onglet.
+
 <!-- section: controllers -->
 ## 5. Manettes
+
+Hors d'une partie, la croix, Croix et Rond servent à vous déplacer, valider et revenir. S'y ajoutent :
+
+| Bouton | Action |
+|---|---|
+| L1 / R1 | Onglet précédent / suivant (Réglages, Cores) |
+| Triangle | Infos du jeu choisi (bibliothèque) |
+| Carré | Replier ou déplier le volet (bibliothèque) |
+
+Une manette sans ces boutons peut tout faire avec la croix. En partie, menu compris, rien de cela ne s'applique.
 
 <!-- section: dualshock-4 -->
 ### DualShock 4 (manette PlayStation 4)
@@ -352,7 +428,7 @@ Les manettes USB bon marché (type SNES) ne sont parfois pas reconnues, ou ont d
 Vous pouvez les apprendre une fois ; l'application s'en souvient pour ce modèle.
 
 1. Branchez la manette. Si elle est inconnue, une notification dit : « Manette non reconnue ».
-2. Ouvrez **Réglages**, puis **Manettes**. La liste indique pour chaque manette : reconnue, apprise ou non reconnue.
+2. Ouvrez **Réglages > Manettes**. La liste indique pour chaque manette : reconnue, apprise ou non reconnue.
 3. Cliquez sur **Configurer** (aussi possible pour une manette reconnue dont les boutons sont faux).
 4. Choisissez la forme de votre manette : SNES, NES, Mega Drive 3 boutons ou 6 boutons.
 5. Suivez les invites, une touche à la fois (« Appuyez sur A... »). Commencez par la croix.
@@ -371,38 +447,60 @@ peut le voir une fraction de seconde avant que le second bouton soit pressé.
 <!-- section: settings -->
 ## 6. Réglages
 
-Ouvrez **Réglages** depuis la bibliothèque. On y trouve :
+Ouvrez **Réglages** depuis la bibliothèque. Les réglages sont répartis en sept onglets, qui défilent chacun de leur
+côté. L'application retient le dernier onglet utilisé jusqu'à sa fermeture.
+
+Onglet **Jeux** :
 
 - **Dossiers de ROMs** et scan à l'ouverture ; **Créer les dossiers des systèmes** et **Ranger les ROMs…**
   (voir « Ranger les ROMs ») ;
-- **Bases d'identification** (DAT) : elles aident à reconnaître et nommer les jeux ; bouton de mise à jour ;
+- **Bases d'identification** (DAT) : elles aident à reconnaître et nommer les jeux ; bouton de mise à jour.
+
+Onglet **Jaquettes** :
+
 - **Jaquettes** : activation et réessai des jaquettes absentes ;
+- **Identifiants** pour les services de jaquettes facultatifs (les mots de passe ne s'affichent jamais).
+
+Onglet **Manettes** : liste et apprentissage (à partir de la 7.2).
+
+Onglet **Ordinateurs** : le **Mode par défaut** du clavier (automatique, clavier ou joystick) et le
+**Chargement accéléré automatique**.
+
+Onglet **Stockage** :
+
 - **Archives** : la taille du cache d'extraction (voir « Cache d'extraction ») et **Supprimer les CD extraits** ;
 - **Jeux DOS** : **Vider le cache DOS** supprime les copies des jeux en dossier et des jeux tirés d'un `.7z`,
   refaites au besoin (celles d'un jeu en cours dans une autre fenêtre sont gardées). Vos sauvegardes ne sont pas
-  touchées ;
-- **Identifiants** pour les services de jaquettes facultatifs (les mots de passe ne s'affichent jamais) ;
-- **Manettes** : liste et apprentissage (à partir de la 7.2) ;
+  touchées.
+
+Onglet **Systèmes non testés** : modifier, supprimer et restaurer les systèmes ajoutés (voir « Systèmes non
+testés »).
+
+Onglet **Application** :
+
 - **Afficher le terminal** (après redémarrage) : sous Windows, la fenêtre noire est cachée par défaut ;
   cochez la case pour la voir (emu-rust se relance alors avec `emu-rust-cli.exe`, placé à côté). Sur Mac,
   l'application se rouvre dans le Terminal. Utile surtout pour dépanner ;
 - **Langue / Language** : français ou anglais. L'interface change tout de suite et le choix est gardé. On peut aussi
   la choisir dans l'assistant de démarrage, ou avec le bouton **FR / EN** du pied de page, même en jeu (dans le
   menu). Le **Journal**, lui, est toujours en anglais ;
-- **Systèmes non testés** : modifier, supprimer et restaurer les systèmes ajoutés (voir « Systèmes non testés ») ;
-- **Ouvrir le journal** : la page **Journal** (voir « Pied de page et journal »).
+- **Relancer l'assistant de premier lancement**.
+
+En haut de la page, **Ouvrir le journal** mène à la page **Journal** (voir « Pied de page et journal »).
 
 Sous Windows, les commandes en ligne (`--help`, `--install-core`…) passent par `emu-rust-cli.exe` :
 `emu-rust.exe` n'a pas de console.
 
-N'oubliez pas **Enregistrer** après une modification.
+N'oubliez pas **Enregistrer** après une modification : le bouton est visible dans tous les onglets, et changer
+d'onglet ne perd rien.
 
 <!-- section: extraction-cache -->
 ### Cache d'extraction
 
 C'est la place maximale des copies de disquettes (celles d'un `.zip` comprises), des jeux DOS tirés d'un `.7z` et des
 CD extraits.
-Il est de 2 Go par défaut (2000 Mo dans les Réglages), et de 1 Go au minimum ; les boutons **-** et **+** le changent.
+Il est de 2 Go par défaut (2000 Mo dans **Réglages > Stockage**), et de 1 Go au minimum ; les boutons **-** et
+**+** le changent.
 
 Avant de sortir un nouveau jeu d'un `.7z`, emu-rust fait de la place si besoin, en supprimant les copies les moins
 récemment utilisées, parmi celles qu'il peut refaire à l'identique : des disquettes tirées d'un `.7z` et jamais
@@ -437,7 +535,8 @@ fichier : il est reconnu et rangé. Si le bandeau dit que le fichier est faculta
 L'application ne télécharge jamais ces fichiers.
 
 **« BIOS manquant » au lancement.**
-Le système exige un BIOS (par exemple le Mega CD). Importez le vôtre depuis l'écran **Cores**, puis relancez.
+Le système exige un BIOS (par exemple le Mega CD). Importez le vôtre depuis l'écran **Cores**, onglet **BIOS**, puis
+relancez.
 
 **Un jeu ne se lance pas : « Core manquant ».**
 Cliquez sur **Installer**, ou ouvrez l'écran **Cores**.
@@ -459,13 +558,13 @@ Les disquettes ont été réinitialisées ou le dossier des sauvegardes a chang�
 avec la sauvegarde du jeu lui-même.
 
 **Une jaquette manque.**
-Activez les jaquettes dans les **Réglages** puis lancez **Rechercher à nouveau les jaquettes absentes**.
+Activez les jaquettes dans **Réglages > Jaquettes** puis lancez **Rechercher à nouveau les jaquettes absentes**.
 Hors ligne, seul le cache est utilisé.
 
 **Le jeu est lent sur un Mac modeste.**
 
 - Gardez les réglages par défaut : ils sont légers.
-- Pour l'Amiga, préférez le core plus léger (puae2021) dans l'écran **Cores**.
+- Pour l'Amiga, préférez le core plus léger (puae2021) dans l'écran **Cores**, onglet **Core par système**.
 - Pour le Commodore 64, gardez le core par défaut (l'autre est environ cinq fois plus lent).
 - Pour la PlayStation, gardez le core par défaut (rapide).
 - Fermez les autres applications, et évitez l'avance rapide longtemps.

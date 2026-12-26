@@ -15,7 +15,7 @@ Open emu-rust: the library appears. At first, it is empty.
 ### The ROM folder
 
 1. Copy your games into the `roms/` folder, one subfolder per system (for example `roms/snes/`).
-2. You can also add another folder: **Settings**, then **ROM folders**, then **Add**.
+2. You can also add another folder: **Settings > Games**, section **ROM folders**, then **Add**.
 3. Click **Scan**. The games appear.
 
 <!-- section: organize-roms -->
@@ -23,7 +23,7 @@ Open emu-rust: the library appears. At first, it is empty.
 
 If your games are all mixed together in `roms/`, emu-rust can organize them for you, one subfolder per system.
 
-- **Settings**, ROM folders section: **Create the system folders** creates the empty subfolders (nothing is moved);
+- **Settings > Games**: **Create the system folders** creates the empty subfolders (nothing is moved);
   **Organize ROMs…** analyzes the `roms/` folder of emu-rust (not the folders you added).
 - **Preview**: nothing has been moved yet. The games that are sure are checked; the suggestions are not, and their
   reason is shown. Uncheck what you want to keep in place, then click **Organize**. The files are moved, never renamed,
@@ -54,10 +54,21 @@ If your games are all mixed together in `roms/`, emu-rust can organize them for 
 Each system needs a core. Open the **Cores** screen: it offers to install the recommended cores. If a core is missing
 when you launch a game, the application offers to install it.
 
-On the **Cores** screen:
+The **Cores** screen has three tabs: **Cores** (shown the first time you open it), **Core for each system** and
+**BIOS**. The buttons at the top of the screen stay the same in all three.
+
+A tab can carry a signal, the ⚠ symbol followed by a number:
+
+- **BIOS ⚠ 2**: two required BIOS files are missing for installed cores. An optional file does not count. The top of
+  the tab lists each missing file, the cores that require it and an **Import…** button;
+- **Core for each system** with a ⚠: a core better suited to this computer is recommended.
+
+The **Core for each system** tab lists all the systems; those with only one core show it without a choice. The
+**BIOS** tab also lets you install the free BIOS files and the free SoundFont.
+
+In the **Cores** tab:
 
 - the search field finds a core by its name **or by the system** it runs (type "3DO" or "PlayStation");
-- **Core used for each system** lists all the systems; those with only one core show it without a choice;
 - under an installed core, **Can be improved by an original file** lists the optional files (for example `gba_bios.bin`,
   or the MT-32 ROMs for PC DOS): missing, present and verified, unexpected md5, or impossible to verify; the **Import**
   button puts yours in place;
@@ -100,9 +111,10 @@ for them.
   refused as long as one of these games remains in `roms/<identifier>/`: move them. An archive that cannot be read
   counts as a game.
 - **Switch to an official system**: when a version of emu-rust officially supports a system that you had added, a banner
-  at the bottom of the library (and a **Switch…** button in Settings) offers the switch. It is never automatic. The
-  preview says what changes before anything is done. Three cases: **same folder** (no file moved, permanent),
-  **another folder** (the games are organized into the folder of the official system; can be undone with
+  at the bottom of the library (and a **Switch…** button in **Settings > Custom systems**) offers the switch. It is
+  never automatic. The preview says what changes before anything is done. Three cases:
+  **same folder** (no file moved, permanent), **another folder** (the games
+  are organized into the folder of the official system; can be undone with
   **Undo the switch…** as long as you do not organize anything else) and **uncertain**
   (an official system has the same folder name: "is it the same machine?"; without a positive answer, nothing
   changes). Your keys (if those of the official system are different,
@@ -134,21 +146,61 @@ by its checksum and puts it in the right place with the **Import** button.
 <!-- section: library -->
 ## 2. The library
 
+- **Top bar**: the search, the **All games**, **Favorites** and **Recent** views, the sort order (by title or
+  **Sort: recent**), **Scan**, **ROM folder**, the **Computers** menu, **Cores**, **Help**, **Settings** and **Quit**.
+- **Computers menu**: it starts a machine without a game (Atari ST desktop, Amiga Workbench / AROS, Amstrad CPC or
+  Commodore 64 BASIC). Up and Down arrows to choose, Enter to start, Esc to close.
 - **Scan**: the **Scan** button goes through your folders. You can also scan each time the application opens
-  (**Settings**). Games are recognized by their content, not only by their name.
-- **Covers**: they are turned off at first. Turn them on in **Settings**, under **Covers**. To try again for the ones
+  (**Settings > Games**). Games are recognized by their content, not only by their name.
+- **Covers**: they are turned off at first. Turn them on in **Settings > Covers**. To try again for the ones
   that are missing: **Search again for missing covers**.
 - **Search**: type `/` (or Ctrl+F), then the name of the game.
-- **Favorites**: select a game and press `F` (or click the star). The **Favorites** tab groups them together. The
-  **Recently played** tab keeps the last games launched.
+- **Favorites**: select a game and press `F` (or click the star). The **Favorites** view groups them together. The
+  **Recent** view keeps the last games launched.
 - **Skipped files**: after a scan, **Show skipped files** gives the reason for each file that the scan could not read or
   in which it did not recognize any game. The **Log** lists them all.
 - **Games on several floppy disks**: a game on several floppy disks (`.m3u` file) appears only once. Floppy disks
   numbered by their last digit (`MANIACD0.D64`, `MANIACD1.D64`) are also grouped together. You change disks during the
   game (see below).
-- **Right-click on a cover**: a single menu, **Reset cover** (`R` key) and, for a Mega CD game,
+- **Right-click on a cover**: a single menu, **Info** (`I` key), **Reset cover** (`R` key) and, for a Mega CD game,
   **This game is a 32X CD** or **This is not a 32X CD** (`X` key).
-- **Navigation**: arrow keys to choose, Enter to play, Tab to reach the top bar, Esc to clear the search.
+- **Navigation**: arrow keys to choose, Enter to play, Esc to clear the search. To reach the top bar: Tab, or the Up
+  arrow from the first row of games. In the bar, Left and Right go from one button to the next and Down goes back to
+  the same game. From the last row, Down goes to the **Collapse** or **Expand** button of the pane, and Up goes back.
+
+<!-- section: bottom-pane -->
+### The bottom pane
+
+The area at the bottom of the library shows the actions that are waiting, what is in progress, notes on the selected
+game and the key help. You can shrink it to one line with the **Collapse** button, the `V` key or the Square button
+of the controller, and open it again with **Expand**. It is expanded on first launch, then your choice is kept.
+
+Collapsed, the pane shows what is in progress (database update, scan, covers) and, if needed, a signal:
+
+| Signal | What is waiting |
+|---|---|
+| ⚠ Error | An error to read |
+| ⚠ Missing BIOS | A required file is missing for the selected game |
+| ⚠ Switch waiting | A switch to an official system is to be done or finished |
+| ⚠ Skipped files | The scan could not read some files |
+| ⚠ Controller not recognized | A connected controller needs to be set up |
+
+If there are several, the most urgent one is shown, followed by "+1", "+2"… Click the signal to expand the pane. It
+never expands by itself.
+
+<!-- section: game-info -->
+### Information about a game
+
+Select a game, then press `I` or the Triangle button of the controller, or right-click it and choose **Info**.
+Without a Triangle button, use the **Info** button at the top of the expanded pane.
+
+The window gives the title, the system, the core used (and whether it is not installed), how the game was recognized,
+its region, the **32X CD** mark if any, and its files. The paths start from the ROM folder; for a file stored
+elsewhere, only its name is shown.
+
+- **Copy** copies the text of the window.
+- **Open the folder** opens the folder of the game (no such button under Docker).
+- **Close**, Esc or the Circle button of the controller goes back to the library, on the same game.
 
 <!-- section: archived-cd -->
 ### CD in an archive
@@ -163,8 +215,8 @@ without a question. Your archive is never modified. The saves and the states bea
 - **Changing discs**: it is not possible during the game. For a game on several CDs, extract them, or convert each one
   to `.chd`.
 - **Space**: 2 GiB at most per CD, for the archive as well as for the extracted content. A CD larger than the cache is
-  refused: increase the cache (see "Extraction cache"). **Settings**, **Delete extracted CDs** frees the space, after
-  confirmation; they will be extracted again when needed, and your saves are kept.
+  refused: increase the cache (see "Extraction cache"). **Settings > Storage**, **Delete extracted CDs** frees the
+  space, after confirmation; they will be extracted again when needed, and your saves are kept.
 - Custom systems do not read CDs in an archive.
 - **On the command line** (`--core` and `--rom`), the CD is extracted without a question: the space needed, then the
   progress, are displayed. Ctrl+C stops the extraction.
@@ -215,7 +267,8 @@ key removes the mark.
 ### Original files of the selected game
 
 When the core that will launch the selected game requires a file that you must provide (BIOS, Kickstart, MT-32 ROM…), or
-works better with it, a banner appears at the bottom of the library. For each file, it says whether it is **missing**,
+works better with it, a banner appears in the pane at the bottom of the library (pane collapsed: the
+**⚠ Missing BIOS** signal if a required file is missing). For each file, it says whether it is **missing**,
 present with an **unexpected md5** (another version) or **not verified**, and what it brings. The **Import…** button
 opens the import; an unknown file can be imported anyway, as "not verified".
 
@@ -313,8 +366,30 @@ The mouse is captured at the first click in the window; the host key releases it
 For consoles, the keyboard imitates the controller. By default: arrow keys (or WASD) for the D-pad, Enter for Start,
 Right Shift for Select. To change the keys, open the menu, then the key bindings.
 
+Outside a game:
+
+| Key | Action |
+|---|---|
+| Ctrl + Tab | Next tab (Settings, Cores) |
+| Ctrl + Shift + Tab | Previous tab (Settings, Cores) |
+| I | Information about the selected game (library) |
+| V | Collapse or expand the pane (library) |
+
+These keys do nothing while you are typing or when a window or a menu is open. You can also reach the tabs with Tab,
+then move from one to another with the Left and Right arrows; Down enters the tab.
+
 <!-- section: controllers -->
 ## 5. Controllers
+
+Outside a game, the D-pad, Cross and Circle move, select and go back. In addition:
+
+| Button | Action |
+|---|---|
+| L1 / R1 | Previous / next tab (Settings, Cores) |
+| Triangle | Information about the selected game (library) |
+| Square | Collapse or expand the pane (library) |
+
+A controller without these buttons can do everything with the D-pad. In a game, menu included, none of this applies.
 
 <!-- section: dualshock-4 -->
 ### DualShock 4 (PlayStation 4 controller)
@@ -344,7 +419,7 @@ Cheap USB controllers (SNES style) are sometimes not recognized, or have misplac
 application once; it remembers them for that model.
 
 1. Connect the controller. If it is unknown, a notification says: "Controller not recognized".
-2. Open **Settings**, then **Controller**. For each controller, the list says: recognized, learned or not recognized.
+2. Open **Settings > Controllers**. For each controller, the list says: recognized, learned or not recognized.
 3. Click **Set up** (also possible for a recognized controller whose buttons are wrong).
 4. Choose the shape of your controller: SNES, NES, Mega Drive 3 buttons or 6 buttons.
 5. Follow the prompts, one button at a time ("Press: A"). Start with the D-pad.
@@ -362,37 +437,57 @@ it); during a combination, the game may see it for a fraction of a second before
 <!-- section: settings -->
 ## 6. Settings
 
-Open **Settings** from the library. It contains:
+Open **Settings** from the library. The settings are spread over seven tabs, each scrolling on its own. The
+application remembers the last tab used until it is closed.
+
+**Games** tab:
 
 - **ROM folders** and the scan when the application opens; **Create the system folders** and **Organize ROMs…** (see
   "Organize ROMs");
-- **Identification databases** (DAT): they help recognize and name the games; update button;
+- **Identification databases** (DAT): they help recognize and name the games; update button.
+
+**Covers** tab:
+
 - **Covers**: turning them on, and trying again for missing covers;
+- **Credentials** for the optional cover services (passwords are never displayed).
+
+**Controllers** tab: list and setup of controllers (since 7.2).
+
+**Computers** tab: the **Default mode** of the keyboard (automatic, keyboard or joystick) and **Automatic fast
+loading**.
+
+**Storage** tab:
+
 - **Archives**: the size of the extraction cache (see "Extraction cache") and **Delete extracted CDs**;
 - **DOS games**: **Clear DOS cache** deletes the copies of games in folders and of games taken from a `.7z`, made again
-  when needed (those of a game in progress in another window are kept). Your saves are not touched;
-- **Credentials** for the optional cover services (passwords are never displayed);
-- **Controller**: list and setup of controllers (since 7.2);
+  when needed (those of a game in progress in another window are kept). Your saves are not touched.
+
+**Custom systems** tab: edit, delete and restore the systems you added (see "Custom systems").
+
+**Application** tab:
+
 - **Show the terminal** (after restart): on Windows, the black window is hidden by default; check the box to see it
   (emu-rust then restarts with `emu-rust-cli.exe`, located next to it). On a Mac, the application opens again in the
   Terminal. Mostly useful for troubleshooting;
 - **Langue / Language**: French or English. The interface changes right away and the choice is kept. You can also choose
-  it in the setup wizard, or with the **FR / EN** button of the footer, even in game (in the menu). The **Log** is always
-  in English;
-- **Custom systems**: edit, delete and restore the systems you added (see "Custom systems");
-- **Open the log**: the **Log** page (see "Footer and log").
+  it in the setup wizard, or with the **FR / EN** button of the footer, even in game (in the menu). The **Log** is
+  always in English;
+- **Run the setup wizard again**.
+
+At the top of the page, **Open the log** leads to the **Log** page (see "Footer and log").
 
 On Windows, the command-line options (`--help`, `--install-core`…) go through `emu-rust-cli.exe`: `emu-rust.exe` has no
 console.
 
-Do not forget to click **Save** after a change.
+Do not forget to click **Save** after a change: the button is visible in every tab, and changing tab loses
+nothing.
 
 <!-- section: extraction-cache -->
 ### Extraction cache
 
 This is the maximum space for the copies of floppy disks (including those from a `.zip`), the DOS games taken from a
-`.7z` and the extracted CDs. It is 2 GB by default (2000 MB in Settings), and 1 GB at minimum; the **-** and **+**
-buttons change it.
+`.7z` and the extracted CDs. It is 2 GB by default (2000 MB in **Settings > Storage**), and 1 GB at minimum; the **-**
+and **+** buttons change it.
 
 Before taking a new game out of a `.7z`, emu-rust makes room if needed, by deleting the least recently used copies among
 those it can make again identically: floppy disks taken from a `.7z` and never modified, converted DOS games (your DOS
@@ -427,8 +522,8 @@ recognized and put in place. If the banner says that the file is optional, the g
 never downloads these files.
 
 **"Missing BIOS" at launch.**
-The system requires a BIOS (for example the Mega CD). Import yours from the **Cores** screen, then launch the game
-again.
+The system requires a BIOS (for example the Mega CD). Import yours from the **Cores** screen, **BIOS** tab, then launch
+the game again.
 
 **A game does not launch: "Missing core".**
 Click **Install**, or open the **Cores** screen.
@@ -448,12 +543,12 @@ The floppy disks have been reset or the saves folder has changed since then (see
 by the game itself.
 
 **A cover is missing.**
-Turn on covers in **Settings**, then run **Search again for missing covers**. Offline, only the cache is used.
+Turn on covers in **Settings > Covers**, then run **Search again for missing covers**. Offline, only the cache is used.
 
 **The game is slow on a modest Mac.**
 
 - Keep the default settings: they are light.
-- For the Amiga, prefer the lighter core (puae2021) on the **Cores** screen.
+- For the Amiga, prefer the lighter core (puae2021) on the **Cores** screen, **Core for each system** tab.
 - For the Commodore 64, keep the default core (the other one is about five times slower).
 - For the PlayStation, keep the default core (fast).
 - Close other applications, and avoid long fast-forwards.
