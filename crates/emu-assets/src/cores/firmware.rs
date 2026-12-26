@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 
 use md5::{Digest, Md5};
 use serde::Deserialize;
+use sha1::Sha1;
 
 use crate::LocalizedText;
 
 use super::info::{is_safe_relative_path, parse_md5};
 use super::select::RequiredFirmware;
-use super::{CoreId, CoreInfo, CorePreferences, FirmwareSpec};
+use super::{CoreId, CoreInfo, CorePreferences, FirmwareHash, FirmwareSpec};
 
 const BUILTIN: &str = include_str!("../../data/firmware.toml");
 
@@ -52,7 +53,7 @@ pub const MAX_FIRMWARE_SIZE: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirmwareState {
-    /// md5 matches one of the known hashes.
+    /// md5 or sha1 matches one of the known digests.
     Ok,
     Missing,
     WrongHash {
@@ -197,7 +198,7 @@ pub fn check_required(
         path: wanted.clone(),
         description: wanted.clone(),
         optional: false,
-        md5: None,
+        hash: None,
     };
     let state = match check_one(system_dir, &spec, known, &[]) {
         FirmwareState::Missing if req.fallback.is_some() => FirmwareState::CoreFallback {
@@ -288,8 +289,8 @@ pub enum FirmwareError {
     UnsafePath(String),
 }
 
-/// One status per `info.firmware` entry, same order. A spec's own md5 (from `notes`) and `known` are both
-/// accepted. Symlinks are followed (users link BIOS collections); the target is hashed.
+/// One status per `info.firmware` entry, same order. A spec's own digest (from `notes`, md5 or sha1) and `known`
+/// are both accepted. Symlinks are followed (users link BIOS collections); the target is hashed.
 ///
 /// `free`: `(path relative to the system directory, md5, label)` of free BIOS images
 /// (`crate::bios::free_firmware_md5`, or `FreeBiosManager::installed_md5`). A file that is not `Ok` but matches
@@ -342,17 +343,17 @@ fn check_one_with(
     if meta.len() > MAX_FIRMWARE_SIZE {
         return FirmwareState::Unreadable("file too large".into());
     }
-    let md5 = match md5_file(&path) {
-        Ok(md5) => md5,
+    let (md5, sha1) = match digests(&path) {
+        Ok(digests) => digests,
         Err(e) => return FirmwareState::Unreadable(e.to_string()),
     };
-    let mut accepted = known
-        .md5_for(&spec.path)
-        .iter()
-        .chain(spec.md5.iter())
-        .peekable();
-    let has_reference = accepted.peek().is_some();
-    if accepted.any(|h| *h == md5) {
+    let known = known.md5_for(&spec.path);
+    let noted = spec.hash.map(|hash| match hash {
+        FirmwareHash::Md5(expected) => expected == md5,
+        FirmwareHash::Sha1(expected) => expected == sha1,
+    });
+    let has_reference = !known.is_empty() || noted.is_some();
+    if known.contains(&md5) || noted == Some(true) {
         return FirmwareState::Ok;
     }
     // A PlayStation dump of the same region under the canonical name is an alias made by the import (ADR 0021,
@@ -374,15 +375,29 @@ fn check_one_with(
     }
 }
 
-fn md5_file(path: &Path) -> io::Result<[u8; 16]> {
-    let file = File::open(path)?;
-    let mut hasher = Md5::new();
+/// md5 and sha1 of the file, from one read.
+fn digests(path: &Path) -> io::Result<([u8; 16], [u8; 20])> {
     // The size may have grown since `metadata`: bounded read anyway.
-    let copied = io::copy(&mut file.take(MAX_FIRMWARE_SIZE + 1), &mut hasher)?;
-    if copied > MAX_FIRMWARE_SIZE {
-        return Err(io::Error::other("file too large"));
+    let mut file = File::open(path)?.take(MAX_FIRMWARE_SIZE + 1);
+    let mut md5 = Md5::new();
+    let mut sha1 = Sha1::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        total += n as u64;
+        if total > MAX_FIRMWARE_SIZE {
+            return Err(io::Error::other("file too large"));
+        }
+        md5.update(&buf[..n]);
+        sha1.update(&buf[..n]);
     }
-    Ok(hasher.finalize().into())
+    Ok((md5.finalize().into(), sha1.finalize().into()))
 }
 
 /// Kind of a [`FirmwareEnhancement`] (ADR 0023 §5).
@@ -495,9 +510,9 @@ fn file_state(
         path: file.to_owned(),
         description: file.to_owned(),
         optional: true,
-        md5: info
+        hash: info
             .and_then(|i| i.firmware.iter().find(|s| s.path == file))
-            .and_then(|s| s.md5),
+            .and_then(|s| s.hash),
     };
     check_one(system_dir, &spec, known, &[])
 }
@@ -819,7 +834,7 @@ mod tests {
             path: "../escape.bin".into(),
             description: String::new(),
             optional: false,
-            md5: None,
+            hash: None,
         });
         let result =
             firmware_advice_from_info(&core, &info, &[], dir.path(), &KnownFirmware::default());
@@ -930,7 +945,7 @@ mod tests {
             path: "../etc/passwd".into(),
             description: String::new(),
             optional: true,
-            md5: None,
+            hash: None,
         };
         let dir = tempfile::tempdir().unwrap();
         assert!(matches!(
@@ -1083,7 +1098,7 @@ mod tests {
             path: path.to_owned(),
             description: String::new(),
             optional: false,
-            md5: None,
+            hash: None,
         };
         let state = |path: &str| check_one_with(dir.path(), &spec(path), &known, &[], &table);
         std::fs::write(dir.path().join("scph5501.bin"), b"usa-7001").unwrap();

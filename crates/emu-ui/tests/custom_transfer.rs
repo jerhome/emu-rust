@@ -2,8 +2,10 @@
 //! Each test publishes its own catalog: one at a time.
 
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use emu_runtime::JoypadButton;
 use emu_ui::assets::cores::{CoreId, Platform};
@@ -763,14 +765,57 @@ fn settings_that_cannot_be_saved_leave_the_machines_as_they_were() {
     }
 }
 
-/// A server that has these cores (none is ever loaded), `slow`: they take two seconds to come.
+/// A server that has these cores (none is ever loaded), `gated`: they do not come before `release`.
 struct Buildbot {
     rt: tokio::runtime::Runtime,
     server: wiremock::MockServer,
+    gate: Option<Gate>,
+}
+
+/// Stands before the server and keeps back what asks for a core: an installation lasts as long as a test needs it.
+struct Gate {
+    url: String,
+    state: Arc<(Mutex<GateState>, Condvar)>,
+}
+
+#[derive(Default)]
+struct GateState {
+    held: bool,
+    open: bool,
+}
+
+fn gate(upstream: SocketAddr) -> Gate {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let state = Arc::new((Mutex::new(GateState::default()), Condvar::new()));
+    let shared = Arc::clone(&state);
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = client.unwrap();
+            let mut server = TcpStream::connect(upstream).unwrap();
+            let mut back = (server.try_clone().unwrap(), client.try_clone().unwrap());
+            std::thread::spawn(move || std::io::copy(&mut back.0, &mut back.1));
+            let shared = Arc::clone(&shared);
+            std::thread::spawn(move || {
+                let mut request = [0; 8192];
+                while let Ok(n @ 1..) = client.read(&mut request) {
+                    if request[..n].windows(10).any(|w| w == b"_libretro.") {
+                        let (lock, released) = &*shared;
+                        let mut state = lock.lock().unwrap();
+                        state.held = true;
+                        drop(released.wait_while(state, |s| !s.open).unwrap());
+                    }
+                    if server.write_all(&request[..n]).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    Gate { url, state }
 }
 
 fn zip_of(name: &str, data: &[u8]) -> Vec<u8> {
-    use std::io::Write as _;
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     writer
         .start_file(name, zip::write::SimpleFileOptions::default())
@@ -780,7 +825,7 @@ fn zip_of(name: &str, data: &[u8]) -> Vec<u8> {
 }
 
 /// `None` where emu-rust has no cores.
-fn buildbot(cores: &[&str], answer: u16, slow: bool) -> Option<Buildbot> {
+fn buildbot(cores: &[&str], answer: u16, gated: bool) -> Option<Buildbot> {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
     let platform = Platform::current()?;
@@ -802,10 +847,7 @@ fn buildbot(cores: &[&str], answer: u16, slow: bool) -> Option<Buildbot> {
         let name = platform.core_file_name(&CoreId::new(core).unwrap());
         let crc = crc32fast::hash(core.as_bytes());
         index += &format!("2026-11-20 {crc:08x} {name}.zip\n");
-        let mut zip = ResponseTemplate::new(answer).set_body_bytes(zip_of(&name, core.as_bytes()));
-        if slow {
-            zip = zip.set_delay(std::time::Duration::from_secs(2));
-        }
+        let zip = ResponseTemplate::new(answer).set_body_bytes(zip_of(&name, core.as_bytes()));
         serve(format!("{latest}/{name}.zip"), zip);
     }
     serve(
@@ -817,10 +859,35 @@ fn buildbot(cores: &[&str], answer: u16, slow: bool) -> Option<Buildbot> {
         "/assets/frontend/info.zip".into(),
         ResponseTemplate::new(200).set_body_bytes(info),
     );
-    Some(Buildbot { rt, server })
+    let gate = gated.then(|| gate(*server.address()));
+    Some(Buildbot { rt, server, gate })
 }
 
 impl Buildbot {
+    fn url(&self) -> String {
+        match &self.gate {
+            Some(gate) => gate.url.clone(),
+            None => self.server.uri(),
+        }
+    }
+
+    /// Frames until the request of a core is kept back.
+    fn wait_held(&self, h: &mut LibraryHarness) {
+        let (lock, _) = &*self.gate.as_ref().unwrap().state;
+        let deadline = std::time::Instant::now() + WAIT;
+        while !lock.lock().unwrap().held {
+            assert!(std::time::Instant::now() < deadline, "never asked");
+            h.frame();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    fn release(&self) {
+        let (lock, released) = &*self.gate.as_ref().unwrap().state;
+        lock.lock().unwrap().open = true;
+        released.notify_all();
+    }
+
     /// Files of cores asked for.
     fn cores_asked(&self) -> Vec<String> {
         let requests = self.rt.block_on(self.server.received_requests()).unwrap();
@@ -913,7 +980,7 @@ fn the_first_core_that_exists_for_this_system_is_installed_and_no_other() {
     let root = root();
     offer(&root, FILE, &text);
     let mut h = harness(&root, Config::default());
-    h.set_buildbot(&bot.server.uri());
+    h.set_buildbot(&bot.url());
     import(&mut h, FILE);
     h.click("Installer et importer");
     h.wait_text("Système ajouté");
@@ -952,7 +1019,7 @@ fn no_core_for_this_system_is_said_and_the_machine_can_still_be_imported() {
     let root = root();
     offer(&root, FILE, &text);
     let mut h = harness(&root, Config::default());
-    h.set_buildbot(&bot.server.uri());
+    h.set_buildbot(&bot.url());
     let before = without_cores(&root);
     import(&mut h, FILE);
     h.click("Installer et importer");
@@ -975,19 +1042,16 @@ fn an_installation_that_fails_or_is_given_up_imports_nothing() {
         let root = root();
         offer(&root, FILE, &text);
         let mut h = harness(&root, Config::default());
-        h.set_buildbot(&bot.server.uri());
+        h.set_buildbot(&bot.url());
         let before = without_cores(&root);
         import(&mut h, FILE);
         h.click("Installer et importer");
         if slow {
             h.wait_text("Installation du core");
-            let deadline = std::time::Instant::now() + WAIT;
-            while bot.cores_asked().is_empty() {
-                assert!(std::time::Instant::now() < deadline, "never asked");
-                h.frame();
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
+            bot.wait_held(&mut h);
             h.key(egui::Key::Escape);
+            assert!(h.install_ending());
+            bot.release();
         } else {
             h.wait_text("Le core n'a pas été installé");
             h.click("Annuler");
@@ -1016,7 +1080,7 @@ fn a_core_emu_rust_has_examined_asks_for_no_agreement() {
     let root = root();
     offer(&root, FILE, &text);
     let mut h = harness(&root, Config::default());
-    h.set_buildbot(&bot.server.uri());
+    h.set_buildbot(&bot.url());
     import(&mut h, FILE);
     h.wait_text("Installer et importer");
     assert!(!drawn(&h).contains("examiné"), "{}", drawn(&h));
@@ -1328,19 +1392,16 @@ fn an_installation_given_up_is_followed_to_its_end() {
     let root = root();
     offer(&root, FILE, &text);
     let mut h = harness(&root, Config::default());
-    h.set_buildbot(&bot.server.uri());
+    h.set_buildbot(&bot.url());
     import(&mut h, FILE);
     h.click("Installer et importer");
     // Given up once the server holds the core: the task cannot stop before its answer.
-    let deadline = std::time::Instant::now() + WAIT;
-    while bot.cores_asked().is_empty() {
-        assert!(std::time::Instant::now() < deadline, "never asked");
-        h.frame();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    bot.wait_held(&mut h);
     h.key(egui::Key::Escape);
     assert_eq!(h.dialog(), DialogKind::None);
     assert!(h.install_ending());
+    bot.release();
+    let deadline = std::time::Instant::now() + WAIT;
     while h.install_ending() {
         assert!(std::time::Instant::now() < deadline, "never over");
         h.frame();
@@ -1359,14 +1420,16 @@ fn a_setting_changed_during_the_installation_is_kept() {
     let root = root();
     offer(&root, FILE, &text);
     let mut h = harness(&root, Config::default());
-    h.set_buildbot(&bot.server.uri());
+    h.set_buildbot(&bot.url());
     import(&mut h, FILE);
     h.click("Installer et importer");
     h.wait_text("Installation du core");
+    bot.wait_held(&mut h);
     h.change_config(|c| {
         c.core_options
             .insert("other_core".into(), table(&[("mine", "1")]));
     });
+    bot.release();
     h.wait_text("Système ajouté");
     let options = saved(&root).core_options;
     assert_eq!(options["other_core"], table(&[("mine", "1")]));
@@ -1521,7 +1584,7 @@ fn a_replaced_machine_whose_own_core_is_missing_says_that_the_saves_will_not_be_
     add(&root, &draft("zzfic", FIC, &["fic"], &["zz_a"]));
     offer(&root, FILE, &text);
     let mut h = harness(&root, Config::default());
-    h.set_buildbot(&bot.server.uri());
+    h.set_buildbot(&bot.url());
     let before = snapshot(&root.dirs.root);
     let warning = "Sinon, ses jeux démarreront avec zz_b, sans retrouver leurs sauvegardes tant que zz_a n'est pas \
                    réinstallé.";
@@ -1559,7 +1622,7 @@ fn a_core_in_place_that_does_not_exist_here_is_not_offered() {
         add(&root, &draft("zzfic", FIC, &["fic"], &["zz_a"]));
         offer(&root, FILE, &text);
         let mut h = harness(&root, Config::default());
-        h.set_buildbot(&bot.server.uri());
+        h.set_buildbot(&bot.url());
         import(&mut h, FILE);
         h.click("Remplacer");
         // The list of cores was never read here: this is where it is.

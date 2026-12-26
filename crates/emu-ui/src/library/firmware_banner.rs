@@ -1,5 +1,5 @@
 //! « Fichier d'origine » banner of the selected game (design v7.5 §8, ADR 0023 §5): the core that would run it
-//! needs, or works better with, a file the user must provide. State per file (absent, unexpected md5, not
+//! needs, or works better with, a file the user must provide. State per file (absent, unexpected hash, not
 //! verified) and benefit come from `emu_assets::cores::firmware_advice` (`cores.toml`, md5 of `firmware.toml`) or, for a custom system,
 //! `firmware_advice_from_info` (the `.info` of the core, minus the files the user ignored). A machine with CDs added by
 //! the user follows the rule of its launch instead (`missing_disc_bios`).
@@ -353,7 +353,7 @@ mod tests {
             b.lines[0]
         );
         assert!(
-            b.lines[1].shown(Lang::Fr).contains("md5 inattendu"),
+            b.lines[1].shown(Lang::Fr).contains("empreinte inattendue"),
             "{:?}",
             b.lines[1]
         );

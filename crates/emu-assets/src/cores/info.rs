@@ -159,7 +159,15 @@ fn parse_bool(value: Option<&String>) -> Option<bool> {
     }
 }
 
-/// One `firmwareN_*` group, with the md5 found for the same file name in `notes` (`(!) <path> (md5): <hex>`).
+/// Reference digest of a file, as given by the `notes` of a `.info`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirmwareHash {
+    Md5([u8; 16]),
+    Sha1([u8; 20]),
+}
+
+/// One `firmwareN_*` group, with the digest found for the same file name in `notes`
+/// (`(!) <path> (md5): <hex>` or `(sha1)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirmwareSpec {
     /// Relative to the system directory, `/`-separated. Specs whose path is absolute, contains `..`, `\`, a
@@ -168,7 +176,8 @@ pub struct FirmwareSpec {
     pub description: String,
     /// `firmwareN_opt` (missing ⇒ `false`, i.e. required).
     pub optional: bool,
-    pub md5: Option<[u8; 16]>,
+    /// The reference digest, md5 or sha1 md5 when the notes give both.
+    pub hash: Option<FirmwareHash>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -191,7 +200,7 @@ pub fn parse_info(id: CoreId, text: &str) -> Result<CoreInfo, InfoError> {
     }
     let get = |key: &str| keys.get(key).filter(|v| !v.is_empty()).cloned();
 
-    let md5s = notes_md5(keys.get("notes").map_or("", String::as_str));
+    let hashes = notes_hashes(keys.get("notes").map_or("", String::as_str));
     let mut groups: BTreeMap<usize, (Option<String>, Option<String>, bool)> = BTreeMap::new();
     for (key, value) in &keys {
         let Some(rest) = key.strip_prefix("firmware") else {
@@ -224,7 +233,7 @@ pub fn parse_info(id: CoreId, text: &str) -> Result<CoreInfo, InfoError> {
                 return None;
             }
             Some(FirmwareSpec {
-                md5: md5s.get(path.as_str()).copied(),
+                hash: hashes.get(path.as_str()).copied(),
                 description: desc.unwrap_or_else(|| path.clone()),
                 optional,
                 path,
@@ -308,24 +317,36 @@ fn split_list(value: Option<&String>) -> impl Iterator<Item = &str> {
         .filter(|s| !s.is_empty())
 }
 
-/// `notes` lines such as `(!) bios_MD.bin (md5): d3293ebaaa7f4eb2a6766b68a0fb4609`, `|`-separated.
-fn notes_md5(notes: &str) -> BTreeMap<&str, [u8; 16]> {
-    notes
-        .split('|')
-        .filter_map(|note| {
-            let note = note.trim();
-            let note = note.strip_prefix("(!)").unwrap_or(note).trim_start();
-            let (path, hash) = note.split_once(" (md5):")?;
-            Some((path.trim(), parse_md5(hash.trim())?))
-        })
-        .collect()
+/// `notes` lines such as `(!) bios_MD.bin (md5): d3293ebaaa7f4eb2a6766b68a0fb4609`, `|`-separated, with
+/// `(md5)` or `(sha1)` digests.
+fn notes_hashes(notes: &str) -> BTreeMap<&str, FirmwareHash> {
+    let mut found = BTreeMap::new();
+    for note in notes.split('|') {
+        let note = note.trim();
+        let note = note.strip_prefix("(!)").unwrap_or(note).trim_start();
+        if let Some((path, hash)) = note.split_once(" (md5):") {
+            if let Some(md5) = parse_md5(hash.trim()) {
+                found.insert(path.trim(), FirmwareHash::Md5(md5));
+            }
+        } else if let Some((path, hash)) = note.split_once(" (sha1):")
+            && let Some(sha1) = parse_hex(hash.trim())
+        {
+            found.entry(path.trim()).or_insert(FirmwareHash::Sha1(sha1));
+        }
+    }
+    found
 }
 
 pub(crate) fn parse_md5(hex: &str) -> Option<[u8; 16]> {
-    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    parse_hex(hex)
+}
+
+/// Exactly `2 * N` hex digits, any case.
+fn parse_hex<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    if hex.len() != 2 * N || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let mut out = [0u8; 16];
+    let mut out = [0u8; N];
     for (i, byte) in out.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
     }
@@ -557,13 +578,19 @@ savestate = "true"
         let cd = &info.firmware[0];
         assert!(cd.optional);
         assert_eq!(cd.description, "bios_CD_E.bin (MegaCD EU BIOS)");
-        assert_eq!(cd.md5, parse_md5("e66fa1dc5820d254611fdcdba0662372"));
+        assert_eq!(
+            cd.hash,
+            parse_md5("e66fa1dc5820d254611fdcdba0662372").map(FirmwareHash::Md5)
+        );
         let md = &info.firmware[1];
         assert!(!md.optional);
         assert_eq!(md.description, "bios_MD.bin");
-        assert_eq!(md.md5, None);
+        assert_eq!(md.hash, None);
         assert!(info.firmware[2].optional);
-        assert_eq!(info.firmware[2].md5.unwrap()[0], 0xd3);
+        assert!(matches!(
+            info.firmware[2].hash,
+            Some(FirmwareHash::Md5([0xd3, ..]))
+        ));
     }
 
     #[test]

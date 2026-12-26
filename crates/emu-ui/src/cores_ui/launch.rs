@@ -392,7 +392,7 @@ mod steps_tests {
                 path: name.to_owned(),
                 description: String::new(),
                 optional: false,
-                md5: None,
+                hash: None,
             },
             state: FirmwareState::Missing,
         }

@@ -640,7 +640,7 @@ mod tests {
                 path: path.to_owned(),
                 description: String::new(),
                 optional,
-                md5: None,
+                hash: None,
             },
             state,
         }

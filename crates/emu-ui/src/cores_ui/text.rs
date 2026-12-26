@@ -186,8 +186,12 @@ pub fn firmware_summary(l: Lang, missing: usize, wrong: usize) -> String {
     let missing = (missing > 0).then(|| tr!(l, "{missing} manquant(s)", "{missing} missing"));
     let wrong = match wrong {
         0 => None,
-        1 => Some(tr!(l, "1 hash incorrect(s)", "1 wrong hash")),
-        n => Some(tr!(l, "{n} hash incorrect(s)", "{n} wrong hashes")),
+        1 => Some(tr!(l, "1 empreinte inattendue", "1 unexpected hash")),
+        n => Some(tr!(
+            l,
+            "{n} empreintes inattendues",
+            "{n} unexpected hashes"
+        )),
     };
     let parts: Vec<String> = missing.into_iter().chain(wrong).collect();
     if parts.is_empty() {
@@ -212,7 +216,11 @@ pub fn firmware_state(l: Lang, state: &FirmwareState) -> String {
         FirmwareState::Missing => tr!(l, "manquant", "missing"),
         FirmwareState::WrongHash { md5 } => {
             let hex: String = md5.iter().map(|b| format!("{b:02x}")).collect();
-            tr!(l, "hash incorrect (md5 {hex})", "wrong hash (md5 {hex})")
+            tr!(
+                l,
+                "empreinte inattendue (md5 {hex})",
+                "unexpected hash (md5 {hex})"
+            )
         }
         FirmwareState::Unverified => tr!(
             l,
@@ -306,13 +314,18 @@ pub fn required_problem(l: Lang, wanted: &str, state: &FirmwareState) -> String 
     labeled(l, wanted, &firmware_state_for(l, wanted, state))
 }
 
-/// Detail view: the state of `path`, with the region of a PlayStation file when present.
+/// Detail view: the state of `path`, with the region of a PlayStation file when present. `sha1_only`: the file is
+/// checked against a sha1 alone, so its md5 is not shown.
 pub fn firmware_detail_state(
     l: Lang,
     path: &str,
     state: &FirmwareState,
     seen: Option<&crate::ps1_bios::Ps1Seen>,
+    sha1_only: bool,
 ) -> String {
+    if sha1_only && matches!(state, FirmwareState::WrongHash { .. }) {
+        return tr!(l, "empreinte inattendue", "unexpected hash");
+    }
     let mut s = firmware_state_for(l, path, state);
     if matches!(state, FirmwareState::Ok | FirmwareState::Unverified)
         && let Some(seen) = seen
@@ -346,7 +359,9 @@ pub fn enhancement_line(
     let state = match state {
         HintState::Present => Tr::new("présent et vérifié", "present and verified"),
         HintState::Missing => Tr::new("absent", "missing"),
-        HintState::WrongHash => Tr::new("présent, md5 inattendu", "present, unexpected md5"),
+        HintState::WrongHash => {
+            Tr::new("présent, empreinte inattendue", "present, unexpected hash")
+        }
         HintState::Unverified => Tr::new("présent, non vérifiable", "present, cannot be verified"),
     };
     format!("{file} ({system}) — {} · {benefit}", state.get(l))

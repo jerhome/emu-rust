@@ -2499,11 +2499,13 @@ fn amiga_banner_names_the_kickstart_of_the_model_only() {
 fn amiga_banner_tells_a_wrong_kickstart() {
     let mut h = amiga_harness("Game.adf", &["kick34005.A500"]);
     h.ui.known_firmware = KnownFirmware::builtin();
-    let banner = h.ui.firmware_banner().expect("unexpected md5");
+    let banner = h.ui.firmware_banner().expect("unexpected hash");
     assert_eq!(banner.wanted, "kick34005.A500");
     assert_eq!(banner.lines.len(), 1);
     assert!(
-        banner.lines[0].shown(Lang::Fr).contains("md5 inattendu"),
+        banner.lines[0]
+            .shown(Lang::Fr)
+            .contains("empreinte inattendue"),
         "{:?}",
         banner.lines[0]
     );

@@ -99,7 +99,8 @@ fn is_emulator(info: &CoreInfo) -> bool {
 /// The rows of the « add » view. `downloadable` tells whether the buildbot offers the core on this platform (or it
 /// is installed). Default view: emulators that are not experimental; `show_all`: every core that `addability`
 /// accepts, and for a non-emulator nothing greyed. A core with no machine left to show is left out.
-/// `search` matches the core, the shown machines and, when none is hidden, the system name, ignoring case.
+/// Every word of `search` must be found, ignoring case and in any order, in the core, the shown machines or, when
+/// none is hidden, the system name.
 pub(crate) fn add_rows(
     infos: &BTreeMap<CoreId, CoreInfo>,
     downloadable: &dyn Fn(&CoreId) -> bool,
@@ -108,7 +109,8 @@ pub(crate) fn add_rows(
     show_all: bool,
     search: &str,
 ) -> Vec<AddRow> {
-    let needle = search.trim().to_lowercase();
+    let search = search.to_lowercase();
+    let words: Vec<&str> = search.split_whitespace().collect();
     let mut rows: Vec<AddRow> = infos
         .values()
         .filter(|info| downloadable(&info.id))
@@ -132,14 +134,15 @@ pub(crate) fn add_rows(
             if !wanted {
                 return None;
             }
-            let matches = needle.is_empty() || {
+            let matches = words.is_empty() || {
                 let mut texts = vec![info.display_name.as_str(), info.id.as_str()];
                 // The system name may name a hidden machine: searched only when none is.
                 if machines.len() >= info.databases.len() {
                     texts.extend(info.system_name.as_deref());
                 }
                 texts.extend(machines.iter().map(|m| m.name.as_str()));
-                texts.iter().any(|t| t.to_lowercase().contains(&needle))
+                let texts: Vec<String> = texts.iter().map(|t| t.to_lowercase()).collect();
+                words.iter().all(|w| texts.iter().any(|t| t.contains(w)))
             };
             matches.then(|| AddRow {
                 core: info.id.clone(),
@@ -337,6 +340,22 @@ mod tests {
         assert_eq!(ids("sufami"), ["snes9x_like"]);
         assert_eq!(ids("SNES"), ["snes9x_like"]);
         assert_eq!(ids("gadget"), ["other_core"]);
+    }
+
+    #[test]
+    fn search_looks_for_every_typed_word_in_any_order() {
+        // The shape of `puae2021_libretro.info`: one machine is official, so hidden with the system name.
+        let mut amiga = info(
+            "puae2021",
+            &["adf", "cue"],
+            &["Commodore - Amiga", "Commodore - CD32", "Commodore - CDTV"],
+        );
+        amiga.display_name = "Commodore - Amiga (PUAE 2021)".to_owned();
+        amiga.system_name = Some("Amiga".to_owned());
+        let found = |search: &str| !rows_of(vec![amiga.clone()], false, search).is_empty();
+        assert!(found("Amiga CD32"));
+        assert!(found("  cd32   AMIGA "));
+        assert!(!found("Amiga CD32 Jaguar"));
     }
 
     #[test]

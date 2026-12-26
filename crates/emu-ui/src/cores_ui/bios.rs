@@ -454,7 +454,7 @@ mod tests {
                 path: path.into(),
                 description: String::new(),
                 optional: false,
-                md5: None,
+                hash: None,
             },
             state: FirmwareState::Missing,
         }

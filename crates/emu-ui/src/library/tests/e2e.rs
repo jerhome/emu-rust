@@ -1282,6 +1282,20 @@ fn an_imposed_option_is_what_the_game_goes_back_to() {
         );
         let owned = |k: &str, v: &str| (k.to_owned(), v.to_owned());
         assert_eq!(app.imposed_options, [owned("puae_model", "CD32")]);
+        // Its Kickstart is named by the `.info`: no table, and never « built into the core » (AROS).
+        let checked = crate::launch_firmware::check_launch_firmware(
+            &bench.dirs.system,
+            &crate::cores_ui::preferences(&Config::default().cores),
+            &emu_assets::cores::CoreId::new("puae").unwrap(),
+            Some(&game),
+            crate::launch_firmware::GameFacts {
+                database: Some("Commodore - CD32"),
+                region: None,
+            },
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(checked, None);
         // The mock core has no model: one of its own options stands for it.
         app.imposed_options = vec![owned("mock_color", "blue")];
         app.game_scope = true;

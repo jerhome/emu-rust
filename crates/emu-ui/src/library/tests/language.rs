@@ -224,27 +224,51 @@ fn on_disk(h: &Harness) -> Config {
     Config::load(&h.ui.dirs.config_file).unwrap()
 }
 
+/// Waits for `done` to succeed; its error says where the test is stuck.
 #[track_caller]
-fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let limit = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < limit, "{what}");
+fn until(what: &str, mut done: impl FnMut() -> Result<(), String>) {
+    // Generous: a slow disk on a CI runner once went past 20 s.
+    let limit = Instant::now() + Duration::from_secs(60);
+    while let Err(stuck) = done() {
+        assert!(Instant::now() < limit, "{what}: {stuck}");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// The page shown and the stage of the tidy page.
+fn place(h: &Harness) -> String {
+    let stage = match h.ui.tidy.stage {
+        Stage::Idle => "Idle",
+        Stage::Analysing { .. } => "Analysing",
+        Stage::Preview(_) => "Preview",
+        Stage::SwitchAnalysing { .. } => "SwitchAnalysing",
+        Stage::Switch(_) => "Switch",
+        Stage::Failed(_) => "Failed",
+        Stage::Running { .. } => "Running",
+        Stage::Report(_) => "Report",
+    };
+    format!("page {:?}, tidy stage {stage}", h.ui.page)
 }
 
 #[track_caller]
 fn until_report(h: &mut Harness) {
     until("the report", || {
         h.texts(Vec::new());
-        matches!(h.ui.tidy.stage, Stage::Report(_))
+        match h.ui.tidy.stage {
+            Stage::Report(_) => Ok(()),
+            _ => Err(place(h)),
+        }
     });
 }
 
+#[track_caller]
 fn finished(h: &Harness, finish: &mpsc::Sender<()>) {
     finish.send(()).unwrap();
     until("the switch", || {
-        on_disk(h).cores.preferred.contains_key("snes")
+        let written = on_disk(h).cores.preferred.contains_key("snes");
+        written
+            .then_some(())
+            .ok_or_else(|| format!("config.toml not written yet, {}", place(h)))
     });
 }
 

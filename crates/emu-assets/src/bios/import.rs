@@ -29,8 +29,8 @@ use super::{
     is_temporary_name, read_manifest, unix_now, update_manifest,
 };
 use crate::cores::{
-    CoreId, CoreInfo, KnownFirmware, PS1_BIOS, Ps1Bios, Ps1Region, is_safe_relative_path,
-    ps1_lookup,
+    CoreId, CoreInfo, FirmwareHash, KnownFirmware, PS1_BIOS, Ps1Bios, Ps1Region,
+    is_safe_relative_path, ps1_lookup,
 };
 
 /// Largest file accepted by the import (largest known BIOS: 4 MiB; Amiga extended ROMs: 1 MiB). Distinct from
@@ -43,11 +43,13 @@ const AMIGA_FOREVER_HEADER: &[u8; 11] = b"AMIROMTYPE1";
 const MAX_TARGET_NAME_BYTES: usize = 255;
 const MAX_TARGET_DEPTH: usize = 4;
 
-/// md5 → expected file names, from `data/firmware.toml`, the `.info` of the installed cores (md5 of their
-/// `notes`, read at run time and never copied into our data: design §3.5.6) and the free BIOS catalogue.
+/// Digest → expected file names, from `data/firmware.toml`, the `.info` of the installed cores (md5 or sha1 of
+/// their `notes`, read at run time and never copied into our data: design §3.5.6) and the free BIOS catalogue.
 #[derive(Debug, Clone, Default)]
 pub struct FirmwareCatalogue {
     by_md5: BTreeMap<[u8; 16], Vec<ExpectedFirmware>>,
+    /// The names whose `.info` gives a sha1 instead.
+    by_sha1: BTreeMap<[u8; 20], Vec<ExpectedFirmware>>,
     expected: Vec<ExpectedFirmware>,
 }
 
@@ -69,11 +71,12 @@ impl FirmwareCatalogue {
     pub fn build(known: &KnownFirmware, infos: &[(CoreId, CoreInfo)], free: &[FreeBios]) -> Self {
         let mut expected: BTreeMap<String, ExpectedFirmware> = BTreeMap::new();
         let mut names_by_md5: BTreeMap<[u8; 16], BTreeSet<String>> = BTreeMap::new();
+        let mut names_by_sha1: BTreeMap<[u8; 20], BTreeSet<String>> = BTreeMap::new();
         let mut add = |name: &str,
                        label: &str,
                        system: Option<&str>,
                        size: Option<u64>,
-                       md5s: &[[u8; 16]]| {
+                       hashes: &[FirmwareHash]| {
             if validate_target_name(name).is_err() {
                 return;
             }
@@ -91,28 +94,35 @@ impl FirmwareCatalogue {
             if entry.size.is_none() {
                 entry.size = size;
             }
-            for md5 in md5s {
-                names_by_md5
-                    .entry(*md5)
-                    .or_default()
-                    .insert(name.to_owned());
+            for hash in hashes {
+                let names = match *hash {
+                    FirmwareHash::Md5(md5) => names_by_md5.entry(md5).or_default(),
+                    FirmwareHash::Sha1(sha1) => names_by_sha1.entry(sha1).or_default(),
+                };
+                names.insert(name.to_owned());
             }
         };
         for (_, info) in infos {
             let system = info.databases.first().map(String::as_str);
             for spec in &info.firmware {
-                let md5: Vec<[u8; 16]> = spec.md5.into_iter().collect();
+                let hashes: Vec<FirmwareHash> = spec.hash.into_iter().collect();
                 add(
                     &spec.path,
                     &spec.description,
                     system,
                     known.size_for(&spec.path),
-                    &md5,
+                    &hashes,
                 );
             }
         }
         for path in known.paths() {
-            add(path, path, None, known.size_for(path), known.md5_for(path));
+            let hashes: Vec<FirmwareHash> = known
+                .md5_for(path)
+                .iter()
+                .copied()
+                .map(FirmwareHash::Md5)
+                .collect();
+            add(path, path, None, known.size_for(path), &hashes);
         }
         // A SoundFont is not a firmware: never an import target (design v4.0 §3.3).
         for bios in free.iter().filter(|b| b.kind == super::FreeBiosKind::Bios) {
@@ -122,22 +132,27 @@ impl FirmwareCatalogue {
                     &bios.name,
                     Some(&bios.system),
                     None,
-                    &[variant.md5],
+                    &[FirmwareHash::Md5(variant.md5)],
                 );
             }
         }
+        let targets = |names: BTreeSet<String>| -> Vec<ExpectedFirmware> {
+            names
+                .iter()
+                .filter_map(|n| expected.get(n).cloned())
+                .collect()
+        };
         let by_md5 = names_by_md5
             .into_iter()
-            .map(|(md5, names)| {
-                let targets = names
-                    .iter()
-                    .filter_map(|n| expected.get(n).cloned())
-                    .collect();
-                (md5, targets)
-            })
+            .map(|(md5, names)| (md5, targets(names)))
+            .collect();
+        let by_sha1 = names_by_sha1
+            .into_iter()
+            .map(|(sha1, names)| (sha1, targets(names)))
             .collect();
         Self {
             by_md5,
+            by_sha1,
             expected: expected.into_values().collect(),
         }
     }
@@ -147,16 +162,29 @@ impl FirmwareCatalogue {
         self.expected.clone()
     }
 
-    /// Expected files for a md5 (empty when unknown), sorted by name.
+    /// Expected files for a md5 (empty when unknown), sorted by name. A file known by sha1 only is not listed here:
+    /// [`identify_firmware`] looks both up.
     pub fn targets_for(&self, md5: &[u8; 16]) -> &[ExpectedFirmware] {
         self.by_md5.get(md5).map_or(&[], Vec::as_slice)
+    }
+
+    /// Expected files for a content, whichever of its digests names them, sorted by name without duplicates.
+    fn matching(&self, md5: &[u8; 16], sha1: &[u8; 20]) -> Vec<ExpectedFirmware> {
+        let by_sha1 = self.by_sha1.get(sha1).map_or(&[][..], Vec::as_slice);
+        let all: BTreeMap<&str, &ExpectedFirmware> = self
+            .targets_for(md5)
+            .iter()
+            .chain(by_sha1)
+            .map(|t| (t.name.as_str(), t))
+            .collect();
+        all.into_values().cloned().collect()
     }
 }
 
 /// What [`identify_firmware`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identification {
-    /// md5 known: to be installed under every target name.
+    /// md5 or sha1 known: to be installed under every target name.
     Known {
         md5: [u8; 16],
         sha1: [u8; 20],
@@ -221,7 +249,7 @@ pub struct FirmwareAlias {
     pub region: Ps1Region,
 }
 
-/// Hashes `src` (md5 for the lookup, sha1 for display only) and looks it up. `BiosError::TooLarge` beyond
+/// Hashes `src` (md5 and sha1) and looks it up. `BiosError::TooLarge` beyond
 /// [`MAX_FIRMWARE_BYTES`].
 pub fn identify_firmware(
     src: &Path,
@@ -248,7 +276,7 @@ pub fn identify_firmware(
     }
     let md5: [u8; 16] = md5.finalize().into();
     let sha1: [u8; 20] = sha1.finalize().into();
-    let targets = catalogue.targets_for(&md5);
+    let targets = catalogue.matching(&md5, &sha1);
     Ok(if targets.is_empty() {
         Identification::Unknown { md5, sha1, size }
     } else {
@@ -256,7 +284,7 @@ pub fn identify_firmware(
             md5,
             sha1,
             size,
-            targets: targets.to_vec(),
+            targets,
         }
     })
 }

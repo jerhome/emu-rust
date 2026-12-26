@@ -30,12 +30,12 @@ pub const SORT_LAST_PLAYED: Tr = Tr::new("Tri : récents", "Sort: recent");
 pub const FIRMWARE_IMPORT: Tr = Tr::new("Importer…", "Import…");
 pub const FIRMWARE_STATE_MISSING: Tr = Tr::new("absent", "missing");
 pub const FIRMWARE_STATE_WRONG: Tr = Tr::new(
-    "présent, md5 inattendu (autre version)",
-    "present, unexpected md5 (another version)",
+    "présent, empreinte inattendue (autre version)",
+    "present, unexpected hash (another version)",
 );
 pub const FIRMWARE_STATE_UNVERIFIED: Tr = Tr::new(
-    "présent, non vérifié (md5 inconnu)",
-    "present, not verified (unknown md5)",
+    "présent, non vérifié (empreinte inconnue)",
+    "present, not verified (unknown hash)",
 );
 pub const FIRMWARE_STATE_UNREADABLE: Tr = Tr::new("illisible", "unreadable");
 pub const FIRMWARE_STATE_OK: Tr = Tr::new("présent", "present");
