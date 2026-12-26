@@ -54,9 +54,9 @@ belongs to the game: shortcuts go through **Right Ctrl**.
 | PC MS-DOS | yes | `dos` | dosbox_pure | none |
 | Amstrad CPC | yes | `cpc` | cap32 | none |
 | Commodore 64 | yes | `c64` | vice_x64 | none |
-| PC Engine CD | planned for 8.4 | — | to be chosen | **you provide it** |
-| Amiga CD32 | planned for 8.4 | — | puae | to be specified |
-| Neo Geo CD | planned for 8.4 | — | neocd | **you provide it** |
+| PC Engine CD | to be added, untested | created when added | to be chosen | **you provide it** |
+| Amiga CD32 | to be added, untested | created when added | puae | **you provide it** (CD32 Kickstart) |
+| Neo Geo CD | to be added, untested | created when added | neocd | **you provide it** |
 | Arcade: Neo Geo | planned for 8.5 | — | FinalBurn Neo | **you provide it** |
 | Arcade: CPS2 | planned for 8.5 | — | FinalBurn Neo | to be specified |
 | Arcade: other boards | planned for 8.5 | — | MAME 2003-Plus | depends on the game |
@@ -74,8 +74,8 @@ belongs to the game: shortcuts go through **Right Ctrl**.
 
 For planned systems, the core and the files to provide may still change.
 
-**Other machines**: the **Cores** screen lets you add cartridge-based libretro systems, such as the Atari Lynx. They are
-custom systems: untested, with no guarantee.
+**Other machines**: the **Cores** screen lets you add libretro systems with cartridges, such as the Atari Lynx, or with
+CDs, such as the three "to be added" machines in the table. They are custom systems: untested, with no guarantee.
 
 **Archives**: a game can stay in its `.zip` or `.7z`. A Mega CD, PlayStation or 3DO CD is extracted on first launch:
 a single CD per archive, 2 GiB at most. Limits and details: [manual](docs/manuel.en.md).

@@ -85,8 +85,9 @@ rien n'est garanti pour eux.
 - **Ajouter** : sur l'écran **Cores**, après **Vérifier les mises à jour**, cliquez
   **Ajouter un système non testé…**. La liste montre les émulateurs non expérimentaux (**Tout afficher** ajoute les
   moteurs de jeu et les cores expérimentaux) et se filtre par machine. Les cores grisés disent pourquoi : rendu
-  matériel (prévu en 9.0), disques seulement (prévu en 8.4), arcade (prévu en 8.5). Une machine déjà prise en charge
-  par emu-rust n'est pas proposée.
+  matériel (prévu en 9.0), formats de CD non pris en charge, arcade (prévu en 8.5). Une machine déjà prise en charge
+  par emu-rust n'est proposée nulle part, ni dans la liste, ni dans la fiche, ni par la recherche. Les machines à CD
+  sont décrites dans « Machines à CD ».
 - **La fiche** d'un core liste ses machines (une case chacune), sa licence, les fichiers système qu'il annonce
   (jamais téléchargés : **Importer un BIOS…** range les vôtres) et ses avertissements (expérimental, clavier complet
   prévu en 8.6, pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une
@@ -95,13 +96,14 @@ rien n'est garanti pour eux.
 - **Ensuite** emu-rust installe le core, lit ses réglages dans un processus à part (un core qui plante n'emporte pas
   l'application), crée le dossier `roms/<identifiant>/`, scanne et vous dit où déposer vos jeux.
 - **Premier lancement de chaque jeu** : un avertissement « système non testé » ; **Essayer puis lancer** fait un essai
-  de quelques secondes dans un processus à part, sur une copie du jeu. Un jeu en plusieurs fichiers, dans une archive ou
-  de plus de 256 Mio n'est pas essayé : seul l'avertissement s'affiche, à chaque lancement. **Ça marche chez moi**
-  supprime l'avertissement et l'essai pour ce système et ce core (pas l'acceptation du core).
-- **Réglages > Systèmes non testés** : nom, extensions, cores (l'ordre compte), numéros ScreenScraper et IGDB, fichiers
-  système à ne plus signaler, **Recalculer depuis le core** (relit les extensions du core),
-  **Chercher la base d'identification** (au plus trois requêtes, par le nom libretro de la machine ;
-  sans nom libretro, aucune base ni jaquette n'est cherchée) et **Supprimer**.
+  de quelques secondes dans un processus à part. Une cartouche est essayée sur une copie : un jeu en plusieurs
+  fichiers, dans une archive ou de plus de 256 Mio n'est pas essayé, et seul l'avertissement s'affiche, à chaque
+  lancement. Un CD est essayé aussi (voir « Machines à CD »). **Ça marche chez moi** supprime l'avertissement et
+  l'essai pour ce système et ce core (pas l'acceptation du core).
+- **Réglages > Systèmes non testés** : nom, extensions, cores (l'ordre compte), numéros ScreenScraper et IGDB,
+  **Ne plus avertir pour ces fichiers système**, **Recalculer depuis le core** (relit les extensions du core),
+  **Chercher la base d'identification** (au plus trois requêtes, une seule pour une machine à CD, par le nom libretro
+  de la machine ; sans nom libretro, aucune base ni jaquette n'est cherchée) et **Supprimer**.
 - **Supprimer** retire la définition (jamais effacée : dossier `systems/.retired/`) ; les fichiers, les sauvegardes et
   le dossier `roms/<identifiant>/` ne sont pas touchés, et les jeux restent dans la bibliothèque, masqués.
   **Systèmes retirés** : **Restaurer** les fait revenir ; **Oublier ses jeux** les retire pour de bon de la
@@ -131,6 +133,74 @@ rien n'est garanti pour eux.
 - **Limite** : un core qui demande le rendu matériel est refusé (« prévu en 9.0 »), même s'il ne l'exigeait qu'en
   option et que le jeu s'est mal chargé pour une autre raison.
 
+<!-- section: custom-cd -->
+### Machines à CD
+
+Parmi les systèmes non testés, certaines machines lisent des CD : par exemple la PC Engine CD, l'Amiga CD32 ou la
+Neo Geo CD. Elles s'ajoutent comme les autres, depuis **Ajouter un système non testé…**. Si une machine lit des
+cartouches et une autre des CD avec le même core (PC Engine et PC Engine CD), ce sont deux systèmes, chacun avec son
+dossier.
+
+**Formats.** `.cue` avec ses pistes, `.chd`, et `.iso` si le core l'accepte. Les formats `.ccd`, `.toc`, `.nrg` et
+`.mds` ne sont pas pris en charge : convertissez le CD en `.chd`. Ils sont signalés dans les fichiers non lus.
+
+**Où ranger les CD.** Dans le dossier de la machine, `roms/<identifiant>/`. Un CD rangé ailleurs n'est pas reconnu
+pour elle. Gardez les pistes à côté de leur `.cue` : une piste seule n'est pas un jeu.
+
+**CD dans un `.zip` ou un `.7z`.** C'est permis, dans le dossier de la machine, avec les règles de « CD dans une archive
+» : un seul CD par archive, 2 Gio au plus, extrait dans le cache. Pour un jeu en plusieurs CD, décompressez-les : chacun
+dans son archive, ils forment des jeux séparés, avec des sauvegardes séparées, et une playlist `.m3u` qui les liste ne
+marche pas.
+
+**Reconnaissance.** La base d'identification est cherchée dès que vous ajoutez la machine. Hors ligne, ou si rien n'est
+trouvé, relancez la recherche dans **Réglages > Systèmes non testés**. Un `.cue` est reconnu par le contenu de sa piste
+de données, puis par son nom. Un `.chd` est reconnu par son nom seulement, comme le plus souvent un `.iso` ; une piste
+de plus de 512 Mio aussi. Un CD non reconnu reste jouable, sous son nom de fichier.
+
+**Plusieurs disques.** Un jeu en plusieurs CD (noms avec « (Disc 1) », « (Disc 2) »…) n'a qu'une vignette, et ses
+disques partagent les mêmes sauvegardes, y compris les états. Selon le core, vous changez de disque en cours de partie
+(menu **CD…**), ou vous choisissez le disque au lancement (« Quel disque lancer ? »). Gardez tous les disques ensemble
+dès le début : si vous ajoutez le premier après avoir joué au deuxième, le jeu repart avec une nouvelle sauvegarde, et
+l'ancienne reste sur votre disque dur. Quelques cores écrivent aussi leurs propres fichiers, au nom du disque lancé.
+
+**BIOS absent.** Si emu-rust ne trouve aucun des fichiers système que le core annonce, il prévient avant le lancement et
+les liste, même ceux que le core dit facultatifs : « Aucun BIOS trouvé. Selon le core, le jeu peut ne pas démarrer ou
+marcher moins bien. » Importez les vôtres depuis l'écran **Cores**, choisissez **Lancer quand même**, ou
+**Ne plus avertir**.
+
+**Amiga CD32 et CDTV.** Le modèle d'Amiga (CD32 ou CDTV) est imposé au lancement, même si vous en avez réglé un autre
+pour tout le core, sauf réglage fait pour ce jeu. Vos jeux Amiga sur disquettes ne changent pas. Le CD32 demande ses
+deux fichiers Kickstart, `kick40060.CD32` et `kick40060.CD32.ext`, ou le fichier qui combine les deux, sous le nom
+`kick40060.CD32`. **Avec un seul des deux fichiers, emu-rust n'avertit pas**, et le jeu peut rester sur un écran noir.
+Le CDTV demande `kick34005.CDTV` et `kick34005.A500`. **Avec le seul fichier `kick34005.CDTV`, emu-rust n'avertit pas**
+non plus. Les Kickstart des autres Amiga ne comptent pas pour l'avertissement.
+
+**Essai avant le lancement.** Il lit le CD à sa place, sans le copier. Un CD archivé est d'abord extrait. Pour un jeu en
+plusieurs disques, seul le premier, ou celui que vous avez choisi, est essayé.
+
+<!-- section: custom-transfer -->
+### Exporter et importer une machine
+
+Dans **Réglages > Systèmes non testés**, vous pouvez passer une machine ajoutée d'un ordinateur à un autre.
+
+- **Exporter…**, à côté d'une machine, écrit un fichier `<identifiant>.emu-rust.toml` dans le dossier choisi. Il
+  contient la définition de la machine, les touches (clavier et manette) et les options de ses cores. Il ne contient ni
+  jeu, ni core, ni BIOS, ni les réglages faits pour un seul jeu, ni les manettes apprises. Une option qui contient un
+  dossier de votre ordinateur est laissée de côté, et l'écran le dit ; relisez tout de même le fichier avant de le
+  donner.
+- **Importer…**, en haut de l'onglet, lit un tel fichier. Rien n'est écrit avant vos réponses aux questions ci-dessous.
+- Si la machine existe déjà : **Remplacer** ou **Annuler**. Les jeux et les sauvegardes ne sont pas touchés : la machine
+  garde ses extensions et ses cores, en premier, et ceux du fichier s'y ajoutent. Remplacer une machine à cartouches par
+  une machine à CD, ou l'inverse, est refusé.
+- Si vous avez réglé autrement ses touches ou les options d'un de ses cores : **Garder les miens** ou
+  **Prendre ceux du fichier**. Les options d'un core valent aussi pour les autres machines qui l'utilisent.
+- Si aucun core de la machine n'est installé : **Installer et importer**, **Importer sans installer** ou **Annuler**,
+  avec une nouvelle acceptation du « contenu non vérifié » si emu-rust n'a pas examiné ce core. Pour une machine
+  remplacée, seuls ses cores déjà en place comptent : avec un autre core, ses jeux démarrent sans leurs sauvegardes tant
+  que l'ancien n'est pas réinstallé. **Installer et importer** n'est pas proposé si aucun n'existe pour votre système.
+- Un fichier abîmé ou avec une valeur inconnue est refusé en entier. Il est aussi refusé si la machine est prise en
+  charge par emu-rust, ou si elle fait double emploi avec une autre machine ajoutée.
+
 <!-- section: downloads -->
 ### Ce que l'application télécharge, et ce que vous fournissez
 
@@ -138,6 +208,8 @@ L'application télécharge seulement :
 
 - les **cores** (depuis le site officiel de libretro) ;
 - les **BIOS libres** (par exemple EmuTOS pour l'Atari ST) ;
+- les **bases d'identification** (DAT de libretro-database) : quand vous les mettez à jour ou les cherchez, et
+  automatiquement quand vous ajoutez une machine à CD ;
 - les **jaquettes** et les informations sur les jeux (si vous les activez) ;
 - la SoundFont libre pour le PC DOS, **seulement si vous le demandez**.
 
@@ -209,20 +281,21 @@ pour un fichier rangé ailleurs, seul son nom est montré.
 <!-- section: archived-cd -->
 ### CD dans une archive
 
-Un CD de Mega CD, de PlayStation ou de 3DO peut rester dans son `.zip` ou son `.7z`. L'archive contient **un seul
-CD** : un fichier `.cue` et ses pistes, ou un seul fichier `.iso`, `.chd` ou, pour la PlayStation seulement, `.pbp`.
+Un CD de Mega CD, de PlayStation, de 3DO ou d'une machine à CD que vous avez ajoutée peut rester dans son `.zip` ou
+son `.7z`. L'archive contient **un seul CD** : un fichier `.cue` et ses pistes, ou un seul fichier `.iso`, `.chd` ou,
+pour la PlayStation seulement, `.pbp`.
 Au premier lancement, emu-rust demande à l'**extraire** dans son cache et indique la place nécessaire ; cela peut être
 long. Ensuite, le CD est réutilisé sans question. Votre archive n'est jamais modifiée. Les sauvegardes et les états
 portent le nom de l'archive.
 
 - **Ranger l'archive** : dans `roms/megacd/`, `roms/psx/` ou `roms/3do/`. Ailleurs, un CD absent de la base
-  d'identification reste dans les fichiers non classés.
+  d'identification reste dans les fichiers non classés. Pour une machine ajoutée, l'archive doit être dans son dossier
+  `roms/<identifiant>/`.
 - **Changement de disque** : il n'est pas possible pendant la partie. Pour un jeu à plusieurs CD, décompressez-les,
   ou convertissez chacun en `.chd`.
 - **Place** : 2 Gio au plus par CD, archive comme contenu extrait. Un CD plus gros que le cache est refusé : augmentez
   le cache (voir « Cache d'extraction »). **Réglages > Stockage**, **Supprimer les CD extraits** libère la place,
   après confirmation ; ils seront extraits de nouveau au besoin, et vos sauvegardes sont gardées.
-- Les systèmes non testés ne lisent pas les CD dans une archive.
 - **En ligne de commande** (`--core` et `--rom`), le CD est extrait sans question : la place nécessaire puis la
   progression s'affichent. Ctrl+C arrête l'extraction.
 

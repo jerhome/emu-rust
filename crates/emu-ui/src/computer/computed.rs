@@ -1,8 +1,9 @@
 //! "Computed defaults" layer of core options (design v3.0 §3.5.4).
 //!
 //! Order, for every core: core defaults < `cores.toml` `options` < **computed defaults** < `config.toml`
-//! `[core_options.<core>]` < per-game options. Computed defaults are never written anywhere, so an explicit user
-//! setting always wins. 3.0: firmware fallback; 4.0 adds `layout_option`; 5.0 `options_by_extension`.
+//! `[core_options.<core>]` < imposed options (custom CD32 / CDTV) < per-game options. Computed defaults are never
+//! written anywhere, so an explicit user setting always wins. 3.0: firmware fallback; 4.0 adds `layout_option`;
+//! 5.0 `options_by_extension`.
 
 use emu_assets::cores::{
     CoreId, CorePreferences, FirmwareCheck, FirmwareFallback, FirmwareState, LayoutOption,
@@ -208,6 +209,7 @@ mod tests {
                 &frontend,
                 &computed,
                 global,
+                &[],
                 game,
             )
             .into_iter()

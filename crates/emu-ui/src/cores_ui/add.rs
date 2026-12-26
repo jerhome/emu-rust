@@ -91,6 +91,16 @@ impl Default for AddUi {
     }
 }
 
+/// Why a machine cannot be ticked.
+fn machine_note(l: lang::Lang, state: MachineState) -> Option<&'static str> {
+    match state {
+        MachineState::Available => None,
+        MachineState::AlreadyAdded => Some(text::MACHINE_ADDED.get(l)),
+        MachineState::NoDiscFormat => Some(text::MACHINE_NO_DISC_FORMAT.get(l)),
+        MachineState::ArcadePlanned => Some(text::MACHINE_ARCADE.get(l)),
+    }
+}
+
 /// The first available machine is ticked, the others are not.
 fn default_checked(machines: &[Machine]) -> Vec<bool> {
     let mut first = true;
@@ -328,7 +338,7 @@ impl CoresUi {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let drafts = drafts_for(
+        let drafted = drafts_for(
             &info,
             &machines,
             report.as_ref(),
@@ -336,8 +346,15 @@ impl CoresUi {
             now,
             &format!("emu-rust {}", crate::VERSION),
         );
-        self.add.events.push(AddEvent::Drafts(drafts));
-        Stage::Closed
+        if !drafted.drafts.is_empty() {
+            self.add.events.push(AddEvent::Drafts(drafted.drafts));
+        }
+        if drafted.left_out.is_empty() {
+            return Stage::Closed;
+        }
+        // The list stays, to say which machine was not added.
+        let names = drafted.left_out.join(", ");
+        self.back_to_list(Some(Message::new(|l| text::add_left_out(l, &names))))
     }
 
     /// The add view, in place of the core list. `escape`: Échap went unused by a dialog.
@@ -412,7 +429,9 @@ impl CoresUi {
                                 Addability::HardwareRender => {
                                     (Some(text::ADD_HARDWARE.get(l)), false)
                                 }
-                                Addability::DiscOnly => (Some(text::ADD_DISC_ONLY.get(l)), false),
+                                Addability::NoDiscFormat => {
+                                    (Some(text::ADD_NO_DISC_FORMAT.get(l)), false)
+                                }
                                 Addability::Arcade => (Some(text::ADD_ARCADE.get(l)), false),
                                 _ => (None, false),
                             };
@@ -423,6 +442,19 @@ impl CoresUi {
                                 .machines
                                 .iter()
                                 .any(|m| m.state == MachineState::Available);
+                            // An addable core with nothing left to tick says why, once per reason.
+                            if ok && !any {
+                                let mut notes: Vec<&str> = row
+                                    .machines
+                                    .iter()
+                                    .filter_map(|m| machine_note(l, m.state))
+                                    .collect();
+                                notes.sort_unstable();
+                                notes.dedup();
+                                for note in notes {
+                                    ui.colored_label(super::WARNING, note);
+                                }
+                            }
                             if ui
                                 .add_enabled(ok && any, Button::new(text::ADD_CHOOSE.get(l)))
                                 .clicked()
@@ -487,13 +519,7 @@ impl CoresUi {
         ui.label(RichText::new(text::ADD_MACHINES.get(l)).strong());
         let mut next = None;
         for (i, machine) in row.machines.iter().enumerate() {
-            let note = match machine.state {
-                MachineState::Available => None,
-                MachineState::AlreadySupported => Some(text::MACHINE_SUPPORTED.get(l)),
-                MachineState::AlreadyAdded => Some(text::MACHINE_ADDED.get(l)),
-                MachineState::DiscPlanned => Some(text::MACHINE_DISC.get(l)),
-                MachineState::ArcadePlanned => Some(text::MACHINE_ARCADE.get(l)),
-            };
+            let note = machine_note(l, machine.state);
             ui.horizontal_wrapped(|ui| {
                 let enabled = machine.state == MachineState::Available;
                 let mut on = checked.get(i).copied().unwrap_or(false) && enabled;
@@ -736,13 +762,71 @@ mod tests {
     #[test]
     fn the_first_available_machine_is_ticked() {
         let machines = [
-            machine("Disc", MachineState::DiscPlanned),
+            machine("Disc", MachineState::NoDiscFormat),
             machine("A", MachineState::Available),
             machine("B", MachineState::Available),
         ];
         assert_eq!(default_checked(&machines), [false, true, false]);
         assert_eq!(chosen(&machines, &[true, true, true]).len(), 2);
         assert!(chosen(&machines, &[true, false, false]).is_empty());
+    }
+
+    /// Every text one pass of the screen draws.
+    fn drawn(ctx: &egui::Context, ui: &mut CoresUi) -> Vec<String> {
+        fn collect(shape: &egui::Shape, texts: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => texts.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, texts)),
+                _ => {}
+            }
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |root| {
+            ui.show(root);
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        out.shapes
+            .iter()
+            .for_each(|s| collect(&s.shape, &mut texts));
+        texts
+    }
+
+    /// The add view listing one core of these machines, in French.
+    fn list_of(databases: &str) -> (tempfile::TempDir, egui::Context, CoresUi) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = crate::config::DataDirs::under(tmp.path());
+        dirs.create_all().unwrap();
+        let mut ui = CoresUi::open(&dirs, &crate::Config::default());
+        ui.open_add_demo(false);
+        let id = CoreId::new("mixed").unwrap();
+        let info = format!(
+            "display_name = \"Mixed core\"\ncategories = \"Emulator\"\n\
+             database = \"{databases}\"\nsupported_extensions = \"sfc|ccd\"\n"
+        );
+        let info = emu_assets::cores::parse_info(id.clone(), &info).unwrap();
+        ui.snapshot.as_mut().unwrap().infos = [(id, info)].into();
+        (tmp, egui::Context::default(), ui)
+    }
+
+    #[test]
+    fn a_core_left_with_greyed_machines_says_why_it_cannot_be_chosen() {
+        let (_tmp, ctx, mut ui) = list_of(
+            "Nintendo - Super Nintendo Entertainment System|NEC - PC Engine CD - TurboGrafx-CD",
+        );
+        drawn(&ctx, &mut ui);
+        let texts = drawn(&ctx, &mut ui);
+        let has = |wanted: &str| texts.iter().any(|t| t == wanted);
+        assert!(has("NEC - PC Engine CD - TurboGrafx-CD"), "{texts:?}");
+        assert!(has("Formats de CD non pris en charge"), "{texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.contains("Super Nintendo")),
+            "{texts:?}"
+        );
     }
 
     #[test]
@@ -927,6 +1011,21 @@ mod tests {
             out.textures_delta.clear();
             assert!(matches!(ui.add.stage, Stage::List));
             assert!(ui.take_add_events().is_empty());
+        }
+
+        #[test]
+        fn a_machine_left_without_extension_is_named_and_not_added() {
+            let child = r#"d="$(dirname "$1")"; printf 'outcome = "probed"\nextensions = ["zip", "m3u"]\n' > "$d/result.toml""#;
+            let Some((_tmp, ui, events)) = add_with(child) else {
+                return;
+            };
+            assert!(events.is_empty(), "{events:?}");
+            assert!(matches!(ui.add.stage, Stage::List));
+            let said = ui.add.error.as_ref().unwrap().log().to_owned();
+            assert!(
+                said.starts_with("Not added: Acme - Fictional Console."),
+                "{said}"
+            );
         }
 
         #[test]

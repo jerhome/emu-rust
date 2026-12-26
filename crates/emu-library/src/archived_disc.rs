@@ -201,10 +201,12 @@ pub fn read_archived_disc(
 }
 
 /// The track that stands for the CD, and its Redump line: the data track the DAT knows, else the only track, else
-/// the one named « Track 1 ». An image without `.cue` is its own track.
+/// the one named « Track 1 ». An image without `.cue` is its own track. `custom`: the CD of a machine added by the user,
+/// whose DAT may list any track (often the second one, design v8.4 §3).
 pub(crate) fn main_track<'d, 's>(
     disc: &'d ArchivedDisc,
     set: Option<&'s RedumpSet>,
+    custom: bool,
 ) -> (Option<&'d ArchivedFile>, Option<&'s RedumpEntry>) {
     let line = |file: &ArchivedFile| set?.by_crc(file.size, file.crc32?);
     let name = |file: &ArchivedFile| entry_file_name(file.entry.as_bytes()).unwrap_or_default();
@@ -214,7 +216,7 @@ pub(crate) fn main_track<'d, 's>(
     }
     // An audio track is often shared by several games.
     let known = disc.tracks.iter().find_map(|t| {
-        (!audio_track_name(Path::new(&name(t))))
+        (custom || !audio_track_name(Path::new(&name(t))))
             .then(|| line(t))
             .flatten()
             .map(|found| (t, found))

@@ -204,6 +204,10 @@ impl Host {
                 self.current = Some(request);
             }
             Err(e) => {
+                if self.library.ask_disc_after(&request, &e) {
+                    self.request_redraw();
+                    return;
+                }
                 // The core's own explanation when it gave one (design v6.0 §2.1), else the error itself.
                 let why = crate::ui::text::launch_error(&e);
                 let extraction = crate::extraction_error(&e).is_some();

@@ -164,7 +164,7 @@ pub(crate) fn is_valid_label(s: &str, max: usize) -> bool {
 
 /// At most [`MAX_QUOTED`] characters of untrusted text, for an error message.
 fn clip(s: &str) -> String {
-    s.chars().take(MAX_QUOTED).collect()
+    safe_chars(s).take(MAX_QUOTED).collect()
 }
 
 fn is_unsafe_text_char(c: char) -> bool {
@@ -183,7 +183,11 @@ fn is_unsafe_text_char(c: char) -> bool {
 
 /// Displayed text (`info_name`, `created_by`): control and bidirectional characters removed, nothing else changed.
 fn clean_text(s: &str) -> String {
-    s.chars().filter(|c| !is_unsafe_text_char(*c)).collect()
+    safe_chars(s).collect()
+}
+
+fn safe_chars(s: &str) -> impl Iterator<Item = char> {
+    s.chars().filter(|c| !is_unsafe_text_char(*c))
 }
 
 /// `[a-z0-9]{1,8}`.
@@ -245,7 +249,7 @@ fn reduce(name: &str, manufacturer: bool) -> String {
     }
 }
 
-/// Files of a definition, as TOML (format 1, ADR 0025 §2). The writer and the reader share these shapes.
+/// Files of a definition, as TOML (format 1 or 2, ADR 0025 §2). The writer and the reader share these shapes.
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct RawDefinition {
@@ -292,28 +296,120 @@ struct RawOrigin {
 
 /// A parse message without the document: bounded, since a definition is a file the user may have edited by hand.
 fn syntax(message: impl std::fmt::Display) -> DefinitionError {
-    DefinitionError::Syntax(message.to_string().chars().take(200).collect())
+    let message = message.to_string().replace('\n', " ");
+    DefinitionError::Syntax(safe_chars(&message).take(200).collect())
 }
 
-/// Text of a definition to a draft (no validation but the format, the render and the DAT names).
+/// Most parts of one key (`a.b.c`: 3) and most brackets open at once in [`parse_bounded_toml`]; a definition needs 2 of
+/// each. `toml` recurses once per table or array, to convert as to free: at worst here 56 levels, where it takes 80.
+const MAX_KEY_PARTS: usize = 8;
+const MAX_OPEN_BRACKETS: usize = 4;
+
+/// Parses untrusted TOML that cannot overflow the stack. `toml` limits the parts of a key and the open brackets, each
+/// alone: thousands of levels fit in a few KiB when both are combined. The depth is checked before it is called.
+pub fn parse_bounded_toml(text: &str) -> Result<toml::Table, DefinitionError> {
+    check_depth(text).map_err(syntax)?;
+    toml::from_str(text).map_err(|e| syntax(e.message()))
+}
+
+/// Cuts the text exactly like the lexer of `toml`: a string seen where it sees none would hide some depth.
+fn check_depth(text: &str) -> Result<(), &'static str> {
+    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut closers = Vec::new();
+    let mut parts = 1;
+    while let Some(b) = rest.bytes().next() {
+        let mut len = 1;
+        match b {
+            b' ' | b'\t' => {}
+            b'.' => parts += 1,
+            b'=' | b',' | b'\r' | b'\n' => parts = 1,
+            b'[' | b'{' => {
+                closers.push(if b == b'[' { b']' } else { b'}' });
+                parts = 1;
+            }
+            b']' | b'}' => {
+                // The parser skips a wrong one and goes on, deeper than it would seem here.
+                if closers.pop() != Some(b) {
+                    return Err("unbalanced brackets");
+                }
+                parts = 1;
+            }
+            b'#' => len = rest.find(['\r', '\n']).unwrap_or(rest.len()),
+            b'"' | b'\'' => len = string_len(rest.as_bytes()).ok_or("unterminated string")?,
+            _ => {
+                len = rest.find(BARE_WORD_ENDS).unwrap_or(rest.len());
+                if rest[..len].contains(['"', '\'']) {
+                    return Err("quote inside a word");
+                }
+            }
+        }
+        if parts > MAX_KEY_PARTS || closers.len() > MAX_OPEN_BRACKETS {
+            return Err("nested too deeply");
+        }
+        rest = &rest[len..];
+    }
+    Ok(())
+}
+
+const BARE_WORD_ENDS: &[char] = &[
+    '.', '=', ',', '[', ']', '{', '}', ' ', '\t', '#', '\r', '\n',
+];
+
+/// Length of the string `s` starts with, its quotes included; `None`: not closed.
+fn string_len(s: &[u8]) -> Option<usize> {
+    let quote = s[0];
+    let triple = [quote; 3];
+    let multiline = s.starts_with(&triple);
+    let mut i = if multiline { 3 } else { 1 };
+    loop {
+        match *s.get(i)? {
+            // Only these two escapes matter here.
+            b'\\' if quote == b'"' => {
+                i += 1 + usize::from(matches!(s.get(i + 1), Some(b'"' | b'\\')));
+            }
+            b'\n' if !multiline => return None,
+            b if b == quote && !multiline => return Some(i + 1),
+            b if b == quote && s[i..].starts_with(&triple) => {
+                // One or two more quotes belong to the string.
+                let more = s[i + 3..].iter().take(2).take_while(|b| **b == quote);
+                return Some(i + 3 + more.count());
+            }
+            _ => i += 1,
+        }
+    }
+}
+
+/// Text of a definition to a draft (no validation but the format, with the kind of extensions it goes with, the render
+/// and the DAT names).
 fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> {
     let text = std::str::from_utf8(bytes).map_err(|_| syntax("text is not UTF-8"))?;
-    let table: toml::Table = toml::from_str(text).map_err(|e| syntax(e.message()))?;
-    match table.get("format").and_then(toml::Value::as_integer) {
-        Some(1) => {}
-        Some(n) if n > i64::from(CUSTOM_FORMAT) => {
+    let table = parse_bounded_toml(text)?;
+    let disc = match table.get("format").and_then(toml::Value::as_integer) {
+        Some(n) if n == i64::from(CUSTOM_FORMAT) => false,
+        Some(n) if n == i64::from(CUSTOM_DISC_FORMAT) => true,
+        Some(n) if n > i64::from(CUSTOM_DISC_FORMAT) => {
             return Err(DefinitionError::NewerFormat(
                 u32::try_from(n).unwrap_or(u32::MAX),
             ));
         }
         _ => return Err(syntax("format missing or invalid")),
-    }
+    };
     if let Some(render) = table.get("render").and_then(toml::Value::as_str)
         && render != "software"
     {
         return Err(DefinitionError::UnsupportedRender(clip(render)));
     }
     let raw: RawDefinition = table.try_into().map_err(|e| syntax(e.message()))?;
+    // The draft keeps no format, its extensions tell it: a file where the two disagree is refused here.
+    let extensions = &raw.system.extensions;
+    let foreign = if disc {
+        extensions.iter().find(|e| !is_custom_disc_extension(e))
+    } else {
+        extensions.first().filter(|_| all_disc(extensions))
+    };
+    if let Some(ext) = foreign {
+        return Err(DefinitionError::ForbiddenExtension(clip(ext)));
+    }
     let mut dats = Vec::with_capacity(raw.system.dat.len());
     for name in &raw.system.dat {
         dats.push(
@@ -387,7 +483,7 @@ pub(crate) fn load_definition(
     Ok(draft)
 }
 
-/// The system of the catalog: every extension is valid under `roms/<id>/` only (ADR 0025 §12), cartridges only.
+/// The system of the catalog: every extension is valid under `roms/<id>/` only (ADR 0025 §12).
 pub(crate) fn build_system(draft: &CustomSystemDraft) -> SystemInfo {
     let mut extensions: Vec<String> = Vec::new();
     for ext in &draft.extensions {
@@ -414,7 +510,7 @@ pub(crate) fn build_system(draft: &CustomSystemDraft) -> SystemInfo {
         dats,
         folder_games: false,
         default_input: InputDefault::Keyboard,
-        disc: false,
+        disc: draft.is_disc(),
         group_discs: true,
         origin: SystemOrigin::Custom,
     }
@@ -610,7 +706,10 @@ pub(crate) fn parse_retired_name(name: &str) -> Option<(String, Retirement, u64)
 /// Names read at most from `.retired/` (a folder the user may fill).
 pub(crate) const MAX_RETIRED_READ: usize = 1024;
 
+/// Machine with cartridges: the only format before 8.4, still written byte for byte.
 pub const CUSTOM_FORMAT: u32 = 1;
+/// Machine with CDs (8.4): an older version refuses it as a newer format.
+pub const CUSTOM_DISC_FORMAT: u32 = 2;
 pub const MAX_DEFINITION_SIZE: u64 = 64 * 1024;
 pub const MAX_DEFINITION_FILES: usize = 256;
 
@@ -619,6 +718,8 @@ pub const DISC_EXTENSIONS_8_0: &[&str] = &[
     "cue", "chd", "iso", "ccd", "toc", "gdi", "cdi", "mds", "mdf", "nrg", "pbp", "cso", "img",
     "bin",
 ];
+/// The only extensions of a machine with CDs; never beside those of cartridges.
+pub const CUSTOM_DISC_EXTENSIONS: &[&str] = &["cue", "chd", "iso"];
 pub const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z"];
 pub const PLAYLIST_EXTENSIONS: &[&str] = &["m3u", "m3u8"];
 
@@ -655,7 +756,20 @@ pub struct CustomSystemDraft {
     pub origin: DefinitionOrigin,
 }
 
+fn is_custom_disc_extension(ext: &str) -> bool {
+    CUSTOM_DISC_EXTENSIONS.contains(&ext)
+}
+
+fn all_disc(extensions: &[String]) -> bool {
+    !extensions.is_empty() && extensions.iter().all(|e| is_custom_disc_extension(e))
+}
+
 impl CustomSystemDraft {
+    /// A machine with CDs, written as [`CUSTOM_DISC_FORMAT`]: every extension is one of [`CUSTOM_DISC_EXTENSIONS`].
+    pub fn is_disc(&self) -> bool {
+        all_disc(&self.extensions)
+    }
+
     pub fn from_custom(catalog: &Catalog, id: &str) -> Option<Self> {
         let custom = catalog.custom(id)?;
         let system = catalog.system(id).filter(|s| s.is_custom())?;
@@ -764,9 +878,15 @@ pub(crate) fn validate_fields(
     if draft.extensions.is_empty() {
         return Err(DefinitionError::NoExtension);
     }
-    if draft.extensions.len() > MAX_EXTENSIONS {
+    let disc = draft.is_disc();
+    let max_extensions = if disc {
+        CUSTOM_DISC_EXTENSIONS.len()
+    } else {
+        MAX_EXTENSIONS
+    };
+    if draft.extensions.len() > max_extensions {
         return Err(DefinitionError::InvalidExtension(format!(
-            "more than {MAX_EXTENSIONS} extensions"
+            "more than {max_extensions} extensions"
         )));
     }
     for ext in &draft.extensions {
@@ -777,11 +897,16 @@ pub(crate) fn validate_fields(
             || PLAYLIST_EXTENSIONS.contains(&ext.as_str())
             // `bin` is the extension of cartridges too (Atari 2600): `cartridge_extensions` decides per core.
             || (ext != "bin" && DISC_EXTENSIONS_8_0.contains(&ext.as_str()));
-        if listed {
+        if listed && !disc {
             return Err(DefinitionError::ForbiddenExtension(ext.clone()));
         }
     }
-    if let Some(dat) = draft.dats.iter().find(|d| **d == DatSource::Redump) {
+    // Redump for CDs, the other sources for cartridges.
+    if let Some(dat) = draft
+        .dats
+        .iter()
+        .find(|d| (**d == DatSource::Redump) != disc)
+    {
         return Err(DefinitionError::UnsupportedDat(dat.id().to_owned()));
     }
     if draft.cores.is_empty() {
@@ -801,6 +926,8 @@ pub(crate) fn validate_fields(
     if !is_valid_core_id(&origin.core)
         || !info_ok
         || clean_text(&origin.created_by).chars().count() > MAX_CREATED_BY
+        // A TOML integer is signed: the file could not be read back.
+        || i64::try_from(origin.created_unix).is_err()
     {
         return Err(DefinitionError::InvalidOrigin);
     }
@@ -827,27 +954,41 @@ pub fn validate_custom(
     validate_fields(draft, &ctx)
 }
 
-/// Validates, then writes `<dir>/<id>.toml` atomically (a temporary file of the same folder, synced, renamed). A
-/// definition the catalog already has is replaced (an edit); a new one never overwrites an existing file, even one
-/// the catalog could not read. Text shown to the user (`info_name`, `created_by`) is cleaned of control and
-/// bidirectional characters.
-pub fn write_custom(
-    dir: &Path,
-    draft: &CustomSystemDraft,
-    catalog: &Catalog,
-) -> Result<PathBuf, LibraryError> {
-    write_custom_inner(dir, draft, catalog).map_err(|e| e.relative_to(dir))
+/// The text of a definition (format 1 or 2) that is not a file of `systems/`, such as an import: bounded, read and
+/// validated like one ([`Catalog::load`]), without the user's catalog. **Not checked**: that the identifier is free (an
+/// official system or a machine already added may have it), that no other machine has the same `database`, that the
+/// identifier is the name of a file, that the cores are installed. Before using the draft, the caller must go through
+/// [`validate_custom`] or [`write_custom`] with the current catalog.
+pub fn parse_custom(text: &str) -> Result<CustomSystemDraft, DefinitionError> {
+    if text.len() as u64 > MAX_DEFINITION_SIZE {
+        return Err(DefinitionError::TooLarge);
+    }
+    let draft = parse_definition(text.as_bytes())?;
+    validate_alone(&draft)?;
+    Ok(draft)
 }
 
-fn write_custom_inner(
-    dir: &Path,
-    draft: &CustomSystemDraft,
-    catalog: &Catalog,
-) -> Result<PathBuf, LibraryError> {
-    let creating = catalog.custom(&draft.id).is_none();
-    validate_custom(draft, catalog, creating).map_err(LibraryError::Definition)?;
+/// Exactly the text [`write_custom`] writes for this draft; refused when [`parse_custom`] would refuse it.
+pub fn custom_text(draft: &CustomSystemDraft) -> Result<String, DefinitionError> {
+    validate_alone(draft)?;
+    definition_text(draft)
+}
+
+/// Validation of a definition that already exists, against the embedded official systems only.
+fn validate_alone(draft: &CustomSystemDraft) -> Result<(), DefinitionError> {
+    let ctx = Context::of(&Catalog::official());
+    validate_id(draft, &ctx, false)?;
+    validate_fields(draft, &ctx)
+}
+
+/// The file of a definition already validated: the only writer of the format. Refuses what no reader would take back.
+fn definition_text(draft: &CustomSystemDraft) -> Result<String, DefinitionError> {
     let raw = RawDefinition {
-        format: CUSTOM_FORMAT,
+        format: if draft.is_disc() {
+            CUSTOM_DISC_FORMAT
+        } else {
+            CUSTOM_FORMAT
+        },
         render: "software".to_owned(),
         system: RawSystem {
             id: draft.id.clone(),
@@ -869,7 +1010,33 @@ fn write_custom_inner(
             created_unix: draft.origin.created_unix,
         },
     };
-    let text = toml::to_string(&raw).map_err(|e| invalid(dir, &e.to_string()))?;
+    let text = toml::to_string(&raw).map_err(syntax)?;
+    if text.len() as u64 > MAX_DEFINITION_SIZE {
+        return Err(DefinitionError::TooLarge);
+    }
+    Ok(text)
+}
+
+/// Validates, then writes `<dir>/<id>.toml` atomically (a temporary file of the same folder, synced, renamed). A
+/// definition the catalog already has is replaced (an edit); a new one never overwrites an existing file, even one
+/// the catalog could not read. Text shown to the user (`info_name`, `created_by`) is cleaned of control and
+/// bidirectional characters.
+pub fn write_custom(
+    dir: &Path,
+    draft: &CustomSystemDraft,
+    catalog: &Catalog,
+) -> Result<PathBuf, LibraryError> {
+    write_custom_inner(dir, draft, catalog).map_err(|e| e.relative_to(dir))
+}
+
+fn write_custom_inner(
+    dir: &Path,
+    draft: &CustomSystemDraft,
+    catalog: &Catalog,
+) -> Result<PathBuf, LibraryError> {
+    let creating = catalog.custom(&draft.id).is_none();
+    validate_custom(draft, catalog, creating).map_err(LibraryError::Definition)?;
+    let text = definition_text(draft).map_err(LibraryError::Definition)?;
     if creating && crate::catalog::definition_count(dir) >= MAX_DEFINITION_FILES {
         return Err(LibraryError::Definition(
             DefinitionError::TooManyDefinitions,
@@ -1322,6 +1489,15 @@ pub fn cartridge_extensions(core_extensions: &[String]) -> Vec<String> {
                 && !PLAYLIST_EXTENSIONS.contains(&e.as_str())
                 && (!DISC_EXTENSIONS_8_0.contains(&e.as_str()) || (e == "bin" && !other_disc))
         })
+        .collect()
+}
+
+/// Those of [`CUSTOM_DISC_EXTENSIONS`] the core announces (any case), in that order; empty: no machine with CDs.
+pub fn disc_extensions(core_extensions: &[String]) -> Vec<String> {
+    CUSTOM_DISC_EXTENSIONS
+        .iter()
+        .filter(|ext| core_extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+        .map(|ext| (*ext).to_owned())
         .collect()
 }
 

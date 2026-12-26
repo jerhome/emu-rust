@@ -39,6 +39,8 @@ pub struct CoreInfo {
     /// `needs_kbd_mouse_focus`.
     pub keyboard_focus: Option<bool>,
     pub savestate: Option<bool>,
+    /// Whether the core announces the disc swapping interface.
+    pub disk_control: Option<bool>,
 }
 
 /// `Hardware(vec![])` when `hw_render = true` without `required_hw_api`; `Unknown` when `hw_render` is absent.
@@ -266,6 +268,7 @@ pub fn parse_info(id: CoreId, text: &str) -> Result<CoreInfo, InfoError> {
         needs_fullpath: parse_bool(keys.get("needs_fullpath")),
         keyboard_focus: parse_bool(keys.get("needs_kbd_mouse_focus")),
         savestate: parse_bool(keys.get("savestate")),
+        disk_control: parse_bool(keys.get("disk_control")),
         id,
     })
 }
@@ -450,6 +453,15 @@ savestate = "true"
         assert_eq!(info.render, RenderNeed::Unknown);
         assert_eq!(info.supports_no_game, None);
         assert_eq!(info.savestate, None);
+    }
+
+    #[test]
+    fn disk_control_is_read_from_the_info() {
+        let disk_control = |t: &str| parse_info(id("x"), t).unwrap().disk_control;
+        assert_eq!(disk_control("disk_control = \"true\""), Some(true));
+        assert_eq!(disk_control("disk_control = \"false\""), Some(false));
+        assert_eq!(disk_control("display_name = \"X\""), None);
+        assert_eq!(disk_control("disk_control = \"yes\""), None);
     }
 
     #[test]

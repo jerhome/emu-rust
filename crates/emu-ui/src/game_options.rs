@@ -239,23 +239,31 @@ pub(crate) fn effective_core_options(
     global: &BTreeMap<String, String>,
     game: &BTreeMap<String, String>,
 ) -> Vec<(String, String)> {
-    effective_core_options_with(core_defaults, frontend, &[], global, game)
+    effective_core_options_with(core_defaults, frontend, &[], global, &[], game)
 }
 
 /// [`effective_core_options`] with the computed defaults layer (design v3.0 §3.5.4) between `cores.toml` and the
-/// config: `computed` is never persisted, so any explicit `global` / `game` value overrides it.
+/// config: `computed` is never persisted, so any explicit `global` / `game` value overrides it. `imposed`
+/// ([`crate::launch_firmware::imposed_options`]) is never persisted either, and only a `game` value overrides it.
 pub(crate) fn effective_core_options_with(
     core_defaults: &[(String, String)],
     frontend: &[(String, String)],
     computed: &[(String, String)],
     global: &BTreeMap<String, String>,
+    imposed: &[(String, String)],
     game: &BTreeMap<String, String>,
 ) -> Vec<(String, String)> {
     let mut map: BTreeMap<&str, &str> = BTreeMap::new();
     for (k, v) in core_defaults.iter().chain(frontend).chain(computed) {
         map.insert(k, v);
     }
-    for (k, v) in global.iter().chain(game) {
+    for (k, v) in global {
+        map.insert(k, v);
+    }
+    for (k, v) in imposed {
+        map.insert(k, v);
+    }
+    for (k, v) in game {
         map.insert(k, v);
     }
     map.into_iter()
@@ -316,6 +324,7 @@ mod tests {
             &pairs(&[("k", "front"), ("m", "front")]),
             &pairs(&[("k", "aros"), ("m", "aros"), ("n", "aros")]),
             &map(&[("m", "global")]),
+            &[],
             &map(&[]),
         );
         assert_eq!(out, pairs(&[("k", "aros"), ("m", "global"), ("n", "aros")]));
@@ -324,9 +333,29 @@ mod tests {
             &[],
             &pairs(&[("k", "aros")]),
             &map(&[]),
+            &[],
             &map(&[("k", "kick")]),
         );
         assert_eq!(game, pairs(&[("k", "kick")]));
+    }
+
+    #[test]
+    fn imposed_sits_between_config_and_game() {
+        let model = |game: &[(&str, &str)]| {
+            effective_core_options_with(
+                &pairs(&[("model", "auto")]),
+                &pairs(&[("model", "A600")]),
+                &pairs(&[("model", "A1200")]),
+                &map(&[("model", "A500"), ("other", "global")]),
+                &pairs(&[("model", "CD32")]),
+                &map(game),
+            )
+        };
+        assert_eq!(model(&[]), pairs(&[("model", "CD32"), ("other", "global")]));
+        assert_eq!(
+            model(&[("model", "CDTV")]),
+            pairs(&[("model", "CDTV"), ("other", "global")])
+        );
     }
 
     #[test]

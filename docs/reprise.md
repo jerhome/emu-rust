@@ -4,11 +4,36 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-26 — 8.3.0 (#24, #29, #30), version finale prête à taguer
+## État au 2026-12-26 — 8.4.0-rc.1 prête, pas encore publiée (#25)
 
-- **Essai réel de la rc.1 fait** le 2026-12-26 : dix étapes OK, 8.2 comprise. **Accord de l'utilisateur** pour la version
-  finale. Branche `release-8.3.0`, en pull request que l'utilisateur fusionne ; puis tag `v8.3.0` sur le commit de `main`,
-  quand sa CI est verte. Aucun changement de l'application depuis la rc.1.
+- **Code fini** sur `wip-8.4`, version `8.4.0-rc.1` : machines à CD ajoutées par l'utilisateur (PC Engine CD, Amiga CD32,
+  Neo Geo CD…), base Redump cherchée dès l'ajout, plusieurs disques, BIOS absent signalé, export et import d'une machine.
+  Contrat : `docs/design/v8.4-cd.md` ; ADR 0025 amendée, acceptée par l'utilisateur ; grill : `docs/specs/v8.4-cd-grill.md`.
+- **Relectures** : opus pour les lots 2, 3, 4, 5, 8 et 9, puis revue finale (règles et ticket), corrections faites.
+- **Règles posées** : l'ajout d'une machine ne supprime jamais un jeu déjà en base ; « Remplacer » à l'import garde les
+  extensions, les cores (en tête) et les bases en place ; un choix fait pour un ordinateur (« Ne plus avertir ») n'est pas
+  exporté.
+- **Suite** : push, fusion dans `main` et tag `v8.4.0-rc.1`, avec l'accord de l'utilisateur ; puis essai réel sur le Mac
+  (`docs/guide-essai-8.4.md`, empreinte à compléter), sans export ni import (demande de l'utilisateur) ; correctifs, puis
+  8.4.0 et ligne 8.4 de la feuille de route des deux `README` (accord à demander).
+- **Jamais essayé** : un vrai jeu PC Engine CD, CD32 ou Neo Geo CD. Les tests à vrais cores
+  (`crates/emu-ui/tests/custom_disc_real.rs`, à lancer à la main) se servent de disques libres ou fabriqués.
+- **Limites connues** : voir `CHANGELOG.md`.
+- **Notés, non corrigés** :
+  - `library/custom_systems.rs` est trop gros (près de 2 900 lignes) : sortir l'export et l'import dans
+    `library/transfer.rs`, et la réunion de deux définitions à côté de `merged` ; un seul prédicat « machine à CD ajoutée » ;
+  - la raison d'un essai raté reste en anglais dans la boîte française ;
+  - import : définition modifiée à la main pendant les questions, sans nouvel avertissement ; avertissement inexact si le
+    core préféré n'est pas dans la définition ; `.dat.new` laissé par un arrêt brutal, écrasé à la recherche suivante ;
+  - Kickstart CD32 combiné (1 Mio) absent de `firmware.toml` : « md5 inattendu » possible.
+
+## État au 2026-12-26 — 8.3.0 publiée (#24, #29, #30)
+
+- **8.3.0 publiée** le 2026-12-26 (`0cfd4fc`, pull request #31 fusionnée par l'utilisateur), paquets et empreintes
+  contrôlés. Essai réel de la rc.1 : dix étapes OK, 8.2 comprise. Aucun changement de l'application depuis la rc.1.
+- **Tag** : le push d'un tag depuis une session Claude dans le cloud est refusé (403) ; l'utilisateur l'a poussé lui-même.
+- **Suite** : 8.4, systèmes personnalisés sur CD (#25), branche `wip-8.4` (partie de la 8.3.0). Elle contient déjà ce point
+  de reprise et le filtre `paths` de `ci.yml` : pas de CI pour la documentation seule. Filtre à contrôler au premier push.
 - **Reste à essayer** : changer de disque en cours de jeu (présent dans le menu, pas demandé par le jeu essayé).
 - **8.2.0 publiée** le 2026-12-26 (`cae490c`). **8.3** : branche `wip-8.3`, worktree `../emu-rust-wt83`.
 - **#29, jaquettes** : terminé, fermé par la fusion.

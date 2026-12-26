@@ -834,14 +834,16 @@ pub const ADD_HARDWARE: Tr = Tr::new(
     "Rendu matériel : prévu en 9.0",
     "Hardware rendering: planned for 9.0",
 );
-pub const ADD_DISC_ONLY: Tr = Tr::new(
-    "Disques seulement : prévu en 8.4",
-    "Discs only: planned for 8.4",
+pub const ADD_NO_DISC_FORMAT: Tr = Tr::new(
+    "Formats de CD non pris en charge",
+    "CD formats not supported",
 );
 pub const ADD_ARCADE: Tr = Tr::new("Arcade : prévu en 8.5", "Arcade: planned for 8.5");
-pub const MACHINE_SUPPORTED: Tr = Tr::new("déjà pris en charge", "already supported");
 pub const MACHINE_ADDED: Tr = Tr::new("déjà ajouté", "already added");
-pub const MACHINE_DISC: Tr = Tr::new("disques : prévu en 8.4", "discs: planned for 8.4");
+pub const MACHINE_NO_DISC_FORMAT: Tr = Tr::new(
+    "formats de CD non pris en charge",
+    "CD formats not supported",
+);
 pub const MACHINE_ARCADE: Tr = Tr::new("arcade : prévu en 8.5", "arcade: planned for 8.5");
 
 pub const WARN_EXPERIMENTAL: Tr = Tr::new("Core expérimental.", "Experimental core.");
@@ -869,6 +871,15 @@ pub fn accept_body(l: Lang, core: &str) -> String {
         "emu-rust has not examined the core \"{}\"; it may contain original system files whose status is not \
          verified. Personal use only.",
         crate::ui::text::sanitize_core_line(core)
+    )
+}
+
+pub fn add_left_out(l: Lang, names: &str) -> String {
+    tr!(
+        l,
+        "Pas ajouté : {}. Le core n'annonce aucun format utilisable pour cette machine.",
+        "Not added: {}. The core declares no usable format for this machine.",
+        crate::ui::text::sanitize_core_line(names)
     )
 }
 

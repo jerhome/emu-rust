@@ -89,6 +89,10 @@ Les agents communiquent via des résumés courts : fichiers modifiés, API publi
 - **Pas de pull request** : une branche par version ; quand `fmt`/`clippy`/`test` passent et que `qa-systems`/`reviewer`
   ont validé, la session principale fusionne elle-même dans `main` et pousse (la CI tourne sur `main`).
 - **Les tags (releases) sont validés par l'utilisateur** : jamais de tag sans son accord explicite.
+  Le tag se pose sur un commit de `main` dont la CI est verte. Si ce commit n'a pas de CI (documentation seule), il faut
+  que celle du dernier commit de `main` qui en a une soit verte.
+- **Documentation seule** (`docs/` sauf les manuels et la feuille de route, `README*.md`) : pas de CI (filtre `paths` de
+  `ci.yml`) et pas de pull request ; ces changements partent avec la version suivante (accord du 2026-12-26).
 - **Accord permanent (2026-11-27)** : la session principale commite librement les docs de rétro (skill
   `retro` de mattpocock : mesures écrites, `docs/skills-mattpocock.md`, `docs/reprise.md`) ; le push suit la règle des lots.
 - **Numéro de version vérifié à CHAQUE fusion d'une version dans `main`** : la version du workspace

@@ -1,16 +1,35 @@
 name: CI
 
+# Documentation-only changes do not run the CI. Order matters: the last matching pattern wins. The manuals are embedded
+# in the application (`include_str!`) and the roadmap is read by check-version-vs-roadmap.sh, so they still trigger it.
+# Keep both `paths` lists identical.
 on:
   push:
     # wip-* : version branches get the CI before they are merged into main.
     branches: [main, "wip-*"]
+    paths:
+      - "**"
+      - "!docs/**"
+      - "docs/manuel.md"
+      - "docs/manuel.en.md"
+      - "docs/roadmap.md"
+      - "!README.md"
+      - "!README.en.md"
   pull_request:
+    paths:
+      - "**"
+      - "!docs/**"
+      - "docs/manuel.md"
+      - "docs/manuel.en.md"
+      - "docs/roadmap.md"
+      - "!README.md"
+      - "!README.en.md"
 
 permissions:
   contents: read
 
 # One group per branch (or PR): a new push to a wip-* branch cancels its previous run; runs on main are never
-# cancelled, since a tag is only placed on a main commit whose CI concluded.
+# cancelled, since a tag is only placed on a main commit whose CI concluded (or a documentation-only descendant).
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

@@ -2,6 +2,49 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.4.0-rc.1] - 2026-12-26
+
+Machines à CD ajoutées (#25) : les systèmes non testés peuvent être des machines à CD. La base de la bibliothèque reste
+au schéma v8 (aucune migration).
+
+### Ajouté
+
+- **Machines à CD** : « Ajouter un système non testé » propose les machines à CD dont le core tourne en rendu logiciel
+  (PC Engine CD, Amiga CD32, Neo Geo CD…), au format `.cue`, `.chd` ou `.iso`, y compris dans un `.zip` ou un `.7z`.
+- **Reconnaissance** par la base Redump, cherchée dès l'ajout : contenu de la piste de données d'un `.cue`, sinon le
+  nom.
+- **Plusieurs disques** : une seule vignette et des sauvegardes communes ; changement par le menu en jeu, ou choix du
+  disque au lancement si le core ne sait pas changer.
+- **BIOS absent** : avertissement avant le lancement, avec « Lancer quand même » et « Ne plus avertir ».
+- **Amiga CD32 et CDTV** : le modèle est imposé au lancement, sauf réglage fait pour le jeu.
+- **Export et import** d'une machine ajoutée (définition, touches, options des cores).
+
+### Modifié
+
+- Les machines déjà prises en charge ne sont plus proposées à l'ajout (liste, fiche et recherche).
+- Une définition de machine à CD a un format à part : une 8.3 la signale en erreur et laisse le fichier intact.
+
+### Limites connues
+
+- **Export et import jamais essayés en vrai** : couverts par les tests automatiques seulement.
+- **Saturn, PC-FX, CD-i et CDTV non essayés.**
+- Une machine dont un seul système prend à la fois cartouches et CD reste à cartouches : ses CD sont ignorés.
+- Un `.chd`, le plus souvent un `.iso`, et une piste de plus de 512 Mio ne sont reconnus que par leur nom.
+- BIOS : un seul des fichiers présent suffit à ne pas avertir. Avec un seul des deux Kickstart du CD32, le jeu peut
+  rester sur un écran noir ; avec le seul BIOS japonais d'une Saturn et un jeu européen, pas d'avertissement non plus.
+- Plusieurs CD, chacun dans son archive : des jeux séparés, sans sauvegarde commune. Un `.m3u` qui ne liste que des
+  archives n'apparaît pas dans la bibliothèque, et ces archives non plus.
+- Disque 2 joué seul, puis disque 1 ajouté : le jeu repart avec une nouvelle sauvegarde, l'ancienne reste sur le disque
+  dur. Un état fait sur un disque se charge aussi avec un autre.
+- Export : un dossier écrit de façon incomplète dans une option (`Users/nom/x`) n'est pas reconnu et peut y figurer. Une
+  coupure pendant l'export peut laisser un fichier vide, refusé à l'import.
+- Quelques cores 3D ne disent pas dans leur fiche qu'ils demandent le rendu matériel (`play`, PlayStation 2) : ils
+  peuvent s'ajouter, puis sont refusés plus tard.
+- Un CD d'un format non accepté dans une archive est signalé sans le conseil de le convertir en `.chd`.
+- `--core`, en ligne de commande, ignore les machines à CD ajoutées.
+- Un système ajouté qui reprend à la main l'identifiant d'un système officiel, avec un dossier parent de `roms` du même
+  nom, n'est pas protégé comme les autres.
+
 ## [8.3.0] - 2026-12-26
 
 Confort au quotidien (#24) : jaquettes (#29) et écrans (#30). Reprend la 8.3.0-rc.1 du même jour, sans changement de

@@ -403,3 +403,420 @@ fn the_database_search_imports_only_what_it_found_and_asks_three_times_at_most()
             .is_some()
     );
 }
+
+/// A libretro-database that only has the Redump DAT of the PC Engine CD: one disc, a data track of four sectors
+/// filled with 7.
+const PCECD: &str = "NEC - PC Engine CD - TurboGrafx-CD";
+const PCECD_DAT: &str = "clrmamepro (\n\tname \"PC Engine CD\"\n)\n\ngame (\n\tname \"Zz Real Name (Japan)\"\n\
+     \trom ( name \"Zz Real Name (Japan).bin\" size 9408 crc 389c2d3c )\n)\n";
+
+/// A renamed disc: only its content tells what it is.
+fn renamed_disc(root: &Root) {
+    game(root, "pcenginecd", "renamed.bin", &[7; 9408]);
+    game(
+        root,
+        "pcenginecd",
+        "renamed.cue",
+        b"FILE \"renamed.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n",
+    );
+}
+
+fn disc_draft() -> CustomSystemDraft {
+    let mut disc = draft("pcenginecd", Some(PCECD), &["cue", "chd"]);
+    disc.dats = Vec::new();
+    disc
+}
+
+/// Adds `drafts` as the cores screen does, against `server`, and draws until the library lists `expected`: the
+/// publication, the search, the import and the scans are those the application starts by itself.
+fn add_and_settle(
+    root: &Root,
+    server: &str,
+    drafts: Vec<CustomSystemDraft>,
+    expected: &[&str],
+) -> LibraryHarness {
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(root);
+    h.set_dat_source(server);
+    h.add_systems(drafts);
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        h.wait_dat_work(WAIT);
+        if h.games() == expected || std::time::Instant::now() > deadline {
+            assert_eq!(h.games(), expected);
+            return h;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn answering(
+    rt: &tokio::runtime::Runtime,
+    response: wiremock::ResponseTemplate,
+) -> wiremock::MockServer {
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(response)
+            .mount(&server),
+    );
+    server
+}
+
+fn asked(rt: &tokio::runtime::Runtime, server: &wiremock::MockServer) -> Vec<String> {
+    rt.block_on(server.received_requests())
+        .unwrap()
+        .iter()
+        .map(|r| r.url.path().to_owned())
+        .collect()
+}
+
+#[test]
+fn adding_a_cd_machine_finds_its_database_with_one_request_and_recognizes_the_disc() {
+    let _guard = lock();
+    let root = root();
+    renamed_disc(&root);
+    let rt = mock_runtime();
+    let server = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200).set_body_string(PCECD_DAT),
+    );
+    add_and_settle(
+        &root,
+        &format!("{}/", server.uri()),
+        vec![disc_draft()],
+        &["Zz Real Name (Japan)"],
+    );
+    assert_eq!(
+        asked(&rt, &server),
+        ["/metadat/redump/NEC%20-%20PC%20Engine%20CD%20-%20TurboGrafx-CD.dat"]
+    );
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert_eq!(
+        catalog.system("pcenginecd").unwrap().dats,
+        [DatSource::Redump]
+    );
+}
+
+#[test]
+fn a_database_that_is_not_there_leaves_a_line_and_the_machine_without_one() {
+    let _guard = lock();
+    let root = root();
+    renamed_disc(&root);
+    let rt = mock_runtime();
+    let server = answering(&rt, wiremock::ResponseTemplate::new(404));
+    add_and_settle(
+        &root,
+        &format!("{}/", server.uri()),
+        vec![disc_draft()],
+        &["renamed"],
+    );
+    assert_eq!(asked(&rt, &server).len(), 1);
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert!(catalog.system("pcenginecd").unwrap().dats.is_empty());
+}
+
+#[test]
+fn offline_or_absent_the_status_line_says_so_and_names_the_settings() {
+    let _guard = lock();
+    let rt = mock_runtime();
+    let server = answering(&rt, wiremock::ResponseTemplate::new(404));
+    // Nothing listens on the discard port.
+    for (address, said) in [
+        (format!("{}/", server.uri()), "Aucune base d'identification"),
+        ("http://127.0.0.1:9/".to_owned(), "n'a pas pu être cherchée"),
+    ] {
+        let root = root();
+        emu_ui::publish_catalog(&root.dirs);
+        let mut h = harness(&root);
+        h.set_dat_source(&address);
+        h.add_systems(vec![disc_draft()]);
+        h.wait_publication(WAIT);
+        h.wait_dat_work(Duration::from_secs(60));
+        let status = h.status().unwrap();
+        assert!(status.contains(said), "{status}");
+        assert!(
+            status.contains("Réglages > Systèmes non testés"),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn adding_a_cartridge_machine_asks_for_no_database() {
+    let _guard = lock();
+    let root = root();
+    let rt = mock_runtime();
+    let server = answering(&rt, wiremock::ResponseTemplate::new(404));
+    let mut cartridge = draft("zzfic", Some("Zz - Fictional"), &["fic"]);
+    cartridge.dats = Vec::new();
+    add_and_settle(&root, &format!("{}/", server.uri()), vec![cartridge], &[]);
+    assert!(asked(&rt, &server).is_empty());
+}
+
+#[test]
+fn the_search_of_the_settings_asks_redump_alone_for_a_cd_machine() {
+    let _guard = lock();
+    let root = root();
+    write_custom(
+        &root.dirs.custom_systems,
+        &disc_draft(),
+        &Catalog::official(),
+    )
+    .unwrap();
+    emu_ui::publish_catalog(&root.dirs);
+    let rt = mock_runtime();
+    let server = answering(&rt, wiremock::ResponseTemplate::new(404));
+    let mut h = harness(&root);
+    h.set_dat_source(&format!("{}/", server.uri()));
+    h.search_database("pcenginecd");
+    h.wait_dat_work(WAIT);
+    assert_eq!(
+        asked(&rt, &server),
+        ["/metadat/redump/NEC%20-%20PC%20Engine%20CD%20-%20TurboGrafx-CD.dat"]
+    );
+}
+
+/// A second CD machine.
+fn other_disc_draft() -> CustomSystemDraft {
+    let mut disc = draft("cd32", Some("Commodore - CD32"), &["cue", "chd"]);
+    disc.dats = Vec::new();
+    disc
+}
+
+fn dats(root: &Root, id: &str) -> Vec<DatSource> {
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    catalog.system(id).unwrap().dats.clone()
+}
+
+/// Draws until the server was asked `count` files.
+fn wait_asked(
+    h: &mut LibraryHarness,
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    count: usize,
+) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while asked(rt, server).len() < count {
+        assert!(std::time::Instant::now() < deadline, "never asked");
+        h.frame();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_cd_machine_added_during_the_search_of_another_one_does_not_stop_it() {
+    let _guard = lock();
+    // The second one comes before the answer to the first one, or after it but before it was read.
+    for answered in [false, true] {
+        let root = root();
+        let rt = mock_runtime();
+        let server = answering(
+            &rt,
+            wiremock::ResponseTemplate::new(200)
+                .set_body_string(PCECD_DAT)
+                .set_delay(Duration::from_millis(400)),
+        );
+        emu_ui::publish_catalog(&root.dirs);
+        let mut h = harness(&root);
+        h.set_dat_source(&format!("{}/", server.uri()));
+        h.add_systems(vec![disc_draft()]);
+        wait_asked(&mut h, &rt, &server, 1);
+        if answered {
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        h.add_systems(vec![other_disc_draft()]);
+        h.wait_dat_work(WAIT);
+        assert_eq!(asked(&rt, &server).len(), 2);
+        assert_eq!(dats(&root, "pcenginecd"), [DatSource::Redump], "{answered}");
+        assert_eq!(dats(&root, "cd32"), [DatSource::Redump], "{answered}");
+        // Imported, not only written in the definitions.
+        let (db, _) = Library::open(&root.dirs.library_db).unwrap();
+        for id in ["pcenginecd", "cd32"] {
+            let info = db.dat_info_for(id, DatSource::Redump).unwrap();
+            assert!(info.is_some(), "{id} {answered}");
+        }
+    }
+}
+
+#[test]
+fn the_line_left_at_the_end_names_every_machine_without_a_database() {
+    let _guard = lock();
+    let root = root();
+    let rt = mock_runtime();
+    // CD32 is there; the two others are not.
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::path(
+            "/metadat/redump/Commodore%20-%20CD32.dat",
+        ))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(PCECD_DAT))
+        .mount(&server),
+    );
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(&root);
+    h.set_dat_source(&format!("{}/", server.uri()));
+    let mut third = draft("cdtv", Some("Commodore - CDTV"), &["cue", "chd"]);
+    third.dats = Vec::new();
+    h.add_systems(vec![disc_draft(), other_disc_draft()]);
+    wait_asked(&mut h, &rt, &server, 2);
+    h.add_systems(vec![third]);
+    h.wait_dat_work(WAIT);
+    // The scan after the import has its own line: the last word is for the machines.
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let status = h.status().unwrap_or_default();
+        if status.contains("« System pcenginecd »") && status.contains("« System cdtv »") {
+            assert!(!status.contains("System cd32"), "{status}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{status}");
+        h.frame();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(dats(&root, "cd32"), [DatSource::Redump]);
+}
+
+#[test]
+fn an_answer_that_holds_no_game_is_not_a_database() {
+    let _guard = lock();
+    let rt = mock_runtime();
+    for body in [
+        "<html>Sign in to the network</html>",
+        "clrmamepro (\n\tname \"PC Engine CD\"\n)\n",
+    ] {
+        let root = root();
+        let server = answering(
+            &rt,
+            wiremock::ResponseTemplate::new(200).set_body_string(body),
+        );
+        emu_ui::publish_catalog(&root.dirs);
+        let mut h = harness(&root);
+        h.set_dat_source(&format!("{}/", server.uri()));
+        h.add_systems(vec![disc_draft()]);
+        h.wait_dat_work(WAIT);
+        let status = h.status().unwrap();
+        assert!(status.contains("n'a pas pu être cherchée"), "{status}");
+        assert!(dats(&root, "pcenginecd").is_empty(), "{body}");
+        // Nothing is left for a later import.
+        let saved = std::fs::read_dir(&root.dirs.database)
+            .map_or(0, |d| d.flatten().filter(|e| e.path().is_file()).count());
+        assert_eq!(saved, 0, "{body}");
+    }
+}
+
+#[test]
+fn an_answer_that_holds_no_game_is_explained_in_both_languages() {
+    let _guard = lock();
+    let rt = mock_runtime();
+    let server = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200).set_body_string("<html>Sign in</html>"),
+    );
+    for (lang, said) in [
+        (
+            emu_ui::Lang::Fr,
+            "n'a pas pu être cherchée : la réponse reçue n'est pas un DAT avec des jeux. Réessayez",
+        ),
+        (
+            emu_ui::Lang::En,
+            "could not be searched for: the answer is not a DAT with games. Try again",
+        ),
+    ] {
+        let root = root();
+        emu_ui::publish_catalog(&root.dirs);
+        let mut config = Config::default();
+        config.ui.language = Some(lang);
+        let mut h = LibraryHarness::open(root.dirs.clone(), config);
+        h.set_dat_source(&format!("{}/", server.uri()));
+        h.add_systems(vec![disc_draft()]);
+        h.wait_dat_work(WAIT);
+        let status = h.status().unwrap();
+        assert!(status.contains(said), "{status}");
+    }
+}
+
+#[test]
+fn the_database_of_a_name_changed_during_the_search_is_not_taken() {
+    let _guard = lock();
+    let root = root();
+    let rt = mock_runtime();
+    let server = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200)
+            .set_body_string(PCECD_DAT)
+            .set_delay(Duration::from_millis(400)),
+    );
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(&root);
+    h.set_dat_source(&format!("{}/", server.uri()));
+    let mut mine = draft("zzdisc", Some("Zz - Old Name"), &["cue", "chd"]);
+    mine.dats = Vec::new();
+    h.add_systems(vec![mine.clone()]);
+    wait_asked(&mut h, &rt, &server, 1);
+    mine.database = Some("Zz - New Name".into());
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    write_custom(&root.dirs.custom_systems, &mine, &catalog).unwrap();
+    h.wait_dat_work(WAIT);
+    assert!(dats(&root, "zzdisc").is_empty());
+    let status = h.status().unwrap();
+    assert!(status.contains("« System zzdisc »"), "{status}");
+    assert!(status.contains("changé"), "{status}");
+}
+
+#[test]
+fn an_answer_without_any_game_leaves_the_database_already_there() {
+    let _guard = lock();
+    let root = root();
+    let rt = mock_runtime();
+    let good = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200).set_body_string(PCECD_DAT),
+    );
+    let mut h = add_and_settle(&root, &format!("{}/", good.uri()), vec![disc_draft()], &[]);
+    let files = |dir: &std::path::Path| {
+        let mut found = Vec::new();
+        let mut folders = vec![dir.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for path in std::fs::read_dir(folder)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+            {
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    found.push((path, text));
+                }
+            }
+        }
+        found
+    };
+    let before = files(&root.dirs.database);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].1, PCECD_DAT);
+    let bad = answering(
+        &rt,
+        wiremock::ResponseTemplate::new(200).set_body_string("<html>Sign in</html>"),
+    );
+    h.set_dat_source(&format!("{}/", bad.uri()));
+    h.search_database("pcenginecd");
+    h.wait_dat_work(WAIT);
+    assert_eq!(asked(&rt, &bad).len(), 1);
+    assert_eq!(files(&root.dirs.database), before);
+}
+
+#[test]
+fn a_search_that_stops_without_a_result_says_so() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(&root);
+    h.start_dying_search("System pcenginecd");
+    h.wait_dat_work(WAIT);
+    let status = h.status().unwrap_or_default();
+    assert!(
+        status.contains("« System pcenginecd » n'a pas pu être cherchée"),
+        "{status}"
+    );
+}

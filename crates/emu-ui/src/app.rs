@@ -35,12 +35,12 @@ use crate::config_computer::KeyboardModeChoice;
 use crate::cores_ui::text::labeled;
 use crate::egui_layer::EguiLayer;
 use crate::game_identity::{StateLoad, state_load_plan};
-use crate::game_options::{GameOptions, LoadedGameOptions, effective_core_options_with};
+use crate::game_options::{GameOptions, LoadedGameOptions};
 use crate::gamepad::{GamepadNotice, GamepadSettings, NavKey, PadBackend, PadMap, UnrecognizedPad};
 use crate::hotkeys::{HotkeyAction, SpeedState, core_fast_forward_ratio, step_slot};
 use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
 use crate::lang::{self, Lang, Message, Tr};
-use crate::launch_firmware::{GameFacts, firmware_setup_for};
+use crate::launch_firmware::{GameFacts, LaunchVariables, is_added_disc_machine, launch_variables};
 use crate::launch_prepare::{
     ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, resolve_launch,
 };
@@ -365,9 +365,11 @@ pub(crate) struct App {
     game_options_path: PathBuf,
     game_options_dirty: bool,
     /// Core option changes go to this game's options.
-    game_scope: bool,
+    pub(crate) game_scope: bool,
     /// Global overrides + frontend defaults: what a game override is compared with.
     frontend_options: Vec<(String, String)>,
+    /// Options of this machine above the global overrides ([`crate::launch_firmware::imposed_options`]).
+    pub(crate) imposed_options: Vec<(String, String)>,
     disks_view: Option<DisksView>,
     working_copy: bool,
     /// The files the game was launched with (disk menu: « ajouter une image du même dossier »).
@@ -455,6 +457,18 @@ fn initial_scale(base_height: u32, aspect: f32, wanted: u32) -> u32 {
         scale += 1;
     }
     scale
+}
+
+/// Whether the game opens a computer session (keyboard, mouse, virtual keyboard): asked for, or played by the core
+/// of a computer.
+fn opens_computer_session(
+    asked: bool,
+    core_id: &str,
+    system: Option<&emu_library::SystemInfo>,
+) -> bool {
+    // A CD32 shares its core with the Amiga, but it is a console.
+    let disc_machine = system.is_some_and(is_added_disc_machine);
+    !disc_machine && (asked || is_computer_profile(core_id))
 }
 
 /// What the launch witness records: core, system, the game's file name (never a full path), and whether the pair
@@ -604,7 +618,21 @@ impl App {
         let typed_id = CoreId::new(&core_id);
         let (prepared, resolved) = match prepared {
             Some(game) => (Some(game.launch), game.resolved),
-            None => (None, resolve_launch(&ContentInput::from(&options))?),
+            None => {
+                let naming = crate::content::spec_naming_the_game(
+                    options.game_system.as_deref(),
+                    options.spec.as_ref(),
+                    &options.content,
+                );
+                let mut resolved = resolve_launch(&ContentInput {
+                    spec: naming.as_ref().or(options.spec.as_ref()),
+                    ..ContentInput::from(&options)
+                })?;
+                if let (Some(_), Some(discs)) = (naming, &options.spec) {
+                    resolved.spec = discs.clone();
+                }
+                (None, resolved)
+            }
         };
         let ResolvedLaunch {
             spec,
@@ -640,13 +668,13 @@ impl App {
             .as_ref()
             .map(|id| prefs.frontend_options(id))
             .unwrap_or_default();
-        let global_options = options
-            .config
-            .core_options
-            .get(&core_id)
-            .cloned()
-            .unwrap_or_default();
-        let firmware = firmware_setup_for(
+        let LaunchVariables {
+            table_system,
+            system: system_info,
+            firmware,
+            imposed: imposed_options,
+            options: core_variables,
+        } = launch_variables(
             &core_id,
             options.content.first(),
             facts,
@@ -656,13 +684,6 @@ impl App {
             &mut game_options.options,
         );
         let game_options_dirty = firmware.acknowledged_now;
-        let core_variables = effective_core_options_with(
-            &[],
-            &frontend_options,
-            &firmware.computed,
-            &global_options,
-            &game_options.options.core_options,
-        );
         let core_variables_for_legend = core_variables.clone();
         let identity_banners =
             identity_banners(&identity, &core_id, options_inherited, resolution_failed);
@@ -691,12 +712,6 @@ impl App {
         if options.pad_device.is_some() && launch_pad.is_none() {
             tracing::warn!("--pad-device has no effect: {core_id} declares no controller type");
         }
-        let table_system = typed_id.as_ref().and_then(|id| {
-            crate::launch_firmware::firmware_system_for(&prefs, id, game_database.as_deref())
-        });
-        let system_info = table_system
-            .as_deref()
-            .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
         // The witness of the launch (ADR 0025 §5) exists from here to the clean end of the game: a crash in
         // `retro_load_game` or later leaves it behind, and the next start reports it. Never blocks a launch.
         let launch_marker = crate::crash_guard::begin_launch(
@@ -827,7 +842,7 @@ impl App {
         let mut overlay = Overlay::default();
         let system_input = system_info.map_or(InputDefault::Keyboard, |s| s.default_input);
         let disc = system_info.is_some_and(|s| s.disc);
-        let computer = (options.computer || is_computer_profile(&core_id)).then(|| {
+        let computer = opens_computer_session(options.computer, &core_id, system_info).then(|| {
             let input = &game_options.options.input;
             let mode = initial_keyboard_mode(
                 input.keyboard_mode,
@@ -1028,6 +1043,7 @@ impl App {
             game_options_dirty,
             game_scope: false,
             frontend_options,
+            imposed_options,
             disks_view: None,
             working_copy,
             content_files,
@@ -2027,14 +2043,21 @@ impl App {
         }
     }
 
-    /// Value an option has without this game's override: global setting, else frontend default, else core default.
+    /// Value an option has without this game's override: imposed, else global setting, else frontend default, else core
+    /// default.
     fn value_without_game(&self, key: &str) -> Option<String> {
-        self.options
-            .config
-            .core_options
-            .get(&self.core_id)
-            .and_then(|m| m.get(key))
-            .cloned()
+        self.imposed_options
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .or_else(|| {
+                self.options
+                    .config
+                    .core_options
+                    .get(&self.core_id)
+                    .and_then(|m| m.get(key))
+                    .cloned()
+            })
             .or_else(|| {
                 self.frontend_options
                     .iter()
@@ -2049,7 +2072,33 @@ impl App {
             })
     }
 
-    fn set_option(&mut self, key: &str, value: &str) {
+    /// « Réglages par défaut » for this game: no value of its own any more.
+    pub(crate) fn default_game_options(&mut self) {
+        let keys: Vec<String> = self
+            .game_options
+            .options
+            .core_options
+            .keys()
+            .cloned()
+            .collect();
+        for k in keys {
+            if let Some(v) = self.value_without_game(&k) {
+                self.set_option(&k, &v);
+            }
+        }
+        self.game_options.options.core_options.clear();
+        self.game_options_dirty = true;
+        self.refresh_options();
+    }
+
+    /// The options of this game, as they will be saved.
+    // For the tests with the mock core, which only builds on Unix.
+    #[cfg(all(test, unix))]
+    pub(crate) fn own_options(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.game_options.options.core_options
+    }
+
+    pub(crate) fn set_option(&mut self, key: &str, value: &str) {
         if let Err(e) = self.emulator.set_option(key, value) {
             let shown = self.for_user(&Message::new(|l| text::option_failed(l, &e)));
             self.overlay.osd.error(shown, Instant::now());
@@ -2130,23 +2179,7 @@ impl App {
                     self.set_option(&key, &value);
                     self.refresh_options();
                 }
-                UiAction::DefaultOptions if self.game_scope => {
-                    let keys: Vec<String> = self
-                        .game_options
-                        .options
-                        .core_options
-                        .keys()
-                        .cloned()
-                        .collect();
-                    for k in keys {
-                        if let Some(v) = self.value_without_game(&k) {
-                            self.set_option(&k, &v);
-                        }
-                    }
-                    self.game_options.options.core_options.clear();
-                    self.game_options_dirty = true;
-                    self.refresh_options();
-                }
+                UiAction::DefaultOptions if self.game_scope => self.default_game_options(),
                 UiAction::DefaultOptions => {
                     let changes: Vec<(String, String)> = self
                         .core_options
@@ -3095,6 +3128,36 @@ fn cache_advice(given: &mut bool, total: Option<u64>, limit: u64) -> Option<Mess
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_custom_disc_machine_never_opens_a_computer_session() {
+        use emu_library::{SystemInfo, SystemOrigin};
+        let system = |disc, origin| {
+            let mut s = SystemInfo::synthetic("cd32", "Amiga CD32", "cue", origin);
+            s.disc = disc;
+            s
+        };
+        let cd32 = system(true, SystemOrigin::Custom);
+        for core in ["puae", "puae2021"] {
+            assert!(!opens_computer_session(false, core, Some(&cd32)), "{core}");
+            assert!(!opens_computer_session(true, core, Some(&cd32)), "{core}");
+        }
+        // The floppies of the Amiga, a custom cartridge machine and a core without system stay as they were.
+        let floppies = system(false, SystemOrigin::Official);
+        let cartridges = system(false, SystemOrigin::Custom);
+        for s in [Some(&floppies), Some(&cartridges), None] {
+            assert!(opens_computer_session(false, "puae", s));
+            assert!(!opens_computer_session(false, "genesis_plus_gx", s));
+            assert!(opens_computer_session(true, "genesis_plus_gx", s));
+        }
+        // An official CD system keeps its rule.
+        let official = system(true, SystemOrigin::Official);
+        assert!(opens_computer_session(
+            true,
+            "genesis_plus_gx",
+            Some(&official)
+        ));
+    }
 
     #[test]
     fn a_cache_too_small_is_said_once() {

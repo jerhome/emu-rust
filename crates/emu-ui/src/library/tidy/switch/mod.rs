@@ -9,7 +9,7 @@ use emu_assets::cores::CorePreferences;
 use emu_library::{
     Catalog, KeysChoice, Library, LibraryError, PendingSwitch, ScanProgress, SwitchChoices,
     SwitchDirection, SwitchKind, SwitchMove, SwitchProposal, SystemInfo, TidyOptions, TidyPlan,
-    open_switch,
+    open_switch, parse_bounded_toml,
 };
 
 use super::exec::{self, LastTidy};
@@ -167,7 +167,7 @@ pub(crate) fn definition_cores(
                     .read_to_string(&mut raw)
             })
             .is_ok();
-        let Some(table) = read.then(|| raw.parse::<toml::Table>().ok()).flatten() else {
+        let Some(table) = read.then(|| parse_bounded_toml(&raw).ok()).flatten() else {
             continue;
         };
         let cores = table

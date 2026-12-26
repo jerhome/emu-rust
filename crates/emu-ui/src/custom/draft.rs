@@ -4,24 +4,20 @@
 use std::collections::BTreeMap;
 
 use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
-use emu_library::{
-    Catalog, CustomSystemDraft, DefinitionOrigin, MachineTier, cartridge_extensions, known_tier,
-    normalize_name, proposed_id,
-};
+use emu_library::{Catalog, CustomSystemDraft, DefinitionOrigin, normalize_name, proposed_id};
 use emu_runtime::DryRunReport;
 
-use super::{Addability, addability_with};
+use super::Addability;
+use super::addability::{Support, machine_extensions, support, verdict, with_prefs};
 
 /// What can be done with one machine (one `database` name) of a core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MachineState {
     Available,
-    /// An official system already has this machine: not offered.
-    AlreadySupported,
     /// A definition already exists.
     AlreadyAdded,
-    /// A disc machine: « prévu en 8.4 ».
-    DiscPlanned,
+    /// The core reads none of the CD formats emu-rust reads.
+    NoDiscFormat,
     /// An arcade machine: « prévu en 8.5 ».
     ArcadePlanned,
 }
@@ -44,7 +40,7 @@ pub(crate) struct AddRow {
     pub license: Option<String>,
 }
 
-/// The machines of `info`, in the order of the `.info`.
+/// The machines of `info` that no official system plays, in the order of the `.info`.
 fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
     if info.databases.is_empty() {
         let raw = info.system_name.as_deref().unwrap_or(&info.display_name);
@@ -73,16 +69,16 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
     };
     info.databases
         .iter()
+        // A machine an official system plays is not offered at all.
+        .filter(|database| !has_database(database, false))
         .map(|database| {
-            let state = if has_database(database, false) {
-                MachineState::AlreadySupported
-            } else if has_database(database, true) {
+            let state = if has_database(database, true) {
                 MachineState::AlreadyAdded
             } else {
-                match known_tier(database) {
-                    Some(MachineTier::Disc) => MachineState::DiscPlanned,
-                    Some(MachineTier::Arcade) => MachineState::ArcadePlanned,
-                    _ => MachineState::Available,
+                match support(&info.extensions, Some(database)) {
+                    Support::Cartridge | Support::Disc => MachineState::Available,
+                    Support::Arcade => MachineState::ArcadePlanned,
+                    Support::NoDiscFormat | Support::NotProposed => MachineState::NoDiscFormat,
                 }
             };
             Machine {
@@ -102,8 +98,8 @@ fn is_emulator(info: &CoreInfo) -> bool {
 
 /// The rows of the « add » view. `downloadable` tells whether the buildbot offers the core on this platform (or it
 /// is installed). Default view: emulators that are not experimental; `show_all`: every core that `addability`
-/// accepts, and for a non-emulator nothing greyed. A core whose machines are all already supported is left out.
-/// `search` matches the core, the system name and the machines, ignoring case.
+/// accepts, and for a non-emulator nothing greyed. A core with no machine left to show is left out.
+/// `search` matches the core, the shown machines and, when none is hidden, the system name, ignoring case.
 pub(crate) fn add_rows(
     infos: &BTreeMap<CoreId, CoreInfo>,
     downloadable: &dyn Fn(&CoreId) -> bool,
@@ -117,7 +113,14 @@ pub(crate) fn add_rows(
         .values()
         .filter(|info| downloadable(&info.id))
         .filter_map(|info| {
-            let verdict = addability_with(info, prefs);
+            let machines = machines_of(info, catalog);
+            if machines.is_empty() {
+                return None;
+            }
+            // Only the machines on the row count: a supported one must not make the core look addable.
+            let databases: Vec<Option<&str>> =
+                machines.iter().map(|m| m.database.as_deref()).collect();
+            let verdict = with_prefs(verdict(info, &databases), info, prefs);
             if verdict == Addability::NotProposed {
                 return None;
             }
@@ -129,19 +132,12 @@ pub(crate) fn add_rows(
             if !wanted {
                 return None;
             }
-            let machines = machines_of(info, catalog);
-            if machines
-                .iter()
-                .all(|m| m.state == MachineState::AlreadySupported)
-            {
-                return None;
-            }
             let matches = needle.is_empty() || {
-                let mut texts = vec![
-                    info.display_name.as_str(),
-                    info.id.as_str(),
-                    info.system_name.as_deref().unwrap_or_default(),
-                ];
+                let mut texts = vec![info.display_name.as_str(), info.id.as_str()];
+                // The system name may name a hidden machine: searched only when none is.
+                if machines.len() >= info.databases.len() {
+                    texts.extend(info.system_name.as_deref());
+                }
                 texts.extend(machines.iter().map(|m| m.name.as_str()));
                 texts.iter().any(|t| t.to_lowercase().contains(&needle))
             };
@@ -163,17 +159,23 @@ pub(crate) fn add_rows(
     rows
 }
 
-/// Extensions of a new definition: the probe's list when the core gave one (it replaces the `.info`, ADR 0025
-/// §4), else the `.info`'s; containers, playlists and disc formats removed.
-fn extensions_for(info: &CoreInfo, report: Option<&DryRunReport>) -> Vec<String> {
-    let raw: &[String] = match report {
+/// What the core reads: the probe's list when it gave one (it replaces the `.info`, ADR 0025 §4), else the
+/// `.info`'s.
+fn read_extensions<'a>(info: &'a CoreInfo, report: Option<&'a DryRunReport>) -> &'a [String] {
+    match report {
         Some(r) if !r.extensions.is_empty() => &r.extensions,
         _ => &info.extensions,
-    };
-    cartridge_extensions(raw)
+    }
 }
 
-/// One definition per chosen machine; the ids come from `proposed_id` against the systems of `catalog` and the
+/// The definitions of the chosen machines, and the names of those the core leaves without any extension.
+#[derive(Debug, Default)]
+pub(crate) struct Drafted {
+    pub drafts: Vec<CustomSystemDraft>,
+    pub left_out: Vec<String>,
+}
+
+/// One definition per chosen machine, with the extensions of its kind (cartridges or CDs); the ids come from `proposed_id` against the systems of `catalog` and the
 /// ids of the same batch. `now_unix` and `created_by` fill the origin.
 pub(crate) fn drafts_for(
     info: &CoreInfo,
@@ -182,19 +184,24 @@ pub(crate) fn drafts_for(
     catalog: &Catalog,
     now_unix: u64,
     created_by: &str,
-) -> Vec<CustomSystemDraft> {
-    let extensions = extensions_for(info, report);
+) -> Drafted {
+    let raw = read_extensions(info, report);
     let mut ids: Vec<String> = Vec::new();
-    let mut drafts = Vec::new();
+    let mut drafted = Drafted::default();
     for machine in chosen {
+        let extensions = machine_extensions(raw, machine.database.as_deref());
+        if extensions.is_empty() {
+            drafted.left_out.push(machine.name.clone());
+            continue;
+        }
         let taken = |id: &str| catalog.system(id).is_some() || ids.iter().any(|i| i == id);
         let id = proposed_id(machine.database.as_deref(), &machine.name, &taken);
         ids.push(id.clone());
-        drafts.push(CustomSystemDraft {
+        drafted.drafts.push(CustomSystemDraft {
             id,
             name: machine.name.clone(),
             database: machine.database.clone(),
-            extensions: extensions.clone(),
+            extensions,
             dats: Vec::new(),
             screenscraper: None,
             igdb: None,
@@ -208,7 +215,7 @@ pub(crate) fn drafts_for(
             },
         });
     }
-    drafts
+    drafted
 }
 
 #[cfg(test)]
@@ -236,6 +243,7 @@ mod tests {
             needs_fullpath: None,
             keyboard_focus: None,
             savestate: None,
+            disk_control: None,
         }
     }
 
@@ -286,6 +294,52 @@ mod tests {
     }
 
     #[test]
+    fn a_supported_machine_is_hidden_and_the_others_of_its_core_stay() {
+        let rows = rows_of(
+            vec![info(
+                "snes9x_like",
+                &["sfc"],
+                &[
+                    "Nintendo - Super Nintendo Entertainment System",
+                    "Nintendo - Sufami Turbo",
+                    "Nintendo - Satellaview",
+                ],
+            )],
+            false,
+            "",
+        );
+        let names: Vec<&str> = rows[0].machines.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Nintendo - Sufami Turbo", "Nintendo - Satellaview"]);
+    }
+
+    #[test]
+    fn search_ignores_a_hidden_machine_and_the_system_name_that_goes_with_it() {
+        let mut mixed = info(
+            "snes9x_like",
+            &["sfc"],
+            &[
+                "Nintendo - Super Nintendo Entertainment System",
+                "Nintendo - Sufami Turbo",
+            ],
+        );
+        mixed.display_name = "Nintendo - SNES (Snes9x)".to_owned();
+        mixed.system_name = Some("Super Nintendo Entertainment System".to_owned());
+        let mut whole = info("other_core", &["xyz"], &["Other - Thing"]);
+        whole.system_name = Some("Gadget Deluxe".to_owned());
+        let list = vec![mixed, whole];
+        let ids = |search: &str| -> Vec<String> {
+            rows_of(list.clone(), false, search)
+                .iter()
+                .map(|r| r.core.to_string())
+                .collect()
+        };
+        assert!(ids("Super Nintendo").is_empty());
+        assert_eq!(ids("sufami"), ["snes9x_like"]);
+        assert_eq!(ids("SNES"), ["snes9x_like"]);
+        assert_eq!(ids("gadget"), ["other_core"]);
+    }
+
+    #[test]
     fn experimental_cores_and_non_emulators_need_show_all() {
         let mut experimental = info("exp_core", &["xyz"], &[]);
         experimental.experimental = true;
@@ -309,8 +363,8 @@ mod tests {
             kind: HwApiKind::OpenGlCore,
             min_version: None,
         }]);
-        let disc = info("cd_core", &["cue", "chd"], &["Some - Fictional CD"]);
-        let mut engine = info("engine_core", &["cue"], &[]);
+        let disc = info("cd_core", &["ccd", "toc"], &["Some - Fictional CD"]);
+        let mut engine = info("engine_core", &["ccd"], &[]);
         engine.categories = vec!["Game".to_owned()];
         let rows = rows_of(vec![hardware, disc, engine], true, "");
         let verdicts: Vec<(String, Addability)> = rows
@@ -320,28 +374,97 @@ mod tests {
         assert_eq!(
             verdicts,
             [
-                ("cd_core".to_owned(), Addability::DiscOnly),
+                ("cd_core".to_owned(), Addability::NoDiscFormat),
                 ("hw_core".to_owned(), Addability::HardwareRender),
             ]
         );
     }
 
     #[test]
-    fn a_disc_machine_of_a_mixed_core_is_greyed_and_the_cartridge_one_is_not() {
+    fn a_cartridge_and_a_cd_machine_of_one_core_get_their_own_extensions() {
+        let core = info(
+            "pce_like",
+            &["pce", "cue", "ccd", "chd", "m3u"],
+            &[
+                "NEC - PC Engine - TurboGrafx 16",
+                "NEC - PC Engine CD - TurboGrafx-CD",
+            ],
+        );
+        let rows = rows_of(vec![core.clone()], false, "");
+        let states: Vec<MachineState> = rows[0].machines.iter().map(|m| m.state).collect();
+        assert_eq!(states, [MachineState::Available, MachineState::Available]);
+        let drafted = drafts_for(
+            &core,
+            &rows[0].machines,
+            None,
+            &Catalog::official(),
+            1_764_028_800,
+            "emu-rust 8.4.0",
+        );
+        let written: Vec<(&str, Vec<String>)> = drafted
+            .drafts
+            .iter()
+            .map(|d| (d.id.as_str(), d.extensions.clone()))
+            .collect();
+        assert_eq!(
+            written,
+            [
+                ("pcengine", vec!["pce".to_owned()]),
+                ("pcenginecd", vec!["cue".to_owned(), "chd".to_owned()]),
+            ]
+        );
+        assert!(drafted.left_out.is_empty());
+        // Ticked together, they make two definitions on the disk.
+        let tmp = tempfile::tempdir().unwrap();
+        for draft in &drafted.drafts {
+            let catalog = Catalog::load(tmp.path()).catalog;
+            emu_library::write_custom(tmp.path(), draft, &catalog).unwrap();
+        }
+        assert!(tmp.path().join("pcengine.toml").is_file());
+        assert!(tmp.path().join("pcenginecd.toml").is_file());
+    }
+
+    #[test]
+    fn an_arcade_machine_does_not_block_the_cd_machine_of_its_core() {
         let rows = rows_of(
             vec![info(
-                "mixed_core",
-                &["pce", "cue"],
-                &[
-                    "NEC - PC Engine - TurboGrafx 16",
-                    "NEC - PC Engine CD - TurboGrafx-CD",
-                ],
+                "cdi_like",
+                &["zip", "chd", "cue", "iso"],
+                &["MAME", "Philips - CD-i"],
             )],
             false,
             "",
         );
+        assert!(matches!(rows[0].verdict, Addability::Ok { .. }));
         let states: Vec<MachineState> = rows[0].machines.iter().map(|m| m.state).collect();
-        assert_eq!(states, [MachineState::Available, MachineState::DiscPlanned]);
+        assert_eq!(
+            states,
+            [MachineState::ArcadePlanned, MachineState::Available]
+        );
+    }
+
+    #[test]
+    fn a_machine_the_probed_core_leaves_without_extension_is_not_written() {
+        let core = info(
+            "pce_like",
+            &["pce", "cue"],
+            &[
+                "NEC - PC Engine - TurboGrafx 16",
+                "NEC - PC Engine CD - TurboGrafx-CD",
+            ],
+        );
+        let machines = machines_of(&core, &Catalog::official());
+        let drafted = drafts_for(
+            &core,
+            &machines,
+            Some(&report(&["cue"])),
+            &Catalog::official(),
+            1,
+            "t",
+        );
+        assert_eq!(drafted.drafts.len(), 1);
+        assert_eq!(drafted.drafts[0].id, "pcenginecd");
+        assert_eq!(drafted.left_out, ["NEC - PC Engine - TurboGrafx 16"]);
     }
 
     #[test]
@@ -381,7 +504,8 @@ mod tests {
             &Catalog::official(),
             1_764_028_800,
             "emu-rust 8.0.0",
-        );
+        )
+        .drafts;
         assert_eq!(drafts.len(), 2);
         assert_ne!(drafts[0].id, drafts[1].id);
         assert!(drafts.iter().all(|d| d.extensions == ["new"]));
@@ -397,7 +521,8 @@ mod tests {
     #[test]
     fn without_a_probe_the_info_extensions_are_used() {
         let core = info("fic_core", &["abc", "m3u"], &["Acme - Fictional Console"]);
-        assert_eq!(extensions_for(&core, None), ["abc"]);
-        assert_eq!(extensions_for(&core, Some(&report(&[]))), ["abc"]);
+        assert_eq!(read_extensions(&core, None), ["abc", "m3u"]);
+        assert_eq!(read_extensions(&core, Some(&report(&[]))), ["abc", "m3u"]);
+        assert_eq!(machine_extensions(&core.extensions, None), ["abc"]);
     }
 }

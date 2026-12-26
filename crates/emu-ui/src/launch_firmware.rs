@@ -15,7 +15,7 @@ use crate::computer::amiga::{
     KickstartPlan, amiga_media_kind, plan_kickstart, resolve_amiga_model,
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
-use crate::game_options::GameOptions;
+use crate::game_options::{GameOptions, effective_core_options_with};
 use crate::lang::Message;
 use crate::{Config, DataDirs, GameContent};
 
@@ -73,10 +73,21 @@ pub(crate) enum FirmwareDecision {
     },
 }
 
+/// Whether the libretro database `key` is only known from a machine with CDs added by the user. Such a machine is never
+/// guessed from a core or a file: only a game of the library is one of its games.
+fn is_added_disc_database(key: &str) -> bool {
+    emu_library::systems()
+        .iter()
+        .find(|s| s.core_key() == key)
+        .is_some_and(is_added_disc_machine)
+}
+
 /// The system whose `required_firmware` table applies to `core`: the first system listing the core that has
 /// one. Without a table, the first system listing the core (a `builtin_firmware` core does not need it).
 pub(crate) fn firmware_system(prefs: &CorePreferences, core: &CoreId) -> Option<String> {
-    let mut listed = prefs.systems().filter(|(_, cores)| cores.contains(core));
+    let mut listed = prefs
+        .systems()
+        .filter(|(s, cores)| cores.contains(core) && !is_added_disc_database(s));
     let all: Vec<&str> = listed.by_ref().map(|(s, _)| s).collect();
     all.iter()
         .find(|s| prefs.required_firmware(core, s).is_some())
@@ -102,6 +113,31 @@ pub(crate) fn firmware_system_for(
         Some(db) if listed(db) => Some(db.to_owned()),
         _ => firmware_system(prefs, core),
     }
+}
+
+/// A machine with CDs added by the user (a definition of format 2).
+pub(crate) fn is_added_disc_machine(system: &emu_library::SystemInfo) -> bool {
+    system.is_custom() && system.disc
+}
+
+/// Core options a custom disc machine needs whatever the settings of the core say; only those of the game win. Empty
+/// unless puae or puae2021 plays a custom CD32 or CDTV: a model set for the Amiga (A500) would start its CDs too.
+/// Never written anywhere.
+pub(crate) fn imposed_options(
+    core: &CoreId,
+    system: Option<&emu_library::SystemInfo>,
+) -> Vec<(String, String)> {
+    let model = system
+        .filter(|s| is_added_disc_machine(s) && matches!(core.as_str(), "puae" | "puae2021"))
+        .and_then(|s| match s.libretro_name() {
+            Some("Commodore - CD32") => Some("CD32"),
+            Some("Commodore - CDTV") => Some("CDTV"),
+            _ => None,
+        });
+    model
+        .map(|m| ("puae_model".to_owned(), m.to_owned()))
+        .into_iter()
+        .collect()
 }
 
 /// Upper bound of the zip entries examined.
@@ -165,9 +201,10 @@ pub(crate) fn content_database(
         .unwrap_or_default()
         .to_ascii_lowercase();
     let lists_core = |s: &emu_library::SystemInfo| {
-        prefs
-            .systems()
-            .any(|(db, cores)| db == s.core_key() && cores.contains(core))
+        !is_added_disc_machine(s)
+            && prefs
+                .systems()
+                .any(|(db, cores)| db == s.core_key() && cores.contains(core))
     };
     let candidates_of = |ext: &str| -> Vec<&emu_library::SystemInfo> {
         emu_library::systems_for_extension(ext)
@@ -201,6 +238,7 @@ pub(crate) fn content_database(
                 .systems()
                 .any(|(s, cores)| s == db && cores.contains(core))
                 && prefs.required_firmware(core, db).is_none()
+                && !is_added_disc_database(db)
         };
         // Mega Drive / 32X first (the cores that also play Mega CD), then the first plain system of the core.
         ["Sega - Mega Drive - Genesis", "Sega - 32X"]
@@ -510,6 +548,63 @@ pub(crate) fn firmware_setup_for(
     }
 }
 
+/// The core options of a launch and what they come from.
+pub(crate) struct LaunchVariables {
+    /// libretro database name of the system whose tables apply ([`firmware_system_for`]).
+    pub table_system: Option<String>,
+    /// That system, in the catalog.
+    pub system: Option<&'static emu_library::SystemInfo>,
+    pub firmware: FirmwareSetup,
+    /// [`imposed_options`]: what the game goes back to without a value of its own, whatever the settings of the core.
+    pub imposed: Vec<(String, String)>,
+    /// Every layer applied, sorted by key.
+    pub options: Vec<(String, String)>,
+}
+
+/// The core options `core_id` starts a game with, `game` being the options of that game (updated as by
+/// [`firmware_setup_for`], not saved). One computation for the launch (`App::build`) and for the dry run of a CD.
+pub(crate) fn launch_variables(
+    core_id: &str,
+    first_file: Option<&Path>,
+    facts: GameFacts<'_>,
+    dirs: &DataDirs,
+    config: &Config,
+    prefs: &CorePreferences,
+    game: &mut GameOptions,
+) -> LaunchVariables {
+    let firmware = firmware_setup_for(core_id, first_file, facts, dirs, config, prefs, game);
+    let core = CoreId::new(core_id);
+    let table_system = core
+        .as_ref()
+        .and_then(|id| firmware_system_for(prefs, id, facts.database));
+    let system = table_system
+        .as_deref()
+        .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
+    let imposed = core
+        .as_ref()
+        .map(|id| imposed_options(id, system))
+        .unwrap_or_default();
+    let none = BTreeMap::new();
+    let options = effective_core_options_with(
+        &[],
+        &core
+            .as_ref()
+            .map(|id| prefs.frontend_options(id))
+            .unwrap_or_default(),
+        &firmware.computed,
+        config.core_options.get(core_id).unwrap_or(&none),
+        &imposed,
+        &game.core_options,
+    );
+    LaunchVariables {
+        table_system,
+        system,
+        firmware,
+        imposed,
+        options,
+    }
+}
+
 /// [`firmware_setup`] for a game whose options live in `options_path` (`ResolvedGame::options_path`): loads them,
 /// and writes `aros_acknowledged` back when the warning is given now. The same decision as a launch, without a
 /// window (tests, tools).
@@ -572,6 +667,46 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_custom_cd32_or_cdtv_imposes_its_model_on_puae_only() {
+        use emu_library::{Catalog, SystemInfo};
+        // Only a definition gives a custom system its database.
+        let machine = |id: &str, database: &str, disc| {
+            let dir = tempfile::tempdir().unwrap();
+            let definition = format!(
+                "format = 1\nrender = \"software\"\n[system]\nid = \"{id}\"\nname = \"Machine\"\n\
+                 database = \"{database}\"\nextensions = [\"xyz\"]\n[cores]\nlist = [\"puae\"]\n\
+                 [origin]\ncore = \"puae\"\ncreated_by = \"t\"\ncreated_unix = 1\n"
+            );
+            std::fs::write(dir.path().join(format!("{id}.toml")), definition).unwrap();
+            let catalog = Catalog::load(dir.path()).catalog;
+            let mut system = catalog.system(id).expect(database).clone();
+            assert!(system.is_custom());
+            system.disc = disc;
+            system
+        };
+        let imposed = |core: &str, system: Option<&SystemInfo>| {
+            imposed_options(&CoreId::new(core).unwrap(), system)
+        };
+        let model = |value: &str| vec![("puae_model".to_owned(), value.to_owned())];
+        let cd32 = machine("cd32", "Commodore - CD32", true);
+        let cdtv = machine("cdtv", "Commodore - CDTV", true);
+        for core in ["puae", "puae2021"] {
+            assert_eq!(imposed(core, Some(&cd32)), model("CD32"), "{core}");
+            assert_eq!(imposed(core, Some(&cdtv)), model("CDTV"), "{core}");
+        }
+        let nothing = Vec::<(String, String)>::new();
+        assert_eq!(imposed("uae4arm", Some(&cd32)), nothing);
+        assert_eq!(imposed("puae", None), nothing);
+        let official = Catalog::official();
+        let amiga = official.system("amiga").unwrap();
+        let pce = machine("pcenginecd", "NEC - PC Engine CD - TurboGrafx-CD", true);
+        let cartridges = machine("cd32", "Commodore - CD32", false);
+        for system in [amiga, &pce, &cartridges] {
+            assert_eq!(imposed("puae", Some(system)), nothing, "{system:?}");
+        }
     }
 
     #[test]

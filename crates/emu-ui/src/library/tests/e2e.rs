@@ -1234,3 +1234,63 @@ fn the_language_chosen_in_game_is_saved_and_given_back() {
         assert_eq!(std::fs::read_to_string(file).unwrap(), "[ui");
     }
 }
+
+/// A machine that imposes an option over the settings of the core: the value of the core chosen for the game is a
+/// choice, and « Réglages par défaut » gives the imposed one back to the running core.
+#[test]
+fn an_imposed_option_is_what_the_game_goes_back_to() {
+    if in_child("an_imposed_option_is_what_the_game_goes_back_to", "cue") {
+        let bench = Bench::new("puae", "cue");
+        std::fs::create_dir_all(&bench.dirs.custom_systems).unwrap();
+        let draft = emu_library::CustomSystemDraft {
+            id: "cd32".into(),
+            name: "Amiga CD32".into(),
+            database: Some("Commodore - CD32".into()),
+            extensions: vec!["cue".into()],
+            dats: Vec::new(),
+            screenscraper: None,
+            igdb: None,
+            cores: vec!["puae".into()],
+            ignored_firmware: Vec::new(),
+            origin: emu_library::DefinitionOrigin {
+                core: "puae".into(),
+                info_name: None,
+                created_by: "8.4.0".into(),
+                created_unix: 1_764_028_800,
+            },
+        };
+        let official = emu_library::Catalog::official();
+        emu_library::write_custom(&bench.dirs.custom_systems, &draft, &official).unwrap();
+        crate::publish_catalog(&bench.dirs);
+        let game = bench.root.join("Game.cue");
+        std::fs::write(&game, b"FILE \"Game.bin\" BINARY\n").unwrap();
+        let mut config = Config::default();
+        config.core_options.insert(
+            "puae".into(),
+            [("puae_model", "A500"), ("mock_color", "green")]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into(),
+        );
+        let mut app = build(
+            LaunchOptions {
+                config,
+                computer: false,
+                game_system: Some("Commodore - CD32".into()),
+                ..options(&bench.dirs, &bench.core, &game)
+            },
+            None,
+        );
+        let owned = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(app.imposed_options, [owned("puae_model", "CD32")]);
+        // The mock core has no model: one of its own options stands for it.
+        app.imposed_options = vec![owned("mock_color", "blue")];
+        app.game_scope = true;
+        app.set_option("mock_color", "green");
+        assert_eq!(app.own_options().get("mock_color").unwrap(), "green");
+        app.default_game_options();
+        assert!(app.own_options().is_empty());
+        let options = app.emulator().options();
+        let color = options.iter().find(|o| o.key == "mock_color").unwrap();
+        assert_eq!(color.current, "blue");
+    }
+}
