@@ -17,7 +17,8 @@ l'application : si l'écran affiche autre chose, notez le texte réel.
 
 - Fermez emu-rust, puis **copiez le dossier de données** ailleurs : `~/Library/Application Support/emu-rust`, sauf si
   vous en avez choisi un autre.
-- Préparez un jeu et son BIOS pour chaque machine, et une connexion Internet :
+- Jeux choisis pour cet essai : Rondo of Blood (PC Engine CD), Akira (Amiga CD32) et Metal Slug (Neo Geo CD).
+- Préparez chaque jeu et son BIOS, et une connexion Internet :
 
 | Machine | BIOS, au nom attendu par le core |
 | --- | --- |
