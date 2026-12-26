@@ -32,6 +32,15 @@ au schéma v8 (aucune migration).
 - Un `.chd`, le plus souvent un `.iso`, et une piste de plus de 512 Mio ne sont reconnus que par leur nom.
 - BIOS : un seul des fichiers présent suffit à ne pas avertir. Avec un seul des deux Kickstart du CD32, le jeu peut
   rester sur un écran noir ; avec le seul BIOS japonais d'une Saturn et un jeu européen, pas d'avertissement non plus.
+- Plusieurs CD, chacun dans son archive : des jeux séparés, sans sauvegarde commune. Un `.m3u` qui ne liste que des
+  archives n'apparaît pas dans la bibliothèque, et ces archives non plus.
+- Disque 2 joué seul, puis disque 1 ajouté : le jeu repart avec une nouvelle sauvegarde, l'ancienne reste sur le disque
+  dur. Un état fait sur un disque se charge aussi avec un autre.
+- Export : un dossier écrit de façon incomplète dans une option (`Users/nom/x`) n'est pas reconnu et peut y figurer. Une
+  coupure pendant l'export peut laisser un fichier vide, refusé à l'import.
+- `--core`, en ligne de commande, ignore les machines à CD ajoutées.
+- Un système ajouté qui reprend à la main l'identifiant d'un système officiel, avec un dossier parent de `roms` du même
+  nom, n'est pas protégé comme les autres.
 
 ## [8.3.0] - 2026-12-26
 
