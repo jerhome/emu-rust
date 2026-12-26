@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 
 use emu_library::{
     Catalog, CustomSystemDraft, DatSource, DefinitionError, DefinitionOrigin, LibraryError,
-    SwitchKind, custom_text, parse_custom, validate_custom, write_custom,
+    SwitchKind, custom_text, parse_bounded_toml, parse_custom, validate_custom, write_custom,
 };
 use serde_json::Value;
 
@@ -605,6 +605,157 @@ fn an_error_never_quotes_a_control_or_bidirectional_character() {
         assert!(
             !message.contains(|c: char| c.is_control() || c == '\u{202E}'),
             "{message:?}"
+        );
+    }
+}
+
+// ---- the depth of a text, bounded before the parser recurses ----
+
+/// 1 MiB is the stack of the main thread of Windows. An overflow kills the whole test binary.
+fn on_a_stack_of<T: Send + 'static>(kib: usize, work: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(kib * 1024)
+        .spawn(work)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// `a.a.a = { a.a.a = { … } }`: `tables` inline tables, each one under a key of `parts` parts.
+fn dotted_inline_tables(parts: usize, tables: usize) -> String {
+    let key = vec!["a"; parts].join(".");
+    format!(
+        "{}{key} = 1{}",
+        format!("{key} = {{ ").repeat(tables),
+        " }".repeat(tables)
+    )
+}
+
+/// The parser bounds the parts of a key and the inline tables, each alone, not one times the other.
+#[test]
+fn dotted_keys_in_inline_tables_do_not_overflow_the_stack() {
+    let text = dotted_inline_tables(79, 78);
+    assert!(text.len() < 16 * 1024, "{}", text.len());
+    let got = on_a_stack_of(1024, move || parse_custom(&text));
+    assert!(matches!(got, Err(DefinitionError::Syntax(_))), "{got:?}");
+}
+
+/// Only the structure counts: not what a string or a comment holds, whatever its quotes.
+#[test]
+fn brackets_and_dots_in_strings_and_comments_are_not_depth() {
+    let many = "[{.".repeat(50);
+    let texts = [
+        format!("# {many}\nx = 1 # ]}} {many}"),
+        format!("x = \"{many}\""),
+        format!("x = '{many}'"),
+        format!("x = '''\n{many}\n' '' {many}'''''"),
+        format!("x = \"\"\"\n{many}\n\" \"\" \\\"\"\" {many}\"\"\"\"\""),
+        format!("x = \"\\\\\" # {many}"),
+        format!("x = \"\\\"{many}\""),
+        format!("x = '\\' # {many}"),
+        format!("x = \"\" # {many}"),
+        format!("\"{many}\".'{many}' = 1"),
+        format!("\u{FEFF}\"{many}\" = 1"),
+        format!("x = [\n  \"{many}\", # {many}\r\n  '{many}',\r\n]\r\n"),
+    ];
+    for text in texts {
+        let got = parse_bounded_toml(&text);
+        assert!(got.is_ok(), "{got:?}: {text}");
+    }
+    // In a definition: read as before, and refused for what it is.
+    let commented = CARTRIDGES.replace("[cores]", &format!("# {many}\n[cores]"));
+    assert_eq!(parse_custom(&commented).unwrap(), cartridges());
+    let long = format!("Demo {many}");
+    assert_eq!(
+        parse_custom(&CARTRIDGES.replace("Demo System", &long)),
+        Err(DefinitionError::InvalidName)
+    );
+}
+
+/// The parser goes on after an error: a closing bracket it skips must not count as one.
+#[test]
+fn a_wrong_bracket_does_not_hide_the_depth() {
+    let key = ["a"; 8].join(".");
+    for wrong in ["{ ] ", "{ x = 1 ] , ", "{ ]]]] "] {
+        let text = format!(
+            "x = {}1{}",
+            format!("{wrong}{key} = ").repeat(78),
+            " }".repeat(78)
+        );
+        let got = on_a_stack_of(128, move || parse_bounded_toml(&text));
+        assert!(
+            matches!(got, Err(DefinitionError::Syntax(_))),
+            "{wrong}: {got:?}"
+        );
+    }
+}
+
+#[test]
+fn each_form_of_nesting_has_its_limit() {
+    let key = |parts: usize| vec!["a"; parts].join(".");
+    let arrays = |n: usize| format!("x = {}{}", "[".repeat(n), "]".repeat(n));
+    // `[[a]]`, then `[[a.a]]`…: each one inside the last element of the one before.
+    let tables = |n: usize| -> String { (1..=n).map(|i| format!("[[{}]]\n", key(i))).collect() };
+    let forms: [(&str, String, String); 6] = [
+        (
+            "dotted key",
+            format!("{} = 1", key(8)),
+            format!("{} = 1", key(9)),
+        ),
+        ("table", format!("[{}]", key(8)), format!("[{}]", key(9))),
+        ("arrays of tables", tables(8), tables(9)),
+        ("arrays", arrays(4), arrays(5)),
+        (
+            "inline tables",
+            dotted_inline_tables(1, 4),
+            dotted_inline_tables(1, 5),
+        ),
+        // The deepest text accepted.
+        (
+            "all together",
+            tables(8) + &dotted_inline_tables(8, 4),
+            tables(8) + &dotted_inline_tables(8, 5),
+        ),
+    ];
+    for (form, accepted, refused) in forms {
+        let got = on_a_stack_of(1024, move || {
+            parse_bounded_toml(&accepted).map(|table| table.clone() == table)
+        });
+        assert_eq!(got, Ok(true), "{form}");
+        assert_eq!(
+            parse_bounded_toml(&refused),
+            Err(DefinitionError::Syntax("nested too deeply".into())),
+            "{form}"
+        );
+    }
+    // Many tables side by side are not deep.
+    let wide = format!("x = [{}]", "{ a.b = [1.5, 2.5] }, ".repeat(500));
+    assert!(parse_bounded_toml(&wide).is_ok());
+}
+
+/// Quotes that open no string for the parser: what follows them is structure.
+#[test]
+fn a_false_string_does_not_hide_the_depth() {
+    let deep = dotted_inline_tables(79, 78);
+    let texts = [
+        format!("x = \"open\n{deep}\n\""),
+        format!("x = 'open\n{deep}\n'"),
+        format!("x = it's\n{deep}\n'"),
+        format!("x = a\"\"\"\n{deep}\n\"\"\""),
+        format!("x = \"\"\n{deep}\n\"\""),
+        format!("x = '\\'\n{deep}\n''"),
+        format!("x = '''\\'''\n{deep}\n''''''"),
+        format!("x = \"\"\"a\"\"\"\"\"\n{deep}\n\"\"\"\"\"\""),
+        format!("# \"\"\"\n{deep}\n# \"\"\""),
+        format!("# '''\r{deep}\n# '''"),
+        format!("\u{FEFF}'x' = 1\n{deep}"),
+    ];
+    for text in texts {
+        let start: String = text.chars().take(20).collect();
+        let got = on_a_stack_of(1024, move || parse_bounded_toml(&text));
+        assert!(
+            matches!(got, Err(DefinitionError::Syntax(_))),
+            "{start:?}: {got:?}"
         );
     }
 }
