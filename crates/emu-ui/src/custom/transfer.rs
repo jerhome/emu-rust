@@ -9,9 +9,11 @@
     )
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use emu_library::{Catalog, CustomSystemDraft, DefinitionError, custom_text, parse_custom};
+use emu_library::{
+    Catalog, CustomSystemDraft, DefinitionError, custom_text, parse_bounded_toml, parse_custom,
+};
 use emu_runtime::{JoypadButton, MAX_PORTS};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,7 @@ use winit::keyboard::KeyCode;
 
 use crate::config::Config;
 use crate::gamepad::{PadButton, retropad_from_name, retropad_name};
-use crate::keyboard::KeyMap;
+use crate::keyboard::{KeyMap, is_modifier_key};
 use crate::ui::text::is_format_char;
 
 /// The reader of the file must not read more.
@@ -76,6 +78,9 @@ pub(crate) enum TransferError {
     TooManyEntries(String),
     #[error("unknown key: {0}")]
     UnknownKey(String),
+    /// Ctrl, Alt or Super: kept for the shortcuts.
+    #[error("key reserved for shortcuts: {0}")]
+    ModifierKey(String),
     #[error("key bound twice: {0}")]
     DuplicateKey(String),
     #[error("unknown port: {0}")]
@@ -129,6 +134,14 @@ fn syntax(message: &str) -> TransferError {
     TransferError::Syntax(shown(&message.replace('\n', " "), MAX_MESSAGE))
 }
 
+/// `toml` alone can overflow the stack on a small hostile file.
+fn bounded_table(text: &str) -> Result<toml::Table, TransferError> {
+    parse_bounded_toml(text).map_err(|e| match e {
+        DefinitionError::Syntax(message) => syntax(&message),
+        other => TransferError::Definition(other),
+    })
+}
+
 /// Profile of the keys and of the pad buttons: the one `keyboard::profile_key_for` gives an added machine.
 fn profile(core: &str, id: &str) -> String {
     format!("{core}@{id}")
@@ -145,54 +158,85 @@ fn is_option_value(value: &str) -> bool {
     value.chars().count() <= MAX_OPTION_VALUE && !value.chars().any(is_unsafe)
 }
 
-/// A path of this computer, even quoted or after a prefix (`dir=/home/x`, `file:///x`); not `50Hz/60Hz`.
-fn holds_absolute_path(value: &str) -> bool {
-    let is_separator = |c: char| matches!(c, '/' | '\\');
-    if value.trim_start().starts_with('~') && value.contains(is_separator) {
-        return true;
-    }
-    let mut before = ' ';
-    let mut chars = value.chars().peekable();
-    while let Some(c) = chars.next() {
-        if is_separator(c) {
-            let starts_word = before.is_whitespace() || "\"'=;,([|~".contains(before);
-            let goes_on = chars.peek().is_some_and(|n| !n.is_whitespace());
-            if before == ':' || (starts_word && goes_on) {
-                return true;
-            }
-        }
-        before = c;
-    }
-    false
+/// A folder of this computer, even quoted, after a prefix (`dir=/home/x`, `file:///x`), relative (`../x`) or through a
+/// name (`~x/`, `$HOME/`, `${HOME}/`, `%APPDATA%\`); not `50Hz/60Hz`.
+fn holds_path(value: &str) -> bool {
+    const SEPARATORS: [char; 2] = ['/', '\\'];
+    value.match_indices(SEPARATORS).any(|(i, _)| {
+        let before = &value[..i];
+        let starts_word = before
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace() || "\"'=;,([{<>|".contains(c));
+        let goes_on = value[i + 1..].starts_with(|c: char| !c.is_whitespace());
+        let part = before.rsplit(SEPARATORS).next().unwrap_or(before);
+        (starts_word && goes_on) || before.ends_with(':') || names_folder(part)
+    })
 }
 
-/// Text of the file of the added machine `id`. Left out: everything of `config` but its keys, its pad buttons and
-/// the options of its cores, and any entry [`parse`] would refuse.
+/// `part`, just before a separator, ends with `..`, `~`, `~name`, `$NAME`, `${NAME}` or `%NAME%`.
+fn names_folder(part: &str) -> bool {
+    // `:` for the `$env:NAME` of PowerShell.
+    let is_name = |s: &str| {
+        s.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && s.chars().all(|c| c.is_alphanumeric() || "_-.:".contains(c))
+    };
+    let home = part.rsplit_once('~');
+    let variable = part.rsplit_once('$');
+    let percent = part
+        .strip_suffix('%')
+        .and_then(|rest| rest.rsplit_once('%'));
+    part.ends_with("..")
+        || home.is_some_and(|(before, user)| {
+            !before.ends_with(char::is_alphanumeric) && (user.is_empty() || is_name(user))
+        })
+        || variable.is_some_and(|(_, name)| {
+            is_name(name) || (name.starts_with('{') && name.ends_with('}'))
+        })
+        || percent.is_some_and(|(_, name)| is_name(name))
+}
+
+/// What [`export`] gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Exported {
+    pub text: String,
+    /// Names of the options, keys and pad buttons of the machine that are not in the file, safe to show. Never what
+    /// they hold.
+    pub left_out: Vec<String>,
+}
+
+/// The file of the added machine `id`: its definition, its keys, its pad buttons and the options of its cores, but
+/// not the entries [`parse`] would refuse, nor an option that holds a path.
 pub(crate) fn export(
     catalog: &Catalog,
     config: &Config,
     id: &str,
-) -> Result<String, TransferError> {
+) -> Result<Exported, TransferError> {
     let draft = CustomSystemDraft::from_custom(catalog, id).ok_or(TransferError::UnknownMachine)?;
     let definition = custom_text(&draft).map_err(TransferError::Definition)?;
     let mut raw = RawFile {
         kind: KIND.to_owned(),
         format: FORMAT,
-        definition: toml::from_str(&definition).map_err(|e| syntax(e.message()))?,
+        definition: bounded_table(&definition)?,
         keyboard: BTreeMap::new(),
         gamepad: BTreeMap::new(),
         options: BTreeMap::new(),
     };
+    let mut left_out = Vec::new();
     for core in &draft.cores {
         let profile = profile(core, id);
-        if let Some(map) = config.input.keyboard.get(&profile) {
-            raw.keyboard.insert(core.clone(), raw_keys(map));
+        if let Some(map) = config.input.keyboard.get(&profile)
+            && let Some(keys) = raw_keys(map, &mut left_out)
+        {
+            raw.keyboard.insert(core.clone(), keys);
         }
         if let Some(table) = config.input.gamepad.bindings.get(&profile) {
-            raw.gamepad.insert(core.clone(), known_buttons(table));
+            raw.gamepad
+                .insert(core.clone(), known_buttons(table, &mut left_out));
         }
         if let Some(options) = config.core_options.get(core) {
-            raw.options.insert(core.clone(), portable_options(options));
+            raw.options
+                .insert(core.clone(), portable_options(options, &mut left_out));
         }
     }
     raw.gamepad.retain(|_, table| !table.is_empty());
@@ -200,46 +244,66 @@ pub(crate) fn export(
     let text = toml::to_string(&raw).map_err(|e| syntax(&e.to_string()))?;
     // Never a file the other computer would refuse.
     parse(text.as_bytes())?;
-    Ok(text)
+    Ok(Exported { text, left_out })
 }
 
-fn raw_keys(map: &KeyMap) -> Vec<RawKey> {
-    map.bindings()
-        .iter()
-        .filter_map(|(key, port, button)| {
-            Some(RawKey {
-                key: format!("{key:?}"),
-                port: i64::try_from(*port).ok()?,
+/// Bindings of `map` a file may have; the other keys go to `left_out`. `None`: nothing is left of a table that had
+/// some, and an empty one would unbind every key of the other computer.
+fn raw_keys(map: &KeyMap, left_out: &mut Vec<String>) -> Option<Vec<RawKey>> {
+    let mut keys = Vec::new();
+    for (key, port, button) in map.bindings() {
+        let name = format!("{key:?}");
+        match i64::try_from(*port) {
+            Ok(port) if !is_modifier_key(*key) => keys.push(RawKey {
+                key: name,
+                port,
                 button: button.name().to_owned(),
-            })
-        })
-        .collect()
+            }),
+            _ => left_out.push(name),
+        }
+    }
+    (map.bindings().is_empty() || !keys.is_empty()).then_some(keys)
 }
 
 /// The entries `PadMap::from_config` uses, under their exact names: it ignores the others.
-fn known_buttons(table: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    table
-        .iter()
-        .filter_map(|(physical, target)| {
-            let button = PadButton::from_config_name(physical)?;
-            let target = if target.trim().eq_ignore_ascii_case(UNBOUND) {
-                UNBOUND
-            } else {
-                retropad_name(retropad_from_name(target)?)
-            };
-            Some((button.config_name().to_owned(), target.to_owned()))
-        })
-        .collect()
+fn known_buttons(
+    table: &BTreeMap<String, String>,
+    left_out: &mut Vec<String>,
+) -> BTreeMap<String, String> {
+    let exact = |physical: &str, target: &str| {
+        let button = PadButton::from_config_name(physical)?;
+        let target = if target.trim().eq_ignore_ascii_case(UNBOUND) {
+            UNBOUND
+        } else {
+            retropad_name(retropad_from_name(target)?)
+        };
+        Some((button.config_name().to_owned(), target.to_owned()))
+    };
+    let mut known = BTreeMap::new();
+    for (physical, target) in table {
+        match exact(physical, target) {
+            Some((button, target)) => {
+                known.insert(button, target);
+            }
+            None => left_out.push(quoted(physical)),
+        }
+    }
+    known
 }
 
-fn portable_options(options: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    options
-        .iter()
-        .filter(|(key, value)| {
-            is_option_key(key) && is_option_value(value) && !holds_absolute_path(value)
-        })
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
+fn portable_options(
+    options: &BTreeMap<String, String>,
+    left_out: &mut Vec<String>,
+) -> BTreeMap<String, String> {
+    let mut portable = BTreeMap::new();
+    for (key, value) in options {
+        if is_option_key(key) && is_option_value(value) && !holds_path(value) {
+            portable.insert(key.clone(), value.clone());
+        } else {
+            left_out.push(quoted(key));
+        }
+    }
+    portable
 }
 
 /// Checks a whole file, a regular one the caller read up to [`MAX_FILE_SIZE`] bytes. Not checked: what needs the
@@ -249,7 +313,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MachineFile, TransferError> {
         return Err(TransferError::TooLarge);
     }
     let text = std::str::from_utf8(bytes).map_err(|_| syntax("text is not UTF-8"))?;
-    let table: toml::Table = toml::from_str(text).map_err(|e| syntax(e.message()))?;
+    let table = bounded_table(text)?;
     if table.get("kind").and_then(toml::Value::as_str) != Some(KIND) {
         return Err(TransferError::NotMachineFile);
     }
@@ -299,6 +363,9 @@ fn key_map(keys: &[RawKey]) -> Result<KeyMap, TransferError> {
     let mut map = KeyMap::default();
     for raw in keys {
         let key = key_code(&raw.key).ok_or_else(|| TransferError::UnknownKey(quoted(&raw.key)))?;
+        if is_modifier_key(key) {
+            return Err(TransferError::ModifierKey(quoted(&raw.key)));
+        }
         let port = usize::try_from(raw.port)
             .ok()
             .filter(|p| *p < MAX_PORTS)
@@ -350,11 +417,21 @@ pub(crate) enum Keep {
     File,
 }
 
-/// `config` with the settings of `file`: the one to save. What the file does not mention never changes, and what
-/// was never set here is taken whatever `keep` says. So there is something to ask the user exactly when the two
-/// answers give different results. `Keep::File` replaces the keys and the pad buttons of the machine, but only the
-/// options the file names: the others may serve another machine of the core.
-pub(crate) fn merged(config: &Config, file: &MachineFile, keep: Keep) -> Config {
+/// `config` with the settings of `file`: the one to save. What the file does not mention never changes.
+/// `shared_cores`: the cores another machine, official or added, uses too.
+///
+/// `Keep::Mine` decides table by table (the keys, the pad buttons, the options of a core): one with any entry here
+/// stays whole, without the entries only the file has; one never set here is taken from the file, except the options
+/// of a shared core. `Keep::File` replaces the keys and the pad buttons, but only the options the file names: the
+/// others may serve another machine of the core.
+///
+/// There is something to ask the user exactly when the two answers give different results.
+pub(crate) fn merged(
+    config: &Config,
+    file: &MachineFile,
+    shared_cores: &BTreeSet<String>,
+    keep: Keep,
+) -> Config {
     let mut config = config.clone();
     for (core, settings) in &file.cores {
         let profile = profile(core, &file.draft.id);
@@ -368,7 +445,8 @@ pub(crate) fn merged(config: &Config, file: &MachineFile, keep: Keep) -> Config 
             bindings.insert(profile, settings.pad.clone());
         }
         let options = &mut config.core_options;
-        if !settings.options.is_empty() && (keep == Keep::File || never_set(options, core)) {
+        let free = !shared_cores.contains(core) && never_set(options, core);
+        if !settings.options.is_empty() && (keep == Keep::File || free) {
             options
                 .entry(core.clone())
                 .or_default()
@@ -476,7 +554,7 @@ created_unix = 1764028800
 
     #[test]
     fn the_file_of_a_machine_holds_its_definition_keys_and_options() {
-        let text = export(&catalog(), &my_config(), "lynx").unwrap();
+        let text = export(&catalog(), &my_config(), "lynx").unwrap().text;
         let got: toml::Table = toml::from_str(&text).unwrap();
         let mut expected: toml::Table = toml::from_str(
             r#"
@@ -505,10 +583,10 @@ handy_rot = "90"
 
     #[test]
     fn a_cartridge_machine_comes_back_on_another_computer() {
-        let text = export(&catalog(), &my_config(), "lynx").unwrap();
+        let text = export(&catalog(), &my_config(), "lynx").unwrap().text;
         let file = parse(text.as_bytes()).unwrap();
         assert_eq!(custom_text(&file.draft).unwrap(), LYNX);
-        let config = merged(&Config::default(), &file, Keep::File);
+        let config = merged(&Config::default(), &file, &BTreeSet::new(), Keep::File);
 
         let mut expected = Config::default();
         expected.set_keymap(
@@ -530,11 +608,11 @@ handy_rot = "90"
 
     #[test]
     fn a_cd_machine_comes_back_on_another_computer() {
-        let text = export(&catalog(), &my_config(), "pcenginecd").unwrap();
+        let text = export(&catalog(), &my_config(), "pcenginecd").unwrap().text;
         let file = parse(text.as_bytes()).unwrap();
         assert!(file.draft.is_disc());
         assert_eq!(custom_text(&file.draft).unwrap(), PC_ENGINE_CD);
-        let config = merged(&Config::default(), &file, Keep::Mine);
+        let config = merged(&Config::default(), &file, &BTreeSet::new(), Keep::Mine);
 
         let mut expected = Config::default();
         expected.set_keymap(
@@ -603,7 +681,10 @@ handy_new = "on"
     #[test]
     fn keeping_mine_changes_nothing_already_set() {
         let file = parse(FILE.as_bytes()).unwrap();
-        assert_eq!(merged(&busy_config(), &file, Keep::Mine), busy_config());
+        assert_eq!(
+            merged(&busy_config(), &file, &BTreeSet::new(), Keep::Mine),
+            busy_config()
+        );
     }
 
     #[test]
@@ -617,7 +698,10 @@ handy_new = "on"
             .gamepad
             .bindings
             .insert("handy@lynx".into(), table(&[("south", "b")]));
-        assert_eq!(merged(&before, &file, Keep::Mine), expected);
+        assert_eq!(
+            merged(&before, &file, &BTreeSet::new(), Keep::Mine),
+            expected
+        );
     }
 
     #[test]
@@ -641,14 +725,20 @@ handy_new = "on"
                 ("handy_rot", "270"),
             ]),
         );
-        assert_eq!(merged(&busy_config(), &file, Keep::File), expected);
+        assert_eq!(
+            merged(&busy_config(), &file, &BTreeSet::new(), Keep::File),
+            expected
+        );
     }
 
     #[test]
     fn a_file_without_settings_changes_none() {
         let bare = FILE.split("[[keyboard").next().unwrap();
         let file = parse(bare.as_bytes()).unwrap();
-        assert_eq!(merged(&busy_config(), &file, Keep::File), busy_config());
+        assert_eq!(
+            merged(&busy_config(), &file, &BTreeSet::new(), Keep::File),
+            busy_config()
+        );
     }
 
     /// `FILE` with one change.
@@ -949,7 +1039,7 @@ handy_new = "on"
             .core_options
             .insert("other_core".into(), table(&[("leak", "leak")]));
         let options = config.core_options.get_mut("handy").unwrap();
-        for (i, path) in [
+        let paths = [
             "/home/leak",
             " /home/leak",
             "\"/home/leak\"",
@@ -960,16 +1050,29 @@ handy_new = "on"
             "file:///leak",
             "dir=/leak",
             "a;/leak",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            options.insert(format!("path{i}"), path.to_owned());
+            "{/leak}",
+            "</leak>",
+            "a>/leak",
+            "../leak",
+            r"..\leak",
+            "dir=../leak",
+            "~leak/x",
+            "dir=~leak/x",
+            "$HOME/leak",
+            r"$env:HOME\leak",
+            "${HOME}/leak",
+            r"%APPDATA%\leak",
+        ];
+        for (i, path) in paths.into_iter().enumerate() {
+            options.insert(format!("path{i:02}"), path.to_owned());
         }
+        let got = export(&catalog(), &config, "lynx").unwrap();
         assert_eq!(
-            export(&catalog(), &config, "lynx"),
-            export(&catalog(), &my_config(), "lynx")
+            got.text,
+            export(&catalog(), &my_config(), "lynx").unwrap().text
         );
+        let names: Vec<String> = (0..22).map(|i| format!("path{i:02}")).collect();
+        assert_eq!(got.left_out, names);
     }
 
     #[test]
@@ -981,10 +1084,14 @@ handy_new = "on"
             ("d", ""),
             ("e", "Player 1/2"),
             ("f", "~10%"),
+            ("g", "50%/60%"),
+            ("h", "~10%/20%"),
+            ("i", "$5/10"),
+            ("j", "a/b/c"),
         ]);
         let mut config = Config::default();
         config.core_options.insert("handy".into(), kept.clone());
-        let text = export(&catalog(), &config, "lynx").unwrap();
+        let text = export(&catalog(), &config, "lynx").unwrap().text;
         assert_eq!(parse(text.as_bytes()).unwrap().cores["handy"].options, kept);
     }
 
@@ -1007,9 +1114,15 @@ handy_new = "on"
         );
         config.core_options.insert(
             "handy".into(),
-            table(&[("bad key", "1"), ("bidi", "a\u{202e}b"), ("good", "1")]),
+            table(&[
+                ("bad key", "1"),
+                ("bidi", "a\u{202e}b"),
+                ("good", "1"),
+                ("mis\u{202e}lead\ning", "1"),
+            ]),
         );
-        let text = export(&catalog(), &config, "lynx").unwrap();
+        let Exported { text, left_out } = export(&catalog(), &config, "lynx").unwrap();
+        assert_eq!(left_out, ["bogus", "west", "bad key", "bidi", "misleading"]);
         let cores = parse(text.as_bytes()).unwrap().cores;
         assert_eq!(cores["handy"].keys, Some(KeyMap::default()));
         assert_eq!(
@@ -1048,8 +1161,83 @@ handy_new = "on"
         let key = crate::keyboard::profile_key_for(system, style, "handy");
         assert_eq!(key, "handy@lynx");
         let file = parse(FILE.as_bytes()).unwrap();
-        let config = merged(&Config::default(), &file, Keep::File);
+        let config = merged(&Config::default(), &file, &BTreeSet::new(), Keep::File);
         assert!(config.input.keyboard.contains_key(&key));
         assert!(config.input.gamepad.bindings.contains_key(&key));
+    }
+    /// About 12 KiB of tables inside tables, more than the stack of a thread can take.
+    fn deep_toml() -> String {
+        let key = vec!["a"; 79].join(".");
+        format!(
+            "{key} = {}1{}",
+            format!("{{ {key} = ").repeat(78),
+            " }".repeat(78)
+        )
+    }
+
+    #[test]
+    fn a_small_file_cannot_overflow_the_stack() {
+        for text in [
+            altered("[definition]", &format!("{}\n[definition]", deep_toml())),
+            altered(
+                "[definition.system]",
+                &format!("{}\n[definition.system]", deep_toml()),
+            ),
+            FILE.to_owned() + &deep_toml(),
+        ] {
+            let got = std::thread::Builder::new()
+                .stack_size(1 << 20)
+                .spawn(move || parse(text.as_bytes()))
+                .unwrap()
+                .join()
+                .unwrap();
+            assert_eq!(got, Err(TransferError::Syntax("nested too deeply".into())));
+        }
+    }
+
+    #[test]
+    fn the_options_of_a_shared_core_are_taken_only_when_the_user_says_so() {
+        let file = parse(FILE.as_bytes()).unwrap();
+        let shared = BTreeSet::from(["handy".to_owned()]);
+        let before = Config::default();
+        let mine = merged(&before, &file, &shared, Keep::Mine);
+        assert!(mine.core_options.is_empty(), "{:?}", mine.core_options);
+        assert!(mine.input.keyboard.contains_key("handy@lynx"));
+        assert!(mine.input.gamepad.bindings.contains_key("handy@lynx"));
+        let taken = merged(&before, &file, &shared, Keep::File);
+        assert_eq!(
+            taken.core_options["handy"],
+            table(&[("handy_new", "on"), ("handy_rot", "270")])
+        );
+        // The same options here already: both answers give the same, nothing to ask.
+        assert_eq!(merged(&taken, &file, &shared, Keep::Mine), taken);
+    }
+
+    #[test]
+    fn a_key_kept_for_the_shortcuts_is_refused_and_never_exported() {
+        for name in [
+            "ControlLeft",
+            "ControlRight",
+            "AltLeft",
+            "AltRight",
+            "SuperLeft",
+            "SuperRight",
+        ] {
+            assert_eq!(
+                parse(altered("KeyX", name).as_bytes()),
+                Err(TransferError::ModifierKey(name.into()))
+            );
+        }
+        let mut config = Config::default();
+        let ctrl = (KeyCode::ControlLeft, 0, JoypadButton::B);
+        let x = (KeyCode::KeyX, 0, JoypadButton::A);
+        config.set_keymap("handy@lynx", KeyMap::new(vec![ctrl, x]));
+        // Nothing left of this one: an empty table would unbind every key of the other computer.
+        config.set_keymap("mednafen_lynx@lynx", KeyMap::new(vec![ctrl]));
+        let got = export(&catalog(), &config, "lynx").unwrap();
+        assert_eq!(got.left_out, ["ControlLeft", "ControlLeft"]);
+        let cores = parse(got.text.as_bytes()).unwrap().cores;
+        assert_eq!(cores.len(), 1);
+        assert_eq!(cores["handy"].keys, Some(KeyMap::new(vec![x])));
     }
 }
