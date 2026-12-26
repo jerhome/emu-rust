@@ -37,15 +37,45 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # No debug info in CI: shorter compilation and linking, smaller caches (the repository cache limit is 10 GB).
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
-# Steps with `if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}`: the release build, and the steps that need it,
-# are skipped on a push to a wip-* branch, since release.yml already builds the packages. They run on main and for
-# pull requests (whose ref is refs/pull/<n>/merge).
+# No release build here: release.yml builds the packages and checks them (version, macOS minimum version, PE
+# subsystems, Windows resources, CLI exit codes).
+#
+# A push to main whose tree already passed on a wip-* branch (job `gate`) does not run the tests again. A wip-* branch can
+# only restore the Rust caches of itself and of main, so a skipped main run still compiles (without running anything)
+# when main has no cache for the current key: `env.SKIP != 'true' || steps.cache.outputs.cache-hit != 'true'`.
 jobs:
+  gate:
+    name: Already validated on a wip branch?
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-already-validated.sh
+
   linux:
     name: Linux (ubuntu-24.04)
+    needs: [gate]
+    # Runs when the gate is skipped or has failed: only an explicit skip=true avoids the tests.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      SKIP: ${{ needs.gate.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,7 +83,14 @@ jobs:
 
       - name: Icon source fingerprint
         # Generated icons are committed; only the SVG fingerprint is compared (run scripts/gen-icons.sh).
+        if: ${{ env.SKIP != 'true' }}
         run: cd packaging/icon && sha256sum --check --strict SOURCE.sha256
+
+      - name: CI script tests
+        if: ${{ env.SKIP != 'true' }}
+        run: |
+          scripts/test-ci-already-validated.sh
+          scripts/test-publish-release.sh
 
       - name: Install system dependencies
         run: |
@@ -70,42 +107,68 @@ jobs:
           components: rustfmt, clippy
 
       - name: Check workspace version against the roadmap
+        if: ${{ env.SKIP != 'true' }}
         run: scripts/check-version-vs-roadmap.sh
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Format
+        if: ${{ env.SKIP != 'true' }}
         run: cargo fmt --all -- --check
 
       - name: Clippy
+        if: ${{ env.SKIP != 'true' || steps.cache.outputs.cache-hit != 'true' }}
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Test
         # xvfb: some tests open an X display; the mock core is built with the system C compiler (ADR 0009).
-        run: xvfb-run -a cargo test --locked --workspace --no-fail-fast
+        # Temporary files go to /dev/shm (RAM): the tests write many of them. Falls back to the disk if it is too
+        # small or cannot execute files (tests load copies of the mock core).
+        if: ${{ env.SKIP != 'true' }}
+        run: |
+          df -h /dev/shm || true
+          avail=$(df -Pk /dev/shm | awk 'NR == 2 { print $4 }')
+          if [[ ${avail:-0} -ge 2097152 ]] && ! findmnt -no OPTIONS /dev/shm | grep -qw noexec \
+              && dir=$(mktemp -d /dev/shm/emu-tests.XXXXXX); then
+            # Cleaning up never changes the result of the step; some tests leave read-only directories behind.
+            cleanup() {
+              local status=$?
+              df -h /dev/shm || true
+              chmod -R u+rwX "$dir" || true
+              rm -rf "$dir" || echo "::warning::could not remove $dir"
+              exit "$status"
+            }
+            trap cleanup EXIT
+            export TMPDIR=$dir
+          else
+            echo "::warning::/dev/shm unusable or under 2 GiB free: temporary files stay on disk"
+          fi
+          xvfb-run -a cargo test --locked --workspace --no-fail-fast
+
+      - name: Compile the tests to fill the cache
+        if: ${{ env.SKIP == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+        run: cargo test --locked --workspace --no-run
 
       - name: Build without default features
         # Guards the build without gilrs (the `gamepad` feature is on by default in emu-app, ADR 0016).
+        if: ${{ env.SKIP != 'true' || steps.cache.outputs.cache-hit != 'true' }}
         run: cargo build --locked --workspace --no-default-features
 
-      - name: Build release
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        run: cargo build --locked --release -p emu-app
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        with:
-          name: emu-rust-linux-x86_64
-          path: target/release/emu-rust
-          if-no-files-found: error
-          retention-days: 14
-
+  # macos-13 was retired by GitHub (Dec 2025); macos-15-intel is the remaining x86_64 runner.
   macos-intel:
-    name: macOS Intel (x86_64-apple-darwin)
-    # macos-13 was retired by GitHub (Dec 2025); macos-15-intel is the remaining x86_64 runner.
+    name: macOS Intel / ${{ matrix.part }}
+    needs: [gate]
+    if: ${{ !cancelled() }}
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # check: fmt, clippy, build without default features. tests-*: the two halves of scripts/ci-test.sh.
+        part: [check, tests-ui, tests-rest]
     env:
+      SKIP: ${{ needs.gate.outputs.skip }}
       # rustc and the `cc`-built C shim (ADR 0009) target 10.13 (Info.plist LSMinimumSystemVersion); test Mac: 12.7.6.
       MACOSX_DEPLOYMENT_TARGET: "10.13"
     steps:
@@ -113,150 +176,104 @@ jobs:
         with:
           persist-credentials: false
 
+      # In a skipped run, tests-rest has nothing to execute: no toolchain, no cache.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: ${{ env.SKIP != 'true' || matrix.part != 'tests-rest' }}
         with:
           toolchain: stable
           targets: x86_64-apple-darwin
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: cache
+        if: ${{ env.SKIP != 'true' || matrix.part != 'tests-rest' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The two test halves share one cache; the ui half needs every dependency, so it is the one that saves it.
+          shared-key: macos-intel-${{ matrix.part == 'check' && 'check' || 'test' }}
+          save-if: ${{ matrix.part != 'tests-rest' }}
 
       - name: Format
+        if: ${{ matrix.part == 'check' && env.SKIP != 'true' }}
         run: cargo fmt --all -- --check
 
       - name: Clippy
+        if: ${{ matrix.part == 'check' && (env.SKIP != 'true' || steps.cache.outputs.cache-hit != 'true') }}
         run: cargo clippy --locked --workspace --all-targets --target x86_64-apple-darwin -- -D warnings
+
+      - name: Build without default features
+        # Guards the build without gilrs (the `gamepad` feature is on by default in emu-app, ADR 0016).
+        if: ${{ matrix.part == 'check' && (env.SKIP != 'true' || steps.cache.outputs.cache-hit != 'true') }}
+        run: cargo build --locked --workspace --no-default-features --target x86_64-apple-darwin
 
       - name: Test
         # Mock-core tests are `cfg(target_os = "linux")` and compile out here until the helper supports .dylib.
-        run: cargo test --locked --workspace --no-fail-fast --target x86_64-apple-darwin
+        if: ${{ matrix.part != 'check' && env.SKIP != 'true' }}
+        shell: bash
+        env:
+          HALF: ${{ matrix.part == 'tests-ui' && 'ui' || 'rest' }}
+        run: scripts/ci-test.sh "$HALF" --target x86_64-apple-darwin
 
-      - name: Build without default features
-        run: cargo build --locked --workspace --no-default-features --target x86_64-apple-darwin
-
-      - name: Build release
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        run: cargo build --locked --release -p emu-app --target x86_64-apple-darwin
-
-      - name: Minimum macOS version (<= 12.0)
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        run: scripts/check-macos-minos.sh target/x86_64-apple-darwin/release/emu-rust 12.0
-
-      # Bare binary for CI; the .app bundle is built by release.yml (scripts/package-macos.sh).
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        with:
-          name: emu-rust-macos-x86_64
-          path: target/x86_64-apple-darwin/release/emu-rust
-          if-no-files-found: error
-          retention-days: 14
+      - name: Compile the tests to fill the cache
+        if: ${{ matrix.part == 'tests-ui' && env.SKIP == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: scripts/ci-test.sh ui --target x86_64-apple-darwin --no-run
 
   windows:
-    name: Windows (x86_64-pc-windows-msvc)
+    name: Windows / ${{ matrix.part }}
+    needs: [gate]
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # check: fmt, clippy, build without default features. tests-*: the two halves of scripts/ci-test.sh.
+        part: [check, tests-ui, tests-rest]
+    env:
+      SKIP: ${{ needs.gate.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # In a skipped run, tests-rest has nothing to execute: no toolchain, no cache.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: ${{ env.SKIP != 'true' || matrix.part != 'tests-rest' }}
         with:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: cache
+        if: ${{ env.SKIP != 'true' || matrix.part != 'tests-rest' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The two test halves share one cache; the ui half needs every dependency, so it is the one that saves it.
+          shared-key: windows-${{ matrix.part == 'check' && 'check' || 'test' }}
+          save-if: ${{ matrix.part != 'tests-rest' }}
 
       - name: Format
+        if: ${{ matrix.part == 'check' && env.SKIP != 'true' }}
         run: cargo fmt --all -- --check
 
       - name: Clippy
+        if: ${{ matrix.part == 'check' && (env.SKIP != 'true' || steps.cache.outputs.cache-hit != 'true') }}
         run: cargo clippy --locked --workspace --all-targets --features emu-app/cli-bin --target x86_64-pc-windows-msvc -- -D warnings
+
+      - name: Build without default features
+        # Guards the build without gilrs (the `gamepad` feature is on by default in emu-app, ADR 0016).
+        if: ${{ matrix.part == 'check' && (env.SKIP != 'true' || steps.cache.outputs.cache-hit != 'true') }}
+        run: cargo build --locked --workspace --no-default-features --target x86_64-pc-windows-msvc
 
       - name: Test
         # Mock-core tests stay `cfg(unix)` until the helper can build a .dll (ADR 0012).
-        run: cargo test --locked --workspace --no-fail-fast --target x86_64-pc-windows-msvc
-
-      - name: Build without default features
-        run: cargo build --locked --workspace --no-default-features --target x86_64-pc-windows-msvc
-
-      - name: Build release
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        # MSVC toolchain; emu-rust.exe (GUI subsystem) + emu-rust-cli.exe (console), ADR 0023 §3.
-        run: cargo build --locked --release -p emu-app --features cli-bin --target x86_64-pc-windows-msvc
-
-      - name: Workspace version
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        id: ver
+        if: ${{ matrix.part != 'check' && env.SKIP != 'true' }}
         shell: bash
-        run: echo "version=$(scripts/workspace-version.sh)" >> "$GITHUB_OUTPUT"
-
-      - name: Smoke test (emu-rust-cli.exe)
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        shell: pwsh
         env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          $out = & target/x86_64-pc-windows-msvc/release/emu-rust-cli.exe --version
-          if ($LASTEXITCODE -ne 0) { Write-Error "emu-rust-cli.exe --version exited with $LASTEXITCODE"; exit 1 }
-          Write-Output $out
-          if (-not (($out | Out-String) -match [regex]::Escape($env:VERSION))) { Write-Error "version mismatch"; exit 1 }
-          # An unknown argument must give a usage error (code 2), seen by PowerShell because the exe is a console one.
-          # GitHub runs pwsh with $ErrorActionPreference = 'stop' and ends the script with exit $LASTEXITCODE:
-          # the expected stderr and exit code 2 must not fail the step.
-          $ErrorActionPreference = 'Continue'
-          $PSNativeCommandUseErrorActionPreference = $false
-          & target/x86_64-pc-windows-msvc/release/emu-rust-cli.exe --no-such-option 2>$null
-          $code = $LASTEXITCODE
-          if ($code -ne 2) { Write-Error "unknown argument: expected exit code 2, got $code"; exit 1 }
-          $global:LASTEXITCODE = 0
-          exit 0
+          HALF: ${{ matrix.part == 'tests-ui' && 'ui' || 'rest' }}
+        run: scripts/ci-test.sh "$HALF" --target x86_64-pc-windows-msvc
 
-      - name: PE subsystems (GUI = 2, console = 3)
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          function Get-Subsystem([string]$path) {
-            $b = [System.IO.File]::ReadAllBytes((Resolve-Path $path))
-            $pe = [BitConverter]::ToInt32($b, 0x3C)
-            if ([BitConverter]::ToUInt32($b, $pe) -ne 0x00004550) { throw "${path}: no PE signature" }
-            # Optional header starts 24 bytes after the PE signature; Subsystem is at offset 68 (PE32 and PE32+).
-            [int][BitConverter]::ToUInt16($b, $pe + 24 + 68)
-          }
-          $dir = 'target/x86_64-pc-windows-msvc/release'
-          $gui = Get-Subsystem "$dir/emu-rust.exe"
-          $cui = Get-Subsystem "$dir/emu-rust-cli.exe"
-          Write-Output "emu-rust.exe subsystem=$gui, emu-rust-cli.exe subsystem=$cui"
-          if ($gui -ne 2) { throw "emu-rust.exe must use the GUI subsystem (2), got $gui" }
-          if ($cui -ne 3) { throw "emu-rust-cli.exe must use the console subsystem (3), got $cui" }
-
-      - name: Windows resources (name and version in both executables)
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dir = 'target/x86_64-pc-windows-msvc/release'
-          # winresource derives the version from the package; compare the numeric core (7.1.0 for 7.1.0-rc.1).
-          $core = ($env:VERSION -split '[-+]')[0]
-          foreach ($exe in 'emu-rust.exe', 'emu-rust-cli.exe') {
-            $vi = (Get-Item "$dir/$exe").VersionInfo
-            Write-Output "$exe ProductName='$($vi.ProductName)' ProductVersion='$($vi.ProductVersion)' FileVersion='$($vi.FileVersion)'"
-            if ([string]::IsNullOrWhiteSpace($vi.ProductName)) { throw "$exe has no version resource (ProductName empty)" }
-            if (-not ([string]$vi.ProductVersion).StartsWith($core)) { throw "$exe ProductVersion '$($vi.ProductVersion)' does not match workspace version $env:VERSION" }
-          }
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !startsWith(github.ref, 'refs/heads/wip-') }}
-        with:
-          name: emu-rust-windows-x86_64
-          path: |
-            target/x86_64-pc-windows-msvc/release/emu-rust.exe
-            target/x86_64-pc-windows-msvc/release/emu-rust-cli.exe
-          if-no-files-found: error
-          retention-days: 14
+      - name: Compile the tests to fill the cache
+        if: ${{ matrix.part == 'tests-ui' && env.SKIP == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: scripts/ci-test.sh ui --target x86_64-pc-windows-msvc --no-run
