@@ -7,7 +7,7 @@ covers and launches each one with the right emulator. Emulation is done by exist
 [libretro](https://www.libretro.com/) cores, which the application installs for you. A personal project, with an
 interface in English and French.
 
-**Stable version: 8.2.0** ([download](../../releases/latest) · [what's new](CHANGELOG.md) (in French) ·
+**Stable version: 8.3.0** ([download](../../releases/latest) · [what's new](CHANGELOG.md) (in French) ·
 [manual](docs/manuel.en.md))
 
 The application **never** downloads a commercial game or BIOS: provide your own files.
@@ -97,7 +97,7 @@ The keyboard works everywhere. A controller that is not recognized properly is s
 |---|---|---|
 | 8.0, 8.1 | Archived/compressed storage media | released |
 | 8.2 | Interface in English; no other language planned for now | released |
-| 8.3 | Everyday comfort: less dense screens (tabs, collapsible panel), better cover matching, an "Info" sheet for each game | planned |
+| 8.3 | Everyday comfort: less dense screens (tabs, collapsible panel), better cover matching, an "Info" sheet for each game | released |
 | 8.4 | CD machines. Planned for testing: PC Engine CD, Amiga CD32, Neo Geo CD | planned |
 | 8.5 | Arcade. Planned for testing: FinalBurn Neo (Neo Geo, CPS2), MAME 2003-Plus | planned |
 | 8.6 | Computers. Planned for testing: Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | planned |

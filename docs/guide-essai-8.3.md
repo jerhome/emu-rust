@@ -2,6 +2,9 @@
 
 Version essayée : **8.3.0-rc.1**. Cet essai couvre aussi la 8.2, publiée sans essai réel.
 
+**Résultat (2026-12-26)** : dix étapes OK. À l'étape 8, le changement de disque est bien dans le menu, mais n'a pas été
+essayé (le jeu ne l'a pas demandé). La **8.3.0** reprend ce code sans changement.
+
 Empreintes SHA-256 des fichiers téléchargés :
 
 - Windows : `2f26a0b4dc451d4c1b60c8b972bdbbf7bad69a5227f117181f1c8a67118af7a2`

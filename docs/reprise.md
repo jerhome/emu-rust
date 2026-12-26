@@ -4,16 +4,20 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-26 — 8.3.0-rc.1 (#24, #29, #30), pré-release publiée
+## État au 2026-12-26 — 8.3.0 (#24, #29, #30), version finale prête à taguer
 
+- **Essai réel de la rc.1 fait** le 2026-12-26 : dix étapes OK, 8.2 comprise. **Accord de l'utilisateur** pour la version
+  finale. Branche `release-8.3.0`, en pull request que l'utilisateur fusionne ; puis tag `v8.3.0` sur le commit de `main`,
+  quand sa CI est verte. Aucun changement de l'application depuis la rc.1.
+- **Reste à essayer** : changer de disque en cours de jeu (présent dans le menu, pas demandé par le jeu essayé).
 - **8.2.0 publiée** le 2026-12-26 (`cae490c`). **8.3** : branche `wip-8.3`, worktree `../emu-rust-wt83`.
 - **#29, jaquettes** : terminé, fermé par la fusion.
 - **#30, écrans** : lots 0 à 3 faits et relus : onglets des Réglages et des Cores, volet du bas repliable, menu
   « Ordinateurs », fenêtre Infos. Contrat : `docs/design/v8.3-ecrans.md` ; ADR 0016 amendée (accord de l'utilisateur).
 - **Accord de l'utilisateur** le 2026-12-26, captures vues : fusion dans `main` et tag `v8.3.0-rc.1`, faits
-  (`67d6590`), paquets et empreintes contrôlés. **La version finale demande un nouvel accord**, après l'essai réel.
+  (`67d6590`), paquets et empreintes contrôlés.
 - **Essai réel** : `docs/guide-essai-8.3.md`, 8.2 et 8.3 ensemble ; correctifs en 8.3.1.
-  Fiche à remplir par l'utilisateur (lecture seule pour Claude) : <https://claude.ai/artifact/Eupz7HBVuWNz41aESnMozs>.
+  Fiche remplie par l'utilisateur (lecture seule pour Claude) : <https://claude.ai/artifact/Eupz7HBVuWNz41aESnMozs>.
 - **Limites connues** (CHANGELOG) : colonne des systèmes et pied de page hors d'atteinte de la croix depuis la grille ;
   apprentissage de manette non enregistré perdu en quittant les Réglages ; CD `.bin`, `.img` et `.ccd` qui avertissent
   encore pour les disquettes.
