@@ -70,7 +70,7 @@ Dans l'onglet **Cores** :
 - le champ de recherche trouve un core par son nom **ou par le système** qu'il fait tourner (tapez « 3DO » ou
   « PlayStation ») ;
 - sous un core installé, **Peut être amélioré par un fichier d'origine** liste les fichiers facultatifs (par
-  exemple `gba_bios.bin`, ou les ROM MT-32 pour le PC DOS) : absent, présent et vérifié, md5 inattendu, ou non
+  exemple `gba_bios.bin`, ou les ROM MT-32 pour le PC DOS) : absent, présent et vérifié, empreinte inattendue, ou non
   vérifiable ; le bouton **Importer** range le vôtre ;
 - **BIOS PlayStation** : un BIOS importé est reconnu par son empreinte, avec sa région. Si les cores le
   cherchent sous un autre nom (par exemple `scph5501.bin` pour un BIOS SCPH-7001 américain), l'import en fait une
@@ -349,7 +349,7 @@ sauvegardes faites avec l'autre core ne sont pas reprises. La même touche retir
 Quand le core qui lancera le jeu sélectionné exige ou gagne à avoir un fichier que vous devez fournir (BIOS,
 Kickstart, ROM MT-32…), un bandeau s'affiche dans le volet, en bas de la bibliothèque (volet replié : signal
 **⚠ BIOS manquant** si un fichier obligatoire manque). Il dit, pour chaque fichier, s'il est
-**absent**, présent avec un **md5 inattendu** (une autre version) ou **non vérifié**, et ce qu'il apporte.
+**absent**, présent avec une **empreinte inattendue** (une autre version) ou **non vérifié**, et ce qu'il apporte.
 Le bouton **Importer…** ouvre l'import ; un fichier inconnu peut être importé quand même, comme « non vérifié ».
 
 <!-- section: footer-log -->

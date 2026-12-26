@@ -18,10 +18,18 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Test instable** : `a_configuration_not_read_again_after_a_switch_is_never_written_over` a dépassé ses 20 s une fois
   en CI Linux (run 51982694388), cause non prouvée. Avant la 8.4.0 : délai de 60 s et étape affichée à l'échec.
 - **Défaut trouvé à l'essai** : la recherche « Amiga CD32 » ne trouve pas « Commodore - CD32 » ; à corriger avant la 8.4.0.
+- **Défaut trouvé à l'essai** : l'import de BIOS ne compare que des md5 (`FirmwareCatalogue`, emu-assets), alors que le `.info` de
+  `neocd` donne des sha1 : de bons BIOS Neo Geo CD sont « Fichier inconnu ». À corriger avant la 8.4.0.
+- **Message faux au Journal** : « AROS (built into the core) » au lancement d'un jeu CD32 (`launch_firmware.rs`), alors que le core
+  charge bien `kick40060.CD32` et `.ext`. Sans effet sur le jeu.
 - **Suite** : essai réel sur le Mac (`docs/guide-essai-8.4.md`, fiche en lecture seule pour Claude :
   <https://claude.ai/artifact/R2dV63Ebd5DsGr2zZVuLNp>), sans export ni import (demande de l'utilisateur) ; correctifs, puis
   8.4.0 et ligne 8.4 de la feuille de route des deux `README` (accord à demander).
-- **Jamais essayé** : un vrai jeu PC Engine CD, CD32 ou Neo Geo CD. Les tests à vrais cores
+- **Essai réel du 2026-12-26 sur le Mac** : étapes 1 à 8 OK avec de vrais jeux PC Engine CD (`.zip`), CD32 (`.iso`) et Neo Geo CD
+  (pistes MP3). Pas essayé, à voir plus tard : sauvegardes faites dans les jeux, `.chd`, jeu en plusieurs CD ; étape 9 (Amiga sur
+  disquettes) OK. L'utilisateur valide la 8.4 (« la 8.4 me va », 21:02).
+- **À surveiller, Neo Geo CD** : 354 coupures de son comptées au Journal en 90 s sur Metal Slug (aucune gêne signalée) ; `neocd` écrit
+  ses sauvegardes de jeu dans `system/neocd/neocd.srm`, un seul fichier pour tous les jeux, hors de `saves/`. Les tests à vrais cores
   (`crates/emu-ui/tests/custom_disc_real.rs`, à lancer à la main) se servent de disques libres ou fabriqués.
 - **Limites connues** : voir `CHANGELOG.md`.
 - **Notés, non corrigés** :
