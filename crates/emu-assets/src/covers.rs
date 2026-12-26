@@ -608,7 +608,10 @@ impl CoverSource for LibretroThumbnails {
                         }
                     }
                     Attempt::Unusable(e) => {
-                        mirror.misses = 0;
+                        // Past the last doubt, only a cover found or a reset makes this mirror's absences count again.
+                        if mirror.doubts < MAX_WITNESS_DOUBTS {
+                            mirror.misses = 0;
+                        }
                         answered[index] = true;
                         unusable.get_or_insert(e);
                     }

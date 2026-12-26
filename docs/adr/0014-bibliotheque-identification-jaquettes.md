@@ -106,6 +106,8 @@ existent sur le miroir GitHub. Remplace ce §3 pour les sources libretro.
    8 absences. De même, une image inutilisable donnée par l'autre ne vaut pas une absence.
    Après 3 vérifications de suite sans conclusion, les témoins d'une source ne sont plus demandés et ses absences
    restent non conclues, jusqu'à une jaquette trouvée sur cette source ou une réinitialisation.
+   Un jeu non identifié n'est pas compté et ne déclenche pas cette vérification : tant que l'autre source est active, son
+   absence est enregistrée, même si les témoins laissent un doute.
 2. **Noms de secours** (sources libretro) : nom complet, puis sans les langues, puis sans la révision. Jamais une autre
    région : la boîte pourrait être celle d'un autre pays. Un jeu compte pour une seule absence, quel que soit le nombre
    de noms essayés.

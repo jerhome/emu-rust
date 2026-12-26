@@ -783,6 +783,27 @@ fn libretro_a_witness_found_forgets_the_doubts() {
 }
 
 #[test]
+fn libretro_a_bad_image_does_not_make_doubtful_absences_true() {
+    let s = Server::start();
+    s.mount(
+        Mock::given(path(raw_witness(WITNESS_MD).as_str()))
+            .respond_with(ResponseTemplate::new(500)),
+    );
+    s.mount(
+        Mock::given(path(format!("{RAW_SNES}/Bad.png").as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not an image")),
+    );
+    mount_png(&s, THUMBS_MD);
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    seven_absences(&mut chain);
+    inconclusive_absences(&mut chain, 3);
+    // The bad image itself is still "not found" for the chain.
+    assert!(matches!(chain.fetch(&query("Bad")), Ok(None)));
+    inconclusive_absences(&mut chain, 8);
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 3);
+}
+
+#[test]
 fn libretro_stops_asking_for_the_proof_after_three_doubts() {
     let s = Server::start();
     mount_refusing_raw(&s);

@@ -638,12 +638,22 @@ fn a_generation_two_config_is_purged_once() {
     std::fs::write(&path, "[library]\ncovers_missing_reset = 2\n").unwrap();
     let mut config = Config::load(&path).unwrap();
     let mut db = library();
-    let game = db.games().unwrap().remove(0);
+    let mut games = db.games().unwrap();
+    let (game, with_cover) = (games.remove(0), games.remove(0));
     let missing = CoverState::Missing { checked_unix: 1 };
     db.set_cover(game.id, CoverKind::Boxart, &missing).unwrap();
+    let cached = CoverState::Cached {
+        path: PathBuf::from("found.png"),
+        source: "libretro".to_owned(),
+    };
+    db.set_cover(with_cover.id, CoverKind::Boxart, &cached)
+        .unwrap();
 
     crate::library::purge_missing_covers_once(&mut db, &mut config, &path);
     assert_eq!(db.cover(game.id, CoverKind::Boxart).unwrap(), None);
+    // A cover already found is not forgotten.
+    let kept = db.cover(with_cover.id, CoverKind::Boxart).unwrap();
+    assert_eq!(kept.map(|record| record.state), Some(cached));
     assert_eq!(Config::load(&path).unwrap().library.covers_missing_reset, 3);
 
     // At the next start, what was found missing since is kept.
