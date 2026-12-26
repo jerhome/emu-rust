@@ -11,7 +11,8 @@ use emu_library::{
     CUSTOM_DISC_EXTENSIONS, Catalog, CatalogLoad, CustomSystemDraft, DatSource, DefinitionError,
     DefinitionProblem, ForgetDats, ForgetScope, LibraryError, RetiredSystem, Retirement,
     SwitchKind, SwitchMove, SwitchProposal, TidyOptions, custom_games_on_disk, normalize_name,
-    open_switch, restore_custom, retire_custom, retired_customs, validate_custom, write_custom,
+    open_switch, parse_bounded_toml, restore_custom, retire_custom, retired_customs,
+    validate_custom, write_custom,
 };
 
 use super::settings::help_anchor;
@@ -97,8 +98,8 @@ fn replaced_by_name(file: &Path, catalog: &Catalog) -> Option<String> {
         .take(emu_library::MAX_DEFINITION_SIZE)
         .read_to_string(&mut raw)
         .ok()?;
-    let table: toml::Table = raw.parse().ok()?;
-    let database = table.get("database")?.as_str()?;
+    let table = parse_bounded_toml(&raw).ok()?;
+    let database = table.get("system")?.get("database")?.as_str()?;
     catalog
         .systems()
         .iter()
@@ -1676,6 +1677,60 @@ mod tests {
             text::too_many_definitions(Lang::Fr, 1, 256),
             "1 définition ignorée au-delà de 256"
         );
+    }
+
+    #[test]
+    fn a_replaced_definition_says_which_system_replaced_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mysnes-1.replaced.toml");
+        let database = "Nintendo - Super Nintendo Entertainment System";
+        std::fs::write(
+            &file,
+            format!("format = 1\n[system]\nid = \"mysnes\"\ndatabase = \"{database}\"\n"),
+        )
+        .unwrap();
+        let replaced = RetiredSystem {
+            file,
+            ..retired("mysnes", Retirement::Replaced)
+        };
+        let rows = retired_rows(vec![replaced], &Catalog::official());
+        assert_eq!(rows[0].replaced_by.as_deref(), Some("Super Nintendo"));
+    }
+
+    /// About 12 KiB of tables inside tables, more than the stack of a thread can take.
+    fn deep_definition() -> (tempfile::TempDir, std::path::PathBuf) {
+        let key = vec!["a"; 79].join(".");
+        let deep = format!(
+            "{key} = {}1{}",
+            format!("{{ {key} = ").repeat(78),
+            " }".repeat(78)
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("deep.toml");
+        std::fs::write(&file, deep).unwrap();
+        (dir, file)
+    }
+
+    fn on_a_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        let thread = std::thread::Builder::new().stack_size(1 << 20);
+        thread.spawn(run).unwrap().join().unwrap()
+    }
+
+    #[test]
+    fn a_deep_retired_definition_cannot_overflow_the_stack() {
+        let (_dir, file) = deep_definition();
+        let name = on_a_small_stack(move || replaced_by_name(&file, &Catalog::official()));
+        assert_eq!(name, None);
+    }
+
+    #[test]
+    fn the_cores_of_a_deep_definition_cannot_overflow_the_stack() {
+        let (dir, _file) = deep_definition();
+        let systems = dir.path().to_owned();
+        let cores = on_a_small_stack(move || {
+            crate::library::tidy::switch::definition_cores(&systems, "deep", None)
+        });
+        assert!(cores.is_empty(), "{cores:?}");
     }
 
     #[test]

@@ -300,11 +300,90 @@ fn syntax(message: impl std::fmt::Display) -> DefinitionError {
     DefinitionError::Syntax(safe_chars(&message).take(200).collect())
 }
 
+/// Most parts of one key (`a.b.c`: 3) and most brackets open at once in [`parse_bounded_toml`]; a definition needs 2 of
+/// each. `toml` recurses once per table or array, to convert as to free: at worst here 56 levels, where it takes 80.
+const MAX_KEY_PARTS: usize = 8;
+const MAX_OPEN_BRACKETS: usize = 4;
+
+/// Parses untrusted TOML that cannot overflow the stack. `toml` limits the parts of a key and the open brackets, each
+/// alone: thousands of levels fit in a few KiB when both are combined. The depth is checked before it is called.
+pub fn parse_bounded_toml(text: &str) -> Result<toml::Table, DefinitionError> {
+    check_depth(text).map_err(syntax)?;
+    toml::from_str(text).map_err(|e| syntax(e.message()))
+}
+
+/// Cuts the text exactly like the lexer of `toml`: a string seen where it sees none would hide some depth.
+fn check_depth(text: &str) -> Result<(), &'static str> {
+    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut closers = Vec::new();
+    let mut parts = 1;
+    while let Some(b) = rest.bytes().next() {
+        let mut len = 1;
+        match b {
+            b' ' | b'\t' => {}
+            b'.' => parts += 1,
+            b'=' | b',' | b'\r' | b'\n' => parts = 1,
+            b'[' | b'{' => {
+                closers.push(if b == b'[' { b']' } else { b'}' });
+                parts = 1;
+            }
+            b']' | b'}' => {
+                // The parser skips a wrong one and goes on, deeper than it would seem here.
+                if closers.pop() != Some(b) {
+                    return Err("unbalanced brackets");
+                }
+                parts = 1;
+            }
+            b'#' => len = rest.find(['\r', '\n']).unwrap_or(rest.len()),
+            b'"' | b'\'' => len = string_len(rest.as_bytes()).ok_or("unterminated string")?,
+            _ => {
+                len = rest.find(BARE_WORD_ENDS).unwrap_or(rest.len());
+                if rest[..len].contains(['"', '\'']) {
+                    return Err("quote inside a word");
+                }
+            }
+        }
+        if parts > MAX_KEY_PARTS || closers.len() > MAX_OPEN_BRACKETS {
+            return Err("nested too deeply");
+        }
+        rest = &rest[len..];
+    }
+    Ok(())
+}
+
+const BARE_WORD_ENDS: &[char] = &[
+    '.', '=', ',', '[', ']', '{', '}', ' ', '\t', '#', '\r', '\n',
+];
+
+/// Length of the string `s` starts with, its quotes included; `None`: not closed.
+fn string_len(s: &[u8]) -> Option<usize> {
+    let quote = s[0];
+    let triple = [quote; 3];
+    let multiline = s.starts_with(&triple);
+    let mut i = if multiline { 3 } else { 1 };
+    loop {
+        match *s.get(i)? {
+            // Only these two escapes matter here.
+            b'\\' if quote == b'"' => {
+                i += 1 + usize::from(matches!(s.get(i + 1), Some(b'"' | b'\\')));
+            }
+            b'\n' if !multiline => return None,
+            b if b == quote && !multiline => return Some(i + 1),
+            b if b == quote && s[i..].starts_with(&triple) => {
+                // One or two more quotes belong to the string.
+                let more = s[i + 3..].iter().take(2).take_while(|b| **b == quote);
+                return Some(i + 3 + more.count());
+            }
+            _ => i += 1,
+        }
+    }
+}
+
 /// Text of a definition to a draft (no validation but the format, with the kind of extensions it goes with, the render
 /// and the DAT names).
 fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> {
     let text = std::str::from_utf8(bytes).map_err(|_| syntax("text is not UTF-8"))?;
-    let table: toml::Table = toml::from_str(text).map_err(|e| syntax(e.message()))?;
+    let table = parse_bounded_toml(text)?;
     let disc = match table.get("format").and_then(toml::Value::as_integer) {
         Some(n) if n == i64::from(CUSTOM_FORMAT) => false,
         Some(n) if n == i64::from(CUSTOM_DISC_FORMAT) => true,
