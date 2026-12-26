@@ -4,11 +4,12 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-26 — 8.3.0 (#24, #29, #30), version finale prête à taguer
+## État au 2026-12-26 — 8.3.0 publiée (#24, #29, #30)
 
-- **Essai réel de la rc.1 fait** le 2026-12-26 : dix étapes OK, 8.2 comprise. **Accord de l'utilisateur** pour la version
-  finale. Branche `release-8.3.0`, en pull request que l'utilisateur fusionne ; puis tag `v8.3.0` sur le commit de `main`,
-  quand sa CI est verte. Aucun changement de l'application depuis la rc.1.
+- **8.3.0 publiée** le 2026-12-26 (`0cfd4fc`, pull request #31 fusionnée par l'utilisateur), paquets et empreintes
+  contrôlés. Essai réel de la rc.1 : dix étapes OK, 8.2 comprise. Aucun changement de l'application depuis la rc.1.
+- **Tag** : le push d'un tag depuis une session Claude dans le cloud est refusé (403) ; l'utilisateur l'a poussé lui-même.
+- **Suite** : 8.4, systèmes personnalisés sur CD (#25).
 - **Reste à essayer** : changer de disque en cours de jeu (présent dans le menu, pas demandé par le jeu essayé).
 - **8.2.0 publiée** le 2026-12-26 (`cae490c`). **8.3** : branche `wip-8.3`, worktree `../emu-rust-wt83`.
 - **#29, jaquettes** : terminé, fermé par la fusion.
