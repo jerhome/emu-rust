@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use egui::{Button, Key, RichText, ScrollArea, TextEdit, Ui};
 use emu_assets::Secret;
-use emu_library::systems;
+use emu_library::{SystemInfo, systems};
 
 use super::{Level, LibraryUi, Page, text, weak};
 use crate::config_library::{IgdbConfig, MIN_ARCHIVE_CACHE_MB, ScreenScraperConfig};
@@ -30,7 +30,7 @@ pub(super) struct State {
     pub(super) tab: SettingsTab,
     new_root: String,
     dat_path: String,
-    /// 0 = automatic detection, else `systems()[n - 1]`.
+    /// 0 = automatic detection, else `dat_systems()[n - 1]`.
     dat_system: usize,
     pub(super) editing: Option<SecretField>,
     /// Masked input of the secret being edited; cleared as soon as it is stored or cancelled.
@@ -46,6 +46,11 @@ pub(super) struct State {
     dat_rows: Vec<(String, Option<(u64, String)>)>,
     /// Last context the page was drawn with: lets `leave_settings` wipe the secret field's egui state.
     ctx: Option<egui::Context>,
+}
+
+/// The systems a DAT can be given to: all but the arcade machine, which has lists instead.
+fn dat_systems() -> Vec<&'static SystemInfo> {
+    systems().iter().filter(|s| !s.is_arcade()).collect()
 }
 
 const SECRET_FIELDS: [SecretField; 3] = [
@@ -190,8 +195,8 @@ impl LibraryUi {
             .map(|r| r.is_dir())
             .collect();
         self.settings.dat_rows = match &self.db {
-            Some(db) => systems()
-                .iter()
+            Some(db) => dat_systems()
+                .into_iter()
                 .map(|s| {
                     let info = db.dat_info(&s.id).ok().flatten().map(|info| {
                         let date = crate::ui::text::format_unix_utc(
@@ -430,13 +435,13 @@ impl LibraryUi {
         });
         ui.horizontal(|ui| {
             ui.label(field_label(l, text::DAT_SYSTEM.get(l)));
-            let n = systems().len() + 1;
+            let n = dat_systems().len() + 1;
             if ui.button("<").clicked() {
                 self.settings.dat_system = (self.settings.dat_system + n - 1) % n;
             }
             let current = match self.settings.dat_system {
                 0 => text::DAT_AUTO.get(l).to_owned(),
-                i => systems()[i - 1].name.clone(),
+                i => dat_systems()[i - 1].name.clone(),
             };
             ui.label(current);
             if ui.button(">").clicked() {
@@ -454,7 +459,7 @@ impl LibraryUi {
             {
                 let system = match self.settings.dat_system {
                     0 => None,
-                    i => Some(systems()[i - 1].id.clone()),
+                    i => Some(dat_systems()[i - 1].id.clone()),
                 };
                 let path = PathBuf::from(self.settings.dat_path.trim());
                 self.start_dat_import(ctx, path, system);

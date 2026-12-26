@@ -15,6 +15,7 @@ use emu_library::{
     systems,
 };
 
+use super::arcade_lists::fetch_lists;
 use super::grid::detect_dat_system;
 use super::text;
 use crate::lang::Message;
@@ -260,7 +261,7 @@ pub(crate) fn spawn_dat_download(
     Task::spawn_pinning_catalog("dat-download", notify, move |cancel, progress| {
         let client = HttpClient::new(http).map_err(|e| e.to_string())?;
         let mut library = Library::open_existing(&db).map_err(|e| e.to_string())?;
-        Ok(download_dats(
+        let mut summary = download_dats(
             &mut library,
             &client,
             &base_url,
@@ -268,7 +269,12 @@ pub(crate) fn spawn_dat_download(
             systems(),
             cancel,
             progress,
-        ))
+        );
+        if !summary.offline && systems().iter().any(SystemInfo::is_arcade) {
+            let lists = dest_dir.join("arcade");
+            fetch_lists(&client, &base_url, &lists, cancel, &mut summary, progress);
+        }
+        Ok(summary)
     })
 }
 

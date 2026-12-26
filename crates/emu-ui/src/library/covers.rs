@@ -9,7 +9,7 @@
 //! thread ends after it once the library is closed, or with the process. A shared `CancelToken` is set on close or
 //! when downloads are switched off.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -25,12 +25,13 @@ use emu_assets::{
     decode_cover,
 };
 use emu_library::{
-    CoverKind, CoverRecord, CoverState, Game, GameId, Identification, Library, system,
+    ARCADE_ID, ArcadeCheck, ArcadeGame, CoverKind, CoverRecord, CoverState, Game, GameId,
+    Identification, Library, SystemInfo, arcade_source, system,
 };
 
 use super::text;
 use super::worker::Notify;
-use crate::config::Config;
+use crate::config::{Config, DataDirs};
 use crate::config_library::{CoversConfig, CredentialsConfig};
 use crate::lang::Message;
 
@@ -252,6 +253,10 @@ pub(crate) struct WorkerStatus {
 pub(crate) struct Worker {
     db: Library,
     cache: CoverCache,
+    /// Where the installed cores are: the cover of an arcade game depends on the core that plays it.
+    cores_dir: PathBuf,
+    /// What the lists say of the arcade games, read again with the list of games.
+    arcade: BTreeMap<GameId, ArcadeGame>,
     settings: CoverSettings,
     factory: ChainFactory,
     chain: Option<CoverChain>,
@@ -289,6 +294,11 @@ impl Worker {
         let mut w = Self {
             db,
             cache: CoverCache::new(covers_root),
+            cores_dir: covers_root
+                .parent()
+                .map(|root| DataDirs::under(root).cores)
+                .unwrap_or_default(),
+            arcade: BTreeMap::new(),
             settings,
             factory,
             chain,
@@ -525,7 +535,12 @@ impl Worker {
         if !self.downloading() || self.tried.contains(&game.id) {
             return None;
         }
-        let query = cover_query(game)?;
+        let query = if system(&game.system).is_some_and(SystemInfo::is_arcade) {
+            let core = arcade_cover_core(&self.cores_dir);
+            arcade_cover_query(game, self.arcade.get(&game.id)?, core.as_deref())?
+        } else {
+            cover_query(game)?
+        };
         let token = self.cancel.lock().map(|t| t.clone()).unwrap_or_default();
         let chain = self.chain.as_mut()?;
         let result = chain.fetch_with_deadline(&query, COVER_BUDGET, Some(&token));
@@ -594,6 +609,10 @@ impl Worker {
     /// Games needing a cover, by title (ADR 0014: the rest after the visible ones).
     fn refresh_back(&mut self) {
         self.back.clear();
+        match self.db.arcade_games() {
+            Ok(games) => self.arcade = games,
+            Err(e) => tracing::warn!("covers: {e}"),
+        }
         if !self.settings.download || self.chain.is_none() {
             return;
         }
@@ -663,6 +682,51 @@ fn to_color_image(bytes: &[u8]) -> Option<ColorImage> {
     ];
     (image.rgba.len() == size[0] * size[1] * 4)
         .then(|| ColorImage::from_rgba_unmultiplied(size, &image.rgba))
+}
+
+/// The core the cover of an arcade game is named after: until the core of each game is chosen (#34), the first one of
+/// the definition that is installed. The only place to replace then.
+fn arcade_cover_core(cores_dir: &Path) -> Option<String> {
+    let catalog = emu_library::catalog();
+    let installed = |core: &&String| {
+        let file = format!("{core}_libretro{}", std::env::consts::DLL_SUFFIX);
+        cores_dir.join(file).is_file()
+    };
+    let machine = catalog.custom(ARCADE_ID)?;
+    machine.cores.iter().find(installed).cloned()
+}
+
+/// Named by the list of `core`; a core without one, or whose list does not know the game, takes the first list that
+/// does. `None`: no list knows it, and nothing is asked. libretro-thumbnails only, with the title screen when there is
+/// no box.
+pub(crate) fn arcade_cover_query(
+    game: &Game,
+    arcade: &ArcadeGame,
+    core: Option<&str>,
+) -> Option<CoverQuery> {
+    let named = |check: &ArcadeCheck| Some((arcade_source(&check.core)?, check.title.clone()?));
+    let used = arcade
+        .checks
+        .iter()
+        .find(|check| Some(check.core.as_str()) == core)
+        .and_then(named);
+    let (source, title) = used.or_else(|| arcade.checks.iter().find_map(named))?;
+    Some(CoverQuery {
+        title,
+        identified: true,
+        file_name: game
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        size: game.size,
+        crc32: None,
+        sha1: None,
+        database: source.thumbnails.to_owned(),
+        screenscraper_system: None,
+        igdb_platform: None,
+        title_screen: true,
+    })
 }
 
 pub(crate) fn cover_query(game: &Game) -> Option<CoverQuery> {

@@ -853,13 +853,17 @@ pub const ADD_NO_DISC_FORMAT: Tr = Tr::new(
     "Formats de CD non pris en charge",
     "CD formats not supported",
 );
-pub const ADD_ARCADE: Tr = Tr::new("Arcade : prévu en 8.5", "Arcade: planned for 8.5");
 pub const MACHINE_ADDED: Tr = Tr::new("déjà ajouté", "already added");
 pub const MACHINE_NO_DISC_FORMAT: Tr = Tr::new(
     "formats de CD non pris en charge",
     "CD formats not supported",
 );
-pub const MACHINE_ARCADE: Tr = Tr::new("arcade : prévu en 8.5", "arcade: planned for 8.5");
+pub const MACHINE_JOINS_ARCADE: Tr =
+    Tr::new("s'ajoute à la machine Arcade", "joins the Arcade machine");
+pub const WARN_NO_FILE_CHECK: Tr = Tr::new(
+    "emu-rust ne contrôle pas les fichiers de ce core.",
+    "emu-rust does not check the files of this core.",
+);
 
 pub const WARN_EXPERIMENTAL: Tr = Tr::new("Core expérimental.", "Experimental core.");
 pub const WARN_KEYBOARD: Tr = Tr::new(

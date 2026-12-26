@@ -1,7 +1,7 @@
 //! The only filter of the « add a system » view (ADR 0025 §8, §9): what a `.info` allows.
 
 use emu_assets::cores::{CoreInfo, CorePreferences, RenderNeed};
-use emu_library::{MachineTier, cartridge_extensions, disc_extensions, known_tier};
+use emu_library::{MachineTier, arcade_source, cartridge_extensions, disc_extensions, known_tier};
 
 /// Verdict for one core of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,8 +13,6 @@ pub enum Addability {
     HardwareRender,
     /// Only disc formats emu-rust does not read: greyed.
     NoDiscFormat,
-    /// Arcade: greyed « prévu en 8.5 ».
-    Arcade,
     /// Not proposed (no usable extension, not an emulator…).
     NotProposed,
 }
@@ -30,6 +28,8 @@ pub enum AddWarning {
     NoSavestates,
     /// Core absent from `cores.toml`: « contenu non vérifié ».
     UnverifiedContent,
+    /// An arcade core whose list of games emu-rust does not read.
+    NoFileCheck,
 }
 
 /// Extensions that name a container, not a format: they never make a system on their own.
@@ -45,11 +45,19 @@ pub(super) enum Support {
     NotProposed,
 }
 
-pub(super) fn support(extensions: &[String], database: Option<&str>) -> Support {
+/// `emulator`: the `.info` says so; an archive-only core that is not one is a game engine.
+pub(super) fn support(extensions: &[String], database: Option<&str>, emulator: bool) -> Support {
     let tier = database.and_then(known_tier);
     let lower: Vec<String> = extensions.iter().map(|e| e.to_ascii_lowercase()).collect();
     let only_archives = !lower.is_empty() && lower.iter().all(|e| e == "zip" || e == "7z");
-    if tier == Some(MachineTier::Arcade) || only_archives {
+    if only_archives {
+        return if emulator {
+            Support::Arcade
+        } else {
+            Support::NotProposed
+        };
+    }
+    if tier == Some(MachineTier::Arcade) && lower.iter().any(|e| e == "zip") {
         return Support::Arcade;
     }
     let cartridge = !cartridge_extensions(&lower).is_empty();
@@ -72,11 +80,17 @@ pub(super) fn support(extensions: &[String], database: Option<&str>) -> Support 
 
 /// The extensions of a definition of this machine; empty when it cannot be written.
 pub(super) fn machine_extensions(extensions: &[String], database: Option<&str>) -> Vec<String> {
-    match support(extensions, database) {
+    match support(extensions, database, true) {
         Support::Cartridge => cartridge_extensions(extensions),
         Support::Disc => disc_extensions(extensions),
         _ => Vec::new(),
     }
+}
+
+pub(super) fn is_emulator(info: &CoreInfo) -> bool {
+    info.categories
+        .iter()
+        .any(|c| c.eq_ignore_ascii_case("emulator"))
 }
 
 fn is_format(extension: &str) -> bool {
@@ -93,25 +107,24 @@ pub fn addability(info: &CoreInfo) -> Addability {
     } else {
         info.databases.iter().map(|d| Some(d.as_str())).collect()
     };
-    verdict(info, &databases)
+    let emulator = is_emulator(info);
+    let supports: Vec<Support> = databases
+        .iter()
+        .map(|d| support(&info.extensions, *d, emulator))
+        .collect();
+    verdict(info, &supports)
 }
 
 /// The verdict of a core for these machines of it: addable when one of them is.
-pub(super) fn verdict(info: &CoreInfo, databases: &[Option<&str>]) -> Addability {
+pub(super) fn verdict(info: &CoreInfo, supports: &[Support]) -> Addability {
     if matches!(info.render, RenderNeed::Hardware(_)) {
         return Addability::HardwareRender;
     }
-    let supports: Vec<Support> = databases
-        .iter()
-        .map(|d| support(&info.extensions, *d))
-        .collect();
     if !supports
         .iter()
-        .any(|s| matches!(s, Support::Cartridge | Support::Disc))
+        .any(|s| matches!(s, Support::Cartridge | Support::Disc | Support::Arcade))
     {
-        return if supports.contains(&Support::Arcade) {
-            Addability::Arcade
-        } else if supports.contains(&Support::NoDiscFormat) {
+        return if supports.contains(&Support::NoDiscFormat) {
             Addability::NoDiscFormat
         } else {
             Addability::NotProposed
@@ -130,6 +143,9 @@ pub(super) fn verdict(info: &CoreInfo, databases: &[Option<&str>]) -> Addability
     }
     if info.savestate == Some(false) {
         warnings.push(AddWarning::NoSavestates);
+    }
+    if supports.contains(&Support::Arcade) && arcade_source(info.id.as_str()).is_none() {
+        warnings.push(AddWarning::NoFileCheck);
     }
     Addability::Ok { warnings }
 }
@@ -222,11 +238,14 @@ mod tests {
     }
 
     #[test]
-    fn an_archive_only_core_is_arcade() {
-        assert_eq!(
+    fn an_archive_only_emulator_is_arcade() {
+        assert!(matches!(
             addability(&info(&["zip", "7z"], &["Some - Unknown Games"])),
-            Addability::Arcade
-        );
+            Addability::Ok { .. }
+        ));
+        let mut game = info(&["zip"], &[]);
+        game.categories = vec!["Game".to_owned()];
+        assert_eq!(addability(&game), Addability::NotProposed);
     }
 
     #[test]

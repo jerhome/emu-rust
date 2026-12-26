@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use emu_library::ScanReport;
+use emu_library::{DefinitionError, ScanReport};
 
 use crate::lang::{Lang, Tr, plural, tr};
 
@@ -801,9 +801,9 @@ pub fn unclassified_line(l: Lang, path: &Path) -> String {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    let ids: Vec<String> = emu_library::systems()
+    // Never the arcade machine: most `.zip` files are not arcade games.
+    let ids: Vec<String> = emu_library::systems_for_extension(&ext)
         .iter()
-        .filter(|s| s.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
         .map(|s| format!("roms/{}/", s.id))
         .collect();
     let advice = if ids.is_empty() {
@@ -2126,6 +2126,27 @@ pub const SEARCH_NOT_FOUND: Tr = Tr::new(
 );
 
 /// Such as the sign-in page of a network. Follows « : ».
+pub const EDIT_UPDATE_LISTS: Tr = Tr::new("Mettre à jour les listes", "Update the lists");
+
+/// Why a definition is refused; in English whatever the language, except for the arcade machine.
+pub fn definition_error(l: Lang, error: &DefinitionError) -> String {
+    match error {
+        DefinitionError::ArcadeIdTaken(name) => tr!(
+            l,
+            "l'identifiant « arcade » est déjà pris par la machine « {} ». Supprimez-la, puis ajoutez de nouveau \
+             le core",
+            "the identifier \"arcade\" is already taken by the machine \"{}\". Delete it, then add the core again",
+            clean(name)
+        ),
+        DefinitionError::NotForArcade(field) => tr!(
+            l,
+            "la machine Arcade n'accepte pas le champ « {field} »",
+            "the Arcade machine does not take the field \"{field}\""
+        ),
+        other => other.to_string(),
+    }
+}
+
 pub const SEARCH_NOT_A_DAT: Tr = Tr::new(
     "la réponse reçue n'est pas un DAT avec des jeux",
     "the answer is not a DAT with games",
