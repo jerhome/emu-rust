@@ -6,7 +6,7 @@ données au scan, essai à blanc : « Amendement du 2026-11-27 »), puis **le 20
 « Amendement du 2026-11-27 (PC1) ») et **lot PU2** (lancement : « Amendement du 2026-11-27 (PU2) ») et **le 2026-12-25** (8.5 et 8.6 échangées : « Amendement du 2026-12-25 ») ; les
 amendements **priment**. Amendement du **2026-12-26** (8.4, machines à CD) : **accepté**.
 Amendement du **2026-12-26** (8.5, arcade) : **accepté**.
-Amendement du **2026-12-27** (8.6, ordinateurs) : **proposé**. Historique :
+Amendement du **2026-12-27** (8.6, ordinateurs) : **accepté**. Historique :
 accepté le 2026-11-25 par l'utilisateur, sur la ligne PC (`wip-7.1`), après la revue indépendante et quatre relectures courtes ;
 réponses aux questions 8.0 et R1-R3 dans `docs/questions-ouvertes.md`).
 Périmètre : `docs/specs/v7.1-v8.0-utilisateur.md` §8.0 et feuille de route (ligne 8.0) ; étude
@@ -26,8 +26,8 @@ de deux structures C) et `emu-runtime` (`SetErrorMode` sous Windows, §5). Aucun
 
 ## Amendement du 2026-12-27 (8.6) — ordinateurs ajoutés
 
-Statut : **proposé**. Décisions de l'utilisateur : `docs/specs/v8.6-ordinateurs-grill.md`, et trois réponses du
-2026-12-27 marquées (U) ci-dessous. Contrat et découpage : `docs/design/v8.6-ordinateurs.md`. Une fois accepté, prime
+Statut : **accepté le 2026-12-27 par l'utilisateur**. Décisions : `docs/specs/v8.6-ordinateurs-grill.md`, et trois réponses du
+2026-12-27 marquées (U) ci-dessous. Contrat et découpage : `docs/design/v8.6-ordinateurs.md`. Prime
 sur les §2, §4, §5, §9 et §12.
 
 **Contexte.** Une machine ajoutée est toujours traitée en console. Un ordinateur ajouté écrirait donc sur les

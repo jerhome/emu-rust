@@ -11,8 +11,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Spec publiée** : ticket #27, 42 besoins, trois points d'entrée des tests validés par l'utilisateur.
 - **Tickets** : #36 (fichiers protégés, disquettes regroupées), puis #37 (clavier, souris, quatre machines, label), puis #38
   (X68000) et #39 (Macintosh), indépendants l'un de l'autre.
-- **#36, contrat écrit et relu deux fois** : `docs/design/v8.6-ordinateurs.md`, ADR 0025 amendée (« proposé », à faire accepter
-  par l'utilisateur). Aucun ordinateur n'a été ajouté avec la 8.5 (dit par l'utilisateur) : rien à reprendre.
+- **#36, contrat écrit et relu deux fois** : `docs/design/v8.6-ordinateurs.md`, ADR 0025 amendée, acceptée par
+  l'utilisateur le 2026-12-27. Aucun ordinateur n'a été ajouté avec la 8.5 (dit par l'utilisateur) : rien à reprendre.
 - **#36, lot 0 posé** (signatures) : `check.sh` complet sur OVH, 3302 tests réussis, 0 échec. **Suite** : lots 1 (`library-assets`) et 2
   (`runtime-av`) en parallèle, puis 3 et 4, 5, 6. La branche n'est pas livrable entre les lots 1 et 5.
 - **Jeux d'essai fournis** : Saboteur, Star Raiders, L'Aigle d'or (Thomson, à la place de Sapiens), Prince of Persia (Apple II),
