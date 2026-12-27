@@ -1681,8 +1681,19 @@ mod tests {
             [("fmsx_flush_disk", "Immediate")]
         );
         assert_eq!(msx2.ports, port(0, 3));
+        let msx = builtin_machine("fmsx", "Microsoft - MSX");
+        assert_eq!(pairs(&msx.options), [("fmsx_mode", "MSX1")]);
+        assert_eq!(msx.copy_options, msx2.copy_options);
+        assert_eq!((msx.ports, msx.pretested), (msx2.ports, None));
         let blue = builtin_machine("bluemsx", "Microsoft - MSX2");
         assert_eq!(blue.featured_options, ["bluemsx_msxtype"]);
+        let svi = builtin_machine("bluemsx", "Spectravideo - SVI-318 - SVI-328");
+        assert_eq!(
+            pairs(&svi.options),
+            [("bluemsx_msxtype", "SVI - Spectravideo SVI-328")]
+        );
+        assert_eq!(svi.featured_options, ["bluemsx_msxtype"]);
+        assert_eq!(svi.pretested, None);
         let towns = builtin_machine("geartowns", "Fujitsu - FM Towns");
         assert!(towns.vfs && towns.session);
         let vic = builtin_machine("vice_xvic", "Commodore - VIC-20");

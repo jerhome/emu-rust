@@ -464,10 +464,25 @@ options = { fmsx_mode = "MSX2" }
 copy_options = { fmsx_flush_disk = "Immediate" }
 ports = [{ port = 0, device = 3 }]                          # Keyboard
 
+# Same core, same defaults: a pad on port 0 leaves the keyboard dead. The default MSX2+ asks for ROMs an MSX has not.
+[[added_machines]]
+core = "fmsx"
+database = "Microsoft - MSX"
+options = { fmsx_mode = "MSX1" }
+copy_options = { fmsx_flush_disk = "Immediate" }
+ports = [{ port = 0, device = 3 }]
+
 [[added_machines]]
 core = "bluemsx"
 database = "Microsoft - MSX2"
 pretested = "automatic"
+featured_options = ["bluemsx_msxtype"]
+
+# "Auto" never picks a Spectravideo: tapes, disks and cartridges would start an MSX2+.
+[[added_machines]]
+core = "bluemsx"
+database = "Spectravideo - SVI-318 - SVI-328"
+options = { bluemsx_msxtype = "SVI - Spectravideo SVI-328" }
 featured_options = ["bluemsx_msxtype"]
 
 [[added_machines]]
