@@ -8,7 +8,7 @@ bureau et OpenGL ES, mode console, image et mises à jour. Suite : to-spec, puis
 | # | Sujet | Décision |
 |---|---|---|
 | T1 | Appareils | Pi 4, puis GPi Case avec Zero 2 W, puis Compute Module 5 (achat prévu). Un Raspberry Pi 64 bits dans tous les cas |
-| T1 | Modèle du GPi Case | L'utilisateur a répondu « 2W » (640 × 480, batterie), puis dit ne pas être sûr d'avoir un bouton Home : **à confirmer**. Trois piles AA : modèle d'origine |
+| T1 | Modèle du GPi Case | **2W**, confirmé par l'utilisateur le 2026-12-27 (rechargeable) : 640 × 480 |
 | T1 | Interface | Un **mode console** : plein écran, tout à la manette. Disponible aussi sur Mac et PC |
 | T1 | Base | Raspberry Pi OS Lite |
 | T1 | Machines | Tout ce qui tourne, ordinateurs compris (clavier virtuel). Avertissement sur les machines trop lentes |
