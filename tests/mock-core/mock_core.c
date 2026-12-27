@@ -70,6 +70,10 @@
  *                   -> at set_environment SET_CONTROLLER_INFO (35) declares those types ("Pad <id>") for ports 0 and 1
  *                   (array ended by a NULL `types` entry, like pcsx_rearmed / swanstation / mednafen_psx).
  *                   Every retro_set_controller_port_device call is APPENDED to `mock-controllers.txt`: "port=P device=D".
+ *                   With ';' the list is given per port (e.g. "1;1;1,3": three ports, at most 4) instead.
+ *   MOCK_PORT_INPUT set -> every retro_run rewrites `mock-ports.txt`, one line per port 0..2:
+ *                   "port=P device=D pad=<joypad bits> keys=<ids held>", D the last device set on the port (0: none),
+ *                   keys read with RETRO_DEVICE_KEYBOARD; " own=<ids>" read with D itself when D is a keyboard class.
  *   MOCK_FASTFORWARD comma list: "null" -> at set_environment SET_FASTFORWARDING_OVERRIDE (64) with NULL (support probe);
  *                   "load" -> same call with a struct at load_game; "run" -> struct at frame 5 (on) and frame 10 (off);
  *                   "get" -> GET_FASTFORWARDING (49 | EXPERIMENTAL) each run. `mock-ff.txt`: "null=", "load=", "run_on=",
@@ -1110,28 +1114,63 @@ struct ctl_desc { const char *desc; unsigned id; };
 struct ctl_info { const struct ctl_desc *types; unsigned num_types; };
 
 static void declare_controllers(void) {
-    static struct ctl_desc descs[8];
-    static char names[8][16];
-    static struct ctl_info info[3];
+    static struct ctl_desc descs[4][8];
+    static char names[4][8][16];
+    static struct ctl_info info[5];
     const char *v = getenv("MOCK_CONTROLLERS");
-    unsigned n = 0;
+    unsigned port, ports = 0;
     if (!v || !v[0]) return;
     if (!strcmp(v, "1")) v = "1,517";
-    while (*v && n < 8) {
-        char *end = NULL;
-        unsigned long id = strtoul(v, &end, 10);
-        if (end == v) break;
-        snprintf(names[n], sizeof names[n], "Pad %lu", id);
-        descs[n].desc = names[n];
-        descs[n].id = (unsigned)id;
-        n++;
-        v = *end == ',' ? end + 1 : end;
+    while (*v && ports < 4) {
+        unsigned n = 0;
+        while (*v && *v != ';' && n < 8) {
+            char *end = NULL;
+            unsigned long id = strtoul(v, &end, 10);
+            if (end == v) break;
+            snprintf(names[ports][n], sizeof names[ports][n], "Pad %lu", id);
+            descs[ports][n].desc = names[ports][n];
+            descs[ports][n].id = (unsigned)id;
+            n++;
+            v = *end == ',' ? end + 1 : end;
+        }
+        info[ports].types = descs[ports];
+        info[ports].num_types = n;
+        ports++;
+        if (*v != ';') break;
+        v++;
     }
-    info[0].types = info[1].types = descs;
-    info[0].num_types = info[1].num_types = n;
-    info[2].types = NULL;
-    info[2].num_types = 0;
+    if (ports == 1) info[ports++] = info[0]; /* a single list: ports 0 and 1 */
+    info[ports].types = NULL;
+    info[ports].num_types = 0;
     env_cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, info);
+}
+
+/* -- MOCK_PORT_INPUT -- */
+static unsigned port_devices[3];
+
+static void write_keys(FILE *f, const char *name, unsigned port, unsigned device) {
+    unsigned i, n = 0;
+    fprintf(f, " %s=", name);
+    for (i = 0; i < RETROK_LAST; i++)
+        if (input_cb(port, device, 0, i)) fprintf(f, n++ ? ",%u" : "%u", i);
+}
+
+static void record_port_inputs(void) {
+    char path[1100];
+    unsigned port, id;
+    FILE *f;
+    if (!env_flag("MOCK_PORT_INPUT") || !save_file_path("mock-ports.txt", path, sizeof path)) return;
+    if (!(f = fopen(path, "w"))) return;
+    for (port = 0; port < 3; port++) {
+        unsigned pad = 0;
+        for (id = 0; id < 16; id++)
+            if (input_cb(port, RETRO_DEVICE_JOYPAD, 0, id)) pad |= 1u << id;
+        fprintf(f, "port=%u device=%u pad=%u", port, port_devices[port], pad);
+        write_keys(f, "keys", port, RETRO_DEVICE_KEYBOARD);
+        if ((port_devices[port] & 0xff) == RETRO_DEVICE_KEYBOARD) write_keys(f, "own", port, port_devices[port]);
+        fprintf(f, "\n");
+    }
+    fclose(f);
 }
 
 /* ---- v8.0 protocol (see header): hardware-render request, frames, descriptors, crash / hang, flood ---- */
@@ -1490,6 +1529,7 @@ MOCK_API void retro_init(void) {
         abort();
     }
     init_seen = 1;
+    memset(port_devices, 0, sizeof port_devices);
     counter = 0;
     seed = 0;
     memset(sram, 0, sizeof sram);
@@ -1532,6 +1572,7 @@ MOCK_API void retro_get_system_av_info(struct retro_system_av_info *info) {
 MOCK_API void retro_set_controller_port_device(unsigned port, unsigned device) {
     char path[1100];
     FILE *f;
+    if (port < 3) port_devices[port] = device;
     if (!env_flag("MOCK_CONTROLLERS") || !save_file_path("mock-controllers.txt", path, sizeof path)) return;
     if (!(f = fopen(path, "a"))) return;
     fprintf(f, "port=%u device=%u\n", port, device);
@@ -1669,6 +1710,7 @@ MOCK_API void retro_run(void) {
     future_run_hooks();
     v8_run_hooks();
     v85_run_hooks();
+    record_port_inputs();
     if (!dips_recorded) {
         dips_recorded = true;
         record_dips(false);
