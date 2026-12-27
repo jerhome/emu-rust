@@ -2,11 +2,11 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.5.0-rc.1] - 2026-12-27
+## [8.5.0] - 2026-12-27
 
 Arcade (#26, #33 à #35) : une machine « Arcade » parmi les systèmes non testés, avec FinalBurn Neo et MAME 2003-Plus.
-Pas encore essayée en vrai (guide d'essai : `docs/guide-essai-8.5.md`). La base de la bibliothèque reste au schéma v8
-(deux tables annexes, aucun accord à donner).
+Essayée sur Mac en 8.5.0-rc.1 avec Metal Slug 3, Street Fighter Alpha 2, OutRun et 1942 ; le code n'a pas changé depuis.
+La base de la bibliothèque reste au schéma v8 (deux tables annexes, aucun accord à donner).
 
 ### Ajouté
 
@@ -40,8 +40,8 @@ Pas encore essayée en vrai (guide d'essai : `docs/guide-essai-8.5.md`). La base
 
 ### Limites connues
 
-- **Pas essayé en vrai** : aucun jeu d'arcade, ni image tournée, ni son, ni manette, ni partie gratuite, ni ajout de
-  sons, ni rangement, ni export et import de la machine. Couvert par les tests automatiques, avec un core factice.
+- **Pas essayé en vrai** : l'arcade sous Linux et Windows, l'ajout de sons, le rangement, l'export et l'import de la machine,
+  les scores Neo Geo après une partie gratuite. Couvert par les tests automatiques, avec un core factice.
 - **BIOS incomplet** ou trop ancien non signalé avec FinalBurn Neo.
 - FinalBurn Neo se passe de certains fichiers, que sa liste ne distingue pas : la marque « autre version » est parfois
   en trop.
@@ -56,6 +56,8 @@ Pas encore essayée en vrai (guide d'essai : `docs/guide-essai-8.5.md`). La base
 - **`.7z`** : ni contrôlé ni lu par MAME 2003-Plus.
 - Bibliothèque ouverte par une 8.4 : les jeux d'arcade y sont masqués, rien n'est perdu.
 - Pistolet, boule, molette et volant : ces jeux se lancent, sans garantie d'être jouables.
+- **Accélérateur et frein sur R2 et L2** (OutRun avec FinalBurn Neo) : une manette sans ces boutons, comme celles de forme
+  Super Nintendo, ne peut pas accélérer. « Remappage des boutons » ne propose pas l'arcade. Au clavier : `R` et `E`.
 
 ## [8.4.0] - 2026-12-26
 
