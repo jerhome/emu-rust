@@ -369,3 +369,79 @@ disques faites pour l'essai sont supprimées, ainsi que le dossier de compilatio
 Pendant l'essai, les dossiers `keropi` et `macii` de Téléchargements ont disparu et les trois ROM se sont
 retrouvées à la racine (déplacement fait hors de l'essai). Les empreintes des ROM n'ont pas changé ; les autres
 fichiers de `keropi` n'ont pas pu être revérifiés.
+
+## Trois machines de plus : PC-98, MSX2 et CD-i (19:53 à 19:59)
+
+Même banc de mesure, sur ce Mac, sans fenêtre. Cores x86_64 du buildbot libretro, `.info` de `info.zip`.
+Logiciels libres seulement, pris chez leurs auteurs ; aucun BIOS, ROM ou jeu commercial.
+
+### Cores et logiciels utilisés
+
+| Core | Version annoncée | sha256 du `.dylib` (début) |
+|---|---|---|
+| np2kai | rev.22 1f9d90c | 6d8c3d5ec922 |
+| nekop2 | 0.86+ | 27a26dc9d2c4 |
+| bluemsx | git 75de53a | 0bb943460d57 |
+| fmsx | 6.0 5c468ef | b595abac90e2 |
+| same_cdi | 0.287 | 9b2e7799bd2b |
+
+| Logiciel | Licence | Source | sha256 (début) |
+|---|---|---|---|
+| C-BIOS 0.29a | BSD | sourceforge.net/projects/cbios | c585a2f4a10b |
+| NOBORUNOCA 1.0.2 (MSX) | MIT | github.com/h1romas4/noborunoca | 57a3be2fe5c3 |
+| Transball 1.3.2 (MSX) | GPL-3.0 | github.com/santiontanon/transballmsx | 35d1cd9b7f2c |
+| FreeDOS(98), disquettes du 2022-01-23 | GPL | github.com/lpproj/fdkernel | ad12a889bae2 (zip) |
+| ADV98 0.1 (PC-98) | MIT | github.com/yarufu/pc98 | fe8ddfa39a77 (zip) |
+
+### Ce qui est annoncé
+
+| Core | Sans jeu | need_fullpath | .m3u | Disques | États | Clavier | Souris |
+|---|---|---|---|---|---|---|---|
+| np2kai | oui | oui | non (`.cmd`) | 1, ou 2 par `.cmd` | non | interrogé | interrogée |
+| nekop2 | non | oui | non | non essayé | non | interrogé | interrogée |
+| bluemsx | oui | oui | oui | non prouvé | oui (4 Mio) | interrogé | non |
+| fmsx | oui | oui | oui | 2 par `.m3u` | oui (5 Mio) | interrogé, port en « Keyboard » | non |
+| same_cdi | non | oui (block_extract) | oui | non atteint | non atteint | non atteint | option |
+
+Aucun n'utilise le rappel clavier : les touches doivent être fournies à l'interrogation.
+
+### Quand la ROM ou le BIOS manque
+
+- np2kai, nekop2 : aucune ROM nécessaire, ils démarrent avec leur BIOS interne.
+- bluemsx sans dossiers `Machines`, fmsx sans `.ROM` : `load_game` échoue, aucun message du core, pas de plantage.
+- same_cdi : `load_game` échoue avec un message clair (fichiers manquants), sans plantage.
+
+### PC-98 : un logiciel démarre et répond au clavier
+
+- np2kai démarre FreeDOS(98) sans aucune ROM ; `md test`, `dir` fonctionnent au clavier ; son émis (bip).
+- Écriture : **directement dans l'image chargée** (sha256 `c2fd7815…` puis `551f298a…` après `md test`).
+- ADV98 (copié sur une copie de la disquette 1,44 Mo) démarre : décor et personnage en couleurs.
+- **Les caractères japonais ne s'affichent pas** sans `font.bmp` ou `FONT.ROM` dans `system/np2kai/` : messages de
+  FreeDOS tronqués, boîte de dialogue d'ADV98 vide. La réaction d'ADV98 à Entrée et Espace n'est donc pas prouvée.
+- Vitesse (np2kai, 3600 images) : médiane 1,30 à 1,48 ms, p95 2,0 à 2,8 ms, pointe 47 ms. nekop2 : 1,62 et 2,92 ms.
+- États sauvegardés : refusés (`SerializeUnsupported`), alors que le `.info` les annonce.
+- Non prouvé : souris, image disque dur, changement de disquette, un vrai jeu jouable, police japonaise.
+
+### MSX2 : un jeu démarre et répond
+
+- blueMSX, machine « MSX2 - C-BIOS » (`system/Machines/MSX2 - C-BIOS/` : `config.ini` et trois ROM de C-BIOS ;
+  option `bluemsx_msxtype`) : NOBORUNOCA et Transball démarrent, image et son ; Espace au clavier et le bouton A
+  lancent la partie ; état sauvegardé et relu. Médiane 0,34 à 0,36 ms, p95 0,71 à 0,81 ms.
+- fMSX : **écran noir en mode MSX2 ou MSX2+** avec les ROM de C-BIOS (cause non cherchée) ; en mode MSX1 les deux
+  jeux démarrent. Espace ne passe que si le port est réglé sur « Keyboard » (3). Médiane 0,09 à 0,14 ms.
+- Les jeux ne sont pas modifiés (sha256 identiques).
+- Les deux jeux sont des cartouches MSX1 lancées sur une machine MSX2 : les modes vidéo propres au MSX2 ne sont
+  pas prouvés. **C-BIOS ne gère ni disquette ni BASIC** : avec un `.dsk` ou un `.m3u`, blueMSX refuse le
+  chargement et fMSX reste noir. Disquettes, cassettes, souris : non prouvés (BIOS propriétaires nécessaires).
+
+### CD-i : le core se charge seulement
+
+- `supports_no_game=false` ; un `.iso` ou `.cue` factice est refusé faute de BIOS.
+- Fichier attendu : `system/same_cdi/bios/cdimono1.zip`, contenant `cdi200.rom`,
+  `zx405037p__cdi_servo_2.1__b43t__llek9215.mc68hc705c8a_withtestrom.7201` et
+  `zx405042p__cdi_slave_2.0__b43t__zzmk9213.mc68hc705c8a_withtestrom.7206` (`vmpega.rom` facultatif).
+- Empreinte : le `.info` de same_cdi n'en publie pas. Ceux d'OpenCDI et de zcdi donnent pour `cdi200.rom` le MD5
+  `2969341396aa61e0143dc2351aaa6ef6`.
+- Autres cores : `opencdi` et `zcdi` ont un `.info` mais aucune version trouvée sur le buildbot pour macOS
+  x86_64 ; `cdi2015` n'existe que pour Linux et Windows. Sur macOS il ne reste que same_cdi.
+- Non prouvé : tout le reste (image, son, manette, sauvegardes).
