@@ -85,9 +85,9 @@ rien n'est garanti pour eux.
 - **Ajouter** : sur l'écran **Cores**, après **Vérifier les mises à jour**, cliquez
   **Ajouter un système non testé…**. La liste montre les émulateurs non expérimentaux (**Tout afficher** ajoute les
   moteurs de jeu et les cores expérimentaux) et se filtre par machine. Les cores grisés disent pourquoi : rendu
-  matériel (prévu en 9.0), formats de CD non pris en charge, arcade (prévu en 8.5). Une machine déjà prise en charge
-  par emu-rust n'est proposée nulle part, ni dans la liste, ni dans la fiche, ni par la recherche. Les machines à CD
-  sont décrites dans « Machines à CD ».
+  matériel (prévu en 9.0), formats de CD non pris en charge. Une machine déjà prise en charge par emu-rust n'est
+  proposée nulle part, ni dans la liste, ni dans la fiche, ni par la recherche. Les machines à CD sont décrites dans
+  « Machines à CD », les jeux d'arcade dans « Arcade ».
 - **La fiche** d'un core liste ses machines (une case chacune), sa licence, les fichiers système qu'il annonce
   (jamais téléchargés : **Importer un BIOS…** range les vôtres) et ses avertissements (expérimental, clavier complet
   prévu en 8.6, pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une
@@ -98,8 +98,8 @@ rien n'est garanti pour eux.
 - **Premier lancement de chaque jeu** : un avertissement « système non testé » ; **Essayer puis lancer** fait un essai
   de quelques secondes dans un processus à part. Une cartouche est essayée sur une copie : un jeu en plusieurs
   fichiers, dans une archive ou de plus de 256 Mio n'est pas essayé, et seul l'avertissement s'affiche, à chaque
-  lancement. Un CD est essayé aussi (voir « Machines à CD »). **Ça marche chez moi** supprime l'avertissement et
-  l'essai pour ce système et ce core (pas l'acceptation du core).
+  lancement. Un CD est essayé aussi (voir « Machines à CD »), et un jeu d'arcade aussi (voir « Arcade »).
+  **Ça marche chez moi** supprime l'avertissement et l'essai pour ce système et ce core (pas l'acceptation du core).
 - **Réglages > Systèmes non testés** : nom, extensions, cores (l'ordre compte), numéros ScreenScraper et IGDB,
   **Ne plus avertir pour ces fichiers système**, **Recalculer depuis le core** (relit les extensions du core),
   **Chercher la base d'identification** (au plus trois requêtes, une seule pour une machine à CD, par le nom libretro
@@ -201,6 +201,71 @@ Dans **Réglages > Systèmes non testés**, vous pouvez passer une machine ajout
 - Un fichier abîmé ou avec une valeur inconnue est refusé en entier. Il est aussi refusé si la machine est prise en
   charge par emu-rust, ou si elle fait double emploi avec une autre machine ajoutée.
 
+<!-- section: arcade -->
+### Arcade
+
+Les jeux d'arcade ont leur propre machine non testée, **Arcade**, avec un seul dossier.
+
+**Ajouter la machine.** Sur l'écran **Cores**, **Ajouter un système non testé…**, choisissez **FinalBurn Neo** ou
+**MAME 2003-Plus**, cochez **Arcade**, puis **Ajouter**. L'autre core s'ajoute de la même façon : il rejoint la même
+machine. Ce sont les deux seuls cores dont emu-rust connaît les jeux. Dès l'ajout, il télécharge leurs deux listes
+d'arcade (environ 34 Mo), même avec un seul core. Sans connexion, reprenez plus tard avec **Mettre à jour les listes**,
+dans la fiche de la machine (**Réglages > Systèmes non testés**). D'autres cores d'arcade peuvent être ajoutés : leurs
+fichiers ne sont pas contrôlés.
+
+**Où mettre les jeux.** Dans `roms/arcade/`. Gardez les archives telles quelles : ni décompressées, ni renommées. Si un
+jeu demande un BIOS (par exemple `neogeo.zip` pour la Neo Geo) ou les fichiers d'un jeu parent (la version de référence
+d'un jeu dont le vôtre est une variante), mettez leurs archives à côté, dans le même dossier. Des sous-dossiers sont
+permis, pour garder deux versions d'un même fichier : chacun contient ses BIOS et ses jeux parents. L'application ne
+télécharge jamais ces fichiers.
+
+**Les listes.** Chaque core a la sienne : pour chaque nom d'archive, le titre du jeu et les fichiers attendus. Elle
+donne le titre affiché. Un jeu absent des listes garde son nom de fichier et se lance quand même. Les BIOS n'ont pas de
+vignette. La jaquette est demandée comme pour les autres jeux (à activer) ; à défaut, l'écran-titre.
+
+**Les marques.** Au scan, emu-rust compare l'archive à la liste du core qui lancera le jeu, et marque la vignette :
+
+| Marque | Ce que cela veut dire |
+|---|---|
+| **BIOS absent** | Le BIOS du jeu n'est pas trouvé dans son dossier |
+| **jeu parent absent** | Il manque l'archive du jeu parent |
+| **autre version** | Des fichiers manquent ou diffèrent de ceux que ce core attend |
+| **non pris en charge** | Le jeu demande l'image d'un disque dur (CHD) |
+| **nom à corriger** | Le nom du fichier n'est pas en minuscules, et ce core ne le trouvera pas : renommez-le vous-même |
+
+Sans marque, soit tout est là, soit emu-rust ne sait pas (core sans liste, jeu absent de la liste) : la fenêtre
+**Infos** le dit. Au lancement d'un jeu marqué, « Ce jeu risque de ne pas démarrer » nomme ce qui manque, avec
+**Lancer quand même** ou **Annuler**. Une marque « autre version » peut être en trop avec FinalBurn Neo : le jeu peut
+marcher quand même.
+
+**Choisir le core.** emu-rust prend de lui-même celui qui trouve tous les fichiers du jeu, FinalBurn Neo si les deux
+conviennent. Il peut proposer d'installer l'autre core ou de l'ajouter à la machine. Pour choisir vous-même :
+**Lancer avec…**, au clic droit sur la vignette, avec la touche `C`, ou dans la fenêtre **Infos** (à la manette :
+Triangle, puis **Lancer avec…**). Cochez **Retenir pour ce jeu** avant de cliquer sur un core pour garder ce choix ;
+**Choix automatique** l'oublie. Chaque core a ses propres sauvegardes : celles faites avec l'un ne sont pas reprises
+par l'autre.
+
+**Lancement.** Le core lit l'archive à sa place, sans extraction ni copie, essai avant le premier lancement compris. Un
+`.7z` convient à FinalBurn Neo, pas à MAME 2003-Plus (« Ce core ne lit pas les .7z. Refaites un .zip du même nom. »).
+
+**Pièce, départ, partie gratuite.** **Select** met une pièce, **Start** démarre : par défaut Maj droite et Entrée au
+clavier ; Share et Options sur la DualShock 4. L'écran des touches rappelle les vôtres. Avec FinalBurn Neo, la partie
+gratuite est activée d'office quand le jeu la propose ; votre réglage dans **Options du core** reste prioritaire. Avec
+MAME 2003-Plus, mettez une pièce, ou réglez la partie gratuite dans son propre menu.
+
+**Sons à part.** Quelques jeux lisent des sons dans une deuxième archive, que vous fournissez. La fenêtre **Infos** dit
+s'ils sont présents. **Ajouter les sons…** copie votre fichier, sans le modifier, là où le core le lit. Il doit porter
+le nom demandé, être un `.zip` lisible et ne pas dépasser 256 Mio. Sans eux, le jeu démarre quand même.
+
+**Rangement.** **Ranger les ROMs…** propose de déplacer vers `roms/arcade/` les archives dont le nom et le contenu
+correspondent à une liste, BIOS et jeux parents compris, sans jamais les renommer ni écraser un fichier. **Limite** :
+un jeu déjà rangé dans le dossier d'une autre machine n'est pas proposé ; déplacez-le vous-même.
+
+**Écran vertical.** Les jeux d'arcade à écran vertical s'affichent droits, avec des bandes noires sur les côtés. Il n'y
+a pas de mode pour un écran tourné.
+
+Les jeux qui demandent un pistolet, une boule, une molette ou un volant se lancent, sans garantie d'être jouables.
+
 <!-- section: downloads -->
 ### Ce que l'application télécharge, et ce que vous fournissez
 
@@ -210,6 +275,8 @@ L'application télécharge seulement :
 - les **BIOS libres** (par exemple EmuTOS pour l'Atari ST) ;
 - les **bases d'identification** (DAT de libretro-database) : quand vous les mettez à jour ou les cherchez, et
   automatiquement quand vous ajoutez une machine à CD ;
+- les **listes d'arcade** (libretro-database) : à l'ajout de la machine **Arcade** ou d'un de ses cores, puis avec la
+  mise à jour des bases ;
 - les **jaquettes** et les informations sur les jeux (si vous les activez) ;
 - la SoundFont libre pour le PC DOS, **seulement si vous le demandez**.
 
@@ -237,8 +304,9 @@ fichier par son empreinte et le range au bon endroit grâce au bouton **Importer
 - **Jeux à plusieurs disquettes** : un jeu en plusieurs disquettes (fichier `.m3u`) n'apparaît qu'une fois.
   Des disquettes numérotées par leur dernier chiffre (`MANIACD0.D64`, `MANIACD1.D64`) sont aussi regroupées.
   Vous changerez de disquette en cours de partie (voir plus bas).
-- **Clic droit sur une vignette** : un seul menu, **Infos** (touche `I`), **Réinitialiser la jaquette**
-  (touche `R`) et, pour un jeu Mega CD, **Ce jeu est un CD 32X** ou **Ce n'est pas un CD 32X** (touche `X`).
+- **Clic droit sur une vignette** : un seul menu, **Infos** (touche `I`), pour un jeu d'arcade **Lancer avec…**
+  (touche `C`), **Réinitialiser la jaquette** (touche `R`) et, pour un jeu Mega CD, **Ce jeu est un CD 32X** ou
+  **Ce n'est pas un CD 32X** (touche `X`).
 - **Navigation** : flèches pour choisir, Entrée pour jouer, Échap pour effacer la recherche. Pour atteindre la barre
   du haut : Tab, ou flèche Haut depuis la première rangée de jeux. Dans la barre, Gauche et Droite passent d'un bouton
   à l'autre et Bas revient au même jeu. Depuis la dernière rangée, Bas mène au bouton **Replier** ou **Déplier** du
@@ -276,6 +344,8 @@ pour un fichier rangé ailleurs, seul son nom est montré.
 
 - **Copier** copie le texte de la fenêtre.
 - **Ouvrir le dossier** ouvre le dossier du jeu (bouton absent sous Docker).
+- Pour un jeu d'arcade, la fenêtre ajoute le contrôle des fichiers et les boutons **Lancer avec…** et, si le jeu a des
+  sons à part, **Ajouter les sons…** (voir « Arcade »).
 - **Fermer**, Échap ou le bouton Rond de la manette revient à la bibliothèque, sur le même jeu.
 
 <!-- section: archived-cd -->
@@ -303,7 +373,8 @@ portent le nom de l'archive.
 ### Archives `.7z`
 
 Un jeu peut rester dans son archive `.7z`, comme dans un `.zip` : cartouches, disquettes, jeux DOS et systèmes non
-testés. Votre archive n'est jamais modifiée. Pour les CD, voir « CD dans une archive ».
+testés. Votre archive n'est jamais modifiée. Pour les CD, voir « CD dans une archive ». Les jeux d'arcade ne sont
+jamais sortis de leur archive (voir « Arcade »).
 
 - **Lancement** : quand emu-rust doit sortir le jeu de l'archive, une fenêtre « Préparation du jeu… » montre la
   progression. **Annuler** (ou Échap) arrête tout. Une cartouche est sortie à chaque lancement, dans un dossier
@@ -454,6 +525,7 @@ Hors d'une partie :
 | Ctrl + Tab | Onglet suivant (Réglages, Cores) |
 | Ctrl + Maj + Tab | Onglet précédent (Réglages, Cores) |
 | I | Infos du jeu choisi (bibliothèque) |
+| C | Lancer avec…, pour un jeu d'arcade (bibliothèque) |
 | V | Replier ou déplier le volet (bibliothèque) |
 
 Ces touches ne font rien pendant une saisie ou quand une fenêtre ou un menu est ouvert. Vous pouvez aussi atteindre

@@ -84,9 +84,9 @@ for them.
 
 - **Add**: on the **Cores** screen, after **Check for updates**, click **Add a custom system…**. The list shows the
   emulators that are not experimental (**Show all** adds the game engines and the experimental cores) and can be
-  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), CD formats not supported,
-  arcade (planned for 8.5). A machine that emu-rust already supports is offered nowhere: not in the list, not in the
-  sheet, not by the search. CD machines are described in "CD machines".
+  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), CD formats not supported.
+  A machine that emu-rust already supports is offered nowhere: not in the list, not in the sheet, not by the search. CD
+  machines are described in "CD machines", arcade games in "Arcade".
 - **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
   downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, full keyboard planned for 8.6, no
   save states). If emu-rust has not examined a core, it first asks for your acceptance, only once per core: it may
@@ -96,8 +96,8 @@ for them.
 - **First launch of each game**: an "Untested custom system" warning; **Test, then launch** runs a test of a few seconds
   in a separate process. A cartridge is tested on a copy: a game that is made of several files, is in an archive or is
   larger than 256 MiB is not tested, and only the warning appears, at each launch. A CD is tested too (see "CD
-  machines"). **Works for me** removes the warning and the test for this system and this core (not the acceptance of the
-  core).
+  machines"), and so is an arcade game (see "Arcade"). **Works for me**
+  removes the warning and the test for this system and this core (not the acceptance of the core).
 - **Settings > Custom systems**: name, extensions, cores (the order matters), ScreenScraper and IGDB numbers,
   **Stop warning about these system files**, **Recalculate from the core** (reads the extensions of the core again),
   **Find the identification database** (three requests at most, only one for a CD machine, by the libretro name of the
@@ -196,6 +196,71 @@ In **Settings > Custom systems**, you can move a machine you added from one comp
 - A damaged file, or one with an unknown value, is rejected as a whole. It is also rejected if emu-rust supports the
   machine, or if it duplicates another machine you added.
 
+<!-- section: arcade -->
+### Arcade
+
+Arcade games have their own custom system, **Arcade**, with a single folder.
+
+**Add the machine.** On the **Cores** screen, **Add a custom system…**, choose **FinalBurn Neo** or **MAME 2003-Plus**,
+check **Arcade**, then **Add**. The other core is added the same way: it joins the same machine. These are the only two
+cores whose games emu-rust knows. As soon as the machine is added, it downloads their two arcade lists (about 34 MB),
+even with a single core. Offline, try again later with **Update the lists**, in the sheet of the machine
+(**Settings > Custom systems**). Other arcade cores can be added: their files are not checked.
+
+**Where to put the games.** In `roms/arcade/`. Keep the archives as they are: neither decompressed nor renamed. If a
+game needs a BIOS (for example `neogeo.zip` for the Neo Geo) or the files of a parent game (the reference version of a
+game yours is a variant of), put their archives next to it, in the same folder. Subfolders are allowed, to keep two
+versions of the same file: each one holds its own BIOS files and parent games. The application never downloads these
+files.
+
+**The lists.** Each core has its own: for each archive name, the title of the game and the expected files. It gives the
+title shown. A game missing from the lists keeps its file name and still starts. BIOS files have no card. The cover is
+searched for like for the other games (to be turned on); failing that, the title screen.
+
+**The marks.** During the scan, emu-rust compares the archive with the list of the core that will play the game, and
+marks the card:
+
+| Mark | What it means |
+|---|---|
+| **missing BIOS** | The BIOS of the game is not found in its folder |
+| **missing parent game** | The archive of the parent game is missing |
+| **other version** | Files are missing, or differ from the ones this core expects |
+| **not supported** | The game needs a hard disk image (CHD) |
+| **wrong file name** | The file name is not in lower case, and this core will not find it: rename it yourself |
+
+Without a mark, either everything is there, or emu-rust does not know (core without a list, game not in the list): the
+**Info** window says so. When you launch a marked game, "This game may not start" names what is missing, with
+**Launch anyway** or **Cancel**. An "other version" mark can be one too many with FinalBurn Neo: the game may work
+anyway.
+
+**Choosing the core.** emu-rust takes by itself the one that finds every file of the game, FinalBurn Neo if both do. It
+may offer to install the other core or to add it to the machine. To choose yourself: **Launch with…**, by right-clicking
+the card, with the `C` key, or in the **Info** window (with a controller: Triangle, then **Launch with…**). Check
+**Remember for this game** before clicking a core to keep that choice; **Automatic choice** forgets it. Each core has
+its own saves: those made with one are not used by the other.
+
+**Launch.** The core reads the archive where it is, without extraction or copy, the test before the first launch
+included. A `.7z` suits FinalBurn Neo, not MAME 2003-Plus ("This core cannot read .7z files. Make a .zip with the same
+name instead.").
+
+**Coin, start, free play.** **Select** inserts a coin, **Start** starts the game: by default Right Shift and Enter on
+the keyboard; Share and Options on the DualShock 4. The key bindings screen shows yours. With FinalBurn Neo, free play is
+turned on by itself when the game offers it; your setting in **Core options** still comes first. With MAME 2003-Plus,
+insert a coin, or set free play in its own menu.
+
+**Separate sounds.** A few games read sounds from a second archive, which you provide. The **Info** window says whether
+they are there. **Add the sounds…** copies your file, without changing it, to where the core reads it. It must have the
+expected name, be a readable `.zip` and be 256 MiB at most. Without them, the game still starts.
+
+**Organizing.** **Organize ROMs…** offers to move to `roms/arcade/` the archives whose name and content match a list,
+BIOS files and parent games included, without ever renaming them or overwriting a file. **Limit**: a game already
+stored in the folder of another machine is not offered; move it yourself.
+
+**Vertical screen.** Arcade games with a vertical screen are shown upright, with black bars on the sides. There is no
+mode for a rotated monitor.
+
+Games that need a light gun, a trackball, a spinner or a steering wheel start, with no guarantee of being playable.
+
 <!-- section: downloads -->
 ### What the application downloads, and what you provide
 
@@ -205,6 +270,8 @@ The application downloads only:
 - the **free BIOS files** (for example EmuTOS for the Atari ST);
 - the **identification databases** (libretro-database DATs): when you update or search for them, and automatically when
   you add a CD machine;
+- the **arcade lists** (libretro-database): when you add the **Arcade** machine or one of its cores, then with the
+  update of the databases;
 - the **covers** and the information about the games (if you turn them on);
 - the free SoundFont for PC DOS, **only if you ask for it**.
 
@@ -231,7 +298,8 @@ by its checksum and puts it in the right place with the **Import** button.
 - **Games on several floppy disks**: a game on several floppy disks (`.m3u` file) appears only once. Floppy disks
   numbered by their last digit (`MANIACD0.D64`, `MANIACD1.D64`) are also grouped together. You change disks during the
   game (see below).
-- **Right-click on a cover**: a single menu, **Info** (`I` key), **Reset cover** (`R` key) and, for a Mega CD game,
+- **Right-click on a cover**: a single menu, **Info** (`I` key), for an arcade game **Launch with…** (`C` key),
+  **Reset cover** (`R` key) and, for a Mega CD game,
   **This game is a 32X CD** or **This is not a 32X CD** (`X` key).
 - **Navigation**: arrow keys to choose, Enter to play, Esc to clear the search. To reach the top bar: Tab, or the Up
   arrow from the first row of games. In the bar, Left and Right go from one button to the next and Down goes back to
@@ -269,6 +337,8 @@ elsewhere, only its name is shown.
 
 - **Copy** copies the text of the window.
 - **Open the folder** opens the folder of the game (no such button under Docker).
+- For an arcade game, the window adds the file check and the buttons **Launch with…** and, if the game has separate
+  sounds, **Add the sounds…** (see "Arcade").
 - **Close**, Esc or the Circle button of the controller goes back to the library, on the same game.
 
 <!-- section: archived-cd -->
@@ -295,7 +365,8 @@ without a question. Your archive is never modified. The saves and the states bea
 ### `.7z` archives
 
 A game can stay in its `.7z` archive, as in a `.zip`: cartridges, floppy disks, DOS games and custom systems. Your
-archive is never modified. For CDs, see "CD in an archive".
+archive is never modified. For CDs, see "CD in an archive". Arcade games are never taken out of their archive (see
+"Arcade").
 
 - **Launch**: when emu-rust has to take the game out of the archive, a "Preparing the game…" window shows the progress.
   **Cancel** (or Esc) stops everything. A cartridge is taken out at each launch, into a temporary folder.
@@ -443,6 +514,7 @@ Outside a game:
 | Ctrl + Tab | Next tab (Settings, Cores) |
 | Ctrl + Shift + Tab | Previous tab (Settings, Cores) |
 | I | Information about the selected game (library) |
+| C | Launch with…, for an arcade game (library) |
 | V | Collapse or expand the pane (library) |
 
 These keys do nothing while you are typing or when a window or a menu is open. You can also reach the tabs with Tab,
