@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 #[non_exhaustive]
 pub enum RuntimeError {
     /// The core asks for hardware rendering (design 8.0 §2.4, ADR 0025 §8); the software frontend refuses it.
-    #[error("the core needs hardware rendering ({0:?}), planned for 9.0")]
+    #[error("the core needs hardware rendering ({0:?}), planned for 11.0")]
     HardwareRenderRequired(emu_libretro::HwRenderRequest),
     #[error(transparent)]
     Libretro(#[from] emu_libretro::LibretroError),
@@ -121,6 +121,10 @@ pub enum RuntimeError {
         /// `GameIdentity::save_name`; for a CD, name of the archive without its extension.
         game: String,
     },
+    /// [`crate::delete_work_folder`]: no lock can be taken there (rights, network share), so a session of the game may be
+    /// running; nothing was done.
+    #[error("cannot check that the game is closed: locks do not work in the saves folder")]
+    GameMayBeOpen,
     /// The `.cue` of a CD in an archive cannot be used; nothing was kept.
     #[error("{archive}: {reason}")]
     DiscSheet {

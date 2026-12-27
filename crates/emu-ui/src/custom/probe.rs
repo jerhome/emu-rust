@@ -13,7 +13,7 @@ use crate::lang::Message;
 /// Why a probe gave nothing the definition can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProbeFailure {
-    /// The core asks for hardware rendering: planned for 9.0, nothing is written.
+    /// The core asks for hardware rendering: planned for 11.0, nothing is written.
     HardwareRender,
     /// The child could not start: the `.info` alone is used (the core is not at fault).
     NotRun(Message),

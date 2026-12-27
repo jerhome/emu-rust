@@ -68,8 +68,6 @@ pub(super) struct State {
     pub(super) cleared: Vec<(String, String)>,
     /// SHA-256 of cores already hashed, by (path, size, modification time): a core is hashed once, not at every launch.
     sha_cache: HashMap<(PathBuf, u64, SystemTime), String>,
-    /// The last disk chosen, with the content it is in: a request only holds its index (see [`LibraryUi::first_disk`]).
-    first_disk: Option<(GameContent, FirstDisk)>,
     /// The dry-run child: this executable unless a test gives its own (`test_support`).
     pub(super) command: Option<DryRunCommand>,
 }
@@ -845,23 +843,14 @@ impl LibraryUi {
             set.images = vec![disc];
         }
         if request.spec.is_none() {
-            request.first_disk = Some(index);
             let name = Some(name);
-            let disk = FirstDisk { index, name };
-            self.custom.first_disk = Some((request.content.clone(), disk));
+            request.first_disk = Some(FirstDisk { index, name });
         }
         if cleared {
             self.clear_and_launch(request);
         } else {
             self.events.push(LibraryEvent::Launch(Box::new(request)));
         }
-    }
-
-    /// The disk chosen for `request`. One whose name is not known any more counts as not chosen.
-    pub(super) fn first_disk(&self, request: &LaunchRequest) -> Option<FirstDisk> {
-        let index = request.first_disk?;
-        let (content, disk) = self.custom.first_disk.as_ref()?;
-        (*content == request.content && disk.index == index).then(|| disk.clone())
     }
 
     /// The launch of `request` failed with `error`. `true`: the core did not take all the discs, and which one to start is

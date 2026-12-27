@@ -156,6 +156,14 @@ struct KeptCopy {
 }
 
 impl KeptCopy {
+    /// Whether every file the copy was made from is still there. Only its folder knows the disks added in the game;
+    /// when it does not tell, the copy may be the last one.
+    fn has_originals(&self) -> bool {
+        originals_there(&self.originals)
+            && emu_runtime::work_folder_sources(&self.dir)
+                .is_some_and(|sources| originals_there(&sources))
+    }
+
     fn label(&self, l: Lang) -> String {
         let (core, size) = (&self.core, format_size(l, self.bytes));
         let core = self.folder.as_ref().map_or_else(
@@ -612,7 +620,7 @@ impl LibraryUi {
 
     fn answer(&mut self, infos: &mut Infos, asked: Asked, ctx: &egui::Context) {
         infos.step = match asked {
-            Asked::AskDelete(copy) if originals_there(&copy.originals) => {
+            Asked::AskDelete(copy) if copy.has_originals() => {
                 infos.note = None;
                 Some(Step::AskDelete(copy))
             }
@@ -624,8 +632,8 @@ impl LibraryUi {
             Asked::Delete(copy) if !self.capture => {
                 let job = Job::spawn("delete-copy", notify(ctx), move |_, _| {
                     // Asked again here, the last moment before the deletion.
-                    originals_there(&copy.originals)
-                        .then(|| emu_runtime::reset_work_dir(&copy.saves_core_dir, &copy.dir))
+                    copy.has_originals()
+                        .then(|| emu_runtime::delete_work_folder(&copy.saves_core_dir, &copy.dir))
                 });
                 Some(Step::Deleting(job))
             }

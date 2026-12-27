@@ -1480,6 +1480,13 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message>
                 sanitize_core_line(game)
             )
         }),
+        E::GameMayBeOpen => Message::new(|l| {
+            tr!(
+                l,
+                "impossible de vérifier que le jeu est fermé, à cause de l'emplacement du dossier des sauvegardes.",
+                "cannot check that the game is closed, because of where the saves folder is."
+            )
+        }),
         E::UnprotectedCopy | E::UnprotectedSavedCopy => Message::new(|l| {
             tr!(
                 l,

@@ -38,7 +38,9 @@ mod private;
 
 pub(crate) use private::{OneFile, PrivateCopy, PrivateTarget};
 
-pub use copies::{WorkFolder, reset_work_dir, work_folders};
+pub use copies::{
+    WorkFolder, delete_work_folder, reset_work_dir, work_folder_sources, work_folders,
+};
 pub(crate) use copies::{lock_folder, possible_games, remove_folder, sweep};
 
 /// Most images accepted in one set (generated playlist, zip with several disks, disk menu additions).

@@ -618,13 +618,13 @@ pub fn no_core_for_system() -> Tr {
     )
 }
 
-/// A custom system whose core wants hardware rendering (planned for 9.0).
+/// A custom system whose core wants hardware rendering (planned for 11.0).
 pub fn hardware_render(l: Lang, core: &str) -> String {
     tr!(
         l,
-        "Le core « {} » demande un rendu matériel (OpenGL ou Vulkan), prévu en 9.0. Il ne peut pas être lancé \
+        "Le core « {} » demande un rendu matériel (OpenGL ou Vulkan), prévu en 11.0. Il ne peut pas être lancé \
          pour l'instant.",
-        "The core \"{}\" needs hardware rendering (OpenGL or Vulkan), planned for 9.0. It cannot be launched for now.",
+        "The core \"{}\" needs hardware rendering (OpenGL or Vulkan), planned for 11.0. It cannot be launched for now.",
         crate::ui::text::sanitize_core_line(core)
     )
 }
@@ -846,8 +846,8 @@ pub fn add_firmware_note(l: Lang) -> String {
 }
 
 pub const ADD_HARDWARE: Tr = Tr::new(
-    "Rendu matériel : prévu en 9.0",
-    "Hardware rendering: planned for 9.0",
+    "Rendu matériel : prévu en 11.0",
+    "Hardware rendering: planned for 11.0",
 );
 pub const ADD_NO_DISC_FORMAT: Tr = Tr::new(
     "Formats de CD non pris en charge",

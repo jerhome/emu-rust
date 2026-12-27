@@ -2,7 +2,7 @@
 //! builds on it).
 //!
 //! 8.0 never grants `SET_HW_RENDER`: the request is copied (context and version only) so the runtime can refuse the
-//! game with "planned for 9.0", and the call is answered `false` (the core may fall back to software rendering).
+//! game with "planned for 11.0", and the call is answered `false` (the core may fall back to software rendering).
 //! No function pointer of the core's `retro_hw_render_callback` is ever read or called (`context_reset` included).
 
 use std::ffi::{c_char, c_uint, c_void};

@@ -1355,3 +1355,63 @@ fn no_full_path_in_the_log() {
         assert!(!line.contains(&root), "{line}");
     }
 }
+
+#[test]
+fn a_folder_tells_what_its_copies_were_made_from() {
+    let bench = Bench::new();
+    let folder = bench.folder("Game.disks");
+    assert_eq!(work_folder_sources(&folder), Some(Vec::new()), "no folder");
+    let real = |path: &Path| fs::canonicalize(path).unwrap();
+    let extra = bench.archive(Kind::Zip, "extra", &[("Extra.st", b"extra")]);
+    let mut locks = GameLocks::default();
+    bench
+        .added(&extra, |a| a.copy_alone(&bench.saves(), "Game", &mut locks))
+        .unwrap();
+    assert_eq!(
+        work_folder_sources(&folder),
+        Some(vec![real(&extra)]),
+        "added"
+    );
+    // Gone or not, it is told.
+    let gone = real(&extra);
+    fs::remove_file(&extra).unwrap();
+    assert_eq!(work_folder_sources(&folder), Some(vec![gone]));
+
+    let game = bench.archive(Kind::Zip, "game", GAME);
+    let set = bench.launch_as("Set", std::slice::from_ref(&game));
+    let work = set.unwrap().0.work_dir.unwrap();
+    let sources = work_folder_sources(&work).unwrap();
+    assert!(
+        !sources.is_empty() && sources.iter().all(|s| *s == real(&game)),
+        "{sources:?}"
+    );
+    fs::write(work.join(MANIFEST_NAME), b"garbage").unwrap();
+    assert_eq!(work_folder_sources(&work), None, "unreadable");
+    fs::remove_file(work.join(MANIFEST_NAME)).unwrap();
+    assert_eq!(work_folder_sources(&work), None, "missing");
+}
+
+/// In the game, the player has just closed the only session he knows of; from the library, nothing says so.
+#[test]
+fn without_a_lock_only_a_reset_deletes_the_copies() {
+    let bench = Bench::new();
+    let game = bench.archive(Kind::Zip, "game", GAME);
+    let work = bench.launch(&game).unwrap().work_dir.unwrap();
+    let lock = work_lock::lock_path(&bench.saves(), "Game");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let before = names(&work);
+    let refused = delete_work_folder(&bench.saves(), &work);
+    assert!(
+        matches!(refused, Err(RuntimeError::GameMayBeOpen)),
+        "{refused:?}"
+    );
+    assert_eq!(names(&work), before);
+    assert!(reset_work_dir(&bench.saves(), &work).unwrap());
+    // With a lock, the library deletes too, but only a folder of copies.
+    fs::remove_dir(&lock).unwrap();
+    let work = bench.launch(&game).unwrap().work_dir.unwrap();
+    assert!(delete_work_folder(&bench.saves(), &bench.saves()).is_err());
+    assert!(delete_work_folder(&bench.saves(), &work).unwrap());
+    assert!(!work.exists());
+}

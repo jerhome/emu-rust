@@ -13,7 +13,7 @@ use emu_runtime::DryRunReport;
 pub enum Addability {
     /// Can be added; `warnings` are shown on the sheet.
     Ok { warnings: Vec<AddWarning> },
-    /// Needs hardware rendering: greyed « prévu en 9.0 ».
+    /// Needs hardware rendering: greyed « prévu en 11.0 ».
     HardwareRender,
     /// Only disc formats emu-rust does not read: greyed.
     NoDiscFormat,

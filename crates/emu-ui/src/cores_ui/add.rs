@@ -1109,7 +1109,7 @@ mod tests {
             };
             assert!(events.is_empty(), "{events:?}");
             assert!(matches!(ui.add.stage, Stage::List));
-            assert!(ui.add.error.as_ref().unwrap().log().contains("9.0"));
+            assert!(ui.add.error.as_ref().unwrap().log().contains("11.0"));
         }
 
         /// The view draws in every stage, with the keyboard focus set once and Échap stepping back.

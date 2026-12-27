@@ -442,6 +442,79 @@ fn a_disk_added_in_the_game_is_told_and_protected() {
     assert!(app.reset_restart().is_err());
 }
 
+/// Only the manifest of the folder knows a disk added in the game.
+#[test]
+fn the_infos_protect_the_copy_of_a_lost_added_disk() {
+    let test = "the_infos_protect_the_copy_of_a_lost_added_disk";
+    if !in_child(test, "dsk", &[("MOCK_DISK", "ext")]) {
+        return;
+    }
+    let info = "supported_extensions = \"dsk\"\ndisk_control = \"true\"";
+    let mut t = table(&["dsk"], true, info);
+    t.put("Game.dsk", b"disk");
+    t.scan();
+    let added = t.dirs.root.join("Extra.dsk");
+    std::fs::write(&added, b"extra").unwrap();
+    let mut app = t.session();
+    app.add_disk_from_menu(added.clone());
+    drop(app);
+    let folder = t.dirs.saves.join(CORE).join("Game.disks");
+    let before = contents(&folder);
+    // Gone while the question is shown.
+    infos(&mut t);
+    let gone = || std::fs::remove_file(&added).unwrap();
+    let after = delete_after(&mut t, &gone);
+    assert!(after.contains(GONE), "{after}");
+    assert_eq!(contents(&folder), before);
+    // Already gone, then a manifest that says nothing: no question at all.
+    let manifest = folder.join(".emu-rust-disks");
+    let good = std::fs::read(&manifest).unwrap();
+    for garbage in [false, true] {
+        if garbage {
+            std::fs::write(&added, b"extra").unwrap();
+            std::fs::write(&manifest, b"garbage").unwrap();
+        }
+        let before = contents(&folder);
+        let button = delete_button(&mut t).expect("a button");
+        t.h.focus(&button, &BACKWARD);
+        t.h.key(Key::Enter);
+        let shown = t.h.read();
+        assert!(shown.contains(GONE) && !shown.contains(LOST), "{shown}");
+        assert_eq!(contents(&folder), before);
+    }
+    // Everything is back.
+    std::fs::write(&manifest, good).unwrap();
+    let after = delete(&mut t);
+    assert!(after.contains("Copie de travail supprimée."), "{after}");
+    assert!(!folder.exists());
+}
+
+/// As on a network share: nothing tells whether another window plays.
+#[test]
+fn without_locks_the_infos_do_not_delete_a_copy() {
+    let test = "without_locks_the_infos_do_not_delete_a_copy";
+    if !in_child(test, "dsk", &[]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, INFO);
+    let [own, _] = played(&mut t);
+    let lock = own.with_file_name(".Game.disks.lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    let before = contents(&own);
+    infos(&mut t);
+    let after = delete(&mut t);
+    assert!(
+        after.contains("impossible de vérifier que le jeu est fermé"),
+        "{after}"
+    );
+    assert_eq!(contents(&own), before);
+    // In the game, « Réinitialiser » still works.
+    select(&mut t, "Game");
+    reset(t.session());
+    assert!(!own.exists());
+}
+
 #[test]
 fn a_dos_core_resets_its_saves_under_an_added_machine_too() {
     let test = "a_dos_core_resets_its_saves_under_an_added_machine_too";

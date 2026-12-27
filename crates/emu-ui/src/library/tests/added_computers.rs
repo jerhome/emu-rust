@@ -199,7 +199,7 @@ impl Table {
             game_system: request.system.clone(),
             region: request.region,
             spec: request.spec.clone(),
-            first_disk: self.h.ui.first_disk(request),
+            first_disk: request.first_disk.clone(),
             ..options(&self.dirs, &request.core_path, Path::new(""))
         }
     }
@@ -451,7 +451,11 @@ fn a_core_that_changes_no_disk_is_started_on_the_one_that_was_chosen() {
         t.h.key(Key::ArrowDown);
         let events = t.h.key(Key::Enter);
         let launched = t.go_on(events).expect("launched");
-        assert_eq!(launched.0.first_disk, Some(1), "{form}");
+        let chosen = crate::FirstDisk {
+            index: 1,
+            name: Some(TWO[1].to_owned()),
+        };
+        assert_eq!(launched.0.first_disk, Some(chosen), "{form}");
         let mut app = t.start(launched);
         let bytes = std::fs::read(started_on(&mut app)).unwrap();
         assert!(bytes.starts_with(TWO[1].as_bytes()), "{form}");

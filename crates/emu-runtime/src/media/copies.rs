@@ -1092,6 +1092,11 @@ pub(crate) fn lock_folder(
 /// [`RuntimeError::WorkingCopiesInUse`] when another window still uses the copies after 2 s; nothing is touched then,
 /// nor when the folder cannot be renamed (a file of it open in another program, on Windows).
 pub fn reset_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, RuntimeError> {
+    check_work_dir(saves_core_dir, work_dir)?;
+    reset(saves_core_dir, work_dir, NoLock::GoOn)
+}
+
+fn check_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<(), RuntimeError> {
     let named_disks = work_dir
         .file_name()
         .and_then(|n| n.to_str())
@@ -1103,10 +1108,38 @@ pub fn reset_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, Ru
             file_name(saves_core_dir)
         )));
     }
-    reset(saves_core_dir, work_dir)
+    Ok(())
 }
 
-fn reset(saves_core_dir: &Path, dir: &Path) -> Result<bool, RuntimeError> {
+/// [`reset_work_dir`] from the library, where no session of the game has just been closed: refused with
+/// [`RuntimeError::GameMayBeOpen`] when locks do not work there, instead of trusting that nobody plays.
+pub fn delete_work_folder(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, RuntimeError> {
+    check_work_dir(saves_core_dir, work_dir)?;
+    reset(saves_core_dir, work_dir, NoLock::Refuse)
+}
+
+/// The files of the player the copies of a folder were made from, disks added from the menu included. `None`: cannot be
+/// told (manifest unreadable or missing, or a copy of unknown origin); empty: no folder there. Reads only.
+pub fn work_folder_sources(work_dir: &Path) -> Option<Vec<PathBuf>> {
+    match workcopy::inspect(work_dir, is_disk_file_name) {
+        Ok(DirState::Manifest(manifest)) => {
+            let sources = manifest.entries.iter().map(ManifestEntry::source_path);
+            sources.collect()
+        }
+        Ok(DirState::Absent) => Some(Vec::new()),
+        Ok(DirState::NotDir | DirState::Legacy | DirState::Unreadable) | Err(_) => None,
+    }
+}
+
+/// What a deletion does where no lock is possible.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoLock {
+    /// The first format only, as before the locks.
+    GoOn,
+    Refuse,
+}
+
+fn reset(saves_core_dir: &Path, dir: &Path, no_lock: NoLock) -> Result<bool, RuntimeError> {
     let gate = Mutex::new(());
     let means = Means::direct(saves_core_dir, &gate);
     let deadline = Instant::now() + crash::patience(means.copies_wait);
@@ -1129,6 +1162,10 @@ fn reset(saves_core_dir: &Path, dir: &Path) -> Result<bool, RuntimeError> {
                 }
             }
             Attempt::Busy => {}
+            Attempt::Impossible(e) if no_lock == NoLock::Refuse => {
+                tracing::warn!("working copies not deleted without a lock: {}", e.kind());
+                return Err(RuntimeError::GameMayBeOpen);
+            }
             Attempt::Impossible(e) => {
                 let Some(game) = owner else {
                     tracing::warn!("working copies deleted without a lock: {}", e.kind());

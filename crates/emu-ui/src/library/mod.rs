@@ -55,7 +55,6 @@ pub(crate) use self::host::run;
 pub(crate) use self::prepare::DISC_CONTENTS;
 pub(crate) use self::worker::decode_gate;
 use self::worker::{DatDownloadTask, DatProgress, DatTask, Notify, ScanTask};
-use crate::GameContent;
 use crate::archived_disc::{DiscPreparer, ProbedDisc};
 use crate::config::{Config, DataDirs};
 use crate::config_library::COVERS_MISSING_RESET;
@@ -70,6 +69,7 @@ use crate::launch_prepare::{PreparedGame, Preparer, naming_spec};
 use crate::platform::{FolderOutcome, FolderPlan, plan_open_folder, spawn_open_folder};
 use crate::ui::footer::FooterAction;
 use crate::ui::tabs::{CoresTab, SettingsTab};
+use crate::{FirstDisk, GameContent};
 
 const WARNING: Color32 = crate::theme::WARN;
 const ERROR: Color32 = crate::theme::ERROR;
@@ -116,7 +116,7 @@ pub(crate) struct LaunchRequest {
     /// Content planned by the library (`plan_disc_launch` for a `disc = true` system); `None`: from `content`.
     pub spec: Option<ContentSpec>,
     /// `LaunchOptions::first_disk`.
-    pub first_disk: Option<usize>,
+    pub first_disk: Option<FirstDisk>,
 }
 
 #[derive(Debug)]
