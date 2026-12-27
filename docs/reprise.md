@@ -4,13 +4,15 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-27 — 8.5.0-rc.1 publiée, à essayer (#26, #33 à #35)
+## État au 2026-12-27 — 8.5.0, publication accordée (#26, #33 à #35)
 
-- **Code et documentation finis** sur `wip-8.5`, version `8.5.0-rc.1` : machine « Arcade » (FinalBurn Neo, MAME 2003-Plus).
+- **Code et documentation finis** sur `wip-8.5`, version `8.5.0` : machine « Arcade » (FinalBurn Neo, MAME 2003-Plus).
   Contrat : `docs/design/v8.5-arcade.md` ; ADR 0025 amendée, acceptée ; grill : `docs/specs/v8.5-arcade-grill.md`.
 - **Vérification complète** du code (`0bc99fe`) : 3302 tests réussis, 0 échec, `window` comprise ; relectures faites et corrigées.
 - **8.5.0-rc.1 publiée** le 2026-12-27 (tag `v8.5.0-rc.1` sur `40ad902`), avec l'accord de l'utilisateur ; paquets et empreintes
-  contrôlés. #33, #34 et #35 fermés ; le #26 reste ouvert jusqu'à la 8.5.0 finale, qui demande un nouvel accord.
+  contrôlés. #33, #34 et #35 fermés.
+- **Publication de la 8.5.0** : accord de l'utilisateur le 2026-12-27 pour les `README`, la fusion dans `main`, le tag `v8.5.0`
+  et la fermeture du #26, si la CI des trois systèmes est verte. Elle est faite si le tag `v8.5.0` existe.
 - **Essai réel du 2026-12-27 sur le Mac** : étapes 1 à 9 OK (Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942), étape 10 pas
   faite (sons à part, faute de jeu). Pas essayé : scores Neo Geo après une partie gratuite.
 - **Décision de l'utilisateur (2026-12-27)** : accélérateur d'OutRun absent des manettes sans R2, non corrigé, noté dans les

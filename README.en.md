@@ -7,7 +7,7 @@ covers and launches each one with the right emulator. Emulation is done by exist
 [libretro](https://www.libretro.com/) cores, which the application installs for you. A personal project, with an
 interface in English and French.
 
-**Stable version: 8.4.0** ([download](../../releases/latest) · [what's new](CHANGELOG.md) (in French) ·
+**Stable version: 8.5.0** ([download](../../releases/latest) · [what's new](CHANGELOG.md) (in French) ·
 [manual](docs/manuel.en.md))
 
 The application **never** downloads a commercial game or BIOS: provide your own files.
@@ -57,9 +57,9 @@ belongs to the game: shortcuts go through **Right Ctrl**.
 | PC Engine CD | to be added, untested | created when added | to be chosen | **you provide it** |
 | Amiga CD32 | to be added, untested | created when added | puae | **you provide it** (CD32 Kickstart) |
 | Neo Geo CD | to be added, untested | created when added | neocd | **you provide it** |
-| Arcade: Neo Geo | 8.5.0-rc.1, to be tried | — | FinalBurn Neo | **you provide it** |
-| Arcade: CPS2 | 8.5.0-rc.1, to be tried | — | FinalBurn Neo | to be specified |
-| Arcade: other boards | 8.5.0-rc.1, to be tried | — | MAME 2003-Plus | depends on the game |
+| Arcade: Neo Geo | to be added, untested | `arcade` | FinalBurn Neo | **you provide it** |
+| Arcade: CPS2 | to be added, untested | `arcade` | FinalBurn Neo | none |
+| Arcade: other boards | to be added, untested | `arcade` | FinalBurn Neo or MAME 2003-Plus | depends on the game |
 | Sharp X68000 | planned for 8.6 | — | to be chosen | **you provide it** |
 | Macintosh 68k | planned for 8.6 | — | minivmac | **you provide it** |
 | Thomson | planned for 8.6 | — | theodore, to be checked | **you provide it** |
@@ -99,7 +99,7 @@ The keyboard works everywhere. A controller that is not recognized properly is s
 | 8.2 | Interface in English; no other language planned for now | released |
 | 8.3 | Everyday comfort: less dense screens (tabs, collapsible panel), better cover matching, an "Info" sheet for each game | released |
 | 8.4 | CD machines. Tested: PC Engine CD, Amiga CD32, Neo Geo CD | released |
-| 8.5 | Arcade. Planned for testing: FinalBurn Neo (Neo Geo, CPS2), MAME 2003-Plus | 8.5.0-rc.1, to be tried |
+| 8.5 | Arcade, with FinalBurn Neo and MAME 2003-Plus. Tested: Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | released |
 | 8.6 | Computers. Planned for testing: Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | planned |
 | 9.0 | Hardware rendering (3D cores) | planned |
 | 10.0 | Web (WASM) and mobile edition, limited to 8- and 16-bit machines | under study |
