@@ -2,7 +2,8 @@
 # `key` = libretro key name as read by px68k (keyboard state). Source: libretro/px68k-libretro d61c37b, libretro.c
 # (KeyTable, handle_retrok). Positional: "equals" = ^, "backslash" = ¥, "backquote" = @, "quote" = ":",
 # pagedown = ROLL UP, pageup = ROLL DOWN, end = UNDO, f11 = HELP, print = KIGOU, scrollock = TOUROKU, clear = CLR,
-# lalt = OPT.1, ralt = OPT.2. F12 opens the core's menu and is left out.
+# lalt = OPT.1, ralt = OPT.2. F12 opens the core's menu: left out, and never sent
+# to the core (computer/withheld.rs).
 # Unverified: the "[" / "]" legends of "leftbracket" / "rightbracket" (the comments of the core's table disagree).
 # Left out: XF1-XF5, KANA, ROMAN, CODE, HIRAGANA, ZENKAKU (the core wants Compose held with F1-F10, which one key of
 # this format cannot send), COPY, keypad "," (no entry in the core's table) and the "_" key (only sent along with 0).

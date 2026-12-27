@@ -15,7 +15,7 @@ use crate::computer::amiga::{
     KickstartPlan, amiga_media_kind, plan_kickstart, resolve_amiga_model,
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
-use crate::custom::{machine_of, machine_options};
+use crate::custom::{machine_of, machine_options, machines_added_for};
 use crate::game_options::{GameOptions, effective_core_options_with};
 use crate::lang::Message;
 use crate::{Config, DataDirs, GameContent};
@@ -34,6 +34,8 @@ pub(crate) struct GameFacts<'a> {
     pub region: Option<emu_library::DiscRegion>,
     /// The core plays a copy of the game, by the plan of the launch ([`crate::content::plays_a_copy`]).
     pub on_copy: bool,
+    /// `database` comes from the file alone (command line).
+    pub guessed: bool,
 }
 
 /// Result of the pre-launch check of one game.
@@ -568,6 +570,8 @@ pub(crate) struct LaunchVariables {
     pub imposed: Vec<(String, String)>,
     /// The entry of the added machine; `None`: an official one, or nothing is known of it.
     pub machine: Option<AddedMachine>,
+    /// `machine` was given up: the player added several for this core, and nothing says which one plays the file.
+    pub several_machines: bool,
     /// Its settings for this launch: the default of these options, above that of the core.
     pub machine_options: BTreeMap<String, String>,
     /// The settings of emu-rust for the core, then those of the machine: under every setting of the player.
@@ -605,8 +609,18 @@ pub(crate) fn launch_variables(
         .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
     let machine = core
         .as_ref()
-        .and_then(|id| machine_of(prefs, id, of_game.or(system)))
-        .cloned();
+        .and_then(|id| machine_of(prefs, id, of_game.or(system)));
+    let several_machines = facts.guessed
+        && of_game.or(system).is_some_and(|s| s.is_custom())
+        && core
+            .as_ref()
+            .is_some_and(|id| machines_added_for(id).len() > 1);
+    if several_machines {
+        tracing::warn!(
+            "{core_id}: several added machines use this core, their settings are not applied"
+        );
+    }
+    let machine = machine.filter(|_| !several_machines).cloned();
     let of_machine = machine
         .as_ref()
         .map(|m| machine_options(m, facts.on_copy))
@@ -631,6 +645,7 @@ pub(crate) fn launch_variables(
         firmware,
         imposed,
         machine,
+        several_machines,
         machine_options: of_machine.into_iter().collect(),
         frontend,
         options,

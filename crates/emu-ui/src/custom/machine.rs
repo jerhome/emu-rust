@@ -1,5 +1,6 @@
 //! The only way from the interface to `[[added_machines]]` of `cores.toml` (design v8.6, keyboard and mouse, §3.3).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use emu_assets::cores::{AddedInput, AddedMachine, CoreId, CoreInfo, CorePreferences, Pretested};
@@ -37,6 +38,28 @@ pub(super) fn databases<'a>(info: &'a CoreInfo, prefs: &'a CorePreferences) -> V
     } else {
         offered
     }
+}
+
+/// The machines without CDs that the player added for `core`: a file alone does not tell which one plays it.
+pub(crate) fn machines_added_for(core: &CoreId) -> Vec<&'static SystemInfo> {
+    emu_library::catalog()
+        .customs()
+        .filter(|c| c.cores.iter().any(|id| id == core.as_str()))
+        .filter_map(|c| emu_library::system(&c.id))
+        .filter(|s| !s.disc)
+        .collect()
+}
+
+/// The options whose default is not the same for every machine of `core`, or for a copy and a file in its place: a
+/// choice of the player for all of them is kept whatever its value.
+pub(crate) fn shared_options(prefs: &CorePreferences, core: &CoreId) -> BTreeSet<String> {
+    emu_library::catalog()
+        .customs()
+        .filter_map(|c| emu_library::system(&c.id))
+        .filter_map(|s| machine_of(prefs, core, Some(s)))
+        .flat_map(|m| m.options.keys().chain(m.copy_options.keys()))
+        .cloned()
+        .collect()
 }
 
 /// `(port, device)` of a launch, in the order they are set: `pad` (the pad mode), then those of the machine. A device
@@ -160,6 +183,8 @@ mod tests {
             ("applewin", "Apple - II", "apple2"),
             ("vice_xvic", "Commodore - VIC-20", "c64"),
             ("vice_x128", "Commodore - 128", "c64"),
+            ("px68k", "Sharp - X68000", "x68000"),
+            ("minivmac", "Apple - Macintosh", "macintosh"),
         ] {
             let core_id = CoreId::new(core).unwrap();
             let machine = prefs.added_machine(&core_id, Some(database));
@@ -167,6 +192,16 @@ mod tests {
             assert_eq!(machine.keyboard.as_deref(), Some(keyboard), "{core}");
             assert!(KeyboardLayout::load(keyboard).is_some(), "{keyboard}");
         }
+    }
+
+    /// Without its files, px68k crashes; minivmac shows a black screen, and the player may go on.
+    #[test]
+    fn only_the_x68000_is_refused_without_its_files() {
+        let prefs = CorePreferences::builtin();
+        let dir = tempfile::tempdir().unwrap();
+        let missing = |core| missing_required(&prefs, &CoreId::new(core).unwrap(), dir.path());
+        assert_eq!(missing("px68k"), ["keropi/iplrom.dat", "keropi/cgrom.dat"]);
+        assert!(missing("minivmac").is_empty());
     }
 
     #[test]

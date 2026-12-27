@@ -26,6 +26,8 @@ const ZX_SPECTRUM: &str = include_str!("../../data/keyboards/zx_spectrum.toml");
 const ATARI800: &str = include_str!("../../data/keyboards/atari800.toml");
 const THOMSON: &str = include_str!("../../data/keyboards/thomson.toml");
 const APPLE2: &str = include_str!("../../data/keyboards/apple2.toml");
+const X68000: &str = include_str!("../../data/keyboards/x68000.toml");
+const MACINTOSH: &str = include_str!("../../data/keyboards/macintosh.toml");
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LayoutKey {
@@ -120,6 +122,8 @@ impl KeyboardLayout {
             "atari800" => ATARI800,
             "thomson" => THOMSON,
             "apple2" => APPLE2,
+            "x68000" => X68000,
+            "macintosh" => MACINTOSH,
             _ => return None,
         };
         match Self::parse(text) {
@@ -458,6 +462,24 @@ mod tests {
         assert_eq!(remap.map(KeyCode::IntlBackslash), Some(key("oem_102")));
         assert_eq!(retro_key(KeyCode::IntlBackslash), Some(key("less")));
         assert_eq!(remap.map(KeyCode::KeyQ), Some(key("q")));
+    }
+
+    /// Asked to the fonts themselves: a missing glyph shows as an empty square.
+    #[test]
+    fn every_label_is_in_the_fonts() {
+        let ctx = egui::Context::default();
+        crate::ui::apply_style(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+        let font = egui::TextStyle::Button.resolve(&ctx.global_style());
+        for id in ["x68000", "macintosh"] {
+            let layout = KeyboardLayout::load(id).expect(id);
+            for key in layout.rows.iter().flatten() {
+                for c in Lang::ALL.iter().flat_map(|l| l.pick(&key.label).chars()) {
+                    assert!(ctx.fonts_mut(|f| f.has_glyph(&font, c)), "{id}: {c:?}");
+                }
+            }
+        }
     }
 
     /// The core reads the right Shift and Control only.

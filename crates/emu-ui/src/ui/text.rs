@@ -321,6 +321,8 @@ pub fn key_label(l: Lang, key: KeyCode) -> String {
         K::PageDown => Tr::new("Page suiv.", "Page Down"),
         K::Home => Tr::new("Début", "Home"),
         K::End => Tr::new("Fin", "End"),
+        K::PrintScreen => Tr::new("Impr. écran", "Print Screen"),
+        K::ScrollLock => Tr::new("Arrêt défil", "Scroll Lock"),
         _ => {
             let name = format!("{key:?}");
             if let Some(rest) = name.strip_prefix("Numpad") {
@@ -1100,6 +1102,11 @@ pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice, computer: bool) -> Messag
 pub const ENGINE_IN_PLACE: Tr = Tr::new(
     "Ce moteur de jeu lit vos fichiers directement et pourrait les modifier.",
     "This game engine reads your files directly and could change them.",
+);
+pub const SEVERAL_MACHINES: Tr = Tr::new(
+    "Plusieurs de vos machines utilisent ce core : leurs réglages ne sont pas appliqués. Lancez le jeu depuis la \
+     bibliothèque.",
+    "Several of your machines use this core: their settings are not applied. Start the game from the library.",
 );
 pub const FIRST_DISK_STARTED: Tr = Tr::new(
     "Ce core ne sait pas changer de disquette : la première est lancée.",

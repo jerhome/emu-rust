@@ -1,7 +1,7 @@
 //! winit `ApplicationHandler` driving the emulator: `Pacer` scheduling, shortcuts, SRAM flushing, and the egui
 //! overlay (menu open ⇒ emulation paused, keys go to egui instead of the game).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -31,6 +31,7 @@ use crate::computer::session::{ComputerInputs, ComputerSession, KeyOutcome};
 use crate::computer::vkbd::{
     KeyboardLayout, VirtualKeyboard, legend_for_layout_value, legend_for_variant,
 };
+use crate::computer::withheld::{Withheld, WithheldInputs};
 use crate::config::{MAX_SCALE, MIN_SCALE};
 use crate::config_computer::KeyboardModeChoice;
 use crate::content::{is_m3u, playlist_files};
@@ -112,6 +113,25 @@ impl App {
     #[cfg(all(test, unix))]
     pub(crate) fn switch_keyboard_mode(&mut self) {
         self.toggle_keyboard_mode();
+    }
+
+    /// Those keys held for one frame of the core.
+    pub(crate) fn frame_with_keys(&mut self, keys: &[KeyCode]) {
+        let session = self.computer.as_mut().expect("a computer session");
+        for key in keys {
+            session.on_key(*key, true, false, None, &mut self.keyboard);
+        }
+        self.run_core_frame().unwrap();
+    }
+
+    /// Option keys shown first.
+    pub(crate) fn featured_keys(&self) -> &[String] {
+        self.featured.as_ref().map_or(&[], |f| &f.keys)
+    }
+
+    /// Everything said on the screen so far.
+    pub(crate) fn said(&self) -> String {
+        self.overlay.osd.history_text()
     }
 
     pub(crate) fn plays_arcade(&self) -> bool {
@@ -443,6 +463,7 @@ pub(crate) struct App {
     restart: Option<Restart>,
     /// Computer system (ADR 0015): host key, machine keyboard, mouse, virtual keyboard.
     computer: Option<ComputerSession>,
+    withheld: Withheld,
     /// Console: the host key is held (it acts as Ctrl for the 1.0 shortcuts).
     host_held: bool,
     game_options: LoadedGameOptions,
@@ -454,6 +475,8 @@ pub(crate) struct App {
     frontend_options: Vec<(String, String)>,
     /// Those of an added machine, also in `frontend_options`: its defaults, above those of the core.
     machine_options: BTreeMap<String, String>,
+    /// [`crate::custom::shared_options`].
+    shared_options: BTreeSet<String>,
     /// Options of this machine above the global overrides ([`crate::launch_firmware::imposed_options`]).
     pub(crate) imposed_options: Vec<(String, String)>,
     /// Board settings that turn arcade free play on: above the defaults, under the settings of the user.
@@ -818,6 +841,7 @@ impl App {
             database: game_database.as_deref(),
             region: options.region,
             on_copy: crate::content::plays_a_copy(&spec, private_content),
+            guessed: options.game_system.is_none(),
         };
         let no_game = spec == ContentSpec::NoGame;
         // What the core plays says which pad: the names in an archive do not (the `.bin` of a CD).
@@ -832,6 +856,7 @@ impl App {
             firmware,
             imposed: imposed_options,
             machine,
+            several_machines,
             machine_options,
             frontend: frontend_options,
             options: core_variables,
@@ -1032,6 +1057,11 @@ impl App {
         }
         let now = Instant::now();
         let mut overlay = Overlay::default();
+        let withheld = Withheld::of(&core_id);
+        let shared_options = typed_id
+            .as_ref()
+            .map(|id| crate::custom::shared_options(&prefs, id))
+            .unwrap_or_default();
         let system_input = machine_input(machine.as_ref(), system_info);
         let disc = system_info.is_some_and(|s| s.disc);
         let opens =
@@ -1103,6 +1133,14 @@ impl App {
                 text::joystick_launch_hint(options.config.hotkeys.host_key),
                 OsdLevel::Info,
                 Duration::from_secs(8),
+                now,
+            );
+        }
+        if several_machines {
+            overlay.osd.push(
+                text::SEVERAL_MACHINES,
+                OsdLevel::Warn,
+                Duration::from_secs(10),
                 now,
             );
         }
@@ -1236,6 +1274,7 @@ impl App {
             hosted,
             ended: false,
             restart: None,
+            withheld,
             computer,
             host_held: false,
             game_options,
@@ -1244,6 +1283,7 @@ impl App {
             game_scope: false,
             frontend_options,
             machine_options,
+            shared_options,
             imposed_options,
             free_play,
             disks_view: None,
@@ -2318,13 +2358,21 @@ impl App {
             })
     }
 
+    /// Keys of the options the core told of.
+    fn announced_options(&self) -> BTreeSet<String> {
+        self.core_options.iter().map(|o| o.key.clone()).collect()
+    }
+
     /// « Réglages par défaut » for this game: no value of its own any more.
     pub(crate) fn default_game_options(&mut self) {
+        self.refresh_options();
+        let announced = self.announced_options();
         let keys: Vec<String> = self
             .game_options
             .options
             .core_options
             .keys()
+            .filter(|k| announced.contains(*k))
             .cloned()
             .collect();
         for k in keys {
@@ -2360,6 +2408,7 @@ impl App {
             .unwrap_or_default()
             .into_iter()
             .collect();
+        let announced = self.announced_options();
         let changes: Vec<(String, String)> = self
             .core_options
             .iter()
@@ -2371,9 +2420,19 @@ impl App {
             .map(|o| (o.key.clone(), o.default.clone()))
             .chain(self.machine_options.clone())
             .chain(self.free_play.clone())
+            .filter(|(k, _)| announced.contains(k))
             .collect();
         for (k, v) in changes {
             self.set_option(&k, &v);
+        }
+        // Not left to [`Self::set_option`], which keeps a choice equal to the default of this machine.
+        let of_core = &mut self.options.config.core_options;
+        if let Some(saved) = of_core.get_mut(&self.core_id) {
+            saved.retain(|k, _| !announced.contains(k));
+            if saved.is_empty() {
+                of_core.remove(&self.core_id);
+            }
+            self.config_dirty = true;
         }
         self.refresh_options();
     }
@@ -2406,18 +2465,19 @@ impl App {
         if self.game_options.options.core_options.remove(key).is_some() {
             self.game_options_dirty = true;
         }
-        // Free play and the settings of the machine count as the default: the value of the core is then a choice, to be
-        // kept.
-        let of_launch = self
+        // Free play counts as the default: the value of the core is then a choice, to be kept. Where the machines of the
+        // core differ, every value is one.
+        let default = self
             .free_play
             .get(key)
-            .or_else(|| self.machine_options.get(key));
-        let default = of_launch.cloned().or_else(|| {
-            self.core_options
-                .iter()
-                .find(|o| o.key == key)
-                .map(|o| o.default.clone())
-        });
+            .cloned()
+            .or_else(|| {
+                self.core_options
+                    .iter()
+                    .find(|o| o.key == key)
+                    .map(|o| o.default.clone())
+            })
+            .filter(|_| !self.shared_options.contains(key));
         let saved = self
             .options
             .config
@@ -2740,9 +2800,11 @@ impl App {
         self.request_redraw();
     }
 
-    fn step(&mut self, event_loop: &ActiveEventLoop) {
+    /// One frame of the core, with what every device gives it.
+    fn run_core_frame(&mut self) -> Result<emu_runtime::FrameStatus, emu_runtime::RuntimeError> {
         let pad = self.gamepad.as_mut();
-        let result = match &mut self.computer {
+        let withheld = &self.withheld;
+        match &mut self.computer {
             Some(session) => {
                 let mut inputs = ComputerInputs {
                     pad: &mut self.keyboard,
@@ -2752,6 +2814,10 @@ impl App {
                     inner: &mut inputs,
                     pad,
                 };
+                let mut all = WithheldInputs {
+                    inner: &mut all,
+                    withheld,
+                };
                 self.emulator.run_frame(&mut all, &mut self.audio)
             }
             None => {
@@ -2759,10 +2825,17 @@ impl App {
                     inner: &mut self.keyboard,
                     pad,
                 };
+                let mut all = WithheldInputs {
+                    inner: &mut all,
+                    withheld,
+                };
                 self.emulator.run_frame(&mut all, &mut self.audio)
             }
-        };
-        let status = match result {
+        }
+    }
+
+    fn step(&mut self, event_loop: &ActiveEventLoop) {
+        let status = match self.run_core_frame() {
             Ok(s) => s,
             Err(e) => return self.fail(event_loop, e),
         };

@@ -12,7 +12,7 @@ use crate::ui::text::key_label;
 
 use KeyCode as K;
 
-const SPECIAL_KEYS: [(&str, &[KeyCode]); 4] = [
+const SPECIAL_KEYS: [(&str, &[KeyCode]); 6] = [
     (
         "apple2",
         &[K::AltLeft, K::AltRight, K::ControlLeft, K::Delete, K::End],
@@ -31,6 +31,21 @@ const SPECIAL_KEYS: [(&str, &[KeyCode]); 4] = [
             K::Insert,
         ],
     ),
+    ("macintosh", &[K::AltLeft, K::ControlLeft]),
+    (
+        "x68000",
+        &[
+            K::AltLeft,
+            K::AltRight,
+            K::F11,
+            K::Pause,
+            K::End,
+            K::PageDown,
+            K::PageUp,
+            K::PrintScreen,
+            K::ScrollLock,
+        ],
+    ),
     (
         "thomson",
         &[
@@ -47,6 +62,24 @@ const SPECIAL_KEYS: [(&str, &[KeyCode]); 4] = [
 
 /// Below Escape: what is printed on it depends on the keyboard.
 const BELOW_ESCAPE: Tr = Tr::new("touche sous Échap", "key below Esc");
+
+/// What else the player of a machine has to know of its disks.
+pub(crate) const DISK_NOTES: [Tr; 2] = [
+    Tr::new(
+        "Macintosh : choisissez l'image, ou une liste (.m3u), avant de lancer le jeu. On ne change pas de disquette \
+         pendant la partie. La touche Option n'existe pas dans ce core.",
+        "Macintosh: choose the image, or a list (.m3u), before you start the game. Disks cannot be changed during \
+         the game. This core has no Option key.",
+    ),
+    Tr::new(
+        "Sharp X68000 : les deux premières disquettes d'un jeu sont déjà dans les deux lecteurs. Le menu \
+         « Disquettes » change celle du second lecteur. Pour changer celle du premier, réglez d'abord l'option \
+         « Swap Disks on Drive » du core sur FDD0.",
+        "Sharp X68000: the first two disks of a game are already in the two drives. The \"Floppy disks\" menu \
+         changes the one in the second drive. To change the one in the first drive, first set the core option \
+         \"Swap Disks on Drive\" to FDD0.",
+    ),
+];
 
 /// Name of the machine, then `(key of the machine, key of the player)`.
 pub(crate) type SpecialKeys = (String, Vec<(String, String)>);

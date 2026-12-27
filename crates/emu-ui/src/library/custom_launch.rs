@@ -641,6 +641,7 @@ impl LibraryUi {
             database: request.system.as_deref(),
             region: request.region,
             on_copy,
+            guessed: false,
         };
         let launch = launch_variables(
             request.core.as_str(),

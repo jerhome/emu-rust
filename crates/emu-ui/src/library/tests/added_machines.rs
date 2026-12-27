@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use emu_assets::cores::{AddedInput, AddedMachine};
+use emu_assets::cores::{AddedInput, AddedMachine, PortDevice};
 use emu_library::{CustomSystemDraft, DefinitionOrigin};
 
 use super::added_computers::{CORE, MACHINE, Table, table};
@@ -159,6 +159,169 @@ fn the_settings_of_a_copy_stay_away_from_the_file_of_the_player() {
     app.set_option(COLOR, "green");
     app.restore_default_options();
     assert_eq!(value(&mut app, COLOR), "red");
+}
+
+/// What the mock core wrote below the saves in its file `name`.
+fn noted(t: &Table, name: &str) -> String {
+    fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+        let entries = std::fs::read_dir(dir).ok()?.map(|e| e.unwrap().path());
+        entries.into_iter().find_map(|path| {
+            if path.is_dir() {
+                find(&path, name)
+            } else {
+                path.ends_with(name).then_some(path)
+            }
+        })
+    }
+    let path = find(&t.dirs.saves, name).unwrap_or_else(|| panic!("no {name}"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// The devices of the ports, the access to the files and the options shown first.
+#[test]
+fn a_machine_gets_all_that_its_entry_says() {
+    let envs = [
+        ("MOCK_EXTENSIONS", "dsk"),
+        ("MOCK_CONTROLLERS", "1,259;1,259"),
+        ("MOCK_PORT_INPUT", "1"),
+        ("MOCK_KEYBOARD", "poll"),
+        ("MOCK_VFS", "1"),
+    ];
+    let test = "a_machine_gets_all_that_its_entry_says";
+    if !super::in_child(module_path!(), test, &envs) {
+        return;
+    }
+    let mut t = with_a_disk(AddedMachine {
+        ports: vec![PortDevice {
+            port: 1,
+            device: 259,
+        }],
+        vfs: true,
+        featured_options: vec![SPEED.into()],
+        ..entry()
+    });
+    let mut app = play(&mut t, &Config::default());
+    assert_eq!(app.featured_keys(), [SPEED]);
+    app.frame_with_keys(&[winit::keyboard::KeyCode::Space]);
+    drop(app);
+    let ports = noted(&t, "mock-ports.txt");
+    assert!(ports.contains("device=259 pad=0 keys=32 own=32"), "{ports}");
+    let vfs = noted(&t, "mock-vfs.txt");
+    assert!(vfs.starts_with("version=3"), "{vfs}");
+}
+
+/// F10 opens a menu of the core that lists the folders of the player.
+#[test]
+fn the_macintosh_core_never_sees_the_key_of_its_menu() {
+    let envs = [("MOCK_EXTENSIONS", "dsk"), ("MOCK_PORT_INPUT", "1")];
+    let test = "the_macintosh_core_never_sees_the_key_of_its_menu";
+    if !super::in_child(module_path!(), test, &envs) {
+        return;
+    }
+    let mut t = with_a_disk(entry());
+    let (request, _) = t.play().expect("launched");
+    let name = format!("minivmac_libretro{}", std::env::consts::DLL_SUFFIX);
+    let core = t.dirs.cores.join(name);
+    std::fs::copy(&request.core_path, &core).unwrap();
+    let mut app = build(
+        LaunchOptions {
+            core,
+            ..t.options(&request)
+        },
+        None,
+    );
+    use winit::keyboard::KeyCode;
+    app.frame_with_keys(&[KeyCode::F10, KeyCode::KeyQ]);
+    drop(app);
+    let ports = noted(&t, "mock-ports.txt");
+    assert!(ports.contains("keys=113"), "{ports}");
+    assert!(!ports.contains("291"), "{ports}");
+}
+
+/// The settings of the core are shared by all its machines, whose defaults differ.
+#[test]
+fn a_choice_for_every_game_is_kept_even_when_it_is_the_default_of_this_one() {
+    if !in_child("a_choice_for_every_game_is_kept_even_when_it_is_the_default_of_this_one") {
+        return;
+    }
+    let mut t = with_a_disk(AddedMachine {
+        options: pairs(&[("mock_absent", "1")]),
+        copy_options: pairs(&[(COLOR, "blue")]),
+        ..entry()
+    });
+    let mut app = play(&mut t, &Config::default());
+    // As the screen of the options does, the values are read first.
+    app.restore_default_options();
+    app.set_option(COLOR, "blue");
+    // No other default than that of the core: not written, as before.
+    app.set_option(SPEED, "1");
+    let config = app.detach().config;
+    assert_eq!(config.core_options[CORE], pairs(&[(COLOR, "blue")]));
+    drop(app);
+
+    // Opened in its place, the game has the default of the core, which is protected for all.
+    let (request, _) = t.play().expect("launched");
+    let original = t.originals()[0].0.clone();
+    let in_place = LaunchOptions {
+        spec: Some(ContentSpec::File(original)),
+        ..t.options(&request)
+    };
+    let mut app = build(in_place, None);
+    app.set_option(COLOR, "red");
+    let config = app.detach().config;
+    assert_eq!(config.core_options[CORE], pairs(&[(COLOR, "red")]));
+    drop(app);
+    let mut app = play(&mut t, &config);
+    assert_eq!(value(&mut app, COLOR), "red");
+
+    // Given up by the player, for the game then for all; the core is only told of what it announced.
+    app.set_game_scope(true);
+    app.set_option(COLOR, "green");
+    app.restore_default_options();
+    assert_eq!(value(&mut app, COLOR), "red");
+    app.set_game_scope(false);
+    app.restore_default_options();
+    assert_eq!(value(&mut app, COLOR), "blue");
+    assert!(app.detach().config.core_options.is_empty());
+    assert!(!app.said().contains("mock_absent"), "{}", app.said());
+}
+
+/// Two machines of one core read the same files, as the MSX and the MSX2 of fmsx.
+#[test]
+fn the_command_line_guesses_no_machine_among_several() {
+    if !in_child("the_command_line_guesses_no_machine_among_several") {
+        return;
+    }
+    let speed = |database: Option<&str>, value: &str| AddedMachine {
+        database: database.map(str::to_owned),
+        options: pairs(&[(SPEED, value)]),
+        ..entry()
+    };
+    const MSX2: &str = "Microsoft - MSX2";
+    let mut t = with_a_disk(speed(None, "2"));
+    test_machines::set(vec![speed(None, "2"), speed(Some(MSX2), "3")]);
+    let (request, _) = t.play().expect("launched");
+    let launch = |t: &Table, system: Option<&str>| {
+        let options = LaunchOptions {
+            game_system: system.map(str::to_owned),
+            ..t.options(&request)
+        };
+        let mut app = build(options, None);
+        (value(&mut app, SPEED), app.said())
+    };
+    // The only machine of the core.
+    assert_eq!(launch(&t, None).0, "2");
+    add_machine(&t.dirs, (MSX2, "msx2", CORE));
+    crate::publish_catalog(&t.dirs);
+    let (value, said) = launch(&t, None);
+    assert_eq!(value, "1");
+    let refused = crate::ui::text::SEVERAL_MACHINES.get(Lang::Fr);
+    assert!(said.contains(refused), "{said}");
+    for (system, expected) in [(MACHINE, "2"), (MSX2, "3")] {
+        let (value, said) = launch(&t, Some(system));
+        assert_eq!(value, expected);
+        assert!(!said.contains(refused), "{said}");
+    }
 }
 
 #[test]

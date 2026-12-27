@@ -1,6 +1,6 @@
 //! The only filter of the « add a system » view (ADR 0025 §8, §9): what a `.info` allows.
 
-use emu_assets::cores::{AddedCoreFacts, CoreInfo, CorePreferences, RenderNeed};
+use emu_assets::cores::{CoreInfo, CorePreferences, RenderNeed};
 use emu_library::{
     MachineTier, arcade_source, cartridge_extensions, computer_extensions, disc_extensions,
     known_tier,
@@ -114,27 +114,15 @@ pub(crate) enum ProposedNature {
     Ask,
 }
 
-/// The first source that answers: the shipped facts of the core, the table of the machines, the core itself at the
-/// probe, its `.info`. A « no » of the core or of the `.info` proves nothing. A game engine is never a computer, and
+/// The first source that answers: the table of the machines, the core itself at the probe, its `.info`. A « no » of the core or of the `.info` proves nothing. A game engine is never a computer, and
 /// the caller shows no box for it.
 pub(crate) fn proposed_nature(
-    facts: Option<&AddedCoreFacts>,
     database: Option<&str>,
     probe: Option<&DryRunReport>,
     info: &CoreInfo,
 ) -> ProposedNature {
-    let of = |computer| {
-        if computer {
-            ProposedNature::Computer
-        } else {
-            ProposedNature::Console
-        }
-    };
     if info.is_game_engine() {
         return ProposedNature::Console;
-    }
-    if let Some(computer) = facts.and_then(|f| f.computer) {
-        return of(computer);
     }
     match database.and_then(known_tier) {
         Some(MachineTier::Computer) => return ProposedNature::Computer,
@@ -346,37 +334,25 @@ mod tests {
         use ProposedNature::{Ask, Computer, Console};
         const SPECTRUM: Option<&str> = Some("Sinclair - ZX Spectrum");
         const ATARI: Option<&str> = Some("Atari - 2600");
-        let facts = |computer| AddedCoreFacts {
-            computer: Some(computer),
-        };
         let plain = info(&["xyz"], &[]);
         let mut focused = plain.clone();
         focused.keyboard_focus = Some(true);
         let keyboard = report(true);
         let silent = report(false);
         let nature = proposed_nature;
-        // The shipped facts come before everything, the table before the core and the .info.
-        assert_eq!(nature(Some(&facts(true)), ATARI, None, &plain), Computer);
-        assert_eq!(nature(Some(&facts(false)), SPECTRUM, None, &plain), Console);
-        assert_eq!(nature(None, SPECTRUM, Some(&silent), &plain), Computer);
-        assert_eq!(nature(None, ATARI, Some(&keyboard), &focused), Console);
-        assert_eq!(nature(None, None, Some(&keyboard), &plain), Computer);
-        assert_eq!(nature(None, None, Some(&silent), &focused), Computer);
-        assert_eq!(nature(None, None, Some(&silent), &plain), Ask);
-        assert_eq!(nature(None, Some("Acme - Unknown"), None, &plain), Ask);
-        // Nothing is known of an added core that only has other facts.
-        let nothing = AddedCoreFacts::default();
-        assert_eq!(nature(Some(&nothing), None, None, &plain), Ask);
-        // The one shipped fact: the Macintosh, absent from the table.
-        let builtin = CorePreferences::builtin();
-        let mac = CoreId::new("minivmac").unwrap();
-        assert_eq!(
-            nature(builtin.added_core(&mac), None, None, &plain),
-            Computer
-        );
+        // The table comes before the core and the .info.
+        assert_eq!(nature(SPECTRUM, Some(&silent), &plain), Computer);
+        assert_eq!(nature(ATARI, Some(&keyboard), &focused), Console);
+        assert_eq!(nature(None, Some(&keyboard), &plain), Computer);
+        assert_eq!(nature(None, Some(&silent), &focused), Computer);
+        assert_eq!(nature(None, Some(&silent), &plain), Ask);
+        assert_eq!(nature(Some("Acme - Unknown"), None, &plain), Ask);
+        // Its .info names no machine: that of `cores.toml` does.
+        let mac = Some("Apple - Macintosh");
+        assert_eq!(nature(mac, None, &plain), Computer);
         let mut engine = focused;
         engine.categories = vec!["Game engine".to_owned()];
-        assert_eq!(nature(None, SPECTRUM, Some(&keyboard), &engine), Console);
+        assert_eq!(nature(SPECTRUM, Some(&keyboard), &engine), Console);
     }
 
     #[test]

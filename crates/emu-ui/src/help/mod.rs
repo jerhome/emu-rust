@@ -280,6 +280,10 @@ fn machine_keys(ui: &mut Ui, l: Lang) {
         ui.label(RichText::new(line).color(theme::TEXT));
         ui.add_space(theme::SP_XS);
     }
+    for note in crate::computer::special_keys::DISK_NOTES {
+        ui.label(RichText::new(note.get(l)).color(theme::TEXT));
+        ui.add_space(theme::SP_XS);
+    }
 }
 
 fn body_format(color: egui::Color32, bold: bool, code: bool) -> TextFormat {
@@ -484,20 +488,30 @@ mod tests {
         for (l, expected) in [
             (
                 Lang::Fr,
-                [
+                vec![
                     "ZX Spectrum : Caps Shift = Maj gauche, Symbol Shift = Ctrl gauche",
                     "Option = F2, Select = F3, Start = F4",
                     "Pomme ouverte = Alt, Pomme fermée = Alt Gr",
                     "STOP = Tab, CNT = Ctrl gauche, RAZ = Alt",
+                    "Macintosh : ⌘ = Alt",
+                    "OPT.1 = Alt, OPT.2 = Alt Gr, HELP = F11, BREAK = Pause, UNDO = Fin, ROLL UP = Page suiv.",
+                    "KIGOU = Impr. écran, TOUROKU = Arrêt défil",
+                    "change celle du second lecteur",
+                    "avant de lancer le jeu",
                 ],
             ),
             (
                 Lang::En,
-                [
+                vec![
                     "ZX Spectrum: Caps Shift = Left Shift, Symbol Shift = Left Ctrl",
                     "Break = Pause, Atari = key below Esc",
                     "Open Apple = Alt, Closed Apple = Alt Gr",
                     "STOP = Tab, CNT = Left Ctrl, RAZ = Alt",
+                    "Macintosh: ⌘ = Alt",
+                    "OPT.1 = Alt, OPT.2 = Alt Gr, HELP = F11, BREAK = Pause, UNDO = End, ROLL UP = Page Down",
+                    "KIGOU = Print Screen, TOUROKU = Scroll Lock",
+                    "changes the one in the second drive",
+                    "before you start the game",
                 ],
             ),
         ] {

@@ -394,7 +394,6 @@ impl CoresUi {
         if info.is_game_engine() {
             return Vec::new();
         }
-        let facts = self.prefs.added_core(&info.id);
         probed
             .machines
             .iter()
@@ -402,8 +401,7 @@ impl CoresUi {
             .filter(|(_, m)| m.support == Support::Cartridge)
             .map(|(machine, m)| {
                 let database = m.database.as_deref();
-                let computer = match proposed_nature(facts, database, probed.report.as_ref(), info)
-                {
+                let computer = match proposed_nature(database, probed.report.as_ref(), info) {
                     ProposedNature::Computer => Some(true),
                     ProposedNature::Console => Some(false),
                     ProposedNature::Ask => None,

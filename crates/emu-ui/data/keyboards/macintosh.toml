@@ -2,7 +2,8 @@
 # `key` = libretro key name as read by minivmac with minivmac_kbdtype = "Callback" (the default). Source:
 # libretro/libretro-minivmac babdf7b (master; the commit of the buildbot's "b36" core is unverified),
 # libretro/MACkeymap.h (SDLKeyToMACScanCode) and libretro/libretro-core.c (keyboard_cb). lalt / ralt = Command,
-# lctrl = Control, F10 opens the core's own menu (disk change), clear = keypad Clear.
+# lctrl = Control, clear = keypad Clear. F10 opens the core's own menu, which changes no disk: left out, and never sent
+# to the core (computer/withheld.rs).
 # MISSING: Option (Mac code 0x3A) and the backquote key (0x32) have no entry in that table: no libretro key reaches
 # them in Callback mode. Never add "oem_102" here: the table stops before it and it would type "A".
 id = "macintosh"
@@ -15,9 +16,7 @@ keys = [
   { key = "7", label = "7" }, { key = "8", label = "8" }, { key = "9", label = "9" }, { key = "0", label = "0" },
   { key = "minus", label = "-" }, { key = "equals", label = "=" },
   { key = "backspace", label = "Delete", width = 1.5 }, { key = "clear", label = "Clear", gap = 0.5 },
-  { key = "kp_equals", label = "=" }, { key = "kp_divide", label = "/" }, { key = "kp_multiply", label = "*" },
-  { key = "f10", label = { fr = "Menu du core", en = "Core menu" }, width = 2.5, gap = 0.5 },
-]
+  { key = "kp_equals", label = "=" }, { key = "kp_divide", label = "/" }, { key = "kp_multiply", label = "*" },]
 
 [[row]]
 keys = [

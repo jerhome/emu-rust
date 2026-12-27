@@ -56,7 +56,6 @@ const FILES: &[(&str, &str)] = &[
     ("atari800", include_str!("../data/keyboards/atari800.toml")),
     ("thomson", include_str!("../data/keyboards/thomson.toml")),
     ("apple2", include_str!("../data/keyboards/apple2.toml")),
-    // Ready for #38 and #39, not loaded yet.
     ("x68000", include_str!("../data/keyboards/x68000.toml")),
     (
         "macintosh",

@@ -11,7 +11,7 @@ pub use self::addability::{AddWarning, Addability, addability, addability_with};
 pub(crate) use self::addability::{ProposedNature, Support, proposed_nature};
 pub(crate) use self::draft::{AddRow, Machine, MachineState, add_rows, drafts_for};
 pub(crate) use self::machine::{
-    machine_input, machine_of, machine_options, machine_ports, missing_required, pretested,
-    row_pretested,
+    machine_input, machine_of, machine_options, machine_ports, machines_added_for,
+    missing_required, pretested, row_pretested, shared_options,
 };
 pub(crate) use self::probe::{ProbeFailure, probe_core, probe_outcome};
