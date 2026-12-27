@@ -521,6 +521,7 @@ mod tests {
                     game_system: None,
                     region: None,
                     spec: None,
+                    first_disk: None,
                 };
                 App::build(options, None, true).unwrap_or_else(|e| panic!("load: {e}"))
             }

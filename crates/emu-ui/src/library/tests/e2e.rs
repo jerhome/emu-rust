@@ -137,6 +137,7 @@ pub(super) fn options(dirs: &DataDirs, core: &Path, file: &Path) -> LaunchOption
         game_system: None,
         region: None,
         spec: None,
+        first_disk: None,
     }
 }
 
@@ -298,6 +299,7 @@ fn play_anyway(h: &mut Harness, core: &Path, file: &Path, saved: bool) -> App {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     h.ui.events.push(LibraryEvent::Launch(Box::new(request)));
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -544,6 +546,7 @@ fn launch(h: &mut Harness, bench: &Bench, core: &str, file: &Path) {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     h.ui.events.push(LibraryEvent::Launch(Box::new(request)));
     assert!(h.frame(Vec::new()).is_empty());

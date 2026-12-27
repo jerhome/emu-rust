@@ -200,6 +200,7 @@ fn build_options(cli: cli::Cli, lang: Lang) -> Result<emu_ui::LaunchOptions, Mes
         game_system: None,
         region: None,
         spec: None,
+        first_disk: None,
     })
 }
 

@@ -425,6 +425,7 @@ fn game_over_returns_home_and_records_history() {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     h.ui.game_started(&request);
     let mut config = h.ui.config.clone();
@@ -687,6 +688,7 @@ fn captures_never_record_history() {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     h.ui.game_started(&request);
     let played = h.ui.db.as_ref().unwrap().game(g.id).unwrap().unwrap();
@@ -728,6 +730,7 @@ fn starting_a_game_forgets_the_waiting_install() {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     h.ui.game_started(&request);
     assert!(h.ui.awaiting_core.is_none());
@@ -771,6 +774,7 @@ fn open_megacd_dialog(h: &mut Harness, file: &str, region: Option<DiscRegion>) {
         system: Some(MEGA_CD_DB.into()),
         region,
         spec: None,
+        first_disk: None,
     };
     h.ui.open_dialog(Dialog::Firmware3 {
         request,
@@ -1263,6 +1267,7 @@ fn missing_kickstart_warns_once_then_launches_with_aros() {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     let ready = || LaunchCheck::Ready {
         id: puae.clone(),
@@ -1325,6 +1330,7 @@ fn consoles_keep_the_info_check() {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     let check = LaunchCheck::FirmwareMissing {
         id: CoreId::new("gambatte").unwrap(),
@@ -1384,6 +1390,7 @@ fn dos_request(dir: &Path, start: Option<&str>) -> LaunchRequest {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     }
 }
 
@@ -2484,6 +2491,8 @@ fn a_child_that_runs_no_test_is_a_failure() {
 }
 
 // The mock core only builds on Unix.
+#[cfg(unix)]
+mod added_computers;
 #[cfg(unix)]
 mod added_discs;
 mod arcade_add;

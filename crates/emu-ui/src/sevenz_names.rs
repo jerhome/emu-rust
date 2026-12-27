@@ -1,6 +1,7 @@
 //! Extensions of the files inside a `.7z`, for the launch (pad style, BIOS table, cartridge or floppies). Listing a
 //! `.7z` can take [`emu_library::archive::MAX_7Z_LIST_TIME`]: a worker thread does it before the launch is decided, and
-//! the interface thread only reads what is remembered here. The stored names never leave this module.
+//! the interface thread only reads what is remembered here. The only names that leave this module are those of the disks
+//! of a computer added by the user ([`disk_names`]), one of which may have to be chosen.
 //!
 //! The runtime lists the archive again when it extracts it, but its answer comes too late (and never for a core that
 //! reads `.7z` itself): the content rules of a core absent from `cores.toml` are needed before the preparation, and the
@@ -11,6 +12,10 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
+
+use emu_runtime::AddedRules;
+
+use crate::lang::Message;
 
 /// Archives remembered; the oldest is forgotten first.
 const MAX_REMEMBERED: usize = 64;
@@ -99,6 +104,87 @@ pub(crate) fn extensions(path: &Path) -> Arc<Extensions> {
     }
     all.push((stamp, Arc::clone(&listed)));
     listed
+}
+
+/// What [`disk_names`] was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DisksKey {
+    stamp: Stamp,
+    accepted: Vec<String>,
+    rules: AddedRules,
+}
+
+/// The names of the disks, or why the archive gives none.
+type DiskNames = Result<Vec<String>, Message>;
+
+static REMEMBERED_DISKS: Mutex<Vec<(DisksKey, DiskNames)>> = Mutex::new(Vec::new());
+
+fn known_disks(key: &DisksKey) -> Option<DiskNames> {
+    let known = REMEMBERED_DISKS.lock().unwrap_or_else(|e| e.into_inner());
+    known
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, names)| names.clone())
+}
+
+/// [`emu_runtime::archived_disk_names`], a `.7z` being listed once per content. `None`: it is not listed yet and this is
+/// the interface thread, or the file is missing.
+pub(crate) fn disk_names(
+    archive: &Path,
+    accepted: &[String],
+    rules: &AddedRules,
+) -> Option<DiskNames> {
+    let list = || {
+        emu_runtime::archived_disk_names(archive, accepted, rules)
+            .map_err(|e| crate::ui::text::launch_error(&crate::UiError::Runtime(e)))
+    };
+    if !crate::content::has_7z_ext(archive) {
+        return Some(list());
+    }
+    let key = DisksKey {
+        stamp: Stamp::of(archive)?,
+        accepted: accepted.to_vec(),
+        rules: rules.clone(),
+    };
+    if let Some(known) = known_disks(&key) {
+        return Some(known);
+    }
+    if INTERFACE_THREAD.with(Cell::get) {
+        return None;
+    }
+    let names = list();
+    let mut all = REMEMBERED_DISKS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(k, _)| k.stamp.path != key.stamp.path);
+    if all.len() >= MAX_REMEMBERED {
+        drop(all.remove(0));
+    }
+    all.push((key, names.clone()));
+    Some(names)
+}
+
+/// The `.7z` of `files` whose disks a worker thread has to list first, with [`disk_names`].
+pub(crate) fn disks_to_list(
+    files: &[PathBuf],
+    accepted: &[String],
+    rules: &AddedRules,
+) -> Vec<PathBuf> {
+    let unknown = |file: &&PathBuf| {
+        Stamp::of(file).is_some_and(|stamp| {
+            let (accepted, rules) = (accepted.to_vec(), rules.clone());
+            known_disks(&DisksKey {
+                stamp,
+                accepted,
+                rules,
+            })
+            .is_none()
+        })
+    };
+    files
+        .iter()
+        .filter(|f| crate::content::has_7z_ext(f))
+        .filter(unknown)
+        .cloned()
+        .collect()
 }
 
 fn list(path: &Path) -> Extensions {

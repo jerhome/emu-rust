@@ -900,6 +900,7 @@ fn nothing_starts_after_the_window_when_the_wait_is_over() {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     });
     press(&mut h, By::Pad, NavKey::Back);
     settled(&mut h);

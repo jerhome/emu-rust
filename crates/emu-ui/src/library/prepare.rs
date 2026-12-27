@@ -24,16 +24,17 @@ use emu_runtime::{
 
 use super::worker::Task;
 use super::{Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, notify, text};
-use crate::GameContent;
 use crate::archived_disc::{DiscFailure, FoundDisc, ProbedDisc};
 use crate::content::{has_7z_ext, has_zip_ext, is_archive_in_place, playlist_lists_7z};
 use crate::cores_ui;
 use crate::lang::{self, Message, Tr};
 use crate::launch_prepare::{
-    ContentInput, Plan, PrepareInput, PreparedGame, ResolvedLaunch, core_extensions,
-    may_need_preparation, needs_plan, plan, prepare_options, throttled,
+    ContentInput, DisksToList, Plan, PrepareInput, PreparedGame, ResolvedLaunch, core_extensions,
+    disks_to_list, forced_plan, may_need_preparation, needs_plan, plan, prepare_options,
+    system_of_key, throttled,
 };
 use crate::sevenz_names;
+use crate::{GameContent, UiError};
 
 /// Longest wait for a cancelled extraction when the window closes; what it leaves is then swept after 24 h.
 const EXIT_WAIT: Duration = Duration::from_secs(15);
@@ -47,20 +48,29 @@ pub(super) enum Next {
     Decide(Box<LaunchArgs>),
     /// The core is marked in use.
     Prepare(Box<LaunchRequest>),
+    /// The same, before the other questions: one may be about the disks of the archive.
+    Gate(Box<LaunchRequest>),
 }
 
 impl Next {
     fn title(&self) -> &str {
         match self {
             Next::Decide(args) => &args.title,
-            Next::Prepare(request) => &request.title,
+            Next::Prepare(request) | Next::Gate(request) => &request.title,
         }
     }
 
     fn files(&self) -> &[PathBuf] {
         match self {
             Next::Decide(args) => files_of(&args.content),
-            Next::Prepare(request) => files_of(&request.content),
+            Next::Prepare(request) | Next::Gate(request) => files_of(&request.content),
+        }
+    }
+
+    fn request(&self) -> Option<&LaunchRequest> {
+        match self {
+            Next::Decide(_) => None,
+            Next::Prepare(request) | Next::Gate(request) => Some(request),
         }
     }
 }
@@ -252,7 +262,7 @@ impl LibraryUi {
     }
 
     /// Calls `f` with what the preparation of `request` looks at, and the extensions of its core.
-    fn with_input<T>(
+    pub(super) fn with_input<T>(
         &self,
         request: &LaunchRequest,
         f: impl FnOnce(&ContentInput<'_>, Vec<String>) -> T,
@@ -266,6 +276,9 @@ impl LibraryUi {
                 launch: None,
                 dirs: &self.dirs,
                 config: &self.config,
+                system: request.system.as_deref().and_then(system_of_key),
+                info: info.as_ref(),
+                first_disk: request.first_disk,
             },
             core_extensions(info.as_ref(), request.system.as_deref()),
         )
@@ -302,7 +315,9 @@ impl LibraryUi {
             self.refuse_during_tidy(&request.title);
             return None;
         }
-        if !sevenz_names::to_list(files_of(&request.content)).is_empty() {
+        if !sevenz_names::to_list(files_of(&request.content)).is_empty()
+            || self.disks_to_list(&request).is_some()
+        {
             self.start_listing(Next::Prepare(Box::new(request)), ctx);
             return None;
         }
@@ -400,14 +415,41 @@ impl LibraryUi {
         );
     }
 
+    /// The archives of an added computer whose disks are not known yet.
+    fn disks_to_list(&self, request: &LaunchRequest) -> Option<DisksToList> {
+        self.with_input(request, |input, _| disks_to_list(input))
+    }
+
+    /// `None`: the disks of `request` are being listed; it comes back as a new launch event.
+    pub(super) fn list_disks_first(&mut self, request: LaunchRequest) -> Option<LaunchRequest> {
+        if self.disks_to_list(&request).is_none() {
+            return Some(request);
+        }
+        if self.preparing() {
+            self.set_status(text::PREPARE_BUSY, Level::Warn);
+            return None;
+        }
+        self.to_list = Some(Next::Gate(Box::new(request)));
+        None
+    }
+
     fn start_listing(&mut self, next: Next, ctx: &egui::Context) {
         let files = sevenz_names::to_list(next.files());
+        let disks = next.request().and_then(|r| self.disks_to_list(r));
         let task = Task::spawn("list-7z", notify(ctx), move |cancel, _| {
             for file in &files {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
                 sevenz_names::extensions(file);
+            }
+            if let Some((archives, extensions, rules)) = &disks {
+                for archive in archives {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    sevenz_names::disk_names(archive, extensions, rules);
+                }
             }
         });
         self.start_stage(Stage::Listing { next, task }, ctx);
@@ -486,6 +528,7 @@ impl LibraryUi {
                     Next::Decide(args) => self.launch_listed(*args),
                     // Not an event: the other gates have already let it through.
                     Next::Prepare(request) => self.past_gates = Some(*request),
+                    Next::Gate(request) => self.events.push(LibraryEvent::Launch(request)),
                 }
             }
             return;
@@ -593,6 +636,7 @@ impl LibraryUi {
             stage:
                 Stage::Unprotected {
                     request,
+                    resolved,
                     saved_disks,
                     ..
                 },
@@ -608,8 +652,14 @@ impl LibraryUi {
         egui::Modal::new(egui::Id::unique("library-unprotected")).show(ctx, |ui| {
             ui.set_max_width(520.0);
             ui.heading(text::UNPROTECTED_TITLE.get(l));
-            ui.label(text::unprotected_body(l, &request.title));
-            if *saved_disks {
+            if resolved.private_content {
+                ui.label(crate::ui::text::unprotected_game(l, &request.title));
+            } else {
+                ui.label(text::unprotected_body(l, &request.title));
+            }
+            if *saved_disks && resolved.private_content {
+                ui.label(crate::ui::text::UNPROTECTED_COPY_KEPT.get(l));
+            } else if *saved_disks {
                 ui.label(text::UNPROTECTED_SAVED_KEPT.get(l));
             }
             ui.label(text::UNPROTECTED_NO_STATES.get(l));
@@ -667,6 +717,41 @@ impl LibraryUi {
             });
         });
         answer
+    }
+
+    /// The launch of `request` failed with `error`. `true`: its working copy, made by the runtime when it loads the core,
+    /// cannot be protected; the question replaces the error, and the core stays marked in use.
+    pub(super) fn ask_unprotected_after(
+        &mut self,
+        request: &LaunchRequest,
+        error: &UiError,
+    ) -> bool {
+        let saved_disks = match error {
+            UiError::Runtime(RuntimeError::UnprotectedCopy) => false,
+            UiError::Runtime(RuntimeError::UnprotectedSavedCopy) => true,
+            _ => return false,
+        };
+        if self.preparation.is_some() {
+            return false;
+        }
+        let Ok(Plan { input, resolved }) = self.with_input(request, forced_plan) else {
+            return false;
+        };
+        tracing::warn!(
+            "the working copy of \"{}\" cannot be protected",
+            request.title
+        );
+        self.preparation = Some(Preparation {
+            stage: Stage::Unprotected {
+                request: Box::new(request.clone()),
+                resolved: Box::new(resolved),
+                input: Box::new(input),
+                saved_disks,
+            },
+            focus: true,
+            keys_held: true,
+        });
+        true
     }
 
     /// The same preparation, on a temporary copy.

@@ -480,6 +480,7 @@ fn no_game_starts_with_the_settings_of_before_a_switch() {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     h.ui.events.push(LibraryEvent::Launch(Box::new(request())));
     assert!(h.frame(Vec::new()).is_empty());

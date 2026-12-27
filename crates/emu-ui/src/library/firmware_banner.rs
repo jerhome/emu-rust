@@ -18,11 +18,11 @@ use emu_runtime::{ContentSpec, SaveNamePreview, identity_request_for, preview_sa
 use std::collections::BTreeMap;
 
 use super::{LibraryUi, cd32x, disc_text, grid, text};
-use crate::content::content_spec;
 use crate::cores_ui;
 use crate::game_options::{GameOptions, game_options_path};
 use crate::lang::{Message, Tr};
 use crate::launch_firmware::is_added_disc_machine;
+use crate::launch_prepare::naming_spec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Banner {
@@ -212,7 +212,7 @@ impl LibraryUi {
             let table = prefs.required_firmware(&core, &database);
             let kind = table.map(|r| r.variant);
             let options = if kind == Some(FirmwareVariant::Model) {
-                let spec = content_spec(core.as_str(), &content, &prefs);
+                let spec = naming_spec(&core, Some(system), infos.get(&core), &content, &prefs);
                 self.unregistered_game_options(&core, &spec).core_options
             } else {
                 BTreeMap::new()

@@ -30,6 +30,7 @@ fn options(dir: &TestDir, core: &str, file: PathBuf) -> LaunchOptions {
         game_system: None,
         region: None,
         spec: None,
+        first_disk: None,
     }
 }
 

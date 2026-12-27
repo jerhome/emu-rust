@@ -1,13 +1,14 @@
 //! From the files of a game to the `ContentSpec` the runtime loads (ADR 0015 §5). Pure, tested.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use emu_assets::cores::{
     CoreId, CoreInfo, CoreMediaPolicy, CorePreferences, M3uLaunchPref, MultiDiscPref, SaveScopePref,
 };
+use emu_library::{ARCADE_ID, SystemInfo, SystemKind};
 use emu_runtime::{
-    ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MediaPolicy, MediaRules, MediaSet,
-    MultiDisc, SaveScope,
+    AddedRules, ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MediaPolicy, MediaRules,
+    MediaSet, MultiDisc, SaveScope,
 };
 
 use crate::lang::Tr;
@@ -50,9 +51,9 @@ fn stem(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Floppy image extensions of the computer systems (`m3u` excluded: playlists are handled apart).
 /// True when `path` has an extension of a console of the catalog (`systems.toml`, kind Console) and of no
-/// computer: only then is a file known to be a read-only cartridge.
+/// computer: only then is a file known to be a read-only cartridge. A machine added by the user says nothing of the files
+/// outside of its folder.
 fn is_console_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -60,7 +61,7 @@ fn is_console_file(path: &Path) -> bool {
 }
 
 fn is_console_ext(ext: &str) -> bool {
-    let systems = emu_library::systems_for_extension(ext);
+    let systems = emu_library::catalog().official_for_extension(ext);
     !systems.is_empty()
         && systems
             .iter()
@@ -80,7 +81,8 @@ pub(crate) fn has_7z_ext(path: &Path) -> bool {
 /// Extension of a floppy, a hard disk, a CD or a program of a computer. `.bin` alone is a cartridge.
 fn is_disk_ext(ext: &str) -> bool {
     (ext != "bin" && emu_library::DISC_EXTENSIONS_8_0.contains(&ext))
-        || emu_library::systems_for_extension(ext)
+        || emu_library::catalog()
+            .official_for_extension(ext)
             .iter()
             .any(|s| s.disc || s.kind == emu_library::SystemKind::Computer)
 }
@@ -88,21 +90,58 @@ fn is_disk_ext(ext: &str) -> bool {
 /// Largest `.m3u` read, as in emu-runtime (which refuses a larger one).
 const MAX_PLAYLIST_BYTES: u64 = 64 * 1024;
 
-/// Whether the `.m3u` at `path` lists a `.7z`. Only the end of each entry matters here: the runtime checks the paths.
-pub(crate) fn playlist_lists_7z(path: &Path) -> bool {
+/// The entries of the `.m3u` at `path` as they are written, without their label. Empty when it cannot be read.
+fn playlist_lines(path: &Path) -> Vec<String> {
     use std::io::Read as _;
     if !is_m3u(path) || !path.is_file() {
-        return false;
+        return Vec::new();
     }
     let mut bytes = Vec::new();
     let read =
         std::fs::File::open(path).and_then(|f| f.take(MAX_PLAYLIST_BYTES).read_to_end(&mut bytes));
-    read.is_ok()
-        && String::from_utf8_lossy(&bytes).lines().any(|line| {
-            let line = line.trim_start_matches('\u{feff}').trim();
-            let entry = line.split('|').next().unwrap_or_default().trim();
-            !line.starts_with('#') && entry.to_ascii_lowercase().ends_with(".7z")
+    if read.is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    text.lines()
+        .map(|line| line.trim_start_matches('\u{feff}').trim())
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split('|').next().unwrap_or_default().trim())
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether the `.m3u` at `path` lists a `.7z`. Only the end of each entry matters here: the runtime checks the paths.
+pub(crate) fn playlist_lists_7z(path: &Path) -> bool {
+    playlist_lines(path)
+        .iter()
+        .any(|entry| entry.to_ascii_lowercase().ends_with(".7z"))
+}
+
+/// The files listed by the `.m3u` at `path`, in order, as emu-runtime resolves them. `None`: a playlist it refuses (it
+/// says why), or one with nothing in it.
+pub(crate) fn playlist_files(path: &Path) -> Option<Vec<PathBuf>> {
+    let too_large = std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_PLAYLIST_BYTES);
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let files: Option<Vec<PathBuf>> = playlist_lines(path)
+        .into_iter()
+        .map(|entry| {
+            // Playlists made on Windows.
+            let entry = PathBuf::from(if cfg!(windows) {
+                entry
+            } else {
+                entry.replace('\\', "/")
+            });
+            let refused = |c| match c {
+                Component::ParentDir => true,
+                Component::Prefix(_) | Component::RootDir => !entry.is_absolute(),
+                _ => false,
+            };
+            (!entry.components().any(refused)).then(|| folder.join(&entry))
         })
+        .collect();
+    files.filter(|f| !f.is_empty() && !too_large)
 }
 
 /// A `.7z` holding a computer cartridge and no floppy, tape nor program: handled like a console cartridge (ADR 0027).
@@ -161,6 +200,9 @@ pub fn media_set_name(files: &[PathBuf]) -> String {
         .unwrap_or_default()
 }
 
+/// The rule of the cores examined by emu-rust for the official systems; [`plan_launch`] decides for the others, by their
+/// machine.
+///
 /// Media policy rule: `working_copy` cores always get working copies; a core absent from the preferences gets
 /// one as soon as a file is a floppy image (prudent default); everything else is `Direct`.
 /// `File` for a single file of a `direct` core (1.0 behaviour, console zips included); `Media` for several disks, a
@@ -234,6 +276,193 @@ pub fn content_spec(core_id: &str, content: &GameContent, prefs: &CorePreference
         },
         rules,
     }
+}
+
+/// What decides how a game reaches its core.
+pub(crate) struct PlanInput<'a> {
+    pub core: &'a CoreId,
+    /// Machine of the game; `None`: command line.
+    pub system: Option<&'a SystemInfo>,
+    pub info: Option<&'a CoreInfo>,
+    pub content: &'a GameContent,
+    /// Names of the disk images of the game, in the order the runtime prepares them; read beforehand by the caller.
+    /// Empty: not a set of disks, or not read, when only the name of the game matters.
+    pub disks: &'a [String],
+    pub prefs: &'a CorePreferences,
+    /// Index in `disks` of the one to start; `None`: not asked yet.
+    pub first_disk: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LaunchPlan {
+    Ready {
+        spec: ContentSpec,
+        /// `EmulatorOptions::private_content`.
+        private_content: bool,
+    },
+    /// The core reads no playlist and swaps no disk: which one to start? The names of `PlanInput::disks`.
+    AskDisk(Vec<String>),
+}
+
+impl LaunchPlan {
+    /// The file of the player.
+    fn in_place(file: &Path) -> Self {
+        Self::Ready {
+            spec: ContentSpec::File(file.to_owned()),
+            private_content: false,
+        }
+    }
+
+    fn private_copy(file: &Path) -> Self {
+        Self::Ready {
+            spec: ContentSpec::File(file.to_owned()),
+            private_content: true,
+        }
+    }
+}
+
+/// A computer added by the user: its disks are always working copies.
+pub(crate) fn is_added_computer(system: &SystemInfo) -> bool {
+    system.is_custom() && system.kind == SystemKind::Computer && !system.disc
+}
+
+/// What an added computer takes out of an archive.
+pub(crate) fn added_rules(system: &SystemInfo) -> AddedRules {
+    let playlist = |e: &String| e == "m3u" || e == "m3u8";
+    AddedRules {
+        extensions: system
+            .extensions
+            .iter()
+            .filter(|e| !playlist(e))
+            .cloned()
+            .collect(),
+        disk_images: emu_library::DISK_IMAGE_EXTENSIONS
+            .iter()
+            .map(|e| (*e).to_owned())
+            .collect(),
+    }
+}
+
+/// The one plan of every launch the library did not plan itself, by the machine of the game (design v8.6 section 5.1). A
+/// core that nobody examined never gets a file of the player that it could write to, but for the discs, the arcade games
+/// and the game engines, which need what is beside. Reads no game: at most the list of names of an archive.
+pub(crate) fn plan_launch(input: &PlanInput<'_>) -> LaunchPlan {
+    let unchanged = || LaunchPlan::Ready {
+        spec: content_spec(input.core.as_str(), input.content, input.prefs),
+        private_content: false,
+    };
+    let files = match input.content {
+        GameContent::Files(files) if !files.is_empty() => files.as_slice(),
+        _ => return unchanged(),
+    };
+    let first = files[0].as_path();
+    let engine = input.info.is_some_and(CoreInfo::is_game_engine);
+    if let Some(system) = input.system.filter(|s| s.is_custom()) {
+        return if system.disc || system.is_arcade() {
+            unchanged()
+        } else if is_added_computer(system) {
+            plan_copies(input, files, Some(system))
+        } else if engine {
+            LaunchPlan::in_place(first)
+        } else {
+            LaunchPlan::private_copy(first)
+        };
+    }
+    if input.prefs.is_examined(input.core) {
+        return unchanged();
+    }
+    let alone = files.len() == 1;
+    if engine || (alone && is_disc_file(first)) {
+        return LaunchPlan::in_place(first);
+    }
+    let copies = match input.system {
+        // Whole: a DOS core opens it itself.
+        Some(system) if system.id == "dos" && alone && has_zip_ext(first) => false,
+        Some(system) if system.kind == SystemKind::Computer => {
+            !(alone && is_computer_cartridge_archive(first))
+        }
+        Some(_) => false,
+        None if alone && plays_arcade(input.core) => return LaunchPlan::in_place(first),
+        None => !alone || is_m3u(first) || holds_disks(first),
+    };
+    if copies {
+        plan_copies(input, files, None)
+    } else {
+        LaunchPlan::private_copy(first)
+    }
+}
+
+/// Working copies of every disk. `added`: the added computer; one official or unknown keeps the rules of its archives.
+fn plan_copies(input: &PlanInput<'_>, files: &[PathBuf], added: Option<&SystemInfo>) -> LaunchPlan {
+    let mut rules = MediaRules::new(MediaPolicy::WorkingCopy);
+    rules.m3u_launch = m3u_launch(input.prefs, input.core);
+    let playlist = files.len() == 1 && is_m3u(&files[0]);
+    if let Some(system) = added {
+        rules.added = Some(added_rules(system));
+        let change = disc_change(input.prefs, input.core, input.info);
+        rules.multi_disc = match (input.first_disk, change) {
+            // Even when the disks could not be named again.
+            (Some(index), _) if index > 0 || input.disks.len() > 1 => MultiDisc::One { index },
+            _ if input.disks.is_empty() || (input.disks.len() == 1 && !playlist) => {
+                MultiDisc::Playlist
+            }
+            (_, DiscChange::Playlist) => MultiDisc::Playlist,
+            _ if input.disks.len() == 1 => MultiDisc::One { index: 0 },
+            (_, DiscChange::DiskControl) => MultiDisc::DiskControl,
+            (_, DiscChange::AskAtLaunch) => return LaunchPlan::AskDisk(input.disks.to_vec()),
+        };
+    }
+    let set = if playlist {
+        MediaSet {
+            name: stem(&files[0]),
+            images: Vec::new(),
+            playlist: Some(files[0].clone()),
+            launch: None,
+        }
+    } else {
+        MediaSet {
+            name: media_set_name(files),
+            images: files.to_vec(),
+            playlist: None,
+            launch: None,
+        }
+    };
+    LaunchPlan::Ready {
+        spec: ContentSpec::Media { set, rules },
+        private_content: false,
+    }
+}
+
+/// A CD, never copied: too large, and its tracks are beside its sheet.
+fn is_disc_file(path: &Path) -> bool {
+    ["cue", "chd", "iso"]
+        .iter()
+        .any(|x| path.extension().is_some_and(|e| e.eq_ignore_ascii_case(x)))
+}
+
+/// A core whose arcade list emu-rust knows, or one of the arcade machine.
+fn plays_arcade(core: &CoreId) -> bool {
+    let of_the_machine = |m: &emu_library::CustomSystem| m.cores.iter().any(|c| c == core.as_str());
+    emu_library::arcade_source(core.as_str()).is_some()
+        || emu_library::catalog()
+            .custom(ARCADE_ID)
+            .is_some_and(of_the_machine)
+}
+
+/// A disk, a tape or a program of a computer, or an archive with one.
+fn holds_disks(path: &Path) -> bool {
+    if has_7z_ext(path) {
+        return !is_computer_cartridge_archive(path) && !is_console_archive(path);
+    }
+    let disk = |name: &Path| {
+        let ext = name.extension().map(|e| e.to_string_lossy().to_lowercase());
+        ext.is_some_and(|e| is_disk_ext(&e))
+    };
+    if has_zip_ext(path) {
+        let names = emu_runtime::archive_entry_names(path).unwrap_or_default();
+        return names.iter().any(|n| disk(Path::new(n)));
+    }
+    disk(path)
 }
 
 /// Why a disc game is not launched (design v6.0 §2.1).
@@ -692,6 +921,73 @@ mod tests {
             content_spec("hatarib", &files(&["/g/Nova.st"]), &prefs),
             ContentSpec::File(PathBuf::from("/g/Nova.st"))
         );
+    }
+
+    /// The lines of the table of design v8.6 section 5.1 that no machine added by the user is about.
+    #[test]
+    fn a_core_that_nobody_examined_never_gets_a_file_it_could_damage() {
+        let dir = crate::test_dir::TestDir::new();
+        let zip = |name: &str, entry: &str| {
+            let path = dir.path().join(name);
+            write_zip(&path, &[(entry, b"x")]);
+            path.to_str().unwrap().to_owned()
+        };
+        let (disk_zip, rom_zip) = (zip("Disk.zip", "a.dsk"), zip("Rom.zip", "a.sfc"));
+        let prefs = CorePreferences::builtin();
+        let engine = "display_name = \"X\"\ncategories = \"Game engine\"\n";
+        let plan = |core: &str, system: Option<&str>, names: &[&str], info: Option<&str>| {
+            let core = CoreId::new(core).unwrap();
+            let info = info.map(|t| emu_assets::cores::parse_info(core.clone(), t).unwrap());
+            plan_launch(&PlanInput {
+                core: &core,
+                system: system.map(|id| emu_library::system(id).unwrap()),
+                info: info.as_ref(),
+                content: &files(names),
+                disks: &[],
+                prefs: &prefs,
+                first_disk: None,
+            })
+        };
+        let in_place = |f: &str| LaunchPlan::in_place(Path::new(f));
+        let copied = |f: &str| LaunchPlan::private_copy(Path::new(f));
+        let disks = |plan: LaunchPlan| match plan {
+            LaunchPlan::Ready {
+                spec: ContentSpec::Media { rules, .. },
+                private_content: false,
+            } => rules.policy == MediaPolicy::WorkingCopy && rules.added.is_none(),
+            _ => false,
+        };
+        for system in [None, Some("snes")] {
+            for disc in ["/g/a.cue", "/g/a.CHD", "/g/a.iso"] {
+                assert_eq!(plan("acme", system, &[disc], None), in_place(disc));
+            }
+            let wad = plan("acme", system, &["/g/doom.wad"], Some(engine));
+            assert_eq!(wad, in_place("/g/doom.wad"));
+            assert_eq!(
+                plan("acme", system, &["/g/a.sfc"], None),
+                copied("/g/a.sfc")
+            );
+        }
+        assert_eq!(plan("acme", None, &[&rom_zip], None), copied(&rom_zip));
+        assert!(disks(plan("acme", None, &[&disk_zip], None)));
+        assert!(disks(plan("acme", None, &["/g/a.dsk"], None)));
+        assert!(disks(plan("acme", None, &["/g/a.m3u"], None)));
+        // Two files of a console: a set, never the first one in place.
+        assert!(disks(plan("acme", None, &["/g/a.sfc", "/g/b.sfc"], None)));
+        assert_eq!(
+            plan("mame2003_plus", None, &["/g/mslug.zip"], None),
+            in_place("/g/mslug.zip")
+        );
+
+        assert!(disks(plan("acme", Some("atarist"), &["/g/a.st"], None)));
+        assert_eq!(
+            plan("acme", Some("dos"), &["/g/keen.zip"], None),
+            copied("/g/keen.zip")
+        );
+        // Examined: as before.
+        for (core, name) in [("snes9x", "/g/a.sfc"), ("hatarib", "/g/Nova.st")] {
+            assert_eq!(plan(core, None, &[name], None), in_place(name));
+        }
     }
 
     #[test]

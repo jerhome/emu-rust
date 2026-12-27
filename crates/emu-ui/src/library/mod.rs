@@ -59,13 +59,14 @@ use crate::GameContent;
 use crate::archived_disc::{DiscPreparer, ProbedDisc};
 use crate::config::{Config, DataDirs};
 use crate::config_library::COVERS_MISSING_RESET;
+use crate::content::{is_added_computer, is_m3u};
 use crate::cores_ui::{self, CoresEvent, CoresUi, LaunchCheck};
 use crate::lang::{self, Lang, Message};
 use crate::launch_firmware::{
     FirmwareDecision, GameFacts, LaunchFirmware, check_launch_firmware, decide_launch,
     fallback_option, is_added_disc_machine,
 };
-use crate::launch_prepare::{PreparedGame, Preparer};
+use crate::launch_prepare::{PreparedGame, Preparer, naming_spec};
 use crate::platform::{FolderOutcome, FolderPlan, plan_open_folder, spawn_open_folder};
 use crate::ui::footer::FooterAction;
 use crate::ui::tabs::{CoresTab, SettingsTab};
@@ -114,6 +115,8 @@ pub(crate) struct LaunchRequest {
     pub region: Option<DiscRegion>,
     /// Content planned by the library (`plan_disc_launch` for a `disc = true` system); `None`: from `content`.
     pub spec: Option<ContentSpec>,
+    /// `LaunchOptions::first_disk`.
+    pub first_disk: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -1048,7 +1051,12 @@ impl LibraryUi {
         let system = emu_library::system(&game.system);
         let computer = system.is_some_and(|s| s.kind == SystemKind::Computer);
         // A DOS zip is `path` (never `entry`); a folder game is `Folder` (`[dos] start` applied by `App::build`).
-        let content = crate::computer::dos::game_content(&game, computer, None);
+        let content = if system.is_some_and(is_added_computer) && is_m3u(&game.path) {
+            // The game has the name of its playlist; its disks are read from it again at the launch.
+            GameContent::Files(vec![game.path.clone()])
+        } else {
+            crate::computer::dos::game_content(&game, computer, None)
+        };
         let ext = grid::launch_extension(&game);
         let mut args = LaunchArgs::new(
             Some(game.id),
@@ -1253,6 +1261,7 @@ impl LibraryUi {
             system: database.clone(),
             region: args.region,
             spec: spec.clone(),
+            first_disk: None,
         };
         let check = match (missing_bios, check) {
             (Some(files), LaunchCheck::Ready { id, path, .. }) => {
@@ -1367,9 +1376,11 @@ impl LibraryUi {
         spec: Option<&ContentSpec>,
     ) -> Option<GatedFirmware> {
         // Same options path and layers as `App::build`: `resolve_game` gives the per-game options file.
-        let spec = spec
-            .cloned()
-            .unwrap_or_else(|| crate::content::content_spec(core.as_str(), &args.content, prefs));
+        let spec = spec.cloned().unwrap_or_else(|| {
+            let info = self.cores.manager().and_then(|m| m.info(core));
+            let system = emu_library::system(&args.system_id);
+            naming_spec(core, system, info.as_ref(), &args.content, prefs)
+        });
         let resolved = crate::game_identity::resolve_game(core.as_str(), spec, &self.dirs);
         let loaded = crate::game_options::GameOptions::load(&resolved.options_path);
         let global = self.global_core_options(core);

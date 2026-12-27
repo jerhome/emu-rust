@@ -181,6 +181,7 @@ impl Host {
             game_system: request.system.clone(),
             region: request.region,
             spec: request.spec.clone(),
+            first_disk: request.first_disk,
         };
         tracing::info!("launching \"{}\" with {}", request.title, request.core);
         match App::build(options, prepared, true) {
@@ -204,7 +205,9 @@ impl Host {
                 self.current = Some(request);
             }
             Err(e) => {
-                if self.library.ask_disc_after(&request, &e) {
+                if self.library.ask_unprotected_after(&request, &e)
+                    || self.library.ask_disc_after(&request, &e)
+                {
                     self.request_redraw();
                     return;
                 }

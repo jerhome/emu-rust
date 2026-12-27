@@ -159,6 +159,7 @@ impl Rig {
             system: Some(SNES.to_owned()),
             region: None,
             spec: None,
+            first_disk: None,
         }
     }
 

@@ -8,22 +8,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
-use emu_library::{ARCADE_ID, DiscRegion, LibraryError};
+use emu_library::{ARCADE_ID, DiscRegion, LibraryError, SystemInfo};
 use emu_runtime::{
-    ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MediaPolicy, PrepareOptions,
-    PrepareProgress, PreparedLaunch, RuntimeError, SaveScope, UnprotectedCopy, core_id_from_path,
+    AddedRules, ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MAX_MEDIA_IMAGES, MediaPolicy,
+    MediaSet, MultiDisc, PrepareOptions, PrepareProgress, PreparedLaunch, RuntimeError, SaveScope,
+    UnprotectedCopy, core_id_from_path,
 };
 
 use crate::app::{launch_text, with_default_start};
 use crate::archived_disc::{DiscFailure, DiscPreparer, FoundDisc};
 use crate::computer::dos;
 use crate::content::{
-    LaunchRefusal, content_spec, direct_rules, has_7z_ext, has_zip_ext, is_archive_in_place,
-    is_m3u, plan_arcade_launch, playlist_lists_7z, with_launch,
+    LaunchPlan, LaunchRefusal, PlanInput, added_rules, content_spec, direct_rules, has_7z_ext,
+    has_zip_ext, is_added_computer, is_archive_in_place, is_m3u, plan_arcade_launch, plan_launch,
+    playlist_files, playlist_lists_7z, with_launch,
 };
 use crate::game_identity::{ResolvedGame, resolve_game_with};
 use crate::game_options::{GameOptions, LoadedGameOptions};
 use crate::lang::Message;
+use crate::sevenz_names;
 use crate::ui::text;
 use crate::{Config, DataDirs, GameContent, LaunchOptions, UiError};
 
@@ -43,11 +46,21 @@ pub(crate) struct ContentInput<'a> {
     pub launch: Option<&'a str>,
     pub dirs: &'a DataDirs,
     pub config: &'a Config,
+    /// Machine of the game; `None`: command line.
+    pub system: Option<&'a SystemInfo>,
+    /// The `.info` of the core.
+    pub info: Option<&'a CoreInfo>,
+    /// The disk chosen for a core that changes none.
+    pub first_disk: Option<usize>,
 }
 
+/// `info` is left to whoever has it, or to [`launch_info`].
 impl<'a> From<&'a LaunchOptions> for ContentInput<'a> {
     fn from(o: &'a LaunchOptions) -> Self {
         Self {
+            system: o.game_system.as_deref().and_then(system_of_key),
+            info: None,
+            first_disk: o.first_disk,
             core: &o.core,
             content: &o.content,
             spec: o.spec.as_ref(),
@@ -56,6 +69,25 @@ impl<'a> From<&'a LaunchOptions> for ContentInput<'a> {
             config: &o.config,
         }
     }
+}
+
+/// The machine of a library key (libretro name, else id).
+pub(crate) fn system_of_key(key: &str) -> Option<&'static SystemInfo> {
+    emu_library::systems().iter().find(|s| s.core_key() == key)
+}
+
+/// The `.info` that decides how the content of `options` reaches its core; `None` without a file, or when it decides
+/// nothing (an official machine or the command line, with a core examined by emu-rust).
+pub(crate) fn launch_info(options: &LaunchOptions) -> Option<CoreInfo> {
+    let core = CoreId::new(&core_id_from_path(&options.core))?;
+    let system = options.game_system.as_deref().and_then(system_of_key);
+    let examined = crate::cores_ui::preferences(&options.config.cores).is_examined(&core);
+    if examined && !system.is_some_and(SystemInfo::is_custom) {
+        return None;
+    }
+    crate::cores_ui::open_core_manager(&options.dirs, &options.config)
+        .ok()?
+        .info(&core)
 }
 
 /// The content of a launch and what is named after it.
@@ -69,30 +101,200 @@ pub(crate) struct ResolvedLaunch {
     pub options_inherited: bool,
     pub resolution_failed: bool,
     pub working_copy: bool,
+    /// `EmulatorOptions::private_content`.
+    pub private_content: bool,
     pub launch_kind: M3uLaunch,
     pub launch_warning: Option<Message>,
     pub save_scope: SaveScope,
 }
 
+/// The disks of a game of an added computer: the files, those of its `.m3u`, or what its archives hold.
+struct AddedDisks {
+    files: Vec<PathBuf>,
+    /// One for each disk image the runtime will prepare, in the same order.
+    names: Vec<String>,
+}
+
+/// The files of the disks of `content`; `None`: a playlist that cannot be used, which the runtime explains.
+fn disk_files(content: &GameContent) -> Option<Vec<PathBuf>> {
+    match content {
+        GameContent::Files(files) => match files.as_slice() {
+            [playlist] if is_m3u(playlist) => playlist_files(playlist),
+            files => Some(files.to_vec()),
+        },
+        _ => None,
+    }
+}
+
+/// The system of `input` when it is an added computer, and the extensions its core accepts.
+fn added_computer<'a>(input: &ContentInput<'a>) -> Option<(&'a SystemInfo, Vec<String>)> {
+    let system = input.system.filter(|s| is_added_computer(s))?;
+    if input.spec.is_some() {
+        return None;
+    }
+    let extensions = core_extensions(input.info, Some(system.core_key()));
+    Some((system, extensions))
+}
+
+/// `None`: not a game of an added computer.
+fn added_disks(input: &ContentInput<'_>) -> Result<Option<AddedDisks>, UiError> {
+    let Some((system, extensions)) = added_computer(input) else {
+        return Ok(None);
+    };
+    let Some(files) = disk_files(input.content) else {
+        return Ok(None);
+    };
+    let rules = added_rules(system);
+    let mut names = Vec::new();
+    for file in &files {
+        if has_zip_ext(file) || has_7z_ext(file) {
+            match sevenz_names::disk_names(file, &extensions, &rules) {
+                Some(Ok(inside)) if !inside.is_empty() => {
+                    names.extend(inside);
+                    continue;
+                }
+                Some(Err(why)) => return Err(UiError::Content(why)),
+                // The core opens it itself, or the runtime will say what is wrong.
+                Some(Ok(_)) => {}
+                None => tracing::debug!("archive not listed yet: its disks are unknown"),
+            }
+        }
+        names.push(text::shown_file_name(file));
+    }
+    if names.len() > MAX_MEDIA_IMAGES {
+        return Err(UiError::Content(text::too_many_disks(names.len())));
+    }
+    Ok(Some(AddedDisks { files, names }))
+}
+
+/// The names shown when one of the disks has to be chosen; empty when the game is not one of an added computer.
+pub(crate) fn added_disk_names(input: &ContentInput<'_>) -> Result<Vec<String>, UiError> {
+    Ok(added_disks(input)?.map(|d| d.names).unwrap_or_default())
+}
+
+/// The `.7z` to list off the interface thread before [`content_plan`] can name the disks, and what they are listed for.
+pub(crate) type DisksToList = (Vec<PathBuf>, Vec<String>, AddedRules);
+
+pub(crate) fn disks_to_list(input: &ContentInput<'_>) -> Option<DisksToList> {
+    let (system, extensions) = added_computer(input)?;
+    let rules = added_rules(system);
+    let files = disk_files(input.content)?;
+    let unknown = sevenz_names::disks_to_list(&files, &extensions, &rules);
+    (!unknown.is_empty()).then_some((unknown, extensions, rules))
+}
+
 /// The content rules of a launch, before its identity and its launch text.
-fn plain_spec(input: &ContentInput<'_>) -> Result<ContentSpec, UiError> {
+pub(crate) fn content_plan(input: &ContentInput<'_>) -> Result<LaunchPlan, UiError> {
+    let ready = |spec| LaunchPlan::Ready {
+        spec,
+        private_content: false,
+    };
     let core_id = core_id_from_path(input.core);
     let prefs = crate::cores_ui::preferences(&input.config.cores);
-    match (input.spec, CoreId::new(&core_id)) {
-        // Planned by the library (`plan_disc_launch`: the discs of a CD game).
-        (Some(spec), _) => Ok(spec.clone()),
-        (None, Some(id)) => {
-            // DOS: an archive in a list of disks is not converted (design v8.1 §3.3).
-            if prefs.folder_policy(&id).is_some()
-                && lists_7z_among_disks(input.content)
-                && !core_reads_7z(input.dirs, input.config, &core_id)
-            {
-                return Err(UiError::Content(text::DOS_7Z_IN_LIST.into()));
-            }
-            dos::spec_for_content(input.content, &prefs, &id).map_err(UiError::Content)
-        }
-        (None, None) => Ok(content_spec(&core_id, input.content, &prefs)),
+    // Planned by the library (`plan_disc_launch`: the discs of a CD game).
+    if let Some(spec) = input.spec {
+        return Ok(ready(spec.clone()));
     }
+    let Some(id) = CoreId::new(&core_id) else {
+        return Ok(ready(content_spec(&core_id, input.content, &prefs)));
+    };
+    let added = input.system.is_some_and(SystemInfo::is_custom);
+    if !added || matches!(input.content, GameContent::Folder { .. }) {
+        let dos_core = prefs.folder_policy(&id).is_some();
+        // DOS: an archive in a list of disks is not converted (design v8.1 §3.3).
+        if dos_core
+            && lists_7z_among_disks(input.content)
+            && !core_reads_7z(input.dirs, input.config, &core_id)
+        {
+            return Err(UiError::Content(text::DOS_7Z_IN_LIST.into()));
+        }
+        if dos_core || matches!(input.content, GameContent::Folder { .. }) {
+            return dos::spec_for_content(input.content, &prefs, &id)
+                .map(ready)
+                .map_err(UiError::Content);
+        }
+    }
+    let disks = added_disks(input)?;
+    let mut plan = plan_launch(&PlanInput {
+        core: &id,
+        system: input.system,
+        info: input.info,
+        content: input.content,
+        disks: disks.as_ref().map_or(&[], |d| d.names.as_slice()),
+        prefs: &prefs,
+        first_disk: input.first_disk,
+    });
+    // The interface of the core takes the disks, not their list.
+    if let LaunchPlan::Ready {
+        spec: ContentSpec::Media { set, rules },
+        ..
+    } = &mut plan
+        && rules.multi_disc == MultiDisc::DiskControl
+        && set.playlist.is_some()
+        && let Some(disks) = disks
+    {
+        set.playlist = None;
+        set.images = disks.files;
+    }
+    Ok(plan)
+}
+
+/// A content that only names the game: nothing is opened, and the disk to start does not matter.
+pub(crate) fn naming_spec(
+    core: &CoreId,
+    system: Option<&SystemInfo>,
+    info: Option<&CoreInfo>,
+    content: &GameContent,
+    prefs: &CorePreferences,
+) -> ContentSpec {
+    let plan = plan_launch(&PlanInput {
+        core,
+        system,
+        info,
+        content,
+        disks: &[],
+        prefs,
+        first_disk: None,
+    });
+    match plan {
+        LaunchPlan::Ready { spec, .. } => spec,
+        LaunchPlan::AskDisk(_) => content_spec(core.as_str(), content, prefs),
+    }
+}
+
+/// [`content_plan`] where nothing can be asked any more: the first disk is then started.
+fn settled_plan(input: &ContentInput<'_>) -> Result<(ContentSpec, bool, bool), UiError> {
+    let first = ContentInput {
+        first_disk: Some(0),
+        ..*input
+    };
+    match content_plan(input)? {
+        LaunchPlan::Ready {
+            spec,
+            private_content,
+        } => Ok((spec, private_content, false)),
+        LaunchPlan::AskDisk(_) => match content_plan(&first)? {
+            LaunchPlan::Ready {
+                spec,
+                private_content,
+            } => Ok((spec, private_content, true)),
+            LaunchPlan::AskDisk(_) => Err(UiError::Runtime(RuntimeError::NoDiskControl)),
+        },
+    }
+}
+
+/// The game engine of the command line, or chosen for an official machine: it reads the files of the player. For a
+/// machine added by the user, the library asks first.
+fn reads_in_place(input: &ContentInput<'_>, spec: &ContentSpec, private_content: bool) -> bool {
+    let core = CoreId::new(&core_id_from_path(input.core));
+    let examined =
+        || core.is_some_and(|c| crate::cores_ui::preferences(&input.config.cores).is_examined(&c));
+    input.spec.is_none()
+        && !private_content
+        && matches!(spec, ContentSpec::File(_))
+        && input.info.is_some_and(CoreInfo::is_game_engine)
+        && !input.system.is_some_and(SystemInfo::is_custom)
+        && !examined()
 }
 
 /// Only once per launch: the notices about a homonym or inherited options come from the first resolution.
@@ -100,19 +302,44 @@ pub(crate) fn resolve_launch(input: &ContentInput<'_>) -> Result<ResolvedLaunch,
     let core_id = core_id_from_path(input.core);
     let prefs = crate::cores_ui::preferences(&input.config.cores);
     let typed_id = CoreId::new(&core_id);
-    let spec = plain_spec(input)?;
+    let (spec, mut private_content, first_only) = settled_plan(input)?;
+    let mut warning = if first_only {
+        Some(text::FIRST_DISK_STARTED.into())
+    } else {
+        reads_in_place(input, &spec, private_content).then(|| text::ENGINE_IN_PLACE.into())
+    };
     let working_copy = matches!(
         &spec,
         ContentSpec::Media { rules, .. } if rules.policy == MediaPolicy::WorkingCopy
     );
     let save_scope = crate::content::save_scope(&prefs, &core_id);
+    // The disks of a playlist of the player have its name and its saves.
+    let discs = match (&spec, input.content.first()) {
+        (ContentSpec::Media { set, rules }, Some(game))
+            if input.spec.is_none() && is_m3u(game) && set.playlist.is_none() =>
+        {
+            Some(ContentSpec::Media {
+                set: MediaSet {
+                    images: vec![game.to_owned()],
+                    ..set.clone()
+                },
+                rules: rules.clone(),
+            })
+        }
+        _ => None,
+    };
+    let (naming, discs) = match discs {
+        Some(naming) => (naming, Some(spec)),
+        None => (spec, None),
+    };
     let ResolvedGame {
         spec,
         identity,
         options_path,
         options_inherited,
         resolution_failed,
-    } = resolve_game_with(&core_id, spec, input.dirs, save_scope);
+    } = resolve_game_with(&core_id, naming, input.dirs, save_scope);
+    let spec = discs.unwrap_or(spec);
     let spec = dos::zip_copy_plan(spec, &identity, || {
         core_reads_7z(input.dirs, input.config, &core_id)
     });
@@ -124,8 +351,14 @@ pub(crate) fn resolve_launch(input: &ContentInput<'_>) -> Result<ResolvedLaunch,
     let (launch, launch_warning) =
         launch_text(input.launch, &game_options.options, launch_kind).map_err(UiError::Content)?;
     let spec = with_launch(spec, launch.as_deref(), launch_kind, || {
-        direct_rules(&prefs, &core_id)
+        let mut rules = direct_rules(&prefs, &core_id);
+        if private_content {
+            rules.policy = MediaPolicy::WorkingCopy;
+        }
+        rules
     });
+    private_content &= matches!(spec, ContentSpec::File(_));
+    let launch_warning = launch_warning.or_else(|| warning.take());
     Ok(ResolvedLaunch {
         spec,
         identity,
@@ -134,6 +367,7 @@ pub(crate) fn resolve_launch(input: &ContentInput<'_>) -> Result<ResolvedLaunch,
         options_inherited,
         resolution_failed,
         working_copy,
+        private_content,
         launch_kind,
         launch_warning,
         save_scope,
@@ -214,7 +448,7 @@ pub(crate) fn needs_plan(
     if !may_need_preparation(input.content) {
         return Ok(false);
     }
-    let spec = plain_spec(input)?;
+    let (spec, ..) = settled_plan(input)?;
     // A DOS archive is converted whatever the extensions of its core.
     Ok(
         (!extensions.is_empty() || matches!(spec, ContentSpec::ZipCopy { .. }))
@@ -231,8 +465,16 @@ pub(crate) fn plan(
     if !needs_plan(preparer, input, &extensions)? {
         return Ok(None);
     }
+    forced_plan(input, extensions).map(Some)
+}
+
+/// The preparation of any content, whether or not something has to be extracted.
+pub(crate) fn forced_plan(
+    input: &ContentInput<'_>,
+    extensions: Vec<String>,
+) -> Result<Plan, UiError> {
     let resolved = resolve_launch(input)?;
-    Ok(Some(Plan {
+    Ok(Plan {
         input: PrepareInput {
             core_id: core_id_from_path(input.core),
             spec: resolved.spec.clone(),
@@ -241,7 +483,7 @@ pub(crate) fn plan(
             options: prepare_options(input.dirs, input.config),
         },
         resolved,
-    }))
+    })
 }
 
 pub(crate) fn prepare_options(dirs: &DataDirs, config: &Config) -> PrepareOptions {
@@ -396,8 +638,11 @@ fn prepare_with(
         crate::launch_firmware::content_database(&prefs, id.as_ref()?, options.content.first())
     });
     let extensions = core_extensions(info.as_ref(), system.as_deref());
-    let plan = plan(preparer, &ContentInput::from(options), extensions)
-        .map_err(|e| say(&text::launch_error(&e)))?;
+    let input = ContentInput {
+        info: info.as_ref(),
+        ..ContentInput::from(options)
+    };
+    let plan = plan(preparer, &input, extensions).map_err(|e| say(&text::launch_error(&e)))?;
     let Some(Plan { input, resolved }) = plan else {
         return Ok(GamePreparation::NotNeeded);
     };

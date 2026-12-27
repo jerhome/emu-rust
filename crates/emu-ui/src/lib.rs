@@ -270,6 +270,8 @@ pub struct LaunchOptions {
     /// Content already planned by the library (`plan_disc_launch`: several discs of a `disc = true` system);
     /// `None`: built from `content`.
     pub spec: Option<emu_runtime::ContentSpec>,
+    /// The disk to start, counted from 0, when the core changes none (computers added by the user); `None`: not chosen.
+    pub first_disk: Option<usize>,
 }
 
 #[derive(Debug, thiserror::Error)]

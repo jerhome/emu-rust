@@ -43,7 +43,7 @@ use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
 use crate::lang::{self, Lang, Message, Tr};
 use crate::launch_firmware::{GameFacts, LaunchVariables, is_added_disc_machine, launch_variables};
 use crate::launch_prepare::{
-    ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, resolve_launch,
+    ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, launch_info, resolve_launch,
 };
 use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
@@ -695,8 +695,10 @@ impl App {
                     options.spec.as_ref(),
                     &options.content,
                 );
+                let info = launch_info(&options);
                 let mut resolved = resolve_launch(&ContentInput {
                     spec: naming.as_ref().or(options.spec.as_ref()),
+                    info: info.as_ref(),
                     ..ContentInput::from(&options)
                 })?;
                 if let (Some(_), Some(discs)) = (naming, &options.spec) {
@@ -713,6 +715,7 @@ impl App {
             options_inherited,
             resolution_failed,
             working_copy,
+            private_content,
             launch_kind,
             launch_warning,
             save_scope,
@@ -814,7 +817,7 @@ impl App {
             // Both for a `.7z` the emulator extracts itself. Written out: a default gate would be another one.
             archive_cache_bytes: options.config.library.archive_cache_bytes(),
             decode_gate: crate::library::decode_gate(),
-            private_content: false,
+            private_content,
         };
         let prepared_over_limit = prepared.as_ref().and_then(|game| game.over_limit());
         let mut emulator = match prepared {
@@ -1048,10 +1051,11 @@ impl App {
                 now,
             );
         }
-        if let Some(notice) = emulator.prepared_media().and_then(|p| p.notice.as_ref()) {
+        if let Some(notice) = emulator.work_dir_notice() {
             let hidden = text::HiddenFolders::of_launch(&options);
+            let computer = !private_content && !system_info.is_some_and(|s| s.is_custom());
             overlay.osd.push(
-                text::work_dir_notice(notice).map(|m| text::display_message(m, &hidden)),
+                text::work_dir_notice(notice, computer).map(|m| text::display_message(m, &hidden)),
                 OsdLevel::Warn,
                 Duration::from_secs(10),
                 now,

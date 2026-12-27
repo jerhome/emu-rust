@@ -29,6 +29,8 @@ pub const DRY_RUN_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DRY_RUN_FRAMES: u32 = 300;
 /// Games bigger than this are not tried (the copy would be too long and too big).
 pub const MAX_GAME_COPY_BYTES: u64 = 256 * 1024 * 1024;
+/// The same for the disks of a computer added by the user, all together: they may have to be extracted first.
+pub(crate) const MAX_DISKS_COPY_BYTES: u64 = 64 * 1024 * 1024;
 /// Delay after which the child ends by itself.
 const WATCHDOG_SECS: u64 = 35;
 /// Largest request or result file read, by the child and by the parent.

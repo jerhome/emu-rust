@@ -986,8 +986,18 @@ pub fn slot_label(l: Lang, slot: &DiskSlot) -> String {
     sanitize_core_text(&slot.label)
 }
 
-pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice) -> Message {
+/// `computer`: an official one. For the others, the game may be the same and only the machine or the core have changed,
+/// and it may have no disk.
+pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice, computer: bool) -> Message {
     match n {
+        emu_runtime::WorkDirNotice::SourceChanged { previous } if !computer => Message::new(|l| {
+            tr!(
+                l,
+                "Nouvelle copie de travail pour ce jeu ; l'ancienne est gardée dans {}",
+                "New working copy for this game; the old one is kept in {}",
+                shown_file_name(previous)
+            )
+        }),
         emu_runtime::WorkDirNotice::SourceChanged { previous } => Message::new(|l| {
             tr!(
                 l,
@@ -1002,6 +1012,77 @@ pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice) -> Message {
         )
         .into(),
     }
+}
+
+// ---- computers and cartridges of the machines added by the user (design v8.6) -----------------------------------
+
+pub const ENGINE_IN_PLACE: Tr = Tr::new(
+    "Ce moteur de jeu lit vos fichiers directement et pourrait les modifier.",
+    "This game engine reads your files directly and could change them.",
+);
+pub const FIRST_DISK_STARTED: Tr = Tr::new(
+    "Ce core ne sait pas changer de disquette : la première est lancée.",
+    "This core cannot change disks: the first one is started.",
+);
+pub const WHICH_DISK: Tr = Tr::new("Quelle disquette lancer ?", "Which disk to start?");
+pub const NO_DISK_CHANGE: Tr = Tr::new(
+    "Ce core ne sait pas changer de disquette pendant la partie.",
+    "This core cannot change disks during the game.",
+);
+pub const UNPROTECTED_COPY_KEPT: Tr = Tr::new(
+    "La copie déjà enregistrée est gardée, mais cette partie ne l'utilisera pas.",
+    "The copy already saved is kept, but this game will not use it.",
+);
+
+/// `cause`: one line, in English.
+pub fn disks_refused(l: Lang, cause: &str) -> String {
+    tr!(
+        l,
+        "Le core n'a pas accepté toutes les disquettes du jeu. Cause : {cause}",
+        "The core did not accept all the disks of the game. Cause: {cause}"
+    )
+}
+
+/// `n` starts at 1. The name is that of a file of the user.
+pub fn disk_choice(l: Lang, n: usize, file: &str) -> String {
+    let file = sanitize_core_text(file);
+    tr!(l, "Disquette {n} : {file}", "Disk {n}: {file}")
+}
+
+pub fn too_many_disks(n: usize) -> Message {
+    let max = emu_runtime::MAX_MEDIA_IMAGES;
+    Message::new(|l| {
+        tr!(
+            l,
+            "Ce jeu a {n} disquettes : emu-rust en accepte {max} au plus.",
+            "This game has {n} disks: emu-rust accepts {max} at most."
+        )
+    })
+}
+
+/// The question of a game that is not on disks.
+pub fn unprotected_game(l: Lang, game: &str) -> String {
+    let game = sanitize_core_line(game);
+    tr!(
+        l,
+        "emu-rust ne peut pas protéger la copie de travail de « {game} ». Vous pouvez jouer quand même, mais ce que le \
+         jeu écrira dans son fichier sera perdu en quittant.",
+        "emu-rust cannot protect the working copy of \"{game}\". You can play anyway, but what the game writes to its \
+         file will be lost when you quit."
+    )
+}
+
+fn not_enough_space(needed: u64, free: u64) -> Message {
+    Message::new(|l| {
+        let (needed, free) = (format_size(l, needed), format_size(l, free));
+        tr!(
+            l,
+            "Pas assez de place pour la copie de travail du jeu : il faut {needed}, il reste {free}. Rien n'a été écrit. \
+             Libérez de la place puis relancez.",
+            "Not enough space for the working copy of the game: {needed} needed, {free} free. Nothing was written. Free \
+             some space and try again."
+        )
+    })
 }
 
 // ---- built-in file browser (file_picker.rs) ----------------------------------------------------------------
@@ -1454,6 +1535,7 @@ fn known_reason(e: &emu_runtime::RuntimeError) -> Result<Message, Message> {
                 shown_file_name(path)
             )
         }),
+        E::NotEnoughSpace { needed, free, .. } => not_enough_space(*needed, *free),
         E::DiskInserted => DISKS_INSERTED_REFUSED.into(),
         E::DiskListFull { .. } => DISKS_LIST_FULL.into(),
         E::NoDiskControl => NO_DISK_CONTROL.into(),
@@ -1485,15 +1567,26 @@ fn known_reason(e: &emu_runtime::RuntimeError) -> Result<Message, Message> {
                 shown_file_name(path)
             )
         }),
-        E::ContentTooLarge { path, size } => Message::new(|l| {
-            tr!(
-                l,
-                "{} : trop gros ({}).",
-                "{}: too big ({}).",
-                shown_file_name(path),
-                format_size(l, *size)
-            )
-        }),
+        E::ContentTooLarge { path, size } => {
+            // A bare file and an entry of an archive have their own limits: the one that was passed.
+            let limits = [emu_runtime::MAX_CONTENT_SIZE, emu_runtime::MAX_COPY_BYTES];
+            let limit = limits.into_iter().rev().find(|max| size > max);
+            Message::new(|l| {
+                let (name, size) = (shown_file_name(path), format_size(l, *size));
+                match limit.map(|max| format_size(l, max)) {
+                    Some(max) => tr!(
+                        l,
+                        "{name} : trop gros ({size}, {max} au plus).",
+                        "{name}: too big ({size}, {max} at most)."
+                    ),
+                    None => tr!(
+                        l,
+                        "{name} : trop gros ({size}).",
+                        "{name}: too big ({size})."
+                    ),
+                }
+            })
+        }
         E::Archive { path, message } => {
             let text = Message::new(|l| {
                 tr!(
@@ -1618,6 +1711,13 @@ pub fn launch_error(e: &crate::UiError) -> Message {
                 shown_file_name(path)
             )
         }),
+        U::Runtime(
+            e @ (E::NotEnoughSpace { .. }
+            | E::ContentTooLarge { .. }
+            | E::InvalidMediaSet(_)
+            | E::NoContentInArchive(_)
+            | E::NoDiskControl),
+        ) => runtime_reason(e),
         U::Runtime(E::DiskListFull { .. }) => DISKS_LIST_FULL.into(),
         U::Runtime(E::Libretro(L::CoreCopy { path, source })) => {
             Message::new(|l| core_copy_failed(l, path, source))
@@ -2011,6 +2111,7 @@ pub fn disk_error(e: &emu_runtime::RuntimeError) -> Message {
                 shown_file_name(path)
             )
         }),
+        E::NotEnoughSpace { needed, free, .. } => not_enough_space(*needed, *free),
         other => disk_failed(&runtime_reason(other)),
     }
 }
@@ -2291,11 +2392,35 @@ mod tests {
 
     #[test]
     fn kept_working_copies_are_named_without_their_folder() {
-        let notice = work_dir_notice(&emu_runtime::WorkDirNotice::SourceChanged {
+        let changed = emu_runtime::WorkDirNotice::SourceChanged {
             previous: std::path::PathBuf::from("/data/saves/hatari/Game.disks"),
-        });
-        for shown in Lang::ALL.map(|l| notice.shown(l)) {
-            assert!(shown.ends_with(" Game.disks"), "{shown}");
+        };
+        for computer in [true, false] {
+            let notice = work_dir_notice(&changed, computer);
+            for shown in Lang::ALL.map(|l| notice.shown(l)) {
+                assert!(shown.ends_with(" Game.disks"), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_launch_without_enough_space_says_how_much_is_missing() {
+        let error = emu_runtime::RuntimeError::NotEnoughSpace {
+            path: "/private/saves".into(),
+            needed: 3 * 1024 * 1024,
+            free: 1024 * 1024,
+        };
+        let inserted = disk_error(&error);
+        let launched = launch_error(&crate::UiError::Runtime(error));
+        for message in [launched, inserted] {
+            for (l, sizes) in [
+                (Lang::Fr, ["3,0 Mo", "1,0 Mo"]),
+                (Lang::En, ["3.0 MB", "1.0 MB"]),
+            ] {
+                let shown = message.shown(l);
+                assert!(sizes.iter().all(|s| shown.contains(s)), "{shown}");
+                assert!(!shown.contains("private"), "{shown}");
+            }
         }
     }
 
