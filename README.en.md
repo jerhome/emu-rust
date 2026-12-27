@@ -111,7 +111,7 @@ The keyboard works everywhere. A controller that is not recognized properly is s
 | 8.6 | Computers, keyboard and mouse. Fifteen machines planned (see the systems table), including Macintosh, ZX Spectrum, Apple II, MSX2 and PC-98 | in progress |
 | 9.0 | Hardware rendering (3D cores) | planned |
 | 10.0 | Web (WASM) and mobile edition, limited to 8- and 16-bit machines | under study |
-| 11.0 | Linux distribution for ARM ([issue #40](../../issues/40)) | under study |
+| 11.0 | Ready-to-boot disk image for Raspberry Pi (Linux ARM) ([issue #40](../../issues/40)) | under study |
 
 Version history: [CHANGELOG.md](CHANGELOG.md). Details and later versions: [docs/roadmap.md](docs/roadmap.md)
 (both in French).

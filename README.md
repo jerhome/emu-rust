@@ -110,7 +110,7 @@ l'application s'en souvient.
 | 8.6 | Ordinateurs, clavier et souris. Quinze machines prévues (tableau des systèmes), dont Macintosh, ZX Spectrum, Apple II, MSX2 et PC-98 | en cours |
 | 9.0 | Rendu matériel (cores 3D) | prévue |
 | 10.0 | Édition web (WASM) et mobile, limitée aux machines 8 et 16 bits | à l'étude |
-| 11.0 | Distribution Linux pour ARM ([ticket #40](../../issues/40)) | à l'étude |
+| 11.0 | Image disque prête à démarrer pour Raspberry Pi (Linux ARM) ([ticket #40](../../issues/40)) | à l'étude |
 
 Historique des versions : [CHANGELOG.md](CHANGELOG.md). Détail et versions suivantes : [docs/roadmap.md](docs/roadmap.md).
 
