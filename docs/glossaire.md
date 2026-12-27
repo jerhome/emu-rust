@@ -24,7 +24,7 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Fichier d'origine | Un fichier facultatif qui améliore un core (ex. `gba_bios.bin`, ROM Roland MT-32) ; sans lui le jeu marche quand même. |
 | Alias de région | Une autre révision de BIOS PlayStation que tu importes, copiée sous le nom que le core attend pour sa région. |
 | Core résident | Un core qui reste chargé en mémoire d'un jeu à l'autre (ADR 0022). |
-| Rendu logiciel / matériel | Logiciel : le core dessine l'image lui-même (tout jusqu'à la 8.x). Matériel (9.0) : il dessine avec la carte graphique (OpenGL, puis DirectX, Vulkan), pour la 3D et la haute résolution. |
+| Rendu logiciel / matériel | Logiciel : le core dessine l'image lui-même (tout jusqu'à la 8.x). Matériel (11.0) : il dessine avec la puce graphique (OpenGL ; DirectX ou Vulkan si besoin), pour la 3D et la haute résolution. |
 
 ## Bibliothèque et rangement
 
@@ -59,7 +59,7 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Profil de touches | Les touches réglées pour un core et un style de manette. |
 | Noms des boutons du core | Les noms qu'un core donne aux boutons de sa manette (« Option 1 », « Pause »), montrés à côté du bouton dans l'écran des touches d'un système personnalisé (8.0.2). Sans nom annoncé, le bouton garde son nom générique (A, B, X, Y…). |
 | Dry run (essai à blanc) | Pour une machine ajoutée (8.0) : un lancement caché et court du jeu, avant le premier vrai lancement, pour vérifier que le core ne plante pas. |
-| Haute résolution (HD) | Le rendu PlayStation agrandi (×2 à ×8) par swanstation en rendu matériel (9.0). |
+| Haute résolution (HD) | Le rendu PlayStation agrandi (×2 à ×8) par swanstation en rendu matériel (11.0). |
 | Mesurer 60 s | La mesure de fluidité du menu en jeu (9.0) : images par seconde et saccades, dans un rapport copiable. |
 
 ## Archives (8.1)
