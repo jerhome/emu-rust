@@ -2943,6 +2943,7 @@ mod tests {
             igdb: None,
             cores: vec!["fic_core".into()],
             ignored_firmware: Vec::new(),
+            computer: false,
             origin: emu_library::DefinitionOrigin {
                 core: "fic_core".into(),
                 info_name: None,

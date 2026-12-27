@@ -2378,6 +2378,7 @@ fn the_edit_form_turns_into_a_draft_or_says_what_is_wrong() {
         igdb: None,
         cores: vec!["fic_core".into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: emu_library::DefinitionOrigin {
             core: "fic_core".into(),
             info_name: None,

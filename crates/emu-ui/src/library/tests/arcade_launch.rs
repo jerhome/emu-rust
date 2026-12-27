@@ -53,6 +53,7 @@ pub(super) fn room(cores: &[&str]) -> Room {
         igdb: None,
         cores: cores.iter().map(|c| (*c).to_owned()).collect(),
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: emu_library::DefinitionOrigin {
             core: cores[0].into(),
             info_name: None,

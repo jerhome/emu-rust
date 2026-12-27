@@ -222,6 +222,8 @@ struct ResultFile {
     need_fullpath: bool,
     #[serde(default)]
     supports_no_game: bool,
+    #[serde(default)]
+    keyboard: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hw_render: Option<HwFile>,
     #[serde(default)]
@@ -287,6 +289,7 @@ impl ResultFile {
             extensions: report.extensions.clone(),
             need_fullpath: report.need_fullpath,
             supports_no_game: report.supports_no_game,
+            keyboard: report.keyboard,
             hw_render: report.hw_render.as_ref().map(HwFile::from_request),
             descriptors: report
                 .descriptors
@@ -343,6 +346,7 @@ impl ResultFile {
                 })
                 .take(MAX_INPUT_DESCRIPTORS)
                 .collect(),
+            keyboard: self.keyboard,
         }
     }
 }
@@ -796,6 +800,7 @@ mod tests {
                 id: 4,
                 description: "Fire".into(),
             }],
+            keyboard: true,
         }
     }
 

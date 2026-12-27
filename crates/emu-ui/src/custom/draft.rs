@@ -270,6 +270,7 @@ pub(crate) fn drafts_for(
             igdb: None,
             cores: vec![info.id.to_string()],
             ignored_firmware: Vec::new(),
+            computer: false,
             origin: DefinitionOrigin {
                 core: info.id.to_string(),
                 info_name: info.system_name.clone(),
@@ -305,6 +306,7 @@ fn arcade_draft(
         igdb: None,
         cores: arcade_cores(&[], &core),
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core,
             info_name: info.system_name.clone(),
@@ -355,6 +357,7 @@ mod tests {
             supports_no_game: false,
             hw_render: None,
             descriptors: Vec::new(),
+            keyboard: false,
         }
     }
 

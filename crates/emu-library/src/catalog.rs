@@ -198,6 +198,11 @@ impl Catalog {
             .collect()
     }
 
+    /// Official systems accepting `ext`: an added machine only counts under its own folder (ADR 0025 §12).
+    pub fn official_for_extension(&self, _ext: &str) -> Vec<&SystemInfo> {
+        todo!("8.6, lot 1")
+    }
+
     /// The arcade machine (8.5), when the user added it.
     pub(crate) fn arcade(&self) -> Option<&SystemInfo> {
         self.systems.iter().find(|s| s.is_arcade())

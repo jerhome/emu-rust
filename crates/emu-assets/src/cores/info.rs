@@ -43,6 +43,14 @@ pub struct CoreInfo {
     pub disk_control: Option<bool>,
 }
 
+impl CoreInfo {
+    /// The `.info` says « Game » or « Game engine » (any case): the core reads the files beside its own, so it plays in
+    /// place and is never a computer (design v8.6 §4 and §5.4).
+    pub fn is_game_engine(&self) -> bool {
+        todo!("8.6, lot 1")
+    }
+}
+
 /// `Hardware(vec![])` when `hw_render = true` without `required_hw_api`; `Unknown` when `hw_render` is absent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]

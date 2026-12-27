@@ -814,6 +814,7 @@ impl App {
             // Both for a `.7z` the emulator extracts itself. Written out: a default gate would be another one.
             archive_cache_bytes: options.config.library.archive_cache_bytes(),
             decode_gate: crate::library::decode_gate(),
+            private_content: false,
         };
         let prepared_over_limit = prepared.as_ref().and_then(|game| game.over_limit());
         let mut emulator = match prepared {

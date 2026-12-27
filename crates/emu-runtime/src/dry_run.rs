@@ -53,6 +53,9 @@ pub struct DryRunReport {
     pub supports_no_game: bool,
     pub hw_render: Option<HwRenderRequest>,
     pub descriptors: Vec<InputDescriptor>,
+    /// The core registered a keyboard callback or lists a keyboard among the devices of a port (design v8.6 §4).
+    /// Always `false` until lot 2 fills it.
+    pub keyboard: bool,
 }
 
 impl DryRunReport {
@@ -79,6 +82,7 @@ impl DryRunReport {
             supports_no_game,
             hw_render,
             descriptors,
+            keyboard: false,
         }
     }
 }

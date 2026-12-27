@@ -1406,6 +1406,7 @@ pub(crate) fn runtime_detail(e: &emu_runtime::RuntimeError) -> String {
     | E::NoContentInArchive(path)
     | E::ContentTooLarge { path, .. }
     | E::DiskFull { path }
+    | E::NotEnoughSpace { path, .. }
     | E::RemovalRefused { path, .. }
     | E::UnrepresentableName(path)
     | E::Libretro(

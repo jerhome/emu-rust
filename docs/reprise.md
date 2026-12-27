@@ -7,10 +7,16 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 ## État au 2026-12-27 — 8.6 commencée (#27)
 
 - **Grill fait** avec l'utilisateur : `docs/specs/v8.6-ordinateurs-grill.md`. Branche `wip-8.6`, partie de `wip-8.5`,
-  dont les points de reprise partiront dans `main` avec la 8.6. Aucun code écrit.
-- **Suite** : to-spec, puis conception par l'architecte (ADR 0025 amendée, format 4) et découpage en lots. Premier lot :
-  ne plus jamais écrire sur le fichier d'origine, et réparer le regroupement des disquettes officielles.
-- **À préparer par l'utilisateur** : image System 6.0.8 + SimCity (procédure dans `docs/questions-ouvertes.md`).
+  dont les points de reprise partiront dans `main` avec la 8.6.
+- **Spec publiée** : ticket #27, 42 besoins, trois points d'entrée des tests validés par l'utilisateur.
+- **Tickets** : #36 (fichiers protégés, disquettes regroupées), puis #37 (clavier, souris, quatre machines, label), puis #38
+  (X68000) et #39 (Macintosh), indépendants l'un de l'autre.
+- **#36, contrat écrit et relu deux fois** : `docs/design/v8.6-ordinateurs.md`, ADR 0025 amendée (« proposé », à faire accepter
+  par l'utilisateur). Aucun ordinateur n'a été ajouté avec la 8.5 (dit par l'utilisateur) : rien à reprendre.
+- **#36, lot 0 posé** (signatures) : `check.sh` complet sur OVH, 3302 tests réussis, 0 échec. **Suite** : lots 1 (`library-assets`) et 2
+  (`runtime-av`) en parallèle, puis 3 et 4, 5, 6. La branche n'est pas livrable entre les lots 1 et 5.
+- **Jeux d'essai fournis** : Saboteur, Star Raiders, L'Aigle d'or (Thomson, à la place de Sapiens), Prince of Persia (Apple II),
+  Final Fight, ROM X68000 et Mac II, disque System 6.0.8. SimCity 1.5 plante (« coprocessor not installed ») : autre jeu à choisir.
 
 ## État au 2026-12-27 — 8.5.0 publiée (#26, #33 à #35)
 

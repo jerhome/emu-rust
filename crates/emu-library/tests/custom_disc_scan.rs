@@ -141,6 +141,7 @@ fn draft(id: &str, database: &str, extensions: &[&str], dats: &[DatSource]) -> C
         igdb: Some(9002),
         cores: strings(&["demo_core"]),
         ignored_firmware: strings(&["demo.bin"]),
+        computer: false,
         origin: DefinitionOrigin {
             core: "demo_core".into(),
             info_name: Some("Demo (Fictional Core)".into()),

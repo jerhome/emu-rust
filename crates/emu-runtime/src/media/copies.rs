@@ -36,6 +36,22 @@ const MAX_WORK_DIRS: u32 = 64;
 const RENAME_TRIES: u32 = 10;
 const RENAME_PAUSE: Duration = Duration::from_millis(100);
 
+/// A folder of working copies, for the library to show its size and offer to delete it ([`reset_work_dir`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkFolder {
+    pub dir: PathBuf,
+    pub bytes: u64,
+}
+
+/// The folders of `save_name` whose manifest names one of `sources`. Reads only: no lock, no change.
+pub fn work_folders(
+    _saves_core_dir: &Path,
+    _save_name: &str,
+    _sources: &[PathBuf],
+) -> Result<Vec<WorkFolder>, RuntimeError> {
+    todo!("8.6, lot 2")
+}
+
 /// A set whose sources are copied.
 pub(super) struct Wanted<'a> {
     /// Sanitized.

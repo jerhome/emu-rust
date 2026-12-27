@@ -190,6 +190,19 @@ pub(crate) fn is_dos(extensions: &[String]) -> bool {
     media::accepts_ext(extensions, "bat")
 }
 
+/// [`crate::prepare_media`] with the gate of the application and a cancellation, for the dry run of an added computer:
+/// `saves_core_dir` is a folder of its scratch folder (design v8.6 §5.6). Blocks: call it from a worker thread.
+pub fn prepare_media_for_try(
+    _set: &MediaSet,
+    _rules: &MediaRules,
+    _accepted_extensions: &[String],
+    _saves_core_dir: &Path,
+    _gate: &Mutex<()>,
+    _cancel: &AtomicBool,
+) -> Result<PreparedMedia, RuntimeError> {
+    todo!("8.6, lot 2")
+}
+
 /// Extracts what `spec` needs. A `spec` that needs nothing passes through unchanged.
 ///
 /// Blocks for as long as the extraction lasts, and first while another `.7z` is being decoded (`decode_gate`): call it

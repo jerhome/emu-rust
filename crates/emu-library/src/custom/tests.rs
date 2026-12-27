@@ -24,6 +24,7 @@ fn draft() -> CustomSystemDraft {
         igdb: Some(9002),
         cores: vec!["demo_core".into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: origin(),
     }
 }

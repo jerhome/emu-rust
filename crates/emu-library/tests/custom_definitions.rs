@@ -338,6 +338,7 @@ fn cartridges() -> CustomSystemDraft {
         igdb: Some(9002),
         cores: owned(&["demo_core"]),
         ignored_firmware: owned(&["demo/bios.bin"]),
+        computer: false,
         origin: DefinitionOrigin {
             core: "demo_core".into(),
             info_name: Some("Demo (Fictional Core)".into()),
@@ -358,6 +359,7 @@ fn cds() -> CustomSystemDraft {
         igdb: None,
         cores: owned(&["demo_core", "other_core"]),
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: "demo_core".into(),
             info_name: None,

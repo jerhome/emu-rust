@@ -13,6 +13,14 @@ use super::{CoreId, CoreInfo, Platform};
 
 const BUILTIN: &str = include_str!("../../data/cores.toml");
 
+/// What is known of a core that is not examined, for the machines the user adds. Apart from `[cores.*]`, which would
+/// make [`CorePreferences::is_examined`] true.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AddedCoreFacts {
+    /// The machine of the core is a computer (`true`) or not; `None`: not known.
+    pub computer: Option<bool>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PreferencesFile {
@@ -210,6 +218,11 @@ impl CorePreferences {
             self.systems.insert(key.clone(), unique);
         }
         self
+    }
+
+    /// `[added_cores.*]` of `data/cores.toml` (design v8.6 §4); `None`: nothing is known of `core`.
+    pub fn added_core(&self, _core: &CoreId) -> Option<&AddedCoreFacts> {
+        todo!("8.6, lot 1")
     }
 
     /// Whether `core` is listed in `cores.toml` (examined: no « unverified content » warning).

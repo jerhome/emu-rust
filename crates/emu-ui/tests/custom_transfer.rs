@@ -57,6 +57,7 @@ fn draft(id: &str, database: &str, extensions: &[&str], cores: &[&str]) -> Custo
         igdb: None,
         cores: cores.iter().map(|c| (*c).to_owned()).collect(),
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: cores[0].into(),
             info_name: None,

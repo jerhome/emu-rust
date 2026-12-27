@@ -5,7 +5,8 @@ base, journal version 2 : « Amendement du 2026-11-26 » ci-dessous) et **le 202
 données au scan, essai à blanc : « Amendement du 2026-11-27 »), puis **le 2026-11-27, lot PC1** (table des ids :
 « Amendement du 2026-11-27 (PC1) ») et **lot PU2** (lancement : « Amendement du 2026-11-27 (PU2) ») et **le 2026-12-25** (8.5 et 8.6 échangées : « Amendement du 2026-12-25 ») ; les
 amendements **priment**. Amendement du **2026-12-26** (8.4, machines à CD) : **accepté**.
-Amendement du **2026-12-26** (8.5, arcade) : **accepté**. Historique :
+Amendement du **2026-12-26** (8.5, arcade) : **accepté**.
+Amendement du **2026-12-27** (8.6, ordinateurs) : **proposé**. Historique :
 accepté le 2026-11-25 par l'utilisateur, sur la ligne PC (`wip-7.1`), après la revue indépendante et quatre relectures courtes ;
 réponses aux questions 8.0 et R1-R3 dans `docs/questions-ouvertes.md`).
 Périmètre : `docs/specs/v7.1-v8.0-utilisateur.md` §8.0 et feuille de route (ligne 8.0) ; étude
@@ -22,6 +23,49 @@ manuels, `.info`, BIOS), 0014 (catalogue, DAT, jaquettes), 0022 (pas de processu
 `emu-ui`, qui a déjà `toml`). Les systèmes personnalisés n'ajoutent aucune migration de `library.sqlite` ; la 8.0
 passe pourtant en v8 pour la marque de scan (amendement du 2026-11-26).** `unsafe` nouveau : `emu-libretro` (copie
 de deux structures C) et `emu-runtime` (`SetErrorMode` sous Windows, §5). Aucun hôte réseau nouveau.
+
+## Amendement du 2026-12-27 (8.6) — ordinateurs ajoutés
+
+Statut : **proposé**. Décisions de l'utilisateur : `docs/specs/v8.6-ordinateurs-grill.md`, et trois réponses du
+2026-12-27 marquées (U) ci-dessous. Contrat et découpage : `docs/design/v8.6-ordinateurs.md`. Une fois accepté, prime
+sur les §2, §4, §5, §9 et §12.
+
+**Contexte.** Une machine ajoutée est toujours traitée en console. Un ordinateur ajouté écrirait donc sur les
+disquettes de l'utilisateur, et sa présence empêche de grouper celles d'un ordinateur officiel de même extension.
+Personne n'a encore ajouté d'ordinateur : il n'y a rien à reprendre.
+
+- **Format 4** (§2) : une définition d'ordinateur, sans exception ; les formats 1 à 3 n'en sont jamais et gardent les
+  mêmes octets. `img` y est permis, `.m3u` est accepté dans le dossier sans être listé. Aucun réglage de machine dans
+  la définition. Une 8.5 refuse le format 4 par son message existant. *Écarté* : une clé `kind`, et la nature déduite à
+  la lecture.
+- **Nature** (§4) : un moteur de jeu (catégorie « Game » ou « Game engine » de sa fiche) n'est jamais un ordinateur et
+  n'a pas de case. Pour les autres, une case, cochée à l'ajout d'après les données livrées, la table des machines, le
+  core, puis le `.info`. Aucune réponse : la question est posée. La changer ensuite est possible, après un texte qui
+  prévient.
+- **Ordinateur ajouté** : toujours une copie de travail. Plusieurs disquettes : `.m3u`, interface de disques ou choix
+  de l'utilisateur, selon la fiche du core.
+- **Cartouche ajoutée** (U) : copie dans le même dossier, retirée en fin de partie si elle est restée identique, gardée
+  et reprise sinon. Comparaison et suppression se font sous le verrou exclusif ; occupé ou impossible, la copie est
+  gardée. *Écarté* : la jeter (perte), ou garder une copie de chaque jeu (place).
+- **Moteur de jeu ajouté** (U) : lu en place, avec un avertissement au premier lancement, parce qu'il a besoin des
+  fichiers voisins. Jamais pour un ordinateur. CD et arcade : en place, comme en 8.4 et 8.5.
+- **Machine officielle avec un core non examiné** : protégée elle aussi, par la même règle. Ses états faits avec une
+  disquette en 8.5 ne se chargent plus. En place : ses CD (`.cue`, `.chd`, `.iso`), et un moteur de jeu.
+- **Place** : contrôlée avant de copier, avec 200 Mio de marge au-delà de 16 Mio à copier. La copie se supprime
+  depuis la bibliothèque, jeu fermé, avec sa taille et une confirmation (U) ; écrite, jamais automatiquement.
+- **Archives d'un ordinateur ajouté** : les images de disque, sinon la première entrée ; les fichiers ajoutés par macOS
+  sont ignorés. Même règle au parcours et au lancement.
+- **Essai à blanc** (§5) : un ordinateur est essayé sur une copie de tout le jeu, 64 Mio au plus.
+- **Regroupement** (§12) : le dossier d'une machine ajoutée décide pour ses fichiers ; ailleurs, seuls les officiels
+  comptent.
+- **Export** : enveloppe de format 2 pour une définition de format 4, sinon la 8.5 dirait « fichier abîmé ».
+
+**Conséquences.** Graphe des crates, hôtes réseau et base (version 8) inchangés. Pour lire la place libre,
+`emu-runtime` dépend directement de `rustix` (déjà présent par `tempfile`, licence « Apache-2.0 WITH LLVM-exception OR
+Apache-2.0 OR MIT »), prend une option de plus de `windows-sys`, et gagne un seul `unsafe`, sous Windows. Une image
+de disque dur prend deux fois sa place. Un jeu joué avec deux cores a deux copies indépendantes.
+**Effet sur les systèmes livrés** (§14) : le regroupement réparé, et la protection sous un core non examiné ; rien sous
+un core examiné.
 
 ## Amendement du 2026-12-26 (8.5) — arcade
 

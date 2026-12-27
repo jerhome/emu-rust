@@ -1252,6 +1252,7 @@ fn an_imposed_option_is_what_the_game_goes_back_to() {
             igdb: None,
             cores: vec!["puae".into()],
             ignored_firmware: Vec::new(),
+            computer: false,
             origin: emu_library::DefinitionOrigin {
                 core: "puae".into(),
                 info_name: None,

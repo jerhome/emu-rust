@@ -46,6 +46,7 @@ fn publish_acme() {
             igdb: None,
             cores: vec![CORE.into()],
             ignored_firmware: Vec::new(),
+            computer: false,
             origin: DefinitionOrigin {
                 core: CORE.into(),
                 info_name: None,
@@ -149,6 +150,7 @@ fn machine(id: &'static str, database: &str, core: &'static str, bios: &[&str]) 
         igdb: None,
         cores: vec![core.into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: core.into(),
             info_name: None,

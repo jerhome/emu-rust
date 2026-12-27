@@ -122,6 +122,7 @@ fn draft(
         igdb: None,
         cores: vec!["zzfic".into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: "zzfic".into(),
             info_name: None,

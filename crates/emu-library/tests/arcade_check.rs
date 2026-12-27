@@ -146,6 +146,7 @@ fn arcade() -> CustomSystemDraft {
         igdb: None,
         cores: vec!["fbneo".into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: "fbneo".into(),
             info_name: None,

@@ -35,7 +35,7 @@ use crate::workcopy::{self, Plan, SevenZipEntry};
 
 mod copies;
 
-pub use copies::reset_work_dir;
+pub use copies::{WorkFolder, reset_work_dir, work_folders};
 pub(crate) use copies::{lock_folder, possible_games, remove_folder, sweep};
 
 /// Most images accepted in one set (generated playlist, zip with several disks, disk menu additions).
@@ -133,6 +133,9 @@ pub enum MultiDisc {
     /// Several images: image 0 given to `retro_load_game`, the others appended through the disk control
     /// interface right after loading (tray untouched). Needs `MediaPolicy::Direct` and no playlist.
     DiskControl,
+    /// Every image is prepared, only this one is given to the core (added computers, design v8.6 §5.3). Out of range:
+    /// [`RuntimeError::InvalidMediaSet`].
+    One { index: usize },
 }
 
 /// Largest file copied into a working-copy folder (Amiga `.hdf`); see [`MediaRules::max_copy_bytes`].
@@ -156,6 +159,16 @@ pub struct MediaRules {
     pub m3u_launch: M3uLaunch,
     /// `cores.toml` `multi_disc`: how several images are given to the core.
     pub multi_disc: MultiDisc,
+    /// `Some`: computer added by the user. `None` in [`MediaRules::new`].
+    pub added: Option<AddedRules>,
+}
+
+/// Rules of the archives of an added computer (design v8.6 §5.3): the disk images, else the first accepted entry; what
+/// macOS adds is ignored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedRules {
+    /// `emu_library::DISK_IMAGE_EXTENSIONS`, handed over by the interface: this crate does not depend on the library.
+    pub disk_images: Vec<String>,
 }
 
 impl MediaRules {
@@ -167,6 +180,7 @@ impl MediaRules {
             max_copy_bytes: MAX_COPY_BYTES,
             m3u_launch: M3uLaunch::None,
             multi_disc: MultiDisc::Playlist,
+            added: None,
         }
     }
 
@@ -310,6 +324,16 @@ pub fn prepare_media(
         &Means::direct(&crate::content_dir::system_temp_dir(), &gate),
     )
     .map(|(media, _)| media)
+}
+
+/// Names of the images an added computer gets out of a `.zip` or `.7z`, in launch order: `MultiDisc::One` counts in it.
+/// Nothing is extracted. Blocks: never call it for a `.7z` on the interface thread.
+pub fn archived_disk_names(
+    _archive: &Path,
+    _accepted_extensions: &[String],
+    _rules: &AddedRules,
+) -> Result<Vec<String>, RuntimeError> {
+    todo!("8.6, lot 2")
 }
 
 /// The locks protect the working copies: to be held for as long as the core may use them.

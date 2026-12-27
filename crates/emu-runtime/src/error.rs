@@ -35,6 +35,13 @@ pub enum RuntimeError {
     /// A working copy could not be completed for lack of space; the partial copy has been removed.
     #[error("disk full while writing {path}")]
     DiskFull { path: PathBuf },
+    /// Checked before a copy: nothing was written. `needed` includes the margin kept free.
+    #[error("not enough space for {path}: {needed} bytes needed, {free} free")]
+    NotEnoughSpace {
+        path: PathBuf,
+        needed: u64,
+        free: u64,
+    },
     /// The core's disk list is full: remove an added disk first.
     #[error("at most {max} disk images: remove an added disk first")]
     DiskListFull { max: usize },
@@ -142,6 +149,9 @@ impl RuntimeError {
             Self::NoContentInArchive(_) => "no loadable content in the archive".into(),
             Self::ContentTooLarge { size, .. } => format!("content is too large ({size} bytes)"),
             Self::DiskFull { .. } => "disk full".into(),
+            Self::NotEnoughSpace { needed, free, .. } => {
+                format!("not enough space: {needed} bytes needed, {free} free")
+            }
             Self::RemovalRefused { reason, .. } => format!("refused to delete: {reason}"),
             Self::UnrepresentableName(_) => "file name cannot be stored in a snapshot".into(),
             other => other.to_string(),
@@ -184,6 +194,11 @@ mod tests {
                 size: 1,
             },
             RuntimeError::DiskFull { path: path() },
+            RuntimeError::NotEnoughSpace {
+                path: path(),
+                needed: 2,
+                free: 1,
+            },
             RuntimeError::RemovalRefused {
                 path: path(),
                 reason: "why".into(),

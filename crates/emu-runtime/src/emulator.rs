@@ -73,6 +73,9 @@ pub struct EmulatorOptions {
     pub archive_cache_bytes: u64,
     /// The gate of the application ([`crate::PrepareOptions::decode_gate`]), for an archive the emulator prepares itself.
     pub decode_gate: Arc<Mutex<()>>,
+    /// `ContentSpec::File` only: the core gets a copy in the working folder of the game, never the file of the player
+    /// (design v8.6 §5.2).
+    pub private_content: bool,
 }
 
 impl Default for EmulatorOptions {
@@ -92,6 +95,7 @@ impl Default for EmulatorOptions {
             port_devices: Vec::new(),
             archive_cache_bytes: DEFAULT_ARCHIVE_CACHE_BYTES,
             decode_gate: Arc::default(),
+            private_content: false,
         }
     }
 }
@@ -115,6 +119,7 @@ impl PartialEq for EmulatorOptions {
             port_devices,
             archive_cache_bytes,
             decode_gate,
+            private_content,
         } = self;
         *system_dir == other.system_dir
             && *save_dir == other.save_dir
@@ -130,6 +135,7 @@ impl PartialEq for EmulatorOptions {
             && *port_devices == other.port_devices
             && *archive_cache_bytes == other.archive_cache_bytes
             && Arc::ptr_eq(decode_gate, &other.decode_gate)
+            && *private_content == other.private_content
     }
 }
 
@@ -714,6 +720,11 @@ impl Emulator {
     /// [`RuntimeError::UnprotectedSession`].
     pub fn is_unprotected(&self) -> bool {
         self.prepared.as_ref().is_some_and(|p| p.unprotected)
+    }
+
+    /// The session plays on a copy that is kept, or was found at launch: there is something to reset (design v8.6 §5.5).
+    pub fn has_kept_copy(&self) -> bool {
+        todo!("8.6, lot 2")
     }
 
     /// Folder to give to [`crate::reset_work_dir`] once the emulator is dropped. Never deduce it from the name of the

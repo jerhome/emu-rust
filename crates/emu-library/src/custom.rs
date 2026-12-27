@@ -442,6 +442,7 @@ fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> 
         igdb: raw.system.igdb,
         cores: raw.cores.list,
         ignored_firmware: raw.cores.ignored_firmware,
+        computer: false,
         origin: DefinitionOrigin {
             core: raw.origin.core,
             info_name: raw.origin.info_name.map(|n| clean_text(&n)),
@@ -728,6 +729,8 @@ pub const CUSTOM_FORMAT: u32 = 1;
 pub const CUSTOM_DISC_FORMAT: u32 = 2;
 /// The arcade machine (8.5): an older version refuses it as a newer format.
 pub const CUSTOM_ARCADE_FORMAT: u32 = 3;
+/// A computer (8.6): an older version refuses it as a newer format.
+pub const CUSTOM_COMPUTER_FORMAT: u32 = 4;
 /// The only id of the arcade machine, refused to a new machine of another kind.
 pub const ARCADE_ID: &str = "arcade";
 pub const MAX_DEFINITION_SIZE: u64 = 64 * 1024;
@@ -742,6 +745,12 @@ pub const DISC_EXTENSIONS_8_0: &[&str] = &[
 pub const CUSTOM_DISC_EXTENSIONS: &[&str] = &["cue", "chd", "iso"];
 pub const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z"];
 pub const PLAYLIST_EXTENSIONS: &[&str] = &["m3u", "m3u8"];
+/// Images of floppies and hard disks (not tapes, snapshots nor programs): the one list for added computers
+/// (design v8.6 §5.3). The official ones keep the shorter list of the scan.
+pub const DISK_IMAGE_EXTENSIONS: &[&str] = &[
+    "dsk", "d64", "d71", "d81", "g64", "nib", "adf", "adz", "dms", "fdi", "ipf", "st", "msa",
+    "dim", "stx", "atr", "xfd", "d88", "xdf", "hdm", "fd", "do", "po", "woz", "trd", "img", "hdf",
+];
 
 /// An active custom definition as the catalog holds it (the system itself is a `SystemInfo` of the catalog).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -773,6 +782,8 @@ pub struct CustomSystemDraft {
     pub igdb: Option<u32>,
     pub cores: Vec<String>,
     pub ignored_firmware: Vec<String>,
+    /// A computer, to be written as [`CUSTOM_COMPUTER_FORMAT`]. Never with CD extensions nor for the arcade machine.
+    pub computer: bool,
     pub origin: DefinitionOrigin,
 }
 
@@ -836,6 +847,7 @@ impl CustomSystemDraft {
             igdb: system.igdb,
             cores: custom.cores.clone(),
             ignored_firmware: custom.ignored_firmware.clone(),
+            computer: false,
             origin: custom.origin.clone(),
         })
     }
@@ -1595,6 +1607,12 @@ pub fn disc_extensions(core_extensions: &[String]) -> Vec<String> {
         .filter(|ext| core_extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
         .map(|ext| (*ext).to_owned())
         .collect()
+}
+
+/// Those a computer may declare among the ones its core reports (any case): no archive, no playlist, no CD format.
+/// `img` is kept, and `bin` too unless the core also reports `cue`.
+pub fn computer_extensions(_reported: &[String]) -> Vec<String> {
+    todo!("8.6, lot 1")
 }
 
 /// Copy of `emu_assets`' private rule (equality checked by an emu-ui test).

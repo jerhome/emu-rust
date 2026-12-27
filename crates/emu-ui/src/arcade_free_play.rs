@@ -475,6 +475,7 @@ mod tests {
                 igdb: None,
                 cores: vec!["fbneo".into(), "mame2003_plus".into()],
                 ignored_firmware: Vec::new(),
+                computer: false,
                 origin: DefinitionOrigin {
                     core: "fbneo".into(),
                     info_name: None,

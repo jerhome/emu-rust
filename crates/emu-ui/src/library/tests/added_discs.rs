@@ -61,6 +61,7 @@ fn table(info: &str) -> Table {
         igdb: None,
         cores: vec![CORE.into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: emu_library::DefinitionOrigin {
             core: CORE.into(),
             info_name: None,
