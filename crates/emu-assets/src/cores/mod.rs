@@ -36,8 +36,8 @@ pub use ps1_bios::{
     PS1_BIOS, Ps1Bios, Ps1Region, ps1_bios_for_md5, ps1_region_for_name, ps1_wrong_region,
 };
 pub use select::{
-    AddedCoreFacts, AddedInput, AddedMachine, BuiltinFirmware, CoreActions, CoreChoice,
-    CoreMediaPolicy, CorePreferences, FirmwareFallback, FirmwareVariant, FolderPolicy,
-    LayoutOption, M3uLaunchPref, MultiDiscPref, OptionalFirmware, PadDevices, PortDevice,
-    Pretested, RequiredFirmware, SaveScopePref, choose_core,
+    AddedInput, AddedMachine, BuiltinFirmware, CoreActions, CoreChoice, CoreMediaPolicy,
+    CorePreferences, FirmwareFallback, FirmwareVariant, FolderPolicy, LayoutOption, M3uLaunchPref,
+    MultiDiscPref, OptionalFirmware, PadDevices, PortDevice, Pretested, RequiredFirmware,
+    SaveScopePref, choose_core,
 };

@@ -13,16 +13,6 @@ use super::{CoreId, CoreInfo, Platform};
 
 const BUILTIN: &str = include_str!("../../data/cores.toml");
 
-/// What is known of a core that is not examined, for the machines the user adds. Apart from `[cores.*]`, which would
-/// make [`CorePreferences::is_examined`] true.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AddedCoreFacts {
-    /// The machine of the core is a computer (`true`) or not; `None`: not known.
-    #[serde(default)]
-    pub computer: Option<bool>,
-}
-
 /// What emu-rust knows of one machine played by a core that the user adds: `[[added_machines]]` of `cores.toml`
 /// (design v8.6, keyboard and mouse, §3.1). One entry per (core, machine); it never makes the core examined.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -118,8 +108,6 @@ struct PreferencesFile {
     systems: BTreeMap<String, SystemEntry>,
     #[serde(default)]
     cores: BTreeMap<String, CoreEntry>,
-    #[serde(default)]
-    added_cores: BTreeMap<String, AddedCoreFacts>,
     #[serde(default)]
     added_machines: Vec<AddedMachine>,
 }
@@ -280,8 +268,6 @@ pub struct CorePreferences {
     examined: BTreeSet<CoreId>,
     /// System keys of the embedded `cores.toml` (set by `parse` only: `with_overrides` adds keys to `systems`).
     official_keys: BTreeSet<String>,
-    /// `[added_cores.*]`: never in `examined`.
-    added: BTreeMap<CoreId, AddedCoreFacts>,
     /// `[[added_machines]]`, in file order: never in `examined`.
     machines: Vec<AddedMachine>,
     /// Core the user chose per system key (`with_overrides`): survives `with_custom_systems`.
@@ -317,11 +303,6 @@ impl CorePreferences {
             self.systems.insert(key.clone(), unique);
         }
         self
-    }
-
-    /// `[added_cores.*]` of `data/cores.toml` (design v8.6 §4); `None`: nothing is known of `core`.
-    pub fn added_core(&self, core: &CoreId) -> Option<&AddedCoreFacts> {
-        self.added.get(core)
     }
 
     /// The entry of the machine of `database` (`None`: the arcade machine) when `core` plays it.
@@ -398,11 +379,6 @@ impl CorePreferences {
             let props = core_props(&core, entry)?;
             cores.insert(id, props);
         }
-        let mut added = BTreeMap::new();
-        for (core, facts) in file.added_cores {
-            let id = CoreId::new(&core).ok_or_else(|| format!("invalid id: {core}"))?;
-            added.insert(id, facts);
-        }
         let mut pairs = BTreeSet::new();
         for machine in &file.added_machines {
             machine.check()?;
@@ -422,7 +398,6 @@ impl CorePreferences {
             cores,
             examined,
             official_keys,
-            added,
             machines: file.added_machines,
             user_choice: BTreeMap::new(),
         })
@@ -1481,20 +1456,6 @@ mod tests {
             .with_overrides(&overrides)
             .with_custom_systems(&[("mine2".to_owned(), vec![stranger.clone()])], &[]);
         assert!(!prefs.is_examined(&stranger));
-    }
-
-    #[test]
-    fn an_added_core_has_facts_without_being_examined() {
-        let prefs = CorePreferences::builtin();
-        let mac = id("minivmac");
-        let facts = prefs.added_core(&mac).expect("minivmac");
-        assert_eq!(facts.computer, Some(true));
-        assert!(!prefs.is_examined(&mac));
-        assert_eq!(prefs.added_core(&id("some_unlisted_core")), None);
-        assert_eq!(prefs.added_core(&id("hatari")), None);
-        let refused = |text: &str| CorePreferences::parse(&format!("[systems]\n{text}")).is_err();
-        assert!(refused("[added_cores.\"Bad Id\"]\ncomputer = true"));
-        assert!(refused("[added_cores.minivmac]\ncomputr = true"));
     }
 
     #[test]

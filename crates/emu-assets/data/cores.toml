@@ -376,12 +376,6 @@ europe = "panafz10.bin"
   { file = "CM32L_PCM.ROM", benefit = { fr = "musique Roland CM-32L (avec CM32L_CONTROL.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", en = "Roland CM-32L music (with CM32L_CONTROL.ROM); also choose the MIDI device in the dosbox_pure options (dosbox_pure_midi); file name in UPPERCASE on Linux" }, outside_info = true },
 ]
 
-# 8.6 (design v8.6 §4): facts about cores that are not examined, for the machines the user adds. Never in [cores.*],
-# which would hide the « unverified content » warning. `computer`: the .info of the core names no database, so nothing
-# else tells its machine.
-[added_cores.minivmac]
-computer = true
-
 # 8.6 (design v8.6 keyboard and mouse, §3.1 and §4): one entry per (core, machine) that the user adds. Never makes a core
 # examined. Kept at the end of the file. `options` and `copy_options` (working copy only) sit below every setting of the
 # user. Every key and value was read in the source of the core on 2026-12-27: 81 23d3c04, applewin 27fb3fb, atari800
