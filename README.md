@@ -56,9 +56,9 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 | PC Engine CD | à ajouter, non testé | créé à l'ajout | à choisir | **à fournir** |
 | Amiga CD32 | à ajouter, non testé | créé à l'ajout | puae | **à fournir** (Kickstart du CD32) |
 | Neo Geo CD | à ajouter, non testé | créé à l'ajout | neocd | **à fournir** |
-| Arcade : Neo Geo | prévu en 8.5 | — | FinalBurn Neo | **à fournir** |
-| Arcade : CPS2 | prévu en 8.5 | — | FinalBurn Neo | à préciser |
-| Arcade : autres bornes | prévu en 8.5 | — | MAME 2003-Plus | selon le jeu |
+| Arcade : Neo Geo | 8.5.0-rc.1, à essayer | — | FinalBurn Neo | **à fournir** |
+| Arcade : CPS2 | 8.5.0-rc.1, à essayer | — | FinalBurn Neo | à préciser |
+| Arcade : autres bornes | 8.5.0-rc.1, à essayer | — | MAME 2003-Plus | selon le jeu |
 | Sharp X68000 | prévu en 8.6 | — | à choisir | **à fournir** |
 | Macintosh 68k | prévu en 8.6 | — | minivmac | **à fournir** |
 | Thomson | prévu en 8.6 | — | theodore, à vérifier | **à fournir** |
@@ -98,7 +98,7 @@ l'application s'en souvient.
 | 8.2 | Interface en anglais, pas d'autre langue prévue pour le moment | livrée |
 | 8.3 | Confort au quotidien : écrans moins denses (onglets, volet repliable), jaquettes mieux trouvées, fiche « Infos » d'un jeu | livrée |
 | 8.4 | Machines à CD. Essayées : PC Engine CD, Amiga CD32, Neo Geo CD | livrée |
-| 8.5 | Arcade. Prévus aux essais : FinalBurn Neo (Neo Geo, CPS2), MAME 2003-Plus | prévue |
+| 8.5 | Arcade. Prévus aux essais : FinalBurn Neo (Neo Geo, CPS2), MAME 2003-Plus | 8.5.0-rc.1, à essayer |
 | 8.6 | Ordinateurs. Prévus aux essais : Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | prévue |
 | 9.0 | Rendu matériel (cores 3D) | prévue |
 | 10.0 | Édition web (WASM) et mobile, limitée aux machines 8 et 16 bits | à l'étude |

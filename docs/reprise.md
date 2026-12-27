@@ -4,13 +4,14 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-27 — 8.5.0-rc.1 écrite, pas publiée (#26, #33 à #35)
+## État au 2026-12-27 — 8.5.0-rc.1, publication en cours (#26, #33 à #35)
 
 - **Code et documentation finis** sur `wip-8.5`, version `8.5.0-rc.1` : machine « Arcade » (FinalBurn Neo, MAME 2003-Plus).
   Contrat : `docs/design/v8.5-arcade.md` ; ADR 0025 amendée, acceptée ; grill : `docs/specs/v8.5-arcade-grill.md`.
 - **Vérification complète** du code (`0bc99fe`) : 3302 tests réussis, 0 échec, `window` comprise ; relectures faites et corrigées.
-- **À décider par l'utilisateur** : fusion dans `main`, tag et publication de la rc.1, lignes « prévu en 8.5 » des `README`.
-  Les tickets se ferment à la fusion.
+- **Publication de la rc.1** : accord de l'utilisateur le 2026-12-27 pour les `README`, la fusion dans `main`, le tag
+  `v8.5.0-rc.1` et la fermeture des #33, #34 et #35. Elle est faite si le tag existe. Le #26 reste ouvert jusqu'à la 8.5.0 ;
+  la 8.5.0 finale demande un nouvel accord.
 - **Essai réel** : `docs/guide-essai-8.5.md`, dix étapes, empreinte à compléter à la publication. Aucun vrai jeu d'arcade
   n'a encore été lancé.
 - **Limites connues** : voir `CHANGELOG.md`. Choix de Claude, réversible : marque « autre version » gardée avec FinalBurn Neo,
