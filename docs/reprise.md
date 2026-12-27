@@ -10,7 +10,6 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
   dont les points de reprise partiront dans `main` avec la 8.6. Aucun code écrit.
 - **Suite** : to-spec, puis conception par l'architecte (ADR 0025 amendée, format 4) et découpage en lots. Premier lot :
   ne plus jamais écrire sur le fichier d'origine, et réparer le regroupement des disquettes officielles.
-- **À confirmer à la conception** : règles du label « pré-testé ».
 - **À préparer par l'utilisateur** : image System 6.0.8 + SimCity (procédure dans `docs/questions-ouvertes.md`).
 
 ## État au 2026-12-27 — 8.5.0 publiée (#26, #33 à #35)
