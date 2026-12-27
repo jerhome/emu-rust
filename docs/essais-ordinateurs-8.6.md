@@ -417,7 +417,7 @@ Aucun n'utilise le rappel clavier : les touches doivent être fournies à l'inte
 - Écriture : **directement dans l'image chargée** (sha256 `c2fd7815…` puis `551f298a…` après `md test`).
 - ADV98 (copié sur une copie de la disquette 1,44 Mo) démarre : décor et personnage en couleurs.
 - **Les caractères japonais ne s'affichent pas** sans `font.bmp` ou `FONT.ROM` dans `system/np2kai/` : messages de
-  FreeDOS tronqués, boîte de dialogue d'ADV98 vide. La réaction d'ADV98 à Entrée et Espace n'est donc pas prouvée.
+  FreeDOS tronqués, boîte de dialogue d'ADV98 vide. La réaction d'ADV98 aux touches est prouvée plus bas.
 - Vitesse (np2kai, 3600 images) : médiane 1,30 à 1,48 ms, p95 2,0 à 2,8 ms, pointe 47 ms. nekop2 : 1,62 et 2,92 ms.
 - États sauvegardés : refusés (`SerializeUnsupported`), alors que le `.info` les annonce.
 - Non prouvé : souris, image disque dur, changement de disquette, un vrai jeu jouable, police japonaise.
@@ -445,3 +445,48 @@ Aucun n'utilise le rappel clavier : les touches doivent être fournies à l'inte
 - Autres cores : `opencdi` et `zcdi` ont un `.info` mais aucune version trouvée sur le buildbot pour macOS
   x86_64 ; `cdi2015` n'existe que pour Linux et Windows. Sur macOS il ne reste que same_cdi.
 - Non prouvé : tout le reste (image, son, manette, sauvegardes).
+
+## Preuves complémentaires : MSX2 et PC-98 (20:00 à 20:03)
+
+### MSX2 : modes vidéo propres au MSX2 et touches, prouvés
+
+Cartouches d'exemple de la bibliothèque MSXgl (CC BY-SA 4.0, `projects/samples/emul/rom/` de
+github.com/aoineko-fr/MSXgl). Ce sont des démonstrations, pas des jeux. blueMSX, C-BIOS en MSX2.
+
+| Cartouche | sha256 (début) | Ce qui est vu |
+|---|---|---|
+| `s_draw.rom` | 74e6f79bcebe | SCREEN 5, puis 6 et 7 au fil des flèches droite |
+| `s_swsprt.rom` | 30391095a87a | SCREEN 8 ; les flèches déplacent le personnage ; Espace passe en SCREEN 5 |
+| `s_vdpcmd.rom` | 41059d3a8667 | SCREEN 8 puis 6 ; commandes du processeur vidéo (V9938) |
+
+Images `captures86/bluemsx-msx2-*.png`. Médiane 0,27 à 0,37 ms. Restent non prouvés : disquettes, cassettes,
+souris, et un jeu propre au MSX2. C-BIOS ne permet que les cartouches.
+
+### PC-98 : réaction au clavier d'un programme de jeu, prouvée
+
+ADV98 (MIT), copié sur une copie de la disquette FreeDOS(98) 1,44 Mo, lancé par `adv98` au clavier :
+
+1. menu de titre : la flèche bas déplace la barre de sélection ;
+2. Entrée : la scène s'ouvre (décor et personnage) ;
+3. Échap : le menu système apparaît dans la boîte de dialogue ; la flèche bas y déplace la barre.
+
+Images `captures86/np2kai-adv98-menu-*.png` et `-scene.png`. **Aucun texte n'est visible** (menus et dialogues en
+japonais, sans police installée), même avec un scénario remplacé par du texte ASCII.
+
+## Atari 800 : Star Raiders (20:02 à 20:03)
+
+Fichier fourni par l'utilisateur, `Star Raiders (1979)(Atari)(US)[k-file].zip` (sha256 `6246cf8fecbf`), lu seulement ;
+essai sur une copie de l'image `.atr` qu'il contient (`caaf163f206f`). Core atari800 7.3.0 6e9be66, sans aucun BIOS.
+
+- **Réglage obligatoire : `atari800_system` = `400/800 (OS B)`.** En `auto` ou `800XL (64K)`, écran noir et
+  `CPU CIM (illegal opcode $32) at $A184 - warm resetting`.
+- **Aucun BIOS Atari nécessaire** : le système intégré au core (AltirraOS) suffit.
+- Démarrage : écran « COPYRIGHT ATARI 1979 », puis START (bouton Start de la manette) lance la partie.
+- Clavier : `g` ouvre la carte galactique, `f` revient à la vue avant.
+- Joystick : déplace le curseur sur la carte (énergie de saut de 100 à 160) ; le bouton de tir envoie une torpille.
+- Son émis. Le fichier n'est pas modifié (sha256 identique avant et après). État sauvegardé et relu.
+- Vitesse : médiane 0,32 ms, p95 0,55 ms, pointe 12 ms (3600 images).
+- `need_fullpath=true` ; le rappel clavier existe après chargement, l'essai a utilisé l'option par défaut `poll`.
+- Non prouvé : le son à l'oreille, une partie complète, une manette réelle.
+
+Images `captures86/atari800-starraiders-*.png`.
