@@ -571,8 +571,8 @@ fn the_extensions_of_a_core_give_those_of_its_computer() {
     );
     assert_eq!(of("xfd|atr|bin|zip|7z|m3u|m3u8"), ["xfd", "atr", "bin"]);
     assert_eq!(
-        of("DIM|img|d88|88D|hdf|cmd|m3u|zip|img"),
-        ["dim", "img", "d88", "88d", "hdf", "cmd"]
+        of("DIM|img|d88|88D|hdf|m3u|zip|img"),
+        ["dim", "img", "d88", "88d", "hdf"]
     );
     // CDs: `bin` is one of their tracks, `img` stays a disk.
     assert_eq!(
@@ -580,6 +580,18 @@ fn the_extensions_of_a_core_give_those_of_its_computer() {
         ["dsk", "img"]
     );
     assert!(of("zip|m3u|cue|bin|not valid|").is_empty());
+}
+
+/// Such a file names disks that the core opens where they are: the originals, not the working copies.
+#[test]
+fn a_computer_takes_no_file_that_lists_the_paths_of_its_disks() {
+    let of = |list: &str| computer_extensions(&strings(&list.split('|').collect::<Vec<_>>()));
+    // px68k (X68000), np2kai (PC-98), vice_x128 (Commodore 128), applewin (Apple II), rvvm; lists shortened.
+    assert_eq!(of("dim|xdf|hdf|cmd|m3u"), ["dim", "xdf", "hdf"]);
+    assert_eq!(of("d88|hdi|CMD|m3u"), ["d88", "hdi"]);
+    assert_eq!(of("d64|vfl|prg|cmd|m3u"), ["d64", "prg"]);
+    assert_eq!(of("dsk|hdv|yaml|m3u"), ["dsk", "hdv"]);
+    assert!(of("rvvm").is_empty());
 }
 
 #[test]

@@ -494,6 +494,9 @@ fn a_text_is_refused_like_the_file_of_a_definition() {
         ("zzmicro", v4("\"img\"", "\"m3u\""), forbidden("m3u")),
         ("zzmicro", v4("\"img\"", "\"chd\""), forbidden("chd")),
         ("zzmicro", v4("\"img\"", "\"iso\""), forbidden("iso")),
+        // Files that list the paths of disks.
+        ("zzmicro", v4("\"img\"", "\"cmd\""), forbidden("cmd")),
+        ("zzmicro", v4("\"img\"", "\"vfl\""), forbidden("vfl")),
         // As cartridges, `img` is an image of a CD.
         ("zzmicro", v4("format = 4", "format = 1"), forbidden("img")),
         (

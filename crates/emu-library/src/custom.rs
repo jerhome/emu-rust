@@ -763,6 +763,11 @@ pub const DISK_IMAGE_EXTENSIONS: &[&str] = &[
     "88d", "2hd", "dup", "2mg", "2img", "hdv", "dcm", "atx", "sap", "scl",
 ];
 
+/// Text files that name disks by their paths (`cmd`: VICE, px68k, np2kai; `vfl`: VICE; `yaml`: AppleWin; `rvvm`: RVVM).
+/// The core opens these where they are, so it could write to the originals instead of the working copies: never an
+/// extension of an added computer.
+const PATH_LIST_EXTENSIONS: &[&str] = &["cmd", "vfl", "yaml", "rvvm"];
+
 /// An active custom definition as the catalog holds it (the system itself is a `SystemInfo` of the catalog).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomSystem {
@@ -1017,6 +1022,7 @@ pub(crate) fn validate_fields(
         }
         let listed = ARCHIVE_EXTENSIONS.contains(&ext.as_str())
             || PLAYLIST_EXTENSIONS.contains(&ext.as_str())
+            || (draft.computer && PATH_LIST_EXTENSIONS.contains(&ext.as_str()))
             // `bin` is the extension of cartridges too (Atari 2600): `cartridge_extensions` decides per core.
             // An `img` of a computer is a floppy or a hard disk.
             || (ext != "bin"
@@ -1631,8 +1637,8 @@ pub fn disc_extensions(core_extensions: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Those a computer may declare among the ones its core reports (any case): no archive, no playlist, no CD format.
-/// `img` is kept, and `bin` too unless the core also reports `cue`.
+/// Those a computer may declare among the ones its core reports (any case): no archive, no playlist, no CD format, no
+/// list of paths. `img` is kept, and `bin` too unless the core also reports `cue`.
 pub fn computer_extensions(reported: &[String]) -> Vec<String> {
     let cds = reported.iter().any(|e| e.eq_ignore_ascii_case("cue"));
     let mut kept: Vec<String> = Vec::new();
@@ -1642,6 +1648,7 @@ pub fn computer_extensions(reported: &[String]) -> Vec<String> {
         let disk = e == "img" || (e == "bin" && !cds);
         let foreign = ARCHIVE_EXTENSIONS.contains(&e)
             || PLAYLIST_EXTENSIONS.contains(&e)
+            || PATH_LIST_EXTENSIONS.contains(&e)
             || (DISC_EXTENSIONS_8_0.contains(&e) && !disk);
         if is_valid_extension(e) && !foreign && !kept.contains(&ext) {
             kept.push(ext);
