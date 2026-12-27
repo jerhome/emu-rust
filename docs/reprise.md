@@ -11,8 +11,10 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **Vérification complète** du code (`0bc99fe`) : 3302 tests réussis, 0 échec, `window` comprise ; relectures faites et corrigées.
 - **8.5.0-rc.1 publiée** le 2026-12-27 (tag `v8.5.0-rc.1` sur `40ad902`), avec l'accord de l'utilisateur ; paquets et empreintes
   contrôlés. #33, #34 et #35 fermés ; le #26 reste ouvert jusqu'à la 8.5.0 finale, qui demande un nouvel accord.
-- **Essai réel** : `docs/guide-essai-8.5.md`, dix étapes. Aucun vrai jeu d'arcade
-  n'a encore été lancé.
+- **Essai réel du 2026-12-27 sur le Mac** : étapes 1 à 9 OK (Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942), étape 10 pas
+  faite (sons à part, faute de jeu). Pas essayé : scores Neo Geo après une partie gratuite.
+- **Décision de l'utilisateur (2026-12-27)** : accélérateur d'OutRun absent des manettes sans R2, non corrigé, noté dans les
+  limites. À proposer un jour : l'arcade dans « Remappage des boutons » (`library/pad_settings.rs`, `SYSTEMS`).
 - **Limites connues** : voir `CHANGELOG.md`. Choix de Claude, réversible : marque « autre version » gardée avec FinalBurn Neo,
   parfois en trop, avec un texte adouci.
 - **Notés, non corrigés** :

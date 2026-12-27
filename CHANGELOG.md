@@ -56,6 +56,8 @@ Pas encore essayée en vrai (guide d'essai : `docs/guide-essai-8.5.md`). La base
 - **`.7z`** : ni contrôlé ni lu par MAME 2003-Plus.
 - Bibliothèque ouverte par une 8.4 : les jeux d'arcade y sont masqués, rien n'est perdu.
 - Pistolet, boule, molette et volant : ces jeux se lancent, sans garantie d'être jouables.
+- **Accélérateur et frein sur R2 et L2** (OutRun avec FinalBurn Neo) : une manette sans ces boutons, comme celles de forme
+  Super Nintendo, ne peut pas accélérer. « Remappage des boutons » ne propose pas l'arcade. Au clavier : `R` et `E`.
 
 ## [8.4.0] - 2026-12-26
 
