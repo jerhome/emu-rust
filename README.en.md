@@ -103,6 +103,7 @@ The keyboard works everywhere. A controller that is not recognized properly is s
 | 8.6 | Computers. Planned for testing: Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | planned |
 | 9.0 | Hardware rendering (3D cores) | planned |
 | 10.0 | Web (WASM) and mobile edition, limited to 8- and 16-bit machines | under study |
+| 11.0 | Linux distribution for ARM ([issue #40](../../issues/40)) | under study |
 
 Version history: [CHANGELOG.md](CHANGELOG.md). Details and later versions: [docs/roadmap.md](docs/roadmap.md)
 (both in French).
