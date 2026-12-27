@@ -74,10 +74,10 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 | VIC-20 | prévu en 8.6 | — | vice_xvic | aucun |
 | Commodore 128 | prévu en 8.6 | — | vice_x128 | aucun |
 | BBC Micro | prévu en 8.6 | — | b2 | aucun |
-| Nintendo 64 | prévu en 9.1 | — | mupen64plus_next | aucun |
-| Dreamcast | prévu en 9.2 | — | flycast | facultatif, à vérifier |
-| PSP | prévu en 9.4 | — | ppsspp | aucun, à vérifier |
-| Saturn | prévu en 9.4 | — | à choisir | à préciser |
+| Nintendo 64 | prévu en 11.1 | — | mupen64plus_next | aucun |
+| Dreamcast | prévu en 11.2 | — | flycast | facultatif, à vérifier |
+| PSP | prévu en 11.4 | — | ppsspp | aucun, à vérifier |
+| Saturn | prévu en 11.4 | — | à choisir | à préciser |
 
 Pour les systèmes prévus, le core et les fichiers à fournir peuvent encore changer.
 
@@ -108,9 +108,9 @@ l'application s'en souvient.
 | 8.4 | Machines à CD. Essayées : PC Engine CD, Amiga CD32, Neo Geo CD | livrée |
 | 8.5 | Arcade, avec FinalBurn Neo et MAME 2003-Plus. Essayés : Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | livrée |
 | 8.6 | Ordinateurs, clavier et souris. Quinze machines prévues (tableau des systèmes), dont Macintosh, ZX Spectrum, Apple II, MSX2 et PC-98 | en cours |
-| 9.0 | Rendu matériel (cores 3D) | prévue |
+| 9.0 | Image disque prête à démarrer pour Raspberry Pi (Linux ARM) ([ticket #40](../../issues/40)) | prévue |
 | 10.0 | Édition web (WASM) et mobile, limitée aux machines 8 et 16 bits | à l'étude |
-| 11.0 | Image disque prête à démarrer pour Raspberry Pi (Linux ARM) ([ticket #40](../../issues/40)) | à l'étude |
+| 11.0 | Rendu matériel (cores 3D) | prévue |
 
 Historique des versions : [CHANGELOG.md](CHANGELOG.md). Détail et versions suivantes : [docs/roadmap.md](docs/roadmap.md).
 

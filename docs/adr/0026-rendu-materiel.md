@@ -1,5 +1,8 @@
 # ADR 0026 — Rendu matériel (9.x) : contexte OpenGL du core, interface toujours en OpenGL
 
+> **Renumérotation du 2026-12-27** (décision de l'utilisateur) : le rendu matériel devient la **11.0**, après la 10.0 ; la
+> 9.0 est l'image Raspberry Pi (#40). Dans cet ADR, sa conception et son étude, lire 11.x pour 9.x. Rien d'autre ne change.
+
 Statut : **accepté, amendé pour la fusion le 2026-11-25**, puis **le 2026-11-26** (ordre : la 9.0 après toute la
 8.x ; « Amendement du 2026-11-26 » ci-dessous ; les amendements **priment**) ; 8.5 et 8.6 échangées le 2026-12-25
 (ADR 0025). Historique :

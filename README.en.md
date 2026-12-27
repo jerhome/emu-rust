@@ -75,10 +75,10 @@ belongs to the game: shortcuts go through **Right Ctrl**.
 | VIC-20 | planned for 8.6 | — | vice_xvic | none |
 | Commodore 128 | planned for 8.6 | — | vice_x128 | none |
 | BBC Micro | planned for 8.6 | — | b2 | none |
-| Nintendo 64 | planned for 9.1 | — | mupen64plus_next | none |
-| Dreamcast | planned for 9.2 | — | flycast | optional, to be checked |
-| PSP | planned for 9.4 | — | ppsspp | none, to be checked |
-| Saturn | planned for 9.4 | — | to be chosen | to be specified |
+| Nintendo 64 | planned for 11.1 | — | mupen64plus_next | none |
+| Dreamcast | planned for 11.2 | — | flycast | optional, to be checked |
+| PSP | planned for 11.4 | — | ppsspp | none, to be checked |
+| Saturn | planned for 11.4 | — | to be chosen | to be specified |
 
 For planned systems, the core and the files to provide may still change.
 
@@ -109,9 +109,9 @@ The keyboard works everywhere. A controller that is not recognized properly is s
 | 8.4 | CD machines. Tested: PC Engine CD, Amiga CD32, Neo Geo CD | released |
 | 8.5 | Arcade, with FinalBurn Neo and MAME 2003-Plus. Tested: Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | released |
 | 8.6 | Computers, keyboard and mouse. Fifteen machines planned (see the systems table), including Macintosh, ZX Spectrum, Apple II, MSX2 and PC-98 | in progress |
-| 9.0 | Hardware rendering (3D cores) | planned |
+| 9.0 | Ready-to-boot disk image for Raspberry Pi (Linux ARM) ([issue #40](../../issues/40)) | planned |
 | 10.0 | Web (WASM) and mobile edition, limited to 8- and 16-bit machines | under study |
-| 11.0 | Ready-to-boot disk image for Raspberry Pi (Linux ARM) ([issue #40](../../issues/40)) | under study |
+| 11.0 | Hardware rendering (3D cores) | planned |
 
 Version history: [CHANGELOG.md](CHANGELOG.md). Details and later versions: [docs/roadmap.md](docs/roadmap.md)
 (both in French).
