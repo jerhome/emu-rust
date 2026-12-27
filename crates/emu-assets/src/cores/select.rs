@@ -1565,9 +1565,198 @@ mod tests {
             "core = \"b2\"\noptions = { \"bad key\" = \"1\" }",
             "core = \"b2\"\nports = [{ port = 8, device = 1 }]",
             "core = \"b2\"\nrequired_files = [\"../x\"]",
+            "core = \"b2\"\nrequired_files = [\"/x\"]",
             "core = \"b2\"\n[[added_machines]]\ncore = \"b2\"",
+            "core = \"b2\"\ndatabase = \"x\"\npretested = \"manual\"\n\
+             [[added_machines]]\ncore = \"b2\"\ndatabase = \"x\"\npretested = \"automatic\"",
         ] {
             assert!(parse(entry).is_err(), "{entry}");
+        }
+    }
+
+    /// The entry of `cores.toml` for a machine.
+    fn builtin_machine(core: &str, database: &str) -> AddedMachine {
+        CorePreferences::builtin()
+            .added_machine(&id(core), Some(database))
+            .unwrap_or_else(|| panic!("no entry for {core} / {database}"))
+            .clone()
+    }
+
+    fn pairs(options: &BTreeMap<String, String>) -> Vec<(&str, &str)> {
+        options
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn the_machines_of_cores_toml_are_known_to_the_library() {
+        let table = include_str!("../../../emu-library/data/libretro_ids.toml");
+        let machines = CorePreferences::builtin().machines;
+        assert!(!machines.is_empty());
+        for m in &machines {
+            if let Some(database) = &m.database {
+                let line = format!("database = \"{database}\"");
+                assert!(table.lines().any(|l| l == line), "{} / {database}", m.core);
+            }
+            assert_ne!(m.keyboard.as_deref().map(str::trim), Some(""), "{}", m.core);
+        }
+    }
+
+    #[test]
+    fn the_machines_of_cores_toml_make_no_core_examined() {
+        let (before, _) = BUILTIN.split_once("[[added_machines]]").unwrap();
+        let without = CorePreferences::parse(before).unwrap();
+        assert!(without.machines.is_empty());
+        assert_eq!(CorePreferences::builtin().examined, without.examined);
+    }
+
+    #[test]
+    fn the_four_careful_machines_have_their_settings() {
+        let spectrum = builtin_machine("fuse", "Sinclair - ZX Spectrum");
+        let cursor = PortDevice {
+            port: 0,
+            device: 257,
+        };
+        assert_eq!(spectrum.ports, [cursor]);
+        assert_eq!(spectrum.input, Some(AddedInput::Joystick));
+        assert_eq!(spectrum.keyboard.as_deref(), Some("zx_spectrum"));
+        assert_eq!(spectrum.featured_options, ["fuse_machine"]);
+        assert!(spectrum.options.is_empty());
+        let plus3 = builtin_machine("fuse", "Sinclair - ZX Spectrum +3");
+        assert_eq!(pairs(&plus3.options), [("fuse_machine", "Spectrum +3")]);
+        assert_eq!((plus3.ports, plus3.pretested), (vec![cursor], None));
+
+        let atari = builtin_machine("atari800", "Atari - 8-bit Family");
+        assert_eq!(atari.input, Some(AddedInput::Joystick));
+        assert_eq!(atari.keyboard.as_deref(), Some("atari800"));
+        assert_eq!(atari.featured_options, ["atari800_system"]);
+        assert!(atari.options.is_empty(), "the model is never forced");
+
+        let thomson = builtin_machine("theodore", "Thomson - MOTO");
+        assert_eq!(pairs(&thomson.options), [("theodore_autorun", "enabled")]);
+        assert_eq!(
+            pairs(&thomson.copy_options),
+            [
+                ("theodore_floppy_write_protect", "disabled"),
+                ("theodore_tape_write_protect", "disabled")
+            ]
+        );
+        assert_eq!(thomson.keyboard.as_deref(), Some("thomson"));
+        assert_eq!(thomson.featured_options, ["theodore_rom"]);
+
+        let apple = builtin_machine("applewin", "Apple - II");
+        assert!(apple.options.is_empty());
+        assert_eq!(
+            pairs(&apple.copy_options),
+            [("applewin_floppy_write_protect", "disabled")]
+        );
+        assert_eq!(apple.keyboard.as_deref(), Some("apple2"));
+        assert_eq!(apple.featured_options, ["applewin_machine"]);
+        for m in [&thomson, &apple] {
+            assert_eq!(m.input, None, "{}: the keyboard", m.core);
+        }
+        for m in [&spectrum, &atari, &thomson, &apple] {
+            assert_eq!(m.pretested, Some(Pretested::Automatic), "{}", m.core);
+        }
+    }
+
+    #[test]
+    fn the_other_machines_have_their_settings() {
+        let port = |port, device| [PortDevice { port, device }];
+        let zx81 = builtin_machine("81", "Sinclair - ZX 81");
+        assert_eq!(zx81.ports, port(1, 259));
+        assert_eq!(pairs(&zx81.options), [("81_sound", "auto")]);
+        let pc88 = builtin_machine("quasi88", "NEC - PC-88");
+        assert_eq!(pairs(&pc88.options), [("q88_basic_mode", "N88 V1S")]);
+        assert_eq!(
+            pairs(&pc88.copy_options),
+            [("q88_save_to_disk_image", "enabled")]
+        );
+        assert_eq!(pc88.featured_options, ["q88_basic_mode"]);
+        let msx2 = builtin_machine("fmsx", "Microsoft - MSX2");
+        assert_eq!(pairs(&msx2.options), [("fmsx_mode", "MSX2")]);
+        assert_eq!(
+            pairs(&msx2.copy_options),
+            [("fmsx_flush_disk", "Immediate")]
+        );
+        assert_eq!(msx2.ports, port(0, 3));
+        let blue = builtin_machine("bluemsx", "Microsoft - MSX2");
+        assert_eq!(blue.featured_options, ["bluemsx_msxtype"]);
+        let towns = builtin_machine("geartowns", "Fujitsu - FM Towns");
+        assert!(towns.vfs && towns.session);
+        let vic = builtin_machine("vice_xvic", "Commodore - VIC-20");
+        assert_eq!(vic.keyboard.as_deref(), Some("c64"));
+        let c128 = builtin_machine("vice_x128", "Commodore - 128");
+        assert_eq!(pairs(&c128.options), [("vice_keyboard_keymap", "symbolic")]);
+        assert_eq!(c128.keyboard.as_deref(), Some("c64"));
+        let bbc = builtin_machine("b2", "Acorn - BBC Micro");
+        assert_eq!(
+            pairs(&bbc.options),
+            [
+                ("b2_autoboot", "true"),
+                ("b2_model", "Master 128 (MOS 3.20)")
+            ]
+        );
+    }
+
+    #[test]
+    fn machines_offered_without_a_game_and_their_labels() {
+        let prefs = CorePreferences::builtin();
+        assert_eq!(prefs.offered_machines(&id("b2")), ["Acorn - BBC Micro"]);
+        assert_eq!(
+            prefs.offered_machines(&id("vice_x128")),
+            ["Commodore - 128"]
+        );
+        let cores = |keep: &dyn Fn(&AddedMachine) -> bool| -> BTreeSet<String> {
+            let kept = prefs.machines.iter().filter(|m| keep(m));
+            kept.map(|m| m.core.clone()).collect()
+        };
+        let set = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>();
+        assert_eq!(cores(&|m| m.offered), set(&["b2", "vice_x128"]));
+        // The eight machines of the « Ordinateurs » menu, without the Spectrum +3.
+        let menu: BTreeSet<_> = prefs
+            .machines
+            .iter()
+            .filter(|m| m.no_game)
+            .map(|m| (m.core.as_str(), m.database.as_deref().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            menu,
+            BTreeSet::from([
+                ("applewin", "Apple - II"),
+                ("atari800", "Atari - 8-bit Family"),
+                ("b2", "Acorn - BBC Micro"),
+                ("fuse", "Sinclair - ZX Spectrum"),
+                ("quasi88", "NEC - PC-88"),
+                ("theodore", "Thomson - MOTO"),
+                ("vice_x128", "Commodore - 128"),
+                ("vice_xvic", "Commodore - VIC-20"),
+            ])
+        );
+        assert_eq!(cores(&|m| m.session), set(&["geartowns"]));
+        assert_eq!(cores(&|m| !m.required_files.is_empty()), set(&["px68k"]));
+        assert_eq!(
+            prefs.required_files(&id("px68k")),
+            ["keropi/iplrom.dat", "keropi/cgrom.dat"]
+        );
+        assert_eq!(
+            cores(&|m| m.pretested == Some(Pretested::Manual)),
+            set(&[
+                "fbneo",
+                "handy",
+                "mame2003_plus",
+                "mednafen_pce_fast",
+                "neocd",
+                "puae"
+            ])
+        );
+        let pce_cd = builtin_machine("mednafen_pce_fast", "NEC - PC Engine CD - TurboGrafx-CD");
+        assert_eq!(pce_cd.pretested, Some(Pretested::Manual));
+        // The keyboard of the ZX81 on port 2 waits for the test with the real core.
+        assert_eq!(builtin_machine("81", "Sinclair - ZX 81").pretested, None);
+        for core in ["fbneo", "mame2003_plus"] {
+            assert!(prefs.added_machine(&id(core), None).is_some(), "{core}");
         }
     }
 

@@ -381,3 +381,169 @@ europe = "panafz10.bin"
 # else tells its machine.
 [added_cores.minivmac]
 computer = true
+
+# 8.6 (design v8.6 keyboard and mouse, §3.1 and §4): one entry per (core, machine) that the user adds. Never makes a core
+# examined. Kept at the end of the file. `options` and `copy_options` (working copy only) sit below every setting of the
+# user. Every key and value was read in the source of the core on 2026-12-27: 81 23d3c04, applewin 27fb3fb, atari800
+# 6e9be66, b2 13a9eb9, bluemsx 75de53a, fmsx 5c468ef, fuse 17dc553, quasi88 f1a4c79, theodore c9233ce, vice cd72607.
+# pretested: "automatic" = tried with success in docs/essais-ordinateurs-8.6.md, "manual" = tried by the user.
+# Tapes start alone and fast by default with fuse (fuse_auto_load, fuse_fast_load) and atari800 (atari800_cassboot = auto,
+# atari800_sioaccel = enabled): nothing to set.
+
+[[added_machines]]
+core = "fuse"
+database = "Sinclair - ZX Spectrum"
+pretested = "automatic"
+featured_options = ["fuse_machine"]
+ports = [{ port = 0, device = 257 }]                        # Cursor joystick; the keyboard of the core is on port 2
+input = "joystick"
+keyboard = "zx_spectrum"
+no_game = true
+
+[[added_machines]]
+core = "fuse"
+database = "Sinclair - ZX Spectrum +3"
+options = { fuse_machine = "Spectrum +3" }
+featured_options = ["fuse_machine"]
+ports = [{ port = 0, device = 257 }]
+input = "joystick"
+keyboard = "zx_spectrum"
+
+# The model is not forced: "400/800 (OS B)", needed by Star Raiders, takes memory away from the XL games.
+[[added_machines]]
+core = "atari800"
+database = "Atari - 8-bit Family"
+pretested = "automatic"
+featured_options = ["atari800_system"]
+input = "joystick"
+keyboard = "atari800"
+no_game = true
+
+[[added_machines]]
+core = "theodore"
+database = "Thomson - MOTO"
+pretested = "automatic"
+options = { theodore_autorun = "enabled" }
+copy_options = { theodore_floppy_write_protect = "disabled", theodore_tape_write_protect = "disabled" }
+featured_options = ["theodore_rom"]
+keyboard = "thomson"
+no_game = true
+
+[[added_machines]]
+core = "applewin"
+database = "Apple - II"
+pretested = "automatic"
+copy_options = { applewin_floppy_write_protect = "disabled" }
+featured_options = ["applewin_machine"]
+keyboard = "apple2"
+no_game = true
+
+# No label until the test with the real core shows the keyboard working through port 1 (device 259: Sinclair Keyboard).
+[[added_machines]]
+core = "81"
+database = "Sinclair - ZX 81"
+options = { 81_sound = "auto" }
+ports = [{ port = 1, device = 259 }]
+
+# V1S suits the ROMs of the first model.
+[[added_machines]]
+core = "quasi88"
+database = "NEC - PC-88"
+pretested = "automatic"
+options = { q88_basic_mode = "N88 V1S" }
+copy_options = { q88_save_to_disk_image = "enabled" }
+featured_options = ["q88_basic_mode"]
+no_game = true
+
+# By default, what is written to a disk is lost when the game is closed.
+[[added_machines]]
+core = "fmsx"
+database = "Microsoft - MSX2"
+pretested = "automatic"
+options = { fmsx_mode = "MSX2" }
+copy_options = { fmsx_flush_disk = "Immediate" }
+ports = [{ port = 0, device = 3 }]                          # Keyboard
+
+[[added_machines]]
+core = "bluemsx"
+database = "Microsoft - MSX2"
+pretested = "automatic"
+featured_options = ["bluemsx_msxtype"]
+
+[[added_machines]]
+core = "np2kai"
+database = "NEC - PC-98"
+pretested = "automatic"
+
+[[added_machines]]
+core = "geartowns"
+database = "Fujitsu - FM Towns"
+pretested = "automatic"
+session = true
+vfs = true
+
+[[added_machines]]
+core = "vice_xvic"
+database = "Commodore - VIC-20"
+pretested = "automatic"
+keyboard = "c64"
+no_game = true
+
+# The .info names the Commodore 64. With the default keymap, F7 switches to the 80-column screen.
+[[added_machines]]
+core = "vice_x128"
+database = "Commodore - 128"
+offered = true
+pretested = "automatic"
+options = { vice_keyboard_keymap = "symbolic" }
+keyboard = "c64"
+no_game = true
+
+# The .info names no machine.
+[[added_machines]]
+core = "b2"
+database = "Acorn - BBC Micro"
+offered = true
+pretested = "automatic"
+options = { b2_model = "Master 128 (MOS 3.20)", b2_autoboot = "true" }
+no_game = true
+
+[[added_machines]]
+core = "same_cdi"
+database = "Philips - CD-i"
+pretested = "automatic"
+
+[[added_machines]]
+core = "px68k"
+database = "Sharp - X68000"
+pretested = "automatic"
+required_files = ["keropi/iplrom.dat", "keropi/cgrom.dat"]
+
+[[added_machines]]
+core = "handy"
+database = "Atari - Lynx"
+pretested = "manual"
+
+[[added_machines]]
+core = "mednafen_pce_fast"
+database = "NEC - PC Engine CD - TurboGrafx-CD"
+pretested = "manual"
+
+[[added_machines]]
+core = "puae"
+database = "Commodore - CD32"
+pretested = "manual"
+
+[[added_machines]]
+core = "neocd"
+database = "SNK - Neo Geo CD"
+pretested = "manual"
+
+# Arcade: no database.
+[[added_machines]]
+core = "fbneo"
+pretested = "manual"
+
+[[added_machines]]
+core = "mame2003_plus"
+pretested = "manual"

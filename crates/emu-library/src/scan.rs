@@ -796,7 +796,7 @@ fn groups_disks(cat: &'static Catalog, ext: &str, folders: &[String]) -> bool {
     if let Attribution::Folder(s) = attribute_in(cat, ext, folders)
         && s.is_custom()
     {
-        return s.kind == SystemKind::Computer;
+        return s.is_added_computer();
     }
     let systems = cat.official_for_extension(ext);
     !systems.is_empty() && systems.iter().all(|s| s.kind == SystemKind::Computer)
@@ -1697,7 +1697,7 @@ fn takers(
     let mut systems = cat.for_extension(ext);
     systems.retain(|s| {
         !s.is_custom()
-            || (folders.contains(&s.id) && !(s.kind == SystemKind::Computer && is_mac_junk(entry)))
+            || (folders.contains(&s.id) && !(s.is_added_computer() && is_mac_junk(entry)))
     });
     systems
 }
@@ -1748,12 +1748,12 @@ fn added_computer_files(cat: &'static Catalog, found: &Found, entries: &[Listed]
 /// Whether a file with the extension `ext` in `folders` is of an added computer.
 fn of_added_computer(cat: &'static Catalog, ext: &str, folders: &[String]) -> bool {
     matches!(attribute_in(cat, ext, folders),
-        Attribution::Folder(s) if s.is_custom() && s.kind == SystemKind::Computer)
+        Attribution::Folder(s) if s.is_added_computer())
 }
 
 fn in_added_computer(cat: &Catalog, folders: &[String]) -> bool {
     let mut systems = folders.iter().filter_map(|f| cat.system(f));
-    systems.any(|s| s.is_custom() && s.kind == SystemKind::Computer)
+    systems.any(SystemInfo::is_added_computer)
 }
 
 /// Whether the archive of an unchanged file still gives the game of its row. Adding a machine, or ticking its box
