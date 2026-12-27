@@ -66,7 +66,7 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 
 | Terme | Sens |
 | --- | --- |
-| Copie de travail | La copie d'un jeu, tirée d'une archive (`.zip`, `.7z`) ou d'une disquette non archivée, qu'emu-rust fait au lancement et garde d'une partie à l'autre : le core y écrit (disquettes, sauvegardes) sans jamais toucher au fichier d'origine. |
+| Copie de travail | La copie d'un jeu, tirée d'une archive (`.zip`, `.7z`) ou d'une disquette non archivée, qu'emu-rust fait au lancement et garde d'une partie à l'autre : le core y écrit (disquettes, sauvegardes) sans jamais toucher au fichier d'origine. Les cartouches d'une machine ajoutée en ont une aussi (8.6) : elle est retirée à la fin de la partie si le jeu n'y a rien écrit. |
 | Copie DOS d'un `.7z` | Le `.zip` complet qu'emu-rust fabrique à partir d'un jeu DOS en `.7z`, quand le core ne lit pas ce format. Il peut être supprimé sans perte : la progression est enregistrée à part. |
 | Cache d'extraction | La place disque réservée aux copies de travail, aux copies DOS tirées d'un `.7z` et aux CD extraits (2 Go par défaut, réglable). Quand il faut de la place, les moins récemment utilisés sont retirés : les CD extraits et les copies DOS toujours, les disquettes seulement si elles viennent d'un `.7z` et si le jeu n'y a rien écrit. |
 | Préparation | L'extraction ou la conversion d'un `.7z` avant de démarrer l'émulateur, avec une barre de progression et « Annuler ». |

@@ -263,6 +263,7 @@ fn a_reset_waits_for_the_other_window_and_says_so() {
                 adopt_marker: Some(marker.clone()),
             }),
             originals: Vec::new(),
+            told: Vec::new(),
         };
         // This session plays the role of another window.
         let why = reset
@@ -1072,6 +1073,7 @@ fn a_state_of_before_starting_over_is_refused_without_a_question() {
             work_dir: app.emulator().work_dir(),
             core_files: None,
             originals: Vec::new(),
+            told: Vec::new(),
         };
         drop(app);
         assert_eq!(reset.reset_and_report("Game", Message::clone), None);

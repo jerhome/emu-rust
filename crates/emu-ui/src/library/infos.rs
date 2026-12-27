@@ -9,9 +9,7 @@ use egui::{Key, Label, Response, ScrollArea, Ui, vec2};
 use emu_assets::cores::CoreId;
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{ArcadeStatus, DiscRegion, Game, GameId, Identification, SystemInfo, SystemKind};
-use emu_runtime::{
-    ContentSpec, MediaSet, RuntimeError, SaveNamePreview, identity_request_for, preview_save_name,
-};
+use emu_runtime::{RuntimeError, SaveNamePreview, identity_request_for, preview_save_name};
 
 use super::arcade_samples::{SamplesError, add_samples, samples_path};
 use super::arcade_ui::ArcadeReport;
@@ -19,16 +17,16 @@ use super::cd32x::{Cd32xMark, cd32x_mark};
 use super::custom_systems::Picker;
 use super::home::take_arrow;
 use super::{Dialog, Focus, LibraryUi, arcade_text, home_text, notify, text, transfer_text};
-use crate::app::originals_there;
+use crate::app::{last_copies, originals_there};
 use crate::content::is_m3u;
 use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
 use crate::lang::{self, Lang, Message, Tr, tr};
-use crate::launch_prepare::naming_spec;
-use crate::ui::CopyKind;
+use crate::launch_prepare::{named_by_playlist, naming_spec};
 use crate::ui::text::{
     ORIGINAL_MISSING, format_size, format_time, preparation_error, reset_confirm,
     sanitize_core_line,
 };
+use crate::ui::{CopyKind, warn_last_copies};
 use crate::{GameContent, cores_ui};
 
 /// Taller, the list scrolls.
@@ -153,15 +151,23 @@ struct KeptCopy {
     kind: CopyKind,
     /// The files of the game.
     originals: Vec<PathBuf>,
+    /// Named by the question ([`last_copies`]).
+    told: Vec<String>,
 }
 
 impl KeptCopy {
-    /// Whether every file the copy was made from is still there. Only its folder knows the disks added in the game;
-    /// when it does not tell, the copy may be the last one.
-    fn has_originals(&self) -> bool {
-        originals_there(&self.originals)
-            && emu_runtime::work_folder_sources(&self.dir)
-                .is_some_and(|sources| originals_there(&sources))
+    /// The copies of unknown origin, for the question to name them. `None`: a file it was made from is gone, or its
+    /// folder, the only one to know the disks added in the game, does not tell.
+    fn last_copies(&self) -> Option<Vec<String>> {
+        emu_runtime::work_folder_sources(&self.dir)
+            .filter(|folder| originals_there(&self.originals) && originals_there(&folder.game))
+            .and_then(last_copies)
+    }
+
+    /// Whether the question told everything that may be lost.
+    fn may_be_deleted(&self) -> bool {
+        self.last_copies()
+            .is_some_and(|names| names.iter().all(|n| self.told.contains(n)))
     }
 
     fn label(&self, l: Lang) -> String {
@@ -176,22 +182,6 @@ impl KeptCopy {
             "Delete the {core} working copy ({size})…"
         )
     }
-}
-
-/// Newest write among the files of a folder of copies, its manifest left out: a launch rewrites it.
-fn last_write(folder: &Path) -> Option<SystemTime> {
-    let entries = std::fs::read_dir(folder).ok()?;
-    entries
-        .flatten()
-        .filter(|e| e.file_name() != ".emu-rust-disks")
-        .filter_map(|e| {
-            if e.file_type().ok()?.is_dir() {
-                last_write(&e.path())
-            } else {
-                e.metadata().ok()?.modified().ok()
-            }
-        })
-        .max()
 }
 
 fn not_deleted(error: &RuntimeError) -> Message {
@@ -469,11 +459,12 @@ impl LibraryUi {
                     core: sanitize_core_line(&name),
                     folder: named.map(|n| sanitize_core_line(&n.to_string_lossy())),
                     saves_core_dir: saves_core_dir.clone(),
-                    written: last_write(&folder.dir),
+                    written: folder.written,
                     dir: folder.dir,
                     bytes: folder.bytes,
                     kind,
                     originals: sources.clone(),
+                    told: Vec::new(),
                 }
             }));
         }
@@ -490,17 +481,8 @@ impl LibraryUi {
             let computer = system.kind == SystemKind::Computer;
             crate::computer::dos::game_content(game, computer, None)
         };
-        let mut spec = naming_spec(core, Some(system), info.as_ref(), &content, &prefs);
-        // As at the launch: the disks of a playlist of the player have its name.
-        if let ContentSpec::Media { set, .. } = &mut spec
-            && is_m3u(&game.path)
-            && set.playlist.is_none()
-        {
-            *set = MediaSet {
-                images: vec![game.path.clone()],
-                ..set.clone()
-            };
-        }
+        let spec = naming_spec(core, Some(system), info.as_ref(), &content, &prefs);
+        let spec = named_by_playlist(&spec, &game.path).unwrap_or(spec);
         let saves = self.dirs.saves.join(core.as_str());
         let states = self.dirs.states.join(core.as_str());
         match preview_save_name(&identity_request_for(&spec, &saves, &states)) {
@@ -620,19 +602,16 @@ impl LibraryUi {
 
     fn answer(&mut self, infos: &mut Infos, asked: Asked, ctx: &egui::Context) {
         infos.step = match asked {
-            Asked::AskDelete(copy) if copy.has_originals() => {
-                infos.note = None;
-                Some(Step::AskDelete(copy))
-            }
-            Asked::AskDelete(_) => {
-                infos.note = Some(ORIGINAL_MISSING.into());
-                None
+            Asked::AskDelete(copy) => {
+                let told = copy.last_copies();
+                infos.note = told.is_none().then(|| ORIGINAL_MISSING.into());
+                told.map(|told| Step::AskDelete(KeptCopy { told, ..copy }))
             }
             // Off the window thread: it waits for another window that holds the copy, and it may be large.
             Asked::Delete(copy) if !self.capture => {
                 let job = Job::spawn("delete-copy", notify(ctx), move |_, _| {
                     // Asked again here, the last moment before the deletion.
-                    copy.has_originals()
+                    copy.may_be_deleted()
                         .then(|| emu_runtime::delete_work_folder(&copy.saves_core_dir, &copy.dir))
                 });
                 Some(Step::Deleting(job))
@@ -805,6 +784,7 @@ fn draw_step(ui: &mut Ui, step: &mut Step, name: &str, focus: bool, escape: bool
         Step::AskDelete(copy) => {
             ui.label(copy.label(l).trim_end_matches('…'));
             ui.add(Label::new(reset_confirm(copy.kind).get(l)).wrap());
+            warn_last_copies(ui, &copy.told);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let cancel = ui.button(text::LAUNCH_CANCEL.get(l));

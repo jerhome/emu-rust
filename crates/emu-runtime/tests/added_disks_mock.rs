@@ -211,6 +211,12 @@ fn forget_and_adopt(lib: &Path) {
     assert_eq!(slots.len(), 2);
     assert_eq!(slots[1].path.as_deref(), Some(copy_b.as_path()));
     assert!(copy_a.is_file(), "copy kept");
+    // Taken back in the same session: its source is still known.
+    assert_eq!(disks.adopt_orphan("A.st").unwrap(), 2);
+    let back = disks.added().pop().unwrap();
+    assert_eq!((&back.copy, back.source.as_ref()), (&copy_a, Some(&a)));
+    assert!(back.source_present);
+    disks.forget_added(&copy_a, false).unwrap();
     drop(emu);
 
     // Not restored any more; the kept copy is an orphan that can be taken back.

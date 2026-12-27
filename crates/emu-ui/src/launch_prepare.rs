@@ -274,8 +274,33 @@ pub(crate) fn naming_spec(
     }
 }
 
+/// The disks of a playlist of the player have its name and its saves. `None`: `game` is not one, or `spec` already
+/// names it.
+pub(crate) fn named_by_playlist(spec: &ContentSpec, game: &Path) -> Option<ContentSpec> {
+    match spec {
+        ContentSpec::Media { set, rules } if is_m3u(game) && set.playlist.is_none() => {
+            Some(ContentSpec::Media {
+                set: MediaSet {
+                    images: vec![game.to_owned()],
+                    ..set.clone()
+                },
+                rules: rules.clone(),
+            })
+        }
+        _ => None,
+    }
+}
+
+struct SettledPlan {
+    spec: ContentSpec,
+    /// The core gets a copy of its own of the content: the file of the player is out of its reach.
+    private_content: bool,
+    /// The disk to start could not be asked: the first one is.
+    first_disk_only: bool,
+}
+
 /// [`content_plan`] where nothing can be asked any more: the first disk is then started.
-fn settled_plan(input: &ContentInput<'_>) -> Result<(ContentSpec, bool, bool), UiError> {
+fn settled_plan(input: &ContentInput<'_>) -> Result<SettledPlan, UiError> {
     let any = FirstDisk {
         index: 0,
         name: None,
@@ -288,12 +313,20 @@ fn settled_plan(input: &ContentInput<'_>) -> Result<(ContentSpec, bool, bool), U
         LaunchPlan::Ready {
             spec,
             private_content,
-        } => Ok((*spec, private_content, false)),
+        } => Ok(SettledPlan {
+            spec: *spec,
+            private_content,
+            first_disk_only: false,
+        }),
         LaunchPlan::AskDisk(_) => match content_plan(&first)? {
             LaunchPlan::Ready {
                 spec,
                 private_content,
-            } => Ok((*spec, private_content, true)),
+            } => Ok(SettledPlan {
+                spec: *spec,
+                private_content,
+                first_disk_only: true,
+            }),
             LaunchPlan::AskDisk(_) => Err(UiError::Runtime(RuntimeError::NoDiskControl)),
         },
     }
@@ -318,8 +351,12 @@ pub(crate) fn resolve_launch(input: &ContentInput<'_>) -> Result<ResolvedLaunch,
     let core_id = core_id_from_path(input.core);
     let prefs = crate::cores_ui::preferences(&input.config.cores);
     let typed_id = CoreId::new(&core_id);
-    let (spec, mut private_content, first_only) = settled_plan(input)?;
-    let mut warning = if first_only {
+    let SettledPlan {
+        spec,
+        mut private_content,
+        first_disk_only,
+    } = settled_plan(input)?;
+    let mut warning = if first_disk_only {
         Some(text::FIRST_DISK_STARTED.into())
     } else {
         reads_in_place(input, &spec, private_content).then(|| text::ENGINE_IN_PLACE.into())
@@ -329,21 +366,8 @@ pub(crate) fn resolve_launch(input: &ContentInput<'_>) -> Result<ResolvedLaunch,
         ContentSpec::Media { rules, .. } if rules.policy == MediaPolicy::WorkingCopy
     );
     let save_scope = crate::content::save_scope(&prefs, &core_id);
-    // The disks of a playlist of the player have its name and its saves.
-    let discs = match (&spec, input.content.first()) {
-        (ContentSpec::Media { set, rules }, Some(game))
-            if input.spec.is_none() && is_m3u(game) && set.playlist.is_none() =>
-        {
-            Some(ContentSpec::Media {
-                set: MediaSet {
-                    images: vec![game.to_owned()],
-                    ..set.clone()
-                },
-                rules: rules.clone(),
-            })
-        }
-        _ => None,
-    };
+    let game = input.content.first().filter(|_| input.spec.is_none());
+    let discs = game.and_then(|game| named_by_playlist(&spec, game));
     let (naming, discs) = match discs {
         Some(naming) => (naming, Some(spec)),
         None => (spec, None),
@@ -464,7 +488,7 @@ pub(crate) fn needs_plan(
     if !may_need_preparation(input.content) {
         return Ok(false);
     }
-    let (spec, ..) = settled_plan(input)?;
+    let spec = settled_plan(input)?.spec;
     // A DOS archive is converted whatever the extensions of its core.
     Ok(
         (!extensions.is_empty() || matches!(spec, ContentSpec::ZipCopy { .. }))

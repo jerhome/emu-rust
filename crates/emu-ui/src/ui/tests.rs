@@ -268,6 +268,7 @@ pub(crate) struct Fixture {
     pad_dualshock: Option<bool>,
     pad_names: Vec<(JoypadButton, String)>,
     kept_copy: Option<CopyKind>,
+    last_copies: Vec<String>,
 }
 
 impl Fixture {
@@ -300,6 +301,7 @@ impl Fixture {
             pad_dualshock: None,
             pad_names: Vec::new(),
             kept_copy: None,
+            last_copies: Vec::new(),
         }
     }
 
@@ -383,6 +385,7 @@ impl Fixture {
             pad_dualshock: self.pad_dualshock,
             pad_names: &self.pad_names,
             kept_copy: self.kept_copy,
+            last_copies: &self.last_copies,
         }
     }
 
@@ -1042,6 +1045,52 @@ fn the_menu_resets_a_copy_without_a_disk_menu() {
     let mut o = opened(Screen::Menu, &f);
     let back_to_original = "Repartir du fichier d'origine…";
     assert!(f.painted(&mut o).iter().any(|p| p.text == back_to_original));
+}
+
+/// A copy taken back whose original is not known: every question before a reset names it, « Non » first.
+#[test]
+fn a_reset_names_the_copies_that_may_be_the_only_ones() {
+    let one = "« Extra.st » a été remise dans la liste et son fichier d'origine n'est pas connu : cette copie est \
+               peut-être la seule. Elle sera perdue.";
+    let two = "« Extra.st » et « B.st » ont été remises dans la liste et leurs fichiers d'origine ne sont pas connus : \
+               ces copies sont peut-être les seules. Elles seront perdues.";
+    let english = text::last_copies_lost(crate::lang::Lang::En, &["Extra.st".into()]);
+    assert!(english.starts_with("“Extra.st” was put back in the list"));
+    type Ask = fn(&mut Overlay);
+    let asked: [(Screen, bool, Ask); 3] = [
+        (Screen::Menu, false, |o| o.confirm_reset = true),
+        (Screen::Menu, true, |o| o.confirm_dos_reset = true),
+        (Screen::Disks, false, |o| o.confirm_reset = true),
+    ];
+    for (screen, dos, ask) in asked {
+        let mut f = computer_fixture();
+        f.hosted = true;
+        f.dos = dos;
+        f.kept_copy = (!dos).then_some(CopyKind::Computer);
+        let told = |f: &Fixture, what: &str| {
+            let mut o = opened(screen, f);
+            ask(&mut o);
+            f.painted(&mut o).iter().any(|p| p.text.contains(what))
+        };
+        assert!(!told(&f, "peut-être"), "{screen:?} {dos}: nothing to say");
+        f.last_copies = vec!["Extra\u{202E}.st".into()];
+        assert!(told(&f, "Extra\u{FFFD}.st"), "{screen:?} {dos}: cleaned");
+        f.last_copies = vec!["Extra.st".into()];
+        assert!(told(&f, one), "{screen:?} {dos}");
+        f.last_copies = vec!["Extra.st".into(), "B.st".into()];
+        assert!(told(&f, two), "{screen:?} {dos}");
+        for (keys, wanted) in [
+            (vec![Key::Enter], Vec::new()),
+            (vec![Key::Tab, Key::Enter], vec![UiAction::ResetDisks]),
+        ] {
+            let mut o = opened(screen, &f);
+            ask(&mut o);
+            o.focus_first = true;
+            f.pass(&mut o, 0, &[]);
+            f.pass(&mut o, 0, &[]);
+            assert_eq!(f.keys(&mut o, 0, &keys), wanted, "{screen:?} {dos}");
+        }
+    }
 }
 
 #[test]

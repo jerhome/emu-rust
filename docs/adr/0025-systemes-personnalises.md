@@ -618,10 +618,14 @@ officiels sous la règle « Builtin » ; les deux cas « à vérifier » de l'AD
 traités là (écart justifié à la remarque m12). L'ADR 0005 §3 est amendée (lot PD1, 2026-11-27) : « … n'est pas
 proposé par défaut **sans acceptation explicite de l'utilisateur, demandée une fois par core** ».
 
-### 8. Rendu matériel : refus « prévu en 9.0 », préparé pour la 9.0
+### 8. Rendu matériel : refus « prévu en 11.0 », préparé pour la 11.0
+
+> **Renumérotation du 2026-12-27** (décision de l'utilisateur) : le rendu matériel devient la **11.0** ; la 9.0 est
+> l'image Raspberry Pi (#40). Les §8 et §9 sont corrigés en place ; ailleurs dans cet ADR, pour le rendu matériel, lire
+> 11.0 pour 9.0.
 
 - **Avant installation** : `CoreInfo::render` structure `hw_render` et `required_hw_api` (liste d'API, version
-  minimale). `hw_render = true` ⇒ grisé « Rendu matériel : prévu en 9.0 », **même sans `required_hw_api`**
+  minimale). `hw_render = true` ⇒ grisé « Rendu matériel : prévu en 11.0 », **même sans `required_hw_api`**
   (7 cores) ; `hw_render` absent ⇒ inconnu, ajoutable (le lancement fait foi). Le filtre est **une fonction**
   (`addability`), jamais une liste de noms. Textes venus du réseau (`systemname`, API inconnue) bornés (128, 64)
   et nettoyés avant affichage.
@@ -629,8 +633,8 @@ proposé par défaut **sans acceptation explicite de l'utilisateur, demandée un
   refuse toujours ; `Core::hw_render_request()` l'expose. `emu-runtime` rend `RuntimeError::HardwareRenderRequired`
   si le chargement échoue après une demande, si le core envoie la sentinelle `RETRO_HW_FRAME_BUFFER_VALID`, ou si,
   après une demande, 60 images de suite arrivent sans tampon logiciel. Message : « Ce core a besoin du rendu
-  matériel : prévu en 9.0 ». Un core qui se rabat sur le logiciel continue.
-- **Un seul point de refus** : cette variante d'erreur et une variante de `LaunchCheck`, que la 9.0 changera en
+  matériel : prévu en 11.0 ». Un core qui se rabat sur le logiciel continue.
+- **Un seul point de refus** : cette variante d'erreur et une variante de `LaunchCheck`, que la 11.0 changera en
   « accepté si l'API est disponible ». `format > 1` ou `render` inconnu : définition refusée proprement.
 - Limite acceptée : un core qui sur-déclare (swanstation) est refusé bien qu'une option le ferait tourner.
 
@@ -645,7 +649,7 @@ proposé par défaut **sans acceptation explicite de l'utilisateur, demandée un
   `bin` ; archive = `zip`, `7z` ; liste = `m3u`, `m3u8`. **`bin` est gardé** quand le core n'accepte aucune autre
   extension de disque (cartouche Atari 2600 de stella) ; retiré sinon.
 - **Ajoutable en 8.0** (`CoreInfo::addability`) : au moins une extension restante. Sinon grisé : rendu matériel ⇒
-  « prévu en 9.0 » ; disque seulement ⇒ « prévu en 8.4 » ; arcade (palier `arcade` de la table, ou seule extension
+  « prévu en 11.0 » ; disque seulement ⇒ « prévu en 8.4 » ; arcade (palier `arcade` de la table, ou seule extension
   `zip`) ⇒ « prévu en 8.5 » ; aucune extension ⇒ non proposé. Ordinateur (`needs_kbd_mouse_focus` ou palier
   `computer`) : ajoutable avec « clavier complet et souris : prévus en 8.6 » (réponse Q2).
 - **Ajout en un clic** (Q4, Q5) : une case par nom `database` du core, la première cochée ; une machine de palier

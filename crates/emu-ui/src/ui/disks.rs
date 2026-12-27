@@ -9,6 +9,7 @@ use crate::lang;
 
 use super::{
     CleanDialog, CopyKind, DisksView, Overlay, UiAction, UiData, nav, screen_window, text,
+    warn_last_copies,
 };
 
 const WARN: Color32 = crate::theme::WARN;
@@ -40,6 +41,7 @@ pub(super) fn show(
         if overlay.confirm_reset {
             let kind = data.kept_copy.unwrap_or(CopyKind::Official);
             ui.colored_label(WARN, text::reset_confirm(kind).get(l));
+            warn_last_copies(ui, data.last_copies);
             if row(ui, text::NO.get(l).to_owned(), &mut overlay.focus_first) {
                 overlay.confirm_reset = false;
             }

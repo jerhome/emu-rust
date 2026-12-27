@@ -3,7 +3,10 @@
 use egui::{Button, Context, RichText};
 
 use super::footer::{self, FooterAction};
-use super::{CopyKind, OsdLevel, Overlay, UiAction, UiData, nav, screen_window, stepper, text};
+use super::{
+    CopyKind, OsdLevel, Overlay, UiAction, UiData, nav, screen_window, stepper, text,
+    warn_last_copies,
+};
 use crate::Screen;
 use crate::computer::eightbit::TapeAction;
 use crate::hotkeys::step_slot;
@@ -50,6 +53,7 @@ pub(super) fn show(
         if overlay.confirm_dos_reset {
             ui.label(RichText::new(text::DOS_RESET_TITLE.get(l)).strong());
             ui.colored_label(crate::theme::WARN, text::DOS_RESET_CONFIRM.get(l));
+            warn_last_copies(ui, data.last_copies);
             if button(ui, text::NO.get(l), true, &mut overlay.focus_first) {
                 overlay.confirm_dos_reset = false;
                 overlay.focus_first = true;
@@ -68,6 +72,7 @@ pub(super) fn show(
             let title = text::reset_entry(kind).get(l).trim_end_matches('…');
             ui.label(RichText::new(title).strong());
             ui.colored_label(crate::theme::WARN, text::reset_confirm(kind).get(l));
+            warn_last_copies(ui, data.last_copies);
             // The question about an official machine says it already.
             if kind != CopyKind::Official {
                 ui.label(text::GAME_RESTARTS.get(l));

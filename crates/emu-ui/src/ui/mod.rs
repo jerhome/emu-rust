@@ -418,6 +418,8 @@ pub struct UiData<'a> {
     pub pad_names: &'a [(emu_runtime::JoypadButton, String)],
     /// `None`: nothing to reset in this session.
     pub kept_copy: Option<CopyKind>,
+    /// Copies that a reset deletes although their original is not known: its question names them.
+    pub last_copies: &'a [String],
 }
 
 /// Overlay state that lives across frames.
@@ -685,6 +687,14 @@ fn screen_window(ctx: &Context, title: &str, add: impl FnOnce(&mut Ui, f32)) {
         .min_width(width)
         .max_width(width)
         .show(ctx, |ui| add(ui, max_height));
+}
+
+/// Under the question that deletes these copies.
+pub(crate) fn warn_last_copies(ui: &mut Ui, names: &[String]) {
+    if !names.is_empty() {
+        let told = text::last_copies_lost(crate::lang::of(ui.ctx()), names);
+        ui.add(egui::Label::new(egui::RichText::new(told).color(crate::theme::WARN)).wrap());
+    }
 }
 
 /// Keyboard plumbing shared by all focusable rows: initial focus and keeping the focused row visible.

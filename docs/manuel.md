@@ -85,7 +85,7 @@ rien n'est garanti pour eux.
 - **Ajouter** : sur l'écran **Cores**, après **Vérifier les mises à jour**, cliquez
   **Ajouter un système non testé…**. La liste montre les émulateurs non expérimentaux (**Tout afficher** ajoute les
   moteurs de jeu et les cores expérimentaux) et se filtre par machine. Les cores grisés disent pourquoi : rendu
-  matériel (prévu en 9.0), formats de CD non pris en charge. Une machine déjà prise en charge par emu-rust n'est
+  matériel (prévu en 11.0), formats de CD non pris en charge. Une machine déjà prise en charge par emu-rust n'est
   proposée nulle part, ni dans la liste, ni dans la fiche, ni par la recherche. Les machines à CD sont décrites dans
   « Machines à CD », les jeux d'arcade dans « Arcade ».
 - **La fiche** d'un core liste ses machines (une case chacune), sa licence, les fichiers système qu'il annonce
@@ -131,7 +131,7 @@ rien n'est garanti pour eux.
   l'écran des touches les affiche à côté de A, B, X, Y une fois le core essayé ou joué une fois.
 - **Systèmes en erreur** : une définition illisible est listée avec la raison et ses jeux restent intacts. Au-delà de
   256 définitions, les suivantes sont ignorées : une seule ligne le dit, la liste est repliée.
-- **Limite** : un core qui demande le rendu matériel est refusé (« prévu en 9.0 »), même s'il ne l'exigeait qu'en
+- **Limite** : un core qui demande le rendu matériel est refusé (« prévu en 11.0 »), même s'il ne l'exigeait qu'en
   option et que le jeu s'est mal chargé pour une autre raison.
 
 <!-- section: custom-cd -->
@@ -228,10 +228,16 @@ Dans les deux cas, emu-rust demande confirmation. Ce que le jeu a écrit est per
 touché, et les autres sauvegardes du jeu sont gardées. Pour un ordinateur, les états sauvegardés avec cette copie ne se
 chargent plus. Si votre fichier d'origine est introuvable, rien n'est supprimé.
 
+Sur un partage réseau qui ne gère pas les verrous, **Supprimer la copie de travail de …** est refusé : emu-rust ne peut
+pas vérifier que le jeu est fermé. **Réinitialiser les disquettes…** reste possible en jeu.
+
+Si la copie contient une disquette remise dans la liste par **Reprendre** et dont l'original n'est pas connu, emu-rust
+demande une confirmation de plus avant de la supprimer, en jeu comme dans la fenêtre **Infos**.
+
 **Limites connues.**
 
 - Les CD d'un ordinateur ajouté ne sont pas pris en charge.
-- Une image de plus de 2 Gio est refusée (512 Mio dans une archive).
+- Les images copiées d'un jeu ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans une archive).
 - Une cartouche ajoutée de plus de 2 Gio est refusée.
 - Dans une archive sans image de disquette ni de disque dur, seul le premier jeu est pris.
 - Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.

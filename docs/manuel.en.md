@@ -84,7 +84,7 @@ for them.
 
 - **Add**: on the **Cores** screen, after **Check for updates**, click **Add a custom system…**. The list shows the
   emulators that are not experimental (**Show all** adds the game engines and the experimental cores) and can be
-  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), CD formats not supported.
+  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 11.0), CD formats not supported.
   A machine that emu-rust already supports is offered nowhere: not in the list, not in the sheet, not by the search. CD
   machines are described in "CD machines", arcade games in "Arcade".
 - **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
@@ -129,7 +129,7 @@ for them.
   bindings screen shows them next to A, B, X, Y once the core has been tried or played once.
 - **Systems with errors**: an unreadable definition is listed with the reason, and its games stay intact. Beyond 256
   definitions, the next ones are ignored: a single line says so, and the list is collapsed.
-- **Limit**: a core that asks for hardware rendering is refused ("planned for 9.0"), even if it was only an option for
+- **Limit**: a core that asks for hardware rendering is refused ("planned for 11.0"), even if it was only an option for
   that core and the game failed to load for another reason.
 
 <!-- section: custom-cd -->
@@ -221,10 +221,16 @@ In both cases, emu-rust asks for confirmation. What the game wrote is lost. Your
 other saves of the game are kept. For a computer, the save states made with this copy no longer load. If your original
 file cannot be found, nothing is deleted.
 
+On a network share that does not support file locks, **Delete the … working copy** is refused: emu-rust cannot check
+that the game is closed. **Reset disks…** is still possible during the game.
+
+If the copy holds a disk put back in the list with **Put back in the list** and whose original is not known, emu-rust
+asks for one more confirmation before deleting it, during the game as well as in the **Info** window.
+
 **Known limits.**
 
 - The CDs of an added computer are not supported.
-- An image larger than 2 GiB is refused (512 MiB in an archive).
+- The images copied from one game cannot exceed 2 GiB in total (512 MiB per image in an archive).
 - An added cartridge larger than 2 GiB is refused.
 - In an archive with no floppy or hard disk image, only the first game is used.
 - An archive with a hard disk and floppy disks is taken for a game on several floppy disks.

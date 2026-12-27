@@ -84,10 +84,10 @@ pub use crate::input::{
     NullInput, PULSE_FRAMES, PadState, ScriptedInput,
 };
 pub use crate::media::{
-    AddedRules, CARTRIDGE_EXTENSIONS, ContentSpec, DiskSlot, Disks, M3uLaunch, MAX_COPY_BYTES,
-    MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, MediaSet, MultiDisc, NO_GAME_NAME, PreparedMedia,
-    WorkDirNotice, WorkFolder, archived_disk_names, delete_work_folder, prepare_media,
-    reset_core_game_files, reset_work_dir, work_folder_sources, work_folders,
+    AddedRules, CARTRIDGE_EXTENSIONS, ContentSpec, DiskSlot, Disks, FolderSources, M3uLaunch,
+    MAX_COPY_BYTES, MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, MediaSet, MultiDisc, NO_GAME_NAME,
+    PreparedMedia, WorkDirNotice, WorkFolder, archived_disk_names, delete_work_folder,
+    prepare_media, reset_core_game_files, reset_work_dir, work_folder_sources, work_folders,
 };
 pub use crate::pacing::{
     AudioLevel, DEFAULT_FAST_FORWARD_RATIO, MAX_BURST, PaceDecision, Pacer, Speed, SyncMode,

@@ -697,3 +697,11 @@ refus noté plus haut valait sans ces fichiers. Fichier fautif non isolé (BIOS 
   perdue à la fermeture (« File not found » au lancement suivant). Avec `Immediate`, le `.dsk` est modifié et
   le fichier est relu au lancement suivant. **À poser d'avance** pour que l'utilisateur garde ses sauvegardes.
 - Non refait : disquette sous blueMSX.
+
+## Retour en 8.5.0 (22:12, OVH)
+
+- Code du tag `v8.5.0` ; définition et export écrits par la 8.6 (`7abd8a1`), dossiers temporaires, écrans sans fenêtre.
+- Format 4 posé dans le dossier de la 8.5 : « Systèmes en erreur », `zzcomp.toml : format 4 is newer than this version`.
+- L'autre machine ajoutée est chargée ; dossier des définitions identique à l'octet près après deux ouvertures.
+- Import de l'export (enveloppe 2) : « Ce fichier vient d'une version plus récente d'emu-rust. Mettez emu-rust à
+  jour, puis réessayez. » ; rien d'écrit dans le dossier de données.

@@ -489,6 +489,164 @@ fn the_infos_protect_the_copy_of_a_lost_added_disk() {
     assert!(!folder.exists());
 }
 
+const DRIVE: &str = "supported_extensions = \"dsk\"\ndisk_control = \"true\"";
+const TAKEN_BACK: &str = "« Extra.dsk » a été remise dans la liste et son fichier d'origine n'est pas connu : cette copie est \
+                          peut-être la seule. Elle sera perdue.";
+
+/// `Game`, whose folder also has the copy of `Extra.dsk`, removed from the list in an earlier session. The folder.
+fn with_a_removed_disk(t: &mut Table) -> PathBuf {
+    t.put("Game.dsk", b"disk");
+    t.scan();
+    let added = t.dirs.root.join("Extra.dsk");
+    std::fs::write(&added, b"extra").unwrap();
+    let folder = t.dirs.saves.join(CORE).join("Game.disks");
+    let mut app = t.session();
+    app.add_disk_from_menu(added.clone());
+    app.forget_disk(&folder.join("Extra.dsk"), false);
+    drop(app);
+    std::fs::remove_file(&added).unwrap();
+    folder
+}
+
+fn refused(restart: &crate::app::Restart) {
+    let why = restart
+        .reset_and_report("Game", Clone::clone)
+        .expect("refused");
+    let why = why.shown(Lang::Fr);
+    assert!(why.contains(GONE), "{why}");
+}
+
+#[test]
+fn a_disk_taken_back_is_reset_only_once_it_was_named() {
+    let test = "a_disk_taken_back_is_reset_only_once_it_was_named";
+    if !in_child(test, "dsk", &[("MOCK_DISK", "ext")]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, DRIVE);
+    let folder = with_a_removed_disk(&mut t);
+    let mut app = t.session();
+    assert!(app.can_reset_disks());
+    let early = app.reset_restart().unwrap();
+    // Not by the menu: the question that the player reads does not name it.
+    let mut disks = app.emulator().disks().unwrap();
+    disks.adopt_orphan("Extra.dsk").unwrap();
+    assert!(app.reset_restart().is_err());
+    assert!(app.can_reset_disks());
+    assert_eq!(app.last_copies, ["Extra.dsk"]);
+    let told = app.reset_restart().unwrap();
+    drop(app);
+    let before = contents(&folder);
+    refused(&early);
+    assert_eq!(contents(&folder), before);
+    assert_eq!(told.reset_and_report("Game", Clone::clone), None);
+    assert!(!folder.exists());
+}
+
+#[test]
+fn a_disk_taken_back_from_the_menu_is_named_at_once() {
+    let test = "a_disk_taken_back_from_the_menu_is_named_at_once";
+    if !in_child(test, "dsk", &[("MOCK_DISK", "ext")]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, DRIVE);
+    with_a_removed_disk(&mut t);
+    let mut app = t.session();
+    app.adopt_orphan("Extra.dsk");
+    assert_eq!(app.last_copies, ["Extra.dsk"]);
+}
+
+#[test]
+fn an_unreadable_folder_is_not_reset() {
+    let test = "an_unreadable_folder_is_not_reset";
+    if !in_child(test, "dsk", &[]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, INFO);
+    t.put("Game.dsk", b"disk");
+    t.scan();
+    let folder = t.dirs.saves.join(CORE).join("Game.disks");
+    let app = t.session();
+    let early = app.reset_restart().unwrap();
+    std::fs::write(folder.join(".emu-rust-disks"), b"garbage").unwrap();
+    assert!(app.reset_restart().is_err());
+    drop(app);
+    let before = contents(&folder);
+    refused(&early);
+    assert_eq!(contents(&folder), before);
+}
+
+/// The disks were added under another core file, or before an update of the core.
+#[test]
+fn without_a_disk_interface_an_added_disk_is_still_protected() {
+    let test = "without_a_disk_interface_an_added_disk_is_still_protected";
+    if !in_child(test, "dsk", &[]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, INFO);
+    t.put("Game.dsk", b"disk");
+    t.scan();
+    drop(t.session());
+    let folder = t.dirs.saves.join(CORE).join("Game.disks");
+    let added = t.dirs.root.join("Extra.dsk");
+    let mut lines = std::fs::read_to_string(folder.join(".emu-rust-disks")).unwrap();
+    lines += &format!("added\tExtra.dsk\t\t5\t-\t00000000\t{}\n", added.display());
+    std::fs::write(folder.join(".emu-rust-disks"), lines).unwrap();
+    std::fs::write(folder.join("Extra.dsk"), b"extra").unwrap();
+    let mut app = t.session();
+    assert!(app.emulator().disks().is_none(), "the core has no drive");
+    assert!(app.can_reset_disks());
+    assert!(app.reset_restart().is_err());
+    // Its file is back, then gone after the confirmation.
+    std::fs::write(&added, b"extra").unwrap();
+    let restart = app.reset_restart().unwrap();
+    drop(app);
+    std::fs::remove_file(&added).unwrap();
+    let before = contents(&folder);
+    refused(&restart);
+    assert_eq!(contents(&folder), before);
+    std::fs::write(&added, b"extra").unwrap();
+    assert_eq!(restart.reset_and_report("Game", Clone::clone), None);
+    assert!(!folder.exists());
+}
+
+#[test]
+fn the_infos_name_a_disk_taken_back_before_deleting_it() {
+    let test = "the_infos_name_a_disk_taken_back_before_deleting_it";
+    if !in_child(test, "dsk", &[("MOCK_DISK", "ext")]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, DRIVE);
+    let folder = with_a_removed_disk(&mut t);
+    let manifest = folder.join(".emu-rust-disks");
+    let removed = std::fs::read(&manifest).unwrap();
+    let mut app = t.session();
+    app.adopt_orphan("Extra.dsk");
+    drop(app);
+    let adopted = std::fs::read(&manifest).unwrap();
+    let before = contents(&folder);
+    // The answer that has the focus deletes nothing, nor does Escape.
+    infos(&mut t);
+    let button = delete_button(&mut t).expect("a button");
+    for no in [Key::Enter, Key::Escape] {
+        t.h.focus(&button, &BACKWARD);
+        t.h.key(Key::Enter);
+        let asked = t.h.read();
+        assert!(asked.contains(TAKEN_BACK), "{asked}");
+        t.h.key(no);
+        t.h.read();
+        assert_eq!(contents(&folder), before);
+    }
+    // Taken back while a question that does not name it is shown.
+    std::fs::write(&manifest, removed).unwrap();
+    let taken_back = || std::fs::write(&manifest, &adopted).unwrap();
+    let after = delete_after(&mut t, &taken_back);
+    assert!(after.contains(GONE), "{after}");
+    assert_eq!(contents(&folder), before);
+    let after = delete(&mut t);
+    assert!(after.contains("Copie de travail supprimée."), "{after}");
+    assert!(!folder.exists());
+}
+
 /// As on a network share: nothing tells whether another window plays.
 #[test]
 fn without_locks_the_infos_do_not_delete_a_copy() {

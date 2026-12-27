@@ -323,6 +323,16 @@ fn the_folders_of_a_game_are_found_by_its_files() {
     assert_eq!(found(&[&game, &namesake]).len(), 2);
     let playlist = file("first", "Game.m3u", b"Game.dsk\n");
     assert_eq!(found(&[&playlist]), found(&[&game]));
+    // Dated by its copy, not by its manifest.
+    let day = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let copy = fs::File::options()
+        .write(true)
+        .open(saves.join(first).join("Game.dsk"))
+        .unwrap();
+    copy.set_modified(day).unwrap();
+    drop(copy);
+    let folders = work_folders(&saves, "Game", std::slice::from_ref(&game)).unwrap();
+    assert_eq!(folders[0].written, Some(day));
     let unknown = file("third", "Game.dsk", b"first game");
     assert_eq!(found(&[&unknown]), []);
     assert_eq!(listed(&saves), before);

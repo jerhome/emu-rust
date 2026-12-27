@@ -752,6 +752,7 @@ mod tests {
                 pad_dualshock: None,
                 pad_names: &[],
                 kept_copy: None,
+                last_copies: &[],
             };
             let keys = arcade.then(|| crate::arcade_free_play::CoinKeys {
                 coin: vec![winit::keyboard::KeyCode::ShiftRight],

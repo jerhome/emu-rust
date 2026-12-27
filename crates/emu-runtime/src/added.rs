@@ -11,7 +11,9 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::content::io_error;
 use crate::emulator::Emulator;
 use crate::error::{RuntimeError, file_name};
-use crate::media::{Disks, MediaPolicy, has_ext, is_disk_file_name, list_full, lock_folder};
+use crate::media::{
+    Disks, MediaPolicy, check_work_dir, has_ext, is_disk_file_name, list_full, lock_folder,
+};
 use crate::prepare::Means;
 use crate::saves::{game_name_from_str, read_bounded};
 use crate::work_lock::Mode;
@@ -24,7 +26,7 @@ use crate::workcopy::{
 pub struct AddedDisk {
     /// Working copy handed to the core.
     pub copy: PathBuf,
-    /// Recorded source; `None` for an adopted orphan (« Reprendre »).
+    /// Recorded source; `None` for an orphan adopted in a later session than its removal (« Reprendre »).
     pub source: Option<PathBuf>,
     /// The recorded source still exists (the copy is used either way: progress lives in it).
     pub source_present: bool,
@@ -251,8 +253,12 @@ impl Disks<'_> {
                 prepared.images.remove(index as usize);
             }
         }
-        manifest.entries.remove(pos);
+        let entry = manifest.entries.remove(pos);
         workcopy::write(&dir, &manifest)?;
+        self.emulator.forgotten.retain(|e| !e.is_named(name));
+        if !delete_copy {
+            self.emulator.forgotten.push(entry);
+        }
         if delete_copy {
             match fs::remove_file(copy) {
                 Ok(()) => tracing::info!("added disk {} deleted", file_name(copy)),
@@ -291,8 +297,8 @@ impl Disks<'_> {
         Ok(())
     }
 
-    /// « Reprendre »: orphan `name` becomes an added disk (entry `Added` without source) and is added to the
-    /// core's list (not inserted); returns its index.
+    /// « Reprendre »: orphan `name` becomes an added disk and is added to the core's list (not inserted); returns its
+    /// index. Its source is known only when it was removed in this session: the manifest no longer names it.
     pub fn adopt_orphan(&mut self, name: &str) -> Result<u32, RuntimeError> {
         let dir = session_work_dir(self.emulator).ok_or_else(|| {
             RuntimeError::InvalidMediaSet("the session has no working-copy folder".into())
@@ -320,7 +326,12 @@ impl Disks<'_> {
         let index = self.append(&dir.join(name))?;
         // The list had another file of this name, lost since.
         entries.retain(|e| !e.is_named(name));
-        entries.push(ManifestEntry::adopted(name.to_owned(), orphan.size));
+        let removed = self.emulator.forgotten.iter().find(|e| e.copy == name);
+        entries.push(
+            removed
+                .cloned()
+                .unwrap_or_else(|| ManifestEntry::adopted(name.to_owned(), orphan.size)),
+        );
         // With an added disk, the folder is no longer one that only holds files of a `.7z`.
         let manifest = Manifest {
             entries,
@@ -330,21 +341,6 @@ impl Disks<'_> {
         tracing::info!(index, "orphan copy {name} adopted");
         Ok(index)
     }
-}
-
-/// Guard of `reset_work_dir`: a `*.disks` entry directly inside `saves_core_dir`.
-fn check_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<(), RuntimeError> {
-    let named_disks = work_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.len() > ".disks".len() && n.ends_with(".disks"));
-    if work_dir.parent() != Some(saves_core_dir) || !named_disks {
-        return Err(refused(
-            work_dir,
-            "not a working-copy folder of the core's save folder",
-        ));
-    }
-    Ok(())
 }
 
 /// A generated playlist larger than this is not ours (same bound as user playlists).

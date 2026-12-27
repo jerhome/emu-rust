@@ -723,6 +723,39 @@ pub(crate) fn reset_yes(kind: CopyKind) -> Tr {
     }
 }
 
+/// Said with the question that deletes these copies, whose original is not known. Never empty.
+pub(crate) fn last_copies_lost(l: Lang, names: &[String]) -> String {
+    let quoted: Vec<String> = names
+        .iter()
+        .map(|n| {
+            let n = sanitize_core_text(n);
+            tr!(l, "« {n} »", "“{n}”")
+        })
+        .collect();
+    match quoted.as_slice() {
+        [others @ .., last] if !others.is_empty() => {
+            let others = others.join(", ");
+            tr!(
+                l,
+                "{others} et {last} ont été remises dans la liste et leurs fichiers d'origine ne sont pas connus : ces \
+                 copies sont peut-être les seules. Elles seront perdues.",
+                "{others} and {last} were put back in the list and their original files are not known: these copies may \
+                 be the only ones. They will be lost."
+            )
+        }
+        one => {
+            let name = one.concat();
+            tr!(
+                l,
+                "{name} a été remise dans la liste et son fichier d'origine n'est pas connu : cette copie est \
+                 peut-être la seule. Elle sera perdue.",
+                "{name} was put back in the list and its original file is not known: this copy may be the only one. It \
+                 will be lost."
+            )
+        }
+    }
+}
+
 pub const GAME_RESTARTS: Tr = Tr::new("Le jeu redémarre.", "The game restarts.");
 pub const ORIGINAL_MISSING: Tr = Tr::new(
     "Le fichier d'origine est introuvable : cette copie est peut-être la dernière.",

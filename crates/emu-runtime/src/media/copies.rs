@@ -11,7 +11,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::{
     MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, PreparedMedia, Shape, Stage, WorkDirNotice,
@@ -43,6 +43,20 @@ const RENAME_PAUSE: Duration = Duration::from_millis(100);
 pub struct WorkFolder {
     pub dir: PathBuf,
     pub bytes: u64,
+    /// Newest write among its copies: the manifest, which a launch writes again, does not count.
+    pub written: Option<SystemTime>,
+}
+
+/// The files of the player the copies of a folder were made from, whether they are still there or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderSources {
+    /// Those of the game itself.
+    pub game: Vec<PathBuf>,
+    /// Those of the disks added from the menu.
+    pub added: Vec<PathBuf>,
+    /// Names of the copies put back in the list ([`crate::Disks::adopt_orphan`]) whose source is not known: each may be
+    /// the only one.
+    pub unknown: Vec<String>,
 }
 
 /// The folders of `save_name` whose manifest names one of `sources`. Reads only: no lock, no change.
@@ -75,11 +89,29 @@ pub fn work_folders(
         let ours =
             |e: &ManifestEntry| e.origin == Origin::Set && keys.iter().any(|k| k == e.source_key());
         if manifest.entries.iter().any(ours) {
-            let bytes = size_of(dir.clone());
-            folders.push(WorkFolder { dir, bytes });
+            folders.push(WorkFolder {
+                bytes: size_of(dir.clone()),
+                written: last_write(&dir),
+                dir,
+            });
         }
     }
     Ok(folders)
+}
+
+fn last_write(folder: &Path) -> Option<SystemTime> {
+    let entries = fs::read_dir(folder).ok()?;
+    entries
+        .flatten()
+        .filter(|e| e.file_name() != MANIFEST_NAME)
+        .filter_map(|e| {
+            if e.file_type().ok()?.is_dir() {
+                last_write(&e.path())
+            } else {
+                e.metadata().ok()?.modified().ok()
+            }
+        })
+        .max()
 }
 
 /// A set whose sources are copied.
@@ -1096,17 +1128,17 @@ pub fn reset_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, Ru
     reset(saves_core_dir, work_dir, NoLock::GoOn)
 }
 
-fn check_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<(), RuntimeError> {
+/// A `*.disks` entry directly inside `saves_core_dir`: nothing else is ever deleted.
+pub(crate) fn check_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<(), RuntimeError> {
     let named_disks = work_dir
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.len() > ".disks".len() && n.ends_with(".disks"));
     if work_dir.parent() != Some(saves_core_dir) || !named_disks {
-        return Err(RuntimeError::InvalidMediaSet(format!(
-            "{} is not a working-copy folder of {}",
-            file_name(work_dir),
-            file_name(saves_core_dir)
-        )));
+        return Err(RuntimeError::RemovalRefused {
+            path: work_dir.to_path_buf(),
+            reason: "not a working-copy folder of the core's save folder".to_owned(),
+        });
     }
     Ok(())
 }
@@ -1118,15 +1150,26 @@ pub fn delete_work_folder(saves_core_dir: &Path, work_dir: &Path) -> Result<bool
     reset(saves_core_dir, work_dir, NoLock::Refuse)
 }
 
-/// The files of the player the copies of a folder were made from, disks added from the menu included. `None`: cannot be
-/// told (manifest unreadable or missing, or a copy of unknown origin); empty: no folder there. Reads only.
-pub fn work_folder_sources(work_dir: &Path) -> Option<Vec<PathBuf>> {
+/// Where the copies of a folder come from. `None`: cannot be told (manifest unreadable or missing); empty: no folder
+/// there. A copy that is gone has nothing left to lose: left out. Reads only.
+pub fn work_folder_sources(work_dir: &Path) -> Option<FolderSources> {
     match workcopy::inspect(work_dir, is_disk_file_name) {
         Ok(DirState::Manifest(manifest)) => {
-            let sources = manifest.entries.iter().map(ManifestEntry::source_path);
-            sources.collect()
+            let mut found = FolderSources::default();
+            for entry in manifest.entries {
+                let copy = work_dir.join(&entry.copy);
+                if !workcopy::is_regular_file(&copy).unwrap_or(true) {
+                    continue;
+                }
+                match (entry.source_path(), entry.origin) {
+                    (Some(source), Origin::Set) => found.game.push(source),
+                    (Some(source), Origin::Added) => found.added.push(source),
+                    (None, _) => found.unknown.push(entry.copy),
+                }
+            }
+            Some(found)
         }
-        Ok(DirState::Absent) => Some(Vec::new()),
+        Ok(DirState::Absent) => Some(FolderSources::default()),
         Ok(DirState::NotDir | DirState::Legacy | DirState::Unreadable) | Err(_) => None,
     }
 }

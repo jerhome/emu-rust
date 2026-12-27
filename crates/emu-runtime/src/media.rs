@@ -39,9 +39,10 @@ mod private;
 pub(crate) use private::{OneFile, PrivateCopy, PrivateTarget};
 
 pub use copies::{
-    WorkFolder, delete_work_folder, reset_work_dir, work_folder_sources, work_folders,
+    FolderSources, WorkFolder, delete_work_folder, reset_work_dir, work_folder_sources,
+    work_folders,
 };
-pub(crate) use copies::{lock_folder, possible_games, remove_folder, sweep};
+pub(crate) use copies::{check_work_dir, lock_folder, possible_games, remove_folder, sweep};
 
 /// Most images accepted in one set (generated playlist, zip with several disks, disk menu additions).
 /// Same value as `emu_library::MAX_MEDIA_IMAGES`.
@@ -3713,7 +3714,7 @@ mod tests {
             assert!(
                 matches!(
                     reset_work_dir(&f.saves(), &bad),
-                    Err(RuntimeError::InvalidMediaSet(_))
+                    Err(RuntimeError::RemovalRefused { .. })
                 ),
                 "{}",
                 bad.display()

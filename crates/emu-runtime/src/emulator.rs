@@ -37,6 +37,7 @@ use crate::snapshot::{
 };
 use crate::work_lock::GameLocks;
 use crate::work_note::WorkNote;
+use crate::workcopy::ManifestEntry;
 
 /// Largest content accepted from an archive (declared or actually decompressed size): 512 MiB.
 pub const MAX_CONTENT_SIZE: u64 = 512 * 1024 * 1024;
@@ -208,6 +209,8 @@ pub struct Emulator {
     /// The CD of a `ContentSpec::ArchivedDisc` session: no window deletes it before the core is unloaded.
     _archived_disc: Option<ExtractedDisc>,
     pub(crate) added_disks_not_restored: bool,
+    /// Added disks removed from the list in this session, their copies kept: « Reprendre » still knows their source.
+    pub(crate) forgotten: Vec<ManifestEntry>,
     /// The working copies the core knows, for the savestates.
     pub(crate) work_note: WorkNote,
     pub(crate) decode_gate: Arc<Mutex<()>>,
@@ -731,6 +734,7 @@ impl Emulator {
             _zip_lock: zip_lock,
             _archived_disc: archived_disc,
             added_disks_not_restored: false,
+            forgotten: Vec::new(),
             work_note,
             decode_gate: options.decode_gate,
             media_rules,

@@ -28,6 +28,8 @@ Pas encore essayée en vrai. Le clavier et la souris complets ne sont pas dans c
 - La définition d'un ordinateur a un format à part : une 8.5 la refuse et ne perd rien. Les autres machines gardent
   leur format.
 - Export et import d'un ordinateur. Une 8.5 dit que le fichier vient d'une version plus récente.
+- Sur les ordinateurs officiels aussi, « Réinitialiser les disquettes… » est refusé si l'original d'une disquette
+  ajoutée est introuvable (clé USB débranchée, par exemple).
 
 ### Corrigé
 
@@ -46,7 +48,10 @@ Pas encore essayée en vrai. Le clavier et la souris complets ne sont pas dans c
 - Un jeu joué avec deux cores a deux copies, qui ne se voient pas.
 - Les CD d'un ordinateur ajouté ne sont pas pris en charge.
 - Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.
-- Disque dur de plus de 2 Gio (512 Mio dans une archive) : refusé.
+- Les images copiées d'un jeu, disque dur compris, ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans
+  une archive).
+- Sur un partage réseau sans verrous, « Supprimer la copie de travail… » est refusé, car emu-rust ne peut pas vérifier
+  que le jeu est fermé. « Réinitialiser les disquettes… » reste possible en jeu.
 - La première copie d'une grosse image peut figer la fenêtre un moment.
 - Un core de cartouches qui cherche un fichier à côté du jeu ne le trouve plus.
 - Un moteur de jeu dont le core n'a pas de fiche n'est pas reconnu comme tel.

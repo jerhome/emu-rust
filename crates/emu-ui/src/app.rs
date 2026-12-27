@@ -9,8 +9,9 @@ use emu_assets::cores::{CoreActions, CoreId, PadDevices};
 use emu_library::InputDefault;
 use emu_runtime::{
     AudioConfig, AudioOutput, ContentSpec, CoreOption, CoreOptionCategory, Emulator,
-    EmulatorOptions, GlWindow, InputBackend, InputFrame, LogLevel, M3uLaunch, MAX_BURST,
-    PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode, core_id_from_path,
+    EmulatorOptions, FolderSources, GlWindow, InputBackend, InputFrame, LogLevel, M3uLaunch,
+    MAX_BURST, PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode,
+    core_id_from_path,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -157,6 +158,8 @@ impl App {
 
 /// Why a hosted game ends to be started again by the library.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// One at a time: the size difference between variants costs nothing.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Restart {
     /// Options that need a restart.
     Plain,
@@ -171,6 +174,8 @@ pub(crate) enum Restart {
         core_files: Option<CoreGameFiles>,
         /// Files of the player the game was made from: without them, a copy may be the last one.
         originals: Vec<PathBuf>,
+        /// Copies of unknown origin that the player was told he loses ([`last_copies`]).
+        told: Vec<String>,
     },
 }
 
@@ -204,9 +209,7 @@ impl Restart {
     ) -> Option<Message> {
         let reset = matches!(self, Self::ResetDisks { .. });
         // Asked again here, the last moment before anything is deleted.
-        if let Self::ResetDisks { originals, .. } = self
-            && !originals_there(originals)
-        {
+        if self.may_lose_the_last_copy() {
             let message = clean(&text::reset_failed(title, &text::ORIGINAL_MISSING.into()));
             tracing::warn!("{}", message.log());
             return Some(message);
@@ -229,6 +232,25 @@ impl Restart {
                 Some(message)
             }
         }
+    }
+
+    /// A file of the player that was copied is gone, or nothing tells which one it was, and the player was not told.
+    fn may_lose_the_last_copy(&self) -> bool {
+        let Self::ResetDisks {
+            work_dir,
+            originals,
+            told,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let told = |dir: &PathBuf| {
+            emu_runtime::work_folder_sources(dir)
+                .and_then(last_copies)
+                .is_some_and(|names| names.iter().all(|n| told.contains(n)))
+        };
+        !originals_there(originals) || !work_dir.as_ref().is_none_or(told)
     }
 
     /// Deletes the working copies of the game and the save files the core wrote for it (`ResetDisks` only). The
@@ -292,6 +314,12 @@ pub(crate) fn originals_there(originals: &[PathBuf]) -> bool {
         there(path)
             && (!is_m3u(path) || playlist_files(path).is_some_and(|disks| disks.iter().all(there)))
     })
+}
+
+/// The copies of a folder that only the player can give up, for the question to name them: their origin is unknown.
+/// `None`: nothing may be deleted, the file of an added disk is gone.
+pub(crate) fn last_copies(folder: FolderSources) -> Option<Vec<String>> {
+    originals_there(&folder.added).then_some(folder.unknown)
 }
 
 /// Pad polling period while nothing else wakes the loop (paused game, open menu): gilrs does not wake winit.
@@ -417,13 +445,13 @@ pub(crate) struct App {
     /// Board settings that turn arcade free play on: above the defaults, under the settings of the user.
     free_play: BTreeMap<String, String>,
     disks_view: Option<DisksView>,
+    /// Copies whose origin is unknown: named by the question before a reset.
+    pub(crate) last_copies: Vec<String>,
     working_copy: bool,
     /// The files the game was launched with (disk menu: « ajouter une image du même dossier »).
     content_files: Vec<PathBuf>,
     /// The folder of a game folder, which `content_files` does not have.
     game_folder: Option<PathBuf>,
-    /// Sources of the disks added in an earlier session.
-    added_sources: Vec<PathBuf>,
     /// Save files of the core deleted with the working copies (« Réinitialiser »).
     core_files: Option<CoreGameFiles>,
     states_warned: bool,
@@ -1184,10 +1212,10 @@ impl App {
             imposed_options,
             free_play,
             disks_view: None,
+            last_copies: Vec::new(),
             working_copy,
             content_files,
             game_folder,
-            added_sources: Vec::new(),
             core_files,
             states_warned: false,
             cache_advice_given: false,
@@ -1482,7 +1510,6 @@ impl App {
             })
         });
         let mut content = self.content_files.clone();
-        let mut added_sources = Vec::new();
         self.disks_view = self.emulator.disks().map(|mut d| {
             let current = d.current();
             let added: Vec<AddedDiskView> = d
@@ -1491,7 +1518,6 @@ impl App {
                 .map(|a| {
                     // A restored disk's source is in the list already: not proposed again.
                     content.extend(a.source.clone());
-                    added_sources.extend(a.source.clone());
                     AddedDiskView {
                         name: a
                             .copy
@@ -1516,10 +1542,13 @@ impl App {
                 disc: self.disc,
             }
         });
-        self.added_sources = added_sources;
+        self.last_copies = work_dir
+            .as_deref()
+            .and_then(emu_runtime::work_folder_sources)
+            .map_or_else(Vec::new, |folder| folder.unknown);
     }
 
-    fn forget_disk(&mut self, copy: &Path, delete: bool) {
+    pub(crate) fn forget_disk(&mut self, copy: &Path, delete: bool) {
         let name = copy
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -1567,7 +1596,7 @@ impl App {
         message.map(|m| text::display_message(m, &hidden))
     }
 
-    fn adopt_orphan(&mut self, name: &str) {
+    pub(crate) fn adopt_orphan(&mut self, name: &str) {
         let result = self.emulator.disks().map(|mut d| d.adopt_orphan(name));
         match result {
             Some(Ok(_)) => {
@@ -1815,12 +1844,12 @@ impl App {
             return;
         }
         let restart = if reset_disks {
-            // The disks added earlier are read with the menu.
-            self.refresh_disks();
             match self.reset_restart() {
                 Ok(restart) => restart,
                 Err(why) => {
                     self.overlay.set_notice(why);
+                    // The next question names what this one did not.
+                    self.refresh_disks();
                     return;
                 }
             }
@@ -1838,12 +1867,8 @@ impl App {
             .work_dir_to_reset()
             .map_err(|_| Message::from(text::RESET_UNPROTECTED))?;
         let mut originals = self.content_files.clone();
-        originals.extend(self.added_sources.iter().cloned());
         originals.extend(self.game_folder.clone());
-        if !originals_there(&originals) {
-            return Err(text::ORIGINAL_MISSING.into());
-        }
-        Ok(Restart::ResetDisks {
+        let restart = Restart::ResetDisks {
             saves_core_dir: self.options.dirs.saves.join(&self.core_id),
             work_dir,
             // « The other saves are kept »: nothing the core wrote beside the copy of an added game is deleted. A DOS
@@ -1853,7 +1878,12 @@ impl App {
                 .clone()
                 .filter(|_| self.dos || (!self.custom_system && !self.private_content)),
             originals,
-        })
+            told: self.last_copies.clone(),
+        };
+        if restart.may_lose_the_last_copy() {
+            return Err(text::ORIGINAL_MISSING.into());
+        }
+        Ok(restart)
     }
 
     fn warn_states_once(&mut self) {
@@ -2828,6 +2858,7 @@ impl App {
                 pad_dualshock: self.pad_mode.map(|m| m == PadMode::DualShock),
                 pad_names: &self.pad_names,
                 kept_copy,
+                last_copies: &self.last_copies,
             };
             self.overlay.vkbd_open = vkbd_open;
             let overlay = &mut self.overlay;
@@ -3538,6 +3569,7 @@ mod tests {
                 adopt_marker: None,
             }),
             originals: Vec::new(),
+            told: Vec::new(),
         };
         assert!(restart.apply().unwrap());
         assert!(!own.exists());
@@ -3559,6 +3591,7 @@ mod tests {
             work_dir: None,
             core_files: None,
             originals: Vec::new(),
+            told: Vec::new(),
         };
         assert!(!restart.apply().unwrap());
         assert!(kept.join("a.st").is_file());
@@ -3571,6 +3604,8 @@ mod tests {
         let folder = core.join("Jeu.disks");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.st"), b"x").unwrap();
+        let manifest = b"emu-rust working copies 1\n";
+        std::fs::write(folder.join(".emu-rust-disks"), manifest).unwrap();
         let restart = Restart::ResetDisks {
             saves_core_dir: core.clone(),
             work_dir: Some(folder.clone()),
@@ -3582,6 +3617,7 @@ mod tests {
                 adopt_marker: None,
             }),
             originals: Vec::new(),
+            told: Vec::new(),
         };
         let why = restart
             .reset_and_report("Jeu", |m| m.map(|m| format!("{m} [net]")))
@@ -3614,6 +3650,7 @@ mod tests {
                 adopt_marker: Some(marker.clone()),
             }),
             originals: Vec::new(),
+            told: Vec::new(),
         };
         let why = restart
             .reset_and_report("Jeu\u{202E}x", Message::clone)

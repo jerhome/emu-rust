@@ -1360,7 +1360,8 @@ fn no_full_path_in_the_log() {
 fn a_folder_tells_what_its_copies_were_made_from() {
     let bench = Bench::new();
     let folder = bench.folder("Game.disks");
-    assert_eq!(work_folder_sources(&folder), Some(Vec::new()), "no folder");
+    let nothing = Some(FolderSources::default());
+    assert_eq!(work_folder_sources(&folder), nothing, "no folder");
     let real = |path: &Path| fs::canonicalize(path).unwrap();
     let extra = bench.archive(Kind::Zip, "extra", &[("Extra.st", b"extra")]);
     let mut locks = GameLocks::default();
@@ -1369,20 +1370,31 @@ fn a_folder_tells_what_its_copies_were_made_from() {
         .unwrap();
     assert_eq!(
         work_folder_sources(&folder),
-        Some(vec![real(&extra)]),
-        "added"
+        Some(FolderSources {
+            added: vec![real(&extra)],
+            ..FolderSources::default()
+        })
     );
     // Gone or not, it is told.
     let gone = real(&extra);
     fs::remove_file(&extra).unwrap();
-    assert_eq!(work_folder_sources(&folder), Some(vec![gone]));
+    assert_eq!(work_folder_sources(&folder).unwrap().added, [gone]);
+    // Taken back without its source: told apart. A copy that is gone is not told.
+    let line = b"added\tBack.st\t\t4\t-\t00000000\t\nadded\tLost.st\t\t4\t-\t00000000\t\n";
+    let mut manifest = fs::read(folder.join(MANIFEST_NAME)).unwrap();
+    manifest.extend_from_slice(line);
+    fs::write(folder.join(MANIFEST_NAME), manifest).unwrap();
+    fs::write(folder.join("Back.st"), b"back").unwrap();
+    let sources = work_folder_sources(&folder).expect("readable");
+    assert_eq!(sources.unknown, ["Back.st"]);
+    assert_eq!(sources.added.len(), 1);
 
     let game = bench.archive(Kind::Zip, "game", GAME);
     let set = bench.launch_as("Set", std::slice::from_ref(&game));
     let work = set.unwrap().0.work_dir.unwrap();
     let sources = work_folder_sources(&work).unwrap();
     assert!(
-        !sources.is_empty() && sources.iter().all(|s| *s == real(&game)),
+        !sources.game.is_empty() && sources.game.iter().all(|s| *s == real(&game)),
         "{sources:?}"
     );
     fs::write(work.join(MANIFEST_NAME), b"garbage").unwrap();
