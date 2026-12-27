@@ -231,6 +231,44 @@ fn the_chosen_disk_is_started_and_all_are_copied() {
     }
 }
 
+/// The core may accept more files than its `.info` says, and the archive may have been replaced since the question.
+#[test]
+fn a_disk_that_is_not_the_chosen_one_is_never_started() {
+    for kind in ["zip", "7z"] {
+        let tmp = TestDir::new();
+        let path = [archive(tmp.path(), kind, &["A.dim", "B.dsk"])];
+        let saves = tmp.path().join("saves");
+        let start = |index, name: &str| {
+            let rules = MediaRules {
+                one_name: Some(name.to_owned()),
+                ..rules(MultiDisc::One { index })
+            };
+            prepare_media(&set(&path), &rules, &extensions(), &saves)
+        };
+        for (index, name) in [(0, "B.dsk"), (2, "B.dsk")] {
+            match start(index, name) {
+                Err(RuntimeError::DiskChanged { names }) => assert_eq!(names, ["A.dim", "B.dsk"]),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(!saves.exists(), "nothing written");
+        let media = start(1, "B.dsk").unwrap();
+        assert_eq!(names_of(&media.images), ["B.dsk"]);
+    }
+    let tmp = TestDir::new();
+    let files = ["A.dsk", "B.dsk"].map(|n| tmp.path().join(n));
+    for file in &files {
+        fs::write(file, b"disk").unwrap();
+    }
+    let rules = MediaRules {
+        one_name: Some("B.dsk".into()),
+        ..rules(MultiDisc::One { index: 1 })
+    };
+    let saves = tmp.path().join("saves");
+    let media = prepare_media(&set(&files), &rules, &extensions(), &saves).unwrap();
+    assert_eq!(names_of(&media.images), ["B.dsk"]);
+}
+
 /// `media_direct` is for the machines of emu-rust.
 #[test]
 fn nothing_is_handed_over_in_place() {

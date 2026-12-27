@@ -751,6 +751,7 @@ mod tests {
                 eightbit: &eightbit,
                 pad_dualshock: None,
                 pad_names: &[],
+                kept_copy: None,
             };
             let keys = arcade.then(|| crate::arcade_free_play::CoinKeys {
                 coin: vec![winit::keyboard::KeyCode::ShiftRight],

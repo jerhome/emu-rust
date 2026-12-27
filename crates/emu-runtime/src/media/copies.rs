@@ -180,10 +180,31 @@ impl Wanted<'_> {
             self.rules.added.as_ref(),
             self.means,
         )?;
+        self.check_name(&plan)?;
         let direct = self.sources.len() - copied.len();
         check_chosen(self.shape.one, plan.items.len() + direct)?;
         let ready = self.prepare_plan(&mut plan)?;
         Ok((ready.media, ready.locks))
+    }
+
+    /// [`MediaRules::one_name`].
+    fn check_name(&self, plan: &Plan<'_>) -> Result<(), RuntimeError> {
+        let (Some(index), Some(name)) = (self.shape.one, &self.rules.one_name) else {
+            return Ok(());
+        };
+        let names: Vec<String> = plan
+            .items
+            .iter()
+            .map(|item| match &item.entry {
+                Some(entry) => entry.name.clone(),
+                None => copy_name(&plan.sources[item.src].path),
+            })
+            .collect();
+        if names.get(index) == Some(name) {
+            Ok(())
+        } else {
+            Err(RuntimeError::DiskChanged { names })
+        }
     }
 
     /// `plan`: of the sources that are copied, at least one.

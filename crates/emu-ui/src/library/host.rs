@@ -181,7 +181,7 @@ impl Host {
             game_system: request.system.clone(),
             region: request.region,
             spec: request.spec.clone(),
-            first_disk: request.first_disk,
+            first_disk: self.library.first_disk(&request),
         };
         tracing::info!("launching \"{}\" with {}", request.title, request.core);
         match App::build(options, prepared, true) {

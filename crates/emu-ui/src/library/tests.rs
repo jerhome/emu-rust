@@ -2508,6 +2508,8 @@ mod language;
 mod prepare;
 mod tabs;
 mod tidy_7z;
+#[cfg(unix)]
+mod work_folders;
 
 // ---- « Fichiers d'origine » banner of an Amiga game (#21) ---------------------------------------------------
 

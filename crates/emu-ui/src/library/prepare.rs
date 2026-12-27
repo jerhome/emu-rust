@@ -268,6 +268,7 @@ impl LibraryUi {
         f: impl FnOnce(&ContentInput<'_>, Vec<String>) -> T,
     ) -> T {
         let info = self.cores.manager().and_then(|m| m.info(&request.core));
+        let first_disk = self.first_disk(request);
         f(
             &ContentInput {
                 core: &request.core_path,
@@ -278,7 +279,7 @@ impl LibraryUi {
                 config: &self.config,
                 system: request.system.as_deref().and_then(system_of_key),
                 info: info.as_ref(),
-                first_disk: request.first_disk,
+                first_disk: first_disk.as_ref(),
             },
             core_extensions(info.as_ref(), request.system.as_deref()),
         )
@@ -939,6 +940,12 @@ impl LibraryUi {
                     },
                     ctx,
                 );
+            }
+            Some(Err(RuntimeError::DiskChanged { .. })) if task.is_cancelled() => {
+                self.end_cancelled();
+            }
+            Some(Err(e @ RuntimeError::DiskChanged { .. })) => {
+                self.ask_disc_after(&request, &UiError::Runtime(e));
             }
             Some(Err(e)) => {
                 let why = crate::launch_prepare::preparation_failure(

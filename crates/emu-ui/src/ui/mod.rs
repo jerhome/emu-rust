@@ -367,6 +367,17 @@ pub struct StatsView {
     pub recoveries: u64,
 }
 
+/// What « reset » throws away: the session plays on a copy that is kept (design v8.6 section 5.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyKind {
+    /// The working copy of an official machine.
+    Official,
+    /// The working copy of an added computer: the states made with it go too.
+    Computer,
+    /// The private copy of a cartridge: its states stay good.
+    Cartridge,
+}
+
 /// Read-only data for one egui pass.
 pub struct UiData<'a> {
     /// « Jouer quand même »: no state can be saved or loaded.
@@ -405,6 +416,8 @@ pub struct UiData<'a> {
     pub pad_dualshock: Option<bool>,
     /// Names the core gave to the buttons of its pad (generic pad of a custom system); empty: A, B, X, Y.
     pub pad_names: &'a [(emu_runtime::JoypadButton, String)],
+    /// `None`: nothing to reset in this session.
+    pub kept_copy: Option<CopyKind>,
 }
 
 /// Overlay state that lives across frames.
@@ -528,6 +541,10 @@ impl Overlay {
                 } else {
                     self.close();
                 }
+            }
+            Some(Screen::Menu) if self.confirm_reset => {
+                self.confirm_reset = false;
+                self.focus_first = true;
             }
             Some(Screen::Menu) if self.confirm_dos_reset => {
                 self.confirm_dos_reset = false;

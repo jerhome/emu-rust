@@ -119,6 +119,7 @@ impl Machine {
                 m3u_launch: M3uLaunch::Command,
                 multi_disc: emu_runtime::MultiDisc::Playlist,
                 added: None,
+                one_name: None,
             },
             // cores.toml: media = "working_copy", m3u_launch = "program".
             Machine::C64 => MediaRules {
@@ -128,6 +129,7 @@ impl Machine {
                 m3u_launch: M3uLaunch::Program,
                 multi_disc: emu_runtime::MultiDisc::Playlist,
                 added: None,
+                one_name: None,
             },
         }
     }

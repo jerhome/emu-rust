@@ -7,7 +7,9 @@ use emu_runtime::OrphanKind;
 
 use crate::lang;
 
-use super::{CleanDialog, DisksView, Overlay, UiAction, UiData, nav, screen_window, text};
+use super::{
+    CleanDialog, CopyKind, DisksView, Overlay, UiAction, UiData, nav, screen_window, text,
+};
 
 const WARN: Color32 = crate::theme::WARN;
 
@@ -36,7 +38,8 @@ pub(super) fn show(
             return;
         };
         if overlay.confirm_reset {
-            ui.colored_label(WARN, text::DISKS_RESET_CONFIRM.get(l));
+            let kind = data.kept_copy.unwrap_or(CopyKind::Official);
+            ui.colored_label(WARN, text::reset_confirm(kind).get(l));
             if row(ui, text::NO.get(l).to_owned(), &mut overlay.focus_first) {
                 overlay.confirm_reset = false;
             }

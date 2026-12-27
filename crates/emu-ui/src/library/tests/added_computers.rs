@@ -2,7 +2,7 @@
 //! The mock core takes its behavior from the environment: each test runs itself again in a child process.
 
 use emu_library::{CustomSystemDraft, DefinitionOrigin};
-use emu_runtime::{NullInput, NullSink};
+use emu_runtime::{NullInput, NullSink, RuntimeError};
 
 use super::e2e::{build, mock_core, options};
 use super::*;
@@ -10,8 +10,8 @@ use crate::LaunchOptions;
 use crate::app::App;
 use crate::test_archive::write_7z;
 
-const CORE: &str = "acme_core";
-const MACHINE: &str = "acme";
+pub(super) const CORE: &str = "acme_core";
+pub(super) const MACHINE: &str = "acme";
 /// The mock core appends it to every file it is given.
 const WRITTEN: &[u8] = b"mock-wrote\n";
 
@@ -26,13 +26,13 @@ fn in_child(test: &str, extensions: &str, also: &[(&str, &str)]) -> bool {
     super::in_child(module_path!(), test, &envs)
 }
 
-struct Table {
-    h: Harness,
-    dirs: DataDirs,
+pub(super) struct Table {
+    pub(super) h: Harness,
+    pub(super) dirs: DataDirs,
 }
 
 /// The machine, examined and known to work. `info`: lines of the `.info` of its core.
-fn table(extensions: &[&str], computer: bool, info: &str) -> Table {
+pub(super) fn table(extensions: &[&str], computer: bool, info: &str) -> Table {
     let mut h = harness(false);
     let root = std::fs::canonicalize(&h.ui.dirs.root).unwrap();
     let dirs = DataDirs::under(&root);
@@ -54,7 +54,7 @@ fn table(extensions: &[&str], computer: bool, info: &str) -> Table {
 }
 
 impl Table {
-    fn define(&mut self, extensions: &[&str], computer: bool) {
+    pub(super) fn define(&mut self, extensions: &[&str], computer: bool) {
         let draft = CustomSystemDraft {
             id: MACHINE.into(),
             name: "Acme".into(),
@@ -82,7 +82,7 @@ impl Table {
         assert!(load.problems.is_empty(), "{:?}", load.problems);
     }
 
-    fn info(&mut self, lines: &str) {
+    pub(super) fn info(&mut self, lines: &str) {
         let folder = self.dirs.cores.join("info");
         std::fs::create_dir_all(&folder).unwrap();
         let text = format!("display_name = \"Acme\"\n{lines}\n");
@@ -92,7 +92,7 @@ impl Table {
     }
 
     /// `roms/acme/<file>`.
-    fn put(&self, file: &str, bytes: &[u8]) -> PathBuf {
+    pub(super) fn put(&self, file: &str, bytes: &[u8]) -> PathBuf {
         let path = self.dirs.root.join("roms").join(MACHINE).join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, bytes).unwrap();
@@ -124,7 +124,7 @@ impl Table {
     }
 
     /// Every file of the machine, with what it holds.
-    fn originals(&self) -> Vec<(PathBuf, Vec<u8>)> {
+    pub(super) fn originals(&self) -> Vec<(PathBuf, Vec<u8>)> {
         let folder = self.dirs.root.join("roms").join(MACHINE);
         let mut files: Vec<_> = std::fs::read_dir(folder)
             .unwrap()
@@ -136,7 +136,7 @@ impl Table {
     }
 
     /// The only game of the machine, or its playlist, selected.
-    fn scan(&mut self) -> Game {
+    pub(super) fn scan(&mut self) -> Game {
         let options = ScanOptions {
             roots: vec![self.dirs.root.join("roms")],
             ..ScanOptions::default()
@@ -158,7 +158,7 @@ impl Table {
     }
 
     /// Enter on the game, until it is launched or something is asked.
-    fn play(&mut self) -> Option<Launched> {
+    pub(super) fn play(&mut self) -> Option<Launched> {
         self.h.ui.dialog = None;
         self.h.ui.game_over(None, None);
         self.h.ui.focus = Some(Focus::Grid);
@@ -199,7 +199,7 @@ impl Table {
             game_system: request.system.clone(),
             region: request.region,
             spec: request.spec.clone(),
-            first_disk: request.first_disk,
+            first_disk: self.h.ui.first_disk(request),
             ..options(&self.dirs, &request.core_path, Path::new(""))
         }
     }
@@ -209,7 +209,7 @@ impl Table {
     }
 
     /// Played for a few frames, long enough for the core to write everywhere it can.
-    fn session(&mut self) -> App {
+    pub(super) fn session(&mut self) -> App {
         let launched = self.play().expect("launched");
         let mut app = self.start(launched);
         for _ in 0..3 {
@@ -220,7 +220,7 @@ impl Table {
     }
 
     /// The files of `<saves>/<core>/Game.disks` that the core wrote to.
-    fn written_copies(&self) -> Vec<(String, usize)> {
+    pub(super) fn written_copies(&self) -> Vec<(String, usize)> {
         let folder = self.dirs.saves.join(CORE).join("Game.disks");
         let mut found: Vec<(String, usize)> = files_under(&folder)
             .into_iter()
@@ -251,6 +251,36 @@ impl Table {
         }
     }
 
+    /// The game does not start, as the host does; `true`: a question replaces the error.
+    fn asks_instead_of(&mut self, launched: Launched) -> bool {
+        let (request, prepared) = launched;
+        let error = App::build(self.options(&request), prepared, true).err();
+        let error = error.expect("the game started");
+        let asked = self.h.ui.ask_unprotected_after(&request, &error)
+            || self.h.ui.ask_disc_after(&request, &error);
+        // The first frame of a window only measures it.
+        self.h.frame(Vec::new());
+        self.h.frame(Vec::new());
+        asked
+    }
+
+    /// The button `n` of the question about the disk, from 0.
+    fn choose(&mut self, n: usize) -> Option<Launched> {
+        for _ in 0..n {
+            self.h.key(Key::ArrowDown);
+        }
+        let events = self.h.key(Key::Enter);
+        self.go_on(events)
+    }
+
+    /// What is in the image the core is started with.
+    fn starts_on(&mut self, launched: Launched) -> String {
+        let mut app = self.start(launched);
+        let bytes = std::fs::read(started_on(&mut app)).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        text.replace("mock-wrote\n", "")
+    }
+
     fn never_tried(&mut self) {
         self.h.ui.config.custom_systems.works_for_me.clear();
     }
@@ -264,7 +294,7 @@ impl Table {
 type Put<'a> = &'a dyn Fn(&Table);
 type Launched = (LaunchRequest, Option<crate::PreparedGame>);
 
-fn files_under(folder: &Path) -> Vec<PathBuf> {
+pub(super) fn files_under(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -284,6 +314,12 @@ fn started_on(app: &mut App) -> PathBuf {
     app.emulator().prepared_media().unwrap().content.clone()
 }
 
+/// Not `eprintln!`, which the test harness keeps for itself when the test passes.
+fn skipped(test: &str, why: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "SKIPPED {test}: {why}");
+}
+
 #[test]
 fn a_disk_of_an_added_machine_is_never_handed_over() {
     if !in_child(
@@ -299,6 +335,7 @@ fn a_disk_of_an_added_machine_is_never_handed_over() {
     let before = t.originals();
     drop(t.session());
     assert_eq!(t.originals(), before);
+    assert_eq!(t.written_copies(), [("Game.dsk".to_owned(), 1)]);
 }
 
 const READS_M3U: &str = "supported_extensions = \"dsk|hdf|m3u\"";
@@ -512,6 +549,11 @@ fn an_unprotected_copy_is_asked_about_at_the_load() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let test = "an_unprotected_copy_is_asked_about_at_the_load";
+    let probe = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(probe.path().join("probe"), b"").is_ok() {
+        return skipped(test, "running as root, permissions do not apply");
+    }
     if !in_child(test, "dsk|m3u", &[]) {
         return;
     }
@@ -522,9 +564,6 @@ fn an_unprotected_copy_is_asked_about_at_the_load() {
     std::fs::create_dir_all(&saves).unwrap();
     let rights = |mode| std::fs::Permissions::from_mode(mode);
     std::fs::set_permissions(&saves, rights(0o555)).unwrap();
-    if std::fs::write(saves.join("probe"), b"").is_ok() {
-        return; // running as root: permissions do not apply
-    }
     for computer in [true, false] {
         t.define(&["dsk"], computer);
         t.info(READS_M3U);
@@ -739,4 +778,304 @@ fn an_unknown_core_of_the_command_line_never_writes_on_the_files() {
     let warning = crate::ui::text::ENGINE_IN_PLACE.get(Lang::Fr);
     assert_eq!(said.as_deref(), Some(warning));
     assert_ne!(std::fs::read(&wad).unwrap(), b"d");
+}
+
+/// The `.info` says less than the core accepts: the question first counts without the `.fdi`.
+#[test]
+fn the_disk_started_is_the_one_whose_name_was_chosen() {
+    let test = "the_disk_started_is_the_one_whose_name_was_chosen";
+    if !in_child(test, "fdi|dsk", &[]) {
+        return;
+    }
+    let mut t = table(&["fdi", "dsk"], true, CHANGES_NOTHING);
+    t.archive("zip", &["A.fdi", "B.dsk", "C.dsk"]);
+    t.scan();
+    assert!(t.play().is_none());
+    assert_eq!(t.asks_which_disk().unwrap(), ["B.dsk", "C.dsk"]);
+    let launched = t.choose(0).expect("launched");
+    assert!(t.asks_instead_of(launched), "A.fdi was started");
+    assert_eq!(t.asks_which_disk().unwrap(), ["A.fdi", "B.dsk", "C.dsk"]);
+    assert!(t.shows(disc_text::DISKS_CHANGED.get(Lang::Fr)));
+    let launched = t.choose(1).expect("launched");
+    assert_eq!(t.starts_on(launched), "B.dsk");
+    t.clear();
+
+    // Only one disk by the `.info`: nothing is asked first.
+    for list in [false, true] {
+        let archive = t.archive("zip", &["A.fdi", "B.dsk"]);
+        if list {
+            std::fs::rename(archive, t.put("Disks.zip", b"")).unwrap();
+            t.put("Game.m3u", b"Disks.zip\n");
+        }
+        t.scan();
+        let launched = t.play().expect("launched");
+        assert!(t.asks_instead_of(launched), "{list}");
+        assert_eq!(t.asks_which_disk().unwrap(), ["A.fdi", "B.dsk"]);
+        let launched = t.choose(1).expect("launched");
+        assert_eq!(t.starts_on(launched), "B.dsk");
+        t.clear();
+    }
+}
+
+/// Between the question and the launch, then before « Réinitialiser ».
+#[test]
+fn an_archive_replaced_since_the_question_is_asked_about_again() {
+    let test = "an_archive_replaced_since_the_question_is_asked_about_again";
+    if !in_child(test, "dsk", &[]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, CHANGES_NOTHING);
+    for kind in ["zip", "7z"] {
+        t.archive(kind, &TWO);
+        t.scan();
+        assert!(t.play().is_none());
+        t.archive(kind, &["Another.dsk", TWO[0], TWO[1]]);
+        if let Some(launched) = t.choose(1) {
+            assert!(t.asks_instead_of(launched), "{kind}: another disk");
+        }
+        let names = t.asks_which_disk().expect("asked again");
+        assert_eq!(names, ["Another.dsk", TWO[0], TWO[1]], "{kind}");
+        let launched = t.choose(2).expect("launched");
+        let request = launched.0.clone();
+        assert_eq!(t.starts_on(launched), TWO[1], "{kind}");
+
+        t.archive(kind, &["Again.dsk", "Another.dsk", TWO[0], TWO[1]]);
+        t.h.ui.restart(request);
+        let events = t.h.frame(Vec::new());
+        if let Some(launched) = t.go_on(events) {
+            assert!(t.asks_instead_of(launched), "{kind}: another disk");
+        }
+        assert_eq!(t.asks_which_disk().expect("asked again").len(), 4);
+        t.clear();
+    }
+}
+
+/// The game does not start with all its disks: one is asked for, and starts.
+fn one_disk_after_a_refusal(kind: &str, info: &str) {
+    let mut t = table(&["dsk"], true, info);
+    t.archive(kind, &TWO);
+    t.scan();
+    let launched = t.play().expect("launched");
+    assert!(t.asks_instead_of(launched));
+    assert_eq!(t.asks_which_disk().unwrap(), TWO);
+    assert!(t.shows(disc_text::NOT_STARTED_WITH_ALL_DISKS.get(Lang::Fr)));
+    let launched = t.choose(1).expect("launched");
+    assert_eq!(t.starts_on(launched), TWO[1]);
+}
+
+const CHANGES_DISKS: &str = "supported_extensions = \"dsk\"\ndisk_control = \"true\"";
+
+#[test]
+fn a_core_without_the_drive_its_info_promises_starts_on_one_disk() {
+    let test = "a_core_without_the_drive_its_info_promises_starts_on_one_disk";
+    if in_child(test, "dsk", &[]) {
+        one_disk_after_a_refusal("zip", CHANGES_DISKS);
+    }
+}
+
+#[test]
+fn a_core_that_wants_its_drive_open_starts_on_one_disk() {
+    let test = "a_core_that_wants_its_drive_open_starts_on_one_disk";
+    if in_child(test, "dsk", &[("MOCK_DISK", "ext")]) {
+        one_disk_after_a_refusal("zip", CHANGES_DISKS);
+    }
+}
+
+#[test]
+fn a_core_that_refuses_the_playlist_starts_on_one_disk() {
+    let test = "a_core_that_refuses_the_playlist_starts_on_one_disk";
+    if in_child(test, "dsk", &[]) {
+        one_disk_after_a_refusal("7z", READS_M3U);
+    }
+}
+
+#[test]
+fn a_second_failure_is_an_error_and_not_the_same_question() {
+    let test = "a_second_failure_is_an_error_and_not_the_same_question";
+    if !in_child(test, "dsk|m3u", &[("MOCK_ROTATION", "fail")]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, READS_M3U);
+    t.archive("zip", &TWO);
+    t.scan();
+    let launched = t.play().expect("launched");
+    assert!(t.asks_instead_of(launched));
+    let launched = t.choose(1).expect("launched");
+    assert!(!t.asks_instead_of(launched));
+    assert_eq!(t.asks_which_disk(), None);
+}
+
+/// Another disk would change nothing.
+#[test]
+fn no_disk_is_asked_for_when_the_disks_are_not_the_reason() {
+    let test = "no_disk_is_asked_for_when_the_disks_are_not_the_reason";
+    if !in_child(test, "dsk|m3u", &[]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, READS_M3U);
+    t.archive("zip", &TWO);
+    t.scan();
+    let (request, _) = t.play().expect("launched");
+    for error in [
+        RuntimeError::InvalidMediaSet("larger than 2147483648 bytes".into()),
+        RuntimeError::NotEnoughSpace {
+            path: "saves".into(),
+            needed: 2,
+            free: 1,
+        },
+        RuntimeError::DiskFull {
+            path: "saves".into(),
+        },
+        RuntimeError::ContentTooLarge {
+            path: "Game.zip".into(),
+            size: 1 << 40,
+        },
+    ] {
+        let error = crate::UiError::Runtime(error);
+        assert!(!t.h.ui.ask_disc_after(&request, &error), "{error}");
+    }
+}
+
+/// Nobody could be asked: the first one, and the player is told.
+#[test]
+fn the_first_disk_is_started_with_a_notice_when_nothing_was_chosen() {
+    let test = "the_first_disk_is_started_with_a_notice_when_nothing_was_chosen";
+    if !in_child(test, "dsk", &[]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, CHANGES_NOTHING);
+    t.archive("zip", &TWO);
+    t.scan();
+    assert!(t.play().is_none());
+    let Some(Dialog::Custom(CustomDialog::Disc { request, .. })) = t.h.ui.dialog.take() else {
+        panic!("asked first");
+    };
+    let options = t.options(&request);
+    let info = crate::launch_prepare::launch_info(&options);
+    let input = crate::launch_prepare::ContentInput {
+        info: info.as_ref(),
+        ..(&options).into()
+    };
+    let resolved = crate::launch_prepare::resolve_launch(&input).unwrap();
+    let said = resolved.launch_warning.expect("said");
+    let expected = crate::ui::text::FIRST_DISK_STARTED;
+    assert_eq!(said.shown(Lang::Fr), expected.get(Lang::Fr));
+    assert_eq!(t.starts_on((request, None)), TWO[0]);
+}
+
+/// An archive of the playlist is damaged once the question is there: the playlist alone would lead the core of the try to
+/// the disks of the player.
+#[test]
+fn a_game_whose_disks_cannot_be_prepared_is_not_tried() {
+    let test = "a_game_whose_disks_cannot_be_prepared_is_not_tried";
+    if !in_child(test, "dsk|m3u", &[]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, READS_M3U);
+    let disk = t.put("One.dsk", b"one");
+    let archive = t.archive("zip", &["Two.dsk"]);
+    let list = format!("{}\n{}\n", disk.display(), archive.display());
+    t.put("List.m3u", list.as_bytes());
+    t.scan();
+    t.never_tried();
+    t.h.ui.custom.command = Some(dry_run_command());
+    assert!(t.play().is_none());
+    assert_eq!(t.asks_to_try(), Some(true));
+    std::fs::write(&archive, b"damaged").unwrap();
+    let before = t.originals();
+    let ctx = t.h.ctx.clone();
+    t.h.ui.resolve_custom(custom_launch::Pick::Primary, &ctx);
+    let events = t.h.frame(Vec::new());
+    assert!(t.go_on(events).is_none());
+    assert_eq!(t.originals(), before);
+}
+
+/// On a real file system with little room: the folder of the locks of Debian and Ubuntu.
+#[test]
+fn a_game_that_does_not_fit_is_refused_and_nothing_is_written() {
+    let test = "a_game_that_does_not_fit_is_refused_and_nothing_is_written";
+    let free = |dir: &Path| {
+        let out = std::process::Command::new("df")
+            .arg("-Pk")
+            .arg(dir)
+            .output();
+        let out = String::from_utf8(out.ok()?.stdout).ok()?;
+        let kib: u64 = out
+            .lines()
+            .nth(1)?
+            .split_whitespace()
+            .nth(3)?
+            .parse()
+            .ok()?;
+        Some(kib * 1024)
+    };
+    let small = Path::new("/run/lock");
+    let place = tempfile::tempdir_in(small).ok();
+    let (Some(place), Some(free)) = (place, free(small).filter(|f| *f < 64 << 20)) else {
+        return skipped(test, "no small file system to write to");
+    };
+    if !in_child(test, "dsk|m3u", &[]) {
+        return;
+    }
+    // Whatever another program frees there meanwhile.
+    let size = free + (64 << 20);
+    let mut t = table(&["dsk"], true, READS_M3U);
+    t.dirs.saves = place.path().to_owned();
+    let disk = t.put("Game.dsk", b"disk");
+    let file = std::fs::File::options().write(true).open(&disk).unwrap();
+    file.set_len(size).unwrap();
+    t.scan();
+    let (request, _) = t.play().expect("launched");
+    let error = App::build(t.options(&request), None, true).err();
+    let error = error.expect("no room, no game");
+    let missing = matches!(
+        &error,
+        crate::UiError::Runtime(RuntimeError::NotEnoughSpace { .. })
+    );
+    assert!(missing, "{error}");
+    assert!(!t.h.ui.ask_disc_after(&request, &error));
+    let copied = files_under(place.path());
+    let written: u64 = copied.iter().map(|f| f.metadata().unwrap().len()).sum();
+    assert!(written < 4096, "{copied:?}");
+    assert_eq!(std::fs::metadata(disk).unwrap().len(), size);
+}
+
+/// `--core` and a CD: what 8.5 gave the core is `content_spec`, in place.
+#[test]
+fn a_state_of_the_8_5_is_loaded_again_for_a_cd_of_the_command_line() {
+    let test = "a_state_of_the_8_5_is_loaded_again_for_a_cd_of_the_command_line";
+    if !super::in_child(module_path!(), test, &[("MOCK_EXTENSIONS", "cue")]) {
+        return;
+    }
+    let t = table(&["dsk"], false, "supported_extensions = \"cue\"");
+    let core = t
+        .dirs
+        .cores
+        .join(format!("{CORE}_libretro{}", std::env::consts::DLL_SUFFIX));
+    t.put("Game.bin", b"track");
+    let cue = t.put("Game.cue", b"FILE \"Game.bin\" BINARY\n");
+    let before = t.originals();
+    let new = options(&t.dirs, &core, &cue);
+    let prefs = cores_ui::preferences(&new.config.cores);
+    let old = LaunchOptions {
+        spec: Some(crate::content::content_spec(CORE, &new.content, &prefs)),
+        ..new.clone()
+    };
+    let mut app = build(old, None);
+    for _ in 0..5 {
+        let emulator = app.emulator();
+        emulator.run_frame(&mut NullInput, &mut NullSink).unwrap();
+    }
+    let path = app.emulator().save_state(1).unwrap();
+    let state = app.emulator().serialize_state().unwrap();
+    drop(app);
+
+    let mut app = build(new, None);
+    let emulator = app.emulator();
+    assert_eq!(emulator.state_path(1).unwrap(), path);
+    assert_ne!(emulator.serialize_state().unwrap(), state);
+    emulator.load_state(1).unwrap();
+    assert_eq!(emulator.serialize_state().unwrap(), state);
+    drop(app);
+    assert_eq!(t.originals(), before, "in place, and read only");
 }

@@ -42,7 +42,7 @@ use crate::launch_firmware::{GameFacts, is_added_disc_machine, launch_variables}
 use crate::launch_prepare::{added_disk_names, content_plan};
 use crate::ui::tabs::CoresTab;
 use crate::ui::text::runtime_detail;
-use crate::{GameContent, UiError};
+use crate::{FirstDisk, GameContent, UiError};
 
 /// What a dry run came to.
 #[derive(Debug)]
@@ -68,6 +68,8 @@ pub(super) struct State {
     pub(super) cleared: Vec<(String, String)>,
     /// SHA-256 of cores already hashed, by (path, size, modification time): a core is hashed once, not at every launch.
     sha_cache: HashMap<(PathBuf, u64, SystemTime), String>,
+    /// The last disk chosen, with the content it is in: a request only holds its index (see [`LibraryUi::first_disk`]).
+    first_disk: Option<(GameContent, FirstDisk)>,
     /// The dry-run child: this executable unless a test gives its own (`test_support`).
     pub(super) command: Option<DryRunCommand>,
 }
@@ -539,6 +541,8 @@ impl LibraryUi {
         let command = self.custom.command.clone();
         let in_place = self.try_where_it_is(&request);
         let disks = self.disks_to_try(&request);
+        let computer = request.system.as_deref().and_then(custom_system);
+        let computer = computer.is_some_and(is_added_computer);
         let job = Job::spawn("dry-run", notify(ctx), move |_, cancel| {
             let Some(sha) = core_sha256(&core) else {
                 return (Tried::NotTried(text::NOT_TRIED_FAILED), String::new());
@@ -557,6 +561,8 @@ impl LibraryUi {
                         (None, Some(disks)) => {
                             try_disks(&command, &cache, &system_dir, &core, &disks, &cancelled)
                         }
+                        // One file alone may lead the core to those of the player (a playlist).
+                        (None, None) if computer => Tried::NotTried(text::NOT_TRIED_FAILED),
                         (None, None) => {
                             try_game(&command, &cache, &system_dir, &core, &game, &cancelled)
                         }
@@ -574,19 +580,22 @@ impl LibraryUi {
         });
     }
 
-    /// The disks to prepare for the try of a game of an added computer; `None` for the others.
+    /// The disks to prepare for the try of a game of an added computer; `None` for the others, or when they cannot be
+    /// used.
     fn disks_to_try(&self, request: &LaunchRequest) -> Option<TryDisks> {
         custom_system(request.system.as_deref()?).filter(|s| is_added_computer(s))?;
-        self.with_input(request, |input, extensions| match content_plan(input) {
-            Ok(LaunchPlan::Ready {
-                spec: ContentSpec::Media { set, rules },
-                ..
-            }) => Some(TryDisks {
+        self.with_input(request, |input, extensions| {
+            let Ok(LaunchPlan::Ready { spec, .. }) = content_plan(input) else {
+                return None;
+            };
+            let ContentSpec::Media { set, rules } = *spec else {
+                return None;
+            };
+            Some(TryDisks {
                 set,
                 rules,
                 extensions,
-            }),
-            _ => None,
+            })
         })
     }
 
@@ -810,17 +819,26 @@ impl LibraryUi {
             self.resolve_custom(Pick::Cancel, ctx);
         } else if let Some(i) = chosen
             && let Some(Dialog::Custom(CustomDialog::Disc {
-                request, refused, ..
+                request,
+                mut names,
+                refused,
             })) = self.dialog.take()
         {
             self.focus = Some(Focus::Grid);
-            self.start_with_disc(request, refused.is_some(), i);
+            let name = names.swap_remove(i);
+            self.start_with_disc(request, refused.is_some(), i, name);
         }
     }
 
     /// The launch goes on with the disc `index` alone, or with the disk `index` in the drive. `cleared`: without any other
     /// question.
-    fn start_with_disc(&mut self, mut request: LaunchRequest, cleared: bool, index: usize) {
+    fn start_with_disc(
+        &mut self,
+        mut request: LaunchRequest,
+        cleared: bool,
+        index: usize,
+        name: String,
+    ) {
         if let Some(ContentSpec::Media { set, .. }) = &mut request.spec
             && let Some(disc) = set.images.get(index).cloned()
         {
@@ -828,12 +846,22 @@ impl LibraryUi {
         }
         if request.spec.is_none() {
             request.first_disk = Some(index);
+            let name = Some(name);
+            let disk = FirstDisk { index, name };
+            self.custom.first_disk = Some((request.content.clone(), disk));
         }
         if cleared {
             self.clear_and_launch(request);
         } else {
             self.events.push(LibraryEvent::Launch(Box::new(request)));
         }
+    }
+
+    /// The disk chosen for `request`. One whose name is not known any more counts as not chosen.
+    pub(super) fn first_disk(&self, request: &LaunchRequest) -> Option<FirstDisk> {
+        let index = request.first_disk?;
+        let (content, disk) = self.custom.first_disk.as_ref()?;
+        (*content == request.content && disk.index == index).then(|| disk.clone())
     }
 
     /// The launch of `request` failed with `error`. `true`: the core did not take all the discs, and which one to start is
@@ -852,7 +880,7 @@ impl LibraryUi {
         );
         let system = request.system.as_deref().and_then(custom_system);
         if system.is_some_and(is_added_computer) {
-            return self.ask_disk_after(request, error, refused);
+            return self.ask_disk_after(request, error);
         }
         let one_after_the_other = matches!(
             &request.spec,
@@ -880,20 +908,39 @@ impl LibraryUi {
         true
     }
 
-    /// [`Self::ask_disc_after`] for an added computer. `refused`: the disk interface did not take the disks. The core may
-    /// also have refused their playlist, without any explanation of its own.
-    fn ask_disk_after(
-        &mut self,
-        request: &LaunchRequest,
-        error: &RuntimeError,
-        refused: bool,
-    ) -> bool {
-        let playlist = matches!(
+    /// [`Self::ask_disc_after`] for an added computer: the core did not take the disks, their playlist or the game. Asked
+    /// once, but for a disk that is not the chosen one: the question then has the disks that were found.
+    fn ask_disk_after(&mut self, request: &LaunchRequest, error: &RuntimeError) -> bool {
+        if let RuntimeError::DiskChanged { names } = error {
+            tracing::warn!("\"{}\": {error}", request.title);
+            if names.len() < 2 {
+                let why = disc_text::DISKS_CHANGED;
+                let message = self.for_user(&Message::new(|l| {
+                    text::game_failed(l, &request.title, why.get(l))
+                }));
+                self.abort_preparation(message);
+            } else {
+                self.open_dialog(Dialog::Custom(CustomDialog::Disc {
+                    request: request.clone(),
+                    names: names.clone(),
+                    refused: Some(disc_text::DISKS_CHANGED.into()),
+                }));
+            }
+            return true;
+        }
+        let interface = matches!(
+            error,
+            RuntimeError::NoDiskControl
+                | RuntimeError::Libretro(
+                    LibretroError::DiskControlUnsupported | LibretroError::DiskControlFailed(_)
+                )
+        );
+        let content = matches!(
             error,
             RuntimeError::PreparedFileRefused { .. }
                 | RuntimeError::Libretro(LibretroError::LoadGameFailed { .. })
         );
-        if !(refused || playlist) || request.first_disk.is_some() {
+        if !(interface || content) || request.first_disk.is_some() {
             return false;
         }
         let names = self.with_input(request, |input, _| added_disk_names(input));
@@ -903,11 +950,18 @@ impl LibraryUi {
         }
         let cause = runtime_detail(error);
         tracing::warn!(
-            "\"{}\": {} did not take all the disks ({cause}), one has to be chosen",
+            "\"{}\": {} did not start with all the disks ({cause}), one has to be chosen",
             request.title,
             request.core
         );
-        let why = Message::new(|l| crate::ui::text::disks_refused(l, &cause));
+        let why = Message::new(|l| {
+            let detail = if interface {
+                crate::ui::text::disks_refused(l, &cause)
+            } else {
+                disc_text::cause(l, &cause)
+            };
+            format!("{} {detail}", disc_text::NOT_STARTED_WITH_ALL_DISKS.get(l))
+        });
         let why = self.for_user(&why);
         self.open_dialog(Dialog::Custom(CustomDialog::Disc {
             request: request.clone(),
@@ -1124,11 +1178,14 @@ impl LibraryUi {
             }
             (
                 CustomDialog::Disc {
-                    request, refused, ..
+                    request,
+                    mut names,
+                    refused,
                 },
                 Pick::Primary,
             ) => {
-                self.start_with_disc(request, refused.is_some(), 0);
+                let name = names.swap_remove(0);
+                self.start_with_disc(request, refused.is_some(), 0, name);
             }
             (CustomDialog::Untested { request, tried }, Pick::Primary) => match tried {
                 Ok(key) => self.start_try(request, key, ctx),

@@ -11,6 +11,7 @@ use emu_runtime::{
     MediaSet, MultiDisc, SaveScope,
 };
 
+use crate::FirstDisk;
 use crate::lang::Tr;
 use crate::launch_firmware::is_added_disc_machine;
 use crate::library::arcade_text;
@@ -289,14 +290,14 @@ pub(crate) struct PlanInput<'a> {
     /// Empty: not a set of disks, or not read, when only the name of the game matters.
     pub disks: &'a [String],
     pub prefs: &'a CorePreferences,
-    /// Index in `disks` of the one to start; `None`: not asked yet.
-    pub first_disk: Option<usize>,
+    /// The one of `disks` to start; `None`: not asked yet.
+    pub first_disk: Option<&'a FirstDisk>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LaunchPlan {
     Ready {
-        spec: ContentSpec,
+        spec: Box<ContentSpec>,
         /// `EmulatorOptions::private_content`.
         private_content: bool,
     },
@@ -308,14 +309,14 @@ impl LaunchPlan {
     /// The file of the player.
     fn in_place(file: &Path) -> Self {
         Self::Ready {
-            spec: ContentSpec::File(file.to_owned()),
+            spec: Box::new(ContentSpec::File(file.to_owned())),
             private_content: false,
         }
     }
 
     fn private_copy(file: &Path) -> Self {
         Self::Ready {
-            spec: ContentSpec::File(file.to_owned()),
+            spec: Box::new(ContentSpec::File(file.to_owned())),
             private_content: true,
         }
     }
@@ -348,7 +349,11 @@ pub(crate) fn added_rules(system: &SystemInfo) -> AddedRules {
 /// and the game engines, which need what is beside. Reads no game: at most the list of names of an archive.
 pub(crate) fn plan_launch(input: &PlanInput<'_>) -> LaunchPlan {
     let unchanged = || LaunchPlan::Ready {
-        spec: content_spec(input.core.as_str(), input.content, input.prefs),
+        spec: Box::new(content_spec(
+            input.core.as_str(),
+            input.content,
+            input.prefs,
+        )),
         private_content: false,
     };
     let files = match input.content {
@@ -400,16 +405,14 @@ fn plan_copies(input: &PlanInput<'_>, files: &[PathBuf], added: Option<&SystemIn
     if let Some(system) = added {
         rules.added = Some(added_rules(system));
         let change = disc_change(input.prefs, input.core, input.info);
-        rules.multi_disc = match (input.first_disk, change) {
-            // Even when the disks could not be named again.
-            (Some(index), _) if index > 0 || input.disks.len() > 1 => MultiDisc::One { index },
-            _ if input.disks.is_empty() || (input.disks.len() == 1 && !playlist) => {
-                MultiDisc::Playlist
-            }
-            (_, DiscChange::Playlist) => MultiDisc::Playlist,
-            _ if input.disks.len() == 1 => MultiDisc::One { index: 0 },
-            (_, DiscChange::DiskControl) => MultiDisc::DiskControl,
-            (_, DiscChange::AskAtLaunch) => return LaunchPlan::AskDisk(input.disks.to_vec()),
+        (rules.multi_disc, rules.one_name) = match (input.first_disk, change, input.disks) {
+            (Some(disk), _, _) => (MultiDisc::One { index: disk.index }, disk.name.clone()),
+            (None, _, []) | (None, DiscChange::Playlist, _) => (MultiDisc::Playlist, None),
+            (None, DiscChange::DiskControl, [_]) if !playlist => (MultiDisc::Playlist, None),
+            // The core may count more disks than its `.info` lets see here.
+            (None, _, [only]) => (MultiDisc::One { index: 0 }, Some(only.clone())),
+            (None, DiscChange::DiskControl, _) => (MultiDisc::DiskControl, None),
+            (None, DiscChange::AskAtLaunch, _) => return LaunchPlan::AskDisk(input.disks.to_vec()),
         };
     }
     let set = if playlist {
@@ -428,7 +431,7 @@ fn plan_copies(input: &PlanInput<'_>, files: &[PathBuf], added: Option<&SystemIn
         }
     };
     LaunchPlan::Ready {
-        spec: ContentSpec::Media { set, rules },
+        spec: Box::new(ContentSpec::Media { set, rules }),
         private_content: false,
     }
 }
@@ -952,9 +955,13 @@ mod tests {
         let copied = |f: &str| LaunchPlan::private_copy(Path::new(f));
         let disks = |plan: LaunchPlan| match plan {
             LaunchPlan::Ready {
-                spec: ContentSpec::Media { rules, .. },
+                spec,
                 private_content: false,
-            } => rules.policy == MediaPolicy::WorkingCopy && rules.added.is_none(),
+            } => matches!(
+                *spec,
+                ContentSpec::Media { rules, .. }
+                    if rules.policy == MediaPolicy::WorkingCopy && rules.added.is_none()
+            ),
             _ => false,
         };
         for system in [None, Some("snes")] {

@@ -4,6 +4,7 @@ use emu_runtime::{AudioStatus, DiskSlot, JoypadButton};
 
 use crate::game_identity::StateDoubts;
 use crate::keyboard::PadStyle;
+use crate::ui::CopyKind;
 use winit::keyboard::KeyCode;
 
 use crate::hotkeys::HotkeyAction;
@@ -679,6 +680,54 @@ pub const DISKS_RESET_CONFIRM: Tr = Tr::new(
     "The working copies (with the progress saved on the disks), added disks included, and the save disks created by the core will be erased, and the game will restart from your original files, which are never modified. You will no longer be able to load the states saved before this. Confirm?",
 );
 pub const DISKS_RESET_YES: Tr = Tr::new("Oui, réinitialiser", "Yes, reset");
+const COMPUTER_COPY_LOST: Tr = Tr::new(
+    "Ce que le jeu y a écrit sera perdu, y compris sur les disquettes ajoutées. Votre fichier d'origine n'est pas \
+     touché. Les états sauvegardés faits avec cette copie ne se chargeront plus. Les autres sauvegardes du jeu sont \
+     gardées.",
+    "What the game wrote there will be lost, on the added disks too. Your original file is not touched. The states \
+     saved with this copy will no longer load. The other saves of the game are kept.",
+);
+const CARTRIDGE_COPY_LOST: Tr = Tr::new(
+    "Ce que le jeu y a écrit sera perdu. Votre fichier d'origine n'est pas touché. Les autres sauvegardes du jeu sont \
+     gardées. Les états sauvegardés quand cette machine était un ordinateur, s'il y en a, ne se chargeront plus.",
+    "What the game wrote there will be lost. Your original file is not touched. The other saves of the game are kept. \
+     States saved while this machine was a computer, if any, will no longer load.",
+);
+const FROM_ORIGINAL: Tr = Tr::new(
+    "Repartir du fichier d'origine…",
+    "Start over from the original file…",
+);
+const FROM_ORIGINAL_YES: Tr = Tr::new("Oui, repartir de l'original", "Yes, start over");
+
+/// Entry of the menu that throws the kept copy away (design v8.6 section 5.5).
+pub(crate) fn reset_entry(kind: CopyKind) -> Tr {
+    match kind {
+        CopyKind::Official | CopyKind::Computer => DISKS_RESET,
+        CopyKind::Cartridge => FROM_ORIGINAL,
+    }
+}
+
+/// What is asked before the copy is thrown away, also when it is deleted from the library.
+pub(crate) fn reset_confirm(kind: CopyKind) -> Tr {
+    match kind {
+        CopyKind::Official => DISKS_RESET_CONFIRM,
+        CopyKind::Computer => COMPUTER_COPY_LOST,
+        CopyKind::Cartridge => CARTRIDGE_COPY_LOST,
+    }
+}
+
+pub(crate) fn reset_yes(kind: CopyKind) -> Tr {
+    match kind {
+        CopyKind::Official | CopyKind::Computer => DISKS_RESET_YES,
+        CopyKind::Cartridge => FROM_ORIGINAL_YES,
+    }
+}
+
+pub const GAME_RESTARTS: Tr = Tr::new("Le jeu redémarre.", "The game restarts.");
+pub const ORIGINAL_MISSING: Tr = Tr::new(
+    "Le fichier d'origine est introuvable : cette copie est peut-être la dernière.",
+    "The original file cannot be found: this copy may be the last one.",
+);
 pub const DISKS_HINT: Tr = Tr::new(
     "Entrée sur une disquette : l'insérer. Raccourci : touche hôte + D (suivante).",
     "Enter on a disk: insert it. Shortcut: host key + D (next one).",
@@ -1024,14 +1073,14 @@ pub const FIRST_DISK_STARTED: Tr = Tr::new(
     "Ce core ne sait pas changer de disquette : la première est lancée.",
     "This core cannot change disks: the first one is started.",
 );
-pub const WHICH_DISK: Tr = Tr::new("Quelle disquette lancer ?", "Which disk to start?");
+pub const WHICH_DISK: Tr = Tr::new("Quel disque lancer ?", "Which disk to start?");
 pub const NO_DISK_CHANGE: Tr = Tr::new(
     "Ce core ne sait pas changer de disquette pendant la partie.",
     "This core cannot change disks during the game.",
 );
 pub const UNPROTECTED_COPY_KEPT: Tr = Tr::new(
     "La copie déjà enregistrée est gardée, mais cette partie ne l'utilisera pas.",
-    "The copy already saved is kept, but this game will not use it.",
+    "The copy already saved is kept, but this session will not use it.",
 );
 
 /// `cause`: one line, in English.
@@ -1948,7 +1997,7 @@ pub fn format_size(l: Lang, bytes: u64) -> String {
     }
 }
 
-fn format_time(l: Lang, t: Option<std::time::SystemTime>) -> String {
+pub(crate) fn format_time(l: Lang, t: Option<std::time::SystemTime>) -> String {
     t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or_else(
             || Tr::new("date inconnue", "unknown date").get(l).to_owned(),

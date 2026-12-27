@@ -34,6 +34,7 @@ fn puae_rules() -> MediaRules {
         m3u_launch: emu_runtime::M3uLaunch::None,
         multi_disc: emu_runtime::MultiDisc::Playlist,
         added: None,
+        one_name: None,
     }
 }
 

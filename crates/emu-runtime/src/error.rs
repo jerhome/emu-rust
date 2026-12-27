@@ -42,6 +42,13 @@ pub enum RuntimeError {
         needed: u64,
         free: u64,
     },
+    /// The image of [`crate::MultiDisc::One`] is not the one of `MediaRules::one_name`: the core accepts other files than
+    /// its `.info` says, or an archive was replaced. Nothing was written.
+    #[error("the chosen disk is no longer at its place in the game")]
+    DiskChanged {
+        /// Of all the images, in order. Untrusted text: clean it before display.
+        names: Vec<String>,
+    },
     /// The core's disk list is full: remove an added disk first.
     #[error("at most {max} disk images: remove an added disk first")]
     DiskListFull { max: usize },

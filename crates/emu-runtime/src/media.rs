@@ -164,6 +164,9 @@ pub struct MediaRules {
     pub multi_disc: MultiDisc,
     /// `Some`: computer added by the user. `None` in [`MediaRules::new`].
     pub added: Option<AddedRules>,
+    /// `MultiDisc::One` with working copies: name the chosen image must have, as [`archived_disk_names`] gives it (its
+    /// file name out of an archive); another one is [`RuntimeError::DiskChanged`], nothing is written. `None`: any.
+    pub one_name: Option<String>,
 }
 
 /// Rules of the archives of an added computer (design v8.6 §5.3): the disk images, else the first accepted entry; what
@@ -186,6 +189,7 @@ impl MediaRules {
             m3u_launch: M3uLaunch::None,
             multi_disc: MultiDisc::Playlist,
             added: None,
+            one_name: None,
         }
     }
 

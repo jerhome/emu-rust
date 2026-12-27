@@ -553,6 +553,7 @@ fn ps1_grouped_discs_generated_playlist_loads_both_discs() {
                 m3u_launch: M3uLaunch::None,
                 multi_disc: MultiDisc::Playlist,
                 added: None,
+                one_name: None,
             },
         };
         let mut emu = load_spec(core, spec, &dir.join(format!("data-{core}")), &[])

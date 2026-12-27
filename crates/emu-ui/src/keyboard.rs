@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use emu_library::SystemKind;
 use emu_runtime::{InputBackend, InputFrame, JoypadButton, MAX_PORTS};
 use winit::keyboard::KeyCode;
 
@@ -337,8 +338,12 @@ pub fn profile_key_for(system: &emu_library::SystemInfo, style: PadStyle, core_i
 }
 
 /// Profiles of computer cores (Atari ST, Amiga, PC, CPC, C64): the keyboard belongs to the emulated machine, so their joystick
-/// layout is small and the shared `"default"` profile never applies.
+/// layout is small and the shared `"default"` profile never applies. So is `<core>@<id>` of a computer the player added.
 pub fn is_computer_profile(profile: &str) -> bool {
+    let added = || {
+        let id = profile.split_once('@')?.1;
+        emu_library::system(id).filter(|s| s.is_custom() && s.kind == SystemKind::Computer)
+    };
     matches!(
         profile,
         "hatari"
@@ -350,7 +355,7 @@ pub fn is_computer_profile(profile: &str) -> bool {
             | "cap32"
             | "vice_x64"
             | "vice_x64sc"
-    )
+    ) || added().is_some()
 }
 
 /// Physical key → (port, libretro button). Serialized by key/button names (see `config.rs`).

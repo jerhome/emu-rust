@@ -474,6 +474,7 @@ fn direct_rules() -> MediaRules {
         m3u_launch: M3uLaunch::None,
         multi_disc: MultiDisc::Playlist,
         added: None,
+        one_name: None,
     }
 }
 

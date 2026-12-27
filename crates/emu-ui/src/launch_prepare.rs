@@ -28,7 +28,7 @@ use crate::game_options::{GameOptions, LoadedGameOptions};
 use crate::lang::Message;
 use crate::sevenz_names;
 use crate::ui::text;
-use crate::{Config, DataDirs, GameContent, LaunchOptions, UiError};
+use crate::{Config, DataDirs, FirstDisk, GameContent, LaunchOptions, UiError};
 
 /// Shortest time between two progress reports: the runtime reports every chunk.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
@@ -51,7 +51,7 @@ pub(crate) struct ContentInput<'a> {
     /// The `.info` of the core.
     pub info: Option<&'a CoreInfo>,
     /// The disk chosen for a core that changes none.
-    pub first_disk: Option<usize>,
+    pub first_disk: Option<&'a FirstDisk>,
 }
 
 /// `info` is left to whoever has it, or to [`launch_info`].
@@ -60,7 +60,7 @@ impl<'a> From<&'a LaunchOptions> for ContentInput<'a> {
         Self {
             system: o.game_system.as_deref().and_then(system_of_key),
             info: None,
-            first_disk: o.first_disk,
+            first_disk: o.first_disk.as_ref(),
             core: &o.core,
             content: &o.content,
             spec: o.spec.as_ref(),
@@ -113,6 +113,8 @@ struct AddedDisks {
     files: Vec<PathBuf>,
     /// One for each disk image the runtime will prepare, in the same order.
     names: Vec<String>,
+    /// `false`: an archive is not listed yet, its own name stands for its disks.
+    listed: bool,
 }
 
 /// The files of the disks of `content`; `None`: a playlist that cannot be used, which the runtime explains.
@@ -146,6 +148,7 @@ fn added_disks(input: &ContentInput<'_>) -> Result<Option<AddedDisks>, UiError> 
     };
     let rules = added_rules(system);
     let mut names = Vec::new();
+    let mut listed = true;
     for file in &files {
         if has_zip_ext(file) || has_7z_ext(file) {
             match sevenz_names::disk_names(file, &extensions, &rules) {
@@ -156,15 +159,23 @@ fn added_disks(input: &ContentInput<'_>) -> Result<Option<AddedDisks>, UiError> 
                 Some(Err(why)) => return Err(UiError::Content(why)),
                 // The core opens it itself, or the runtime will say what is wrong.
                 Some(Ok(_)) => {}
-                None => tracing::debug!("archive not listed yet: its disks are unknown"),
+                None => {
+                    tracing::debug!("archive not listed yet: its disks are unknown");
+                    listed = false;
+                }
             }
         }
-        names.push(text::shown_file_name(file));
+        let name = file.file_name().unwrap_or_default();
+        names.push(name.to_string_lossy().into_owned());
     }
     if names.len() > MAX_MEDIA_IMAGES {
         return Err(UiError::Content(text::too_many_disks(names.len())));
     }
-    Ok(Some(AddedDisks { files, names }))
+    Ok(Some(AddedDisks {
+        files,
+        names,
+        listed,
+    }))
 }
 
 /// The names shown when one of the disks has to be chosen; empty when the game is not one of an added computer.
@@ -186,7 +197,7 @@ pub(crate) fn disks_to_list(input: &ContentInput<'_>) -> Option<DisksToList> {
 /// The content rules of a launch, before its identity and its launch text.
 pub(crate) fn content_plan(input: &ContentInput<'_>) -> Result<LaunchPlan, UiError> {
     let ready = |spec| LaunchPlan::Ready {
-        spec,
+        spec: Box::new(spec),
         private_content: false,
     };
     let core_id = core_id_from_path(input.core);
@@ -224,17 +235,18 @@ pub(crate) fn content_plan(input: &ContentInput<'_>) -> Result<LaunchPlan, UiErr
         prefs: &prefs,
         first_disk: input.first_disk,
     });
-    // The interface of the core takes the disks, not their list.
-    if let LaunchPlan::Ready {
-        spec: ContentSpec::Media { set, rules },
-        ..
-    } = &mut plan
-        && rules.multi_disc == MultiDisc::DiskControl
-        && set.playlist.is_some()
+    if let LaunchPlan::Ready { spec, .. } = &mut plan
+        && let ContentSpec::Media { set, rules } = &mut **spec
         && let Some(disks) = disks
     {
-        set.playlist = None;
-        set.images = disks.files;
+        if !disks.listed && input.first_disk.is_none() {
+            rules.one_name = None;
+        }
+        // The interface of the core takes the disks, not their list.
+        if rules.multi_disc == MultiDisc::DiskControl && set.playlist.is_some() {
+            set.playlist = None;
+            set.images = disks.files;
+        }
     }
     Ok(plan)
 }
@@ -257,27 +269,31 @@ pub(crate) fn naming_spec(
         first_disk: None,
     });
     match plan {
-        LaunchPlan::Ready { spec, .. } => spec,
+        LaunchPlan::Ready { spec, .. } => *spec,
         LaunchPlan::AskDisk(_) => content_spec(core.as_str(), content, prefs),
     }
 }
 
 /// [`content_plan`] where nothing can be asked any more: the first disk is then started.
 fn settled_plan(input: &ContentInput<'_>) -> Result<(ContentSpec, bool, bool), UiError> {
+    let any = FirstDisk {
+        index: 0,
+        name: None,
+    };
     let first = ContentInput {
-        first_disk: Some(0),
+        first_disk: Some(&any),
         ..*input
     };
     match content_plan(input)? {
         LaunchPlan::Ready {
             spec,
             private_content,
-        } => Ok((spec, private_content, false)),
+        } => Ok((*spec, private_content, false)),
         LaunchPlan::AskDisk(_) => match content_plan(&first)? {
             LaunchPlan::Ready {
                 spec,
                 private_content,
-            } => Ok((spec, private_content, true)),
+            } => Ok((*spec, private_content, true)),
             LaunchPlan::AskDisk(_) => Err(UiError::Runtime(RuntimeError::NoDiskControl)),
         },
     }

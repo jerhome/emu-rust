@@ -3,11 +3,15 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use egui::{Key, Label, ScrollArea, Ui, vec2};
+use egui::{Key, Label, Response, ScrollArea, Ui, vec2};
+use emu_assets::cores::CoreId;
 use emu_assets::jobs::{Job, JobEvent};
-use emu_library::{ArcadeStatus, DiscRegion, Game, GameId, Identification};
+use emu_library::{ArcadeStatus, DiscRegion, Game, GameId, Identification, SystemInfo, SystemKind};
+use emu_runtime::{
+    ContentSpec, MediaSet, RuntimeError, SaveNamePreview, identity_request_for, preview_save_name,
+};
 
 use super::arcade_samples::{SamplesError, add_samples, samples_path};
 use super::arcade_ui::ArcadeReport;
@@ -15,14 +19,26 @@ use super::cd32x::{Cd32xMark, cd32x_mark};
 use super::custom_systems::Picker;
 use super::home::take_arrow;
 use super::{Dialog, Focus, LibraryUi, arcade_text, home_text, notify, text, transfer_text};
+use crate::app::originals_there;
+use crate::content::is_m3u;
 use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
-use crate::lang::{self, Lang, Message};
-use crate::ui::text::sanitize_core_line;
+use crate::lang::{self, Lang, Message, Tr, tr};
+use crate::launch_prepare::naming_spec;
+use crate::ui::CopyKind;
+use crate::ui::text::{
+    ORIGINAL_MISSING, format_size, format_time, preparation_error, reset_confirm,
+    sanitize_core_line,
+};
+use crate::{GameContent, cores_ui};
 
 /// Taller, the list scrolls.
 const LIST_H: f32 = 360.0;
 /// One press of Up or Down in the list.
 const SCROLL_STEP: f32 = 40.0;
+
+const DELETE_COPY_YES: Tr = Tr::new("Supprimer", "Delete");
+const DELETING_COPY: Tr = Tr::new("Suppression…", "Deleting…");
+const COPY_DELETED: Tr = Tr::new("Copie de travail supprimée.", "Working copy deleted.");
 
 /// Regions named in the titles of the DATs.
 const REGIONS: [&str; 38] = [
@@ -79,7 +95,9 @@ pub(super) struct Infos {
     /// To open; never drawn nor copied.
     folder: Option<PathBuf>,
     arcade: Option<InfosArcade>,
-    /// « Ajouter les sons… » under way.
+    /// Kept copies of a game of an added machine, one button each.
+    copies: Vec<KeptCopy>,
+    /// « Ajouter les sons… » or « Supprimer la copie… » under way.
     step: Option<Step>,
     /// How the last one ended.
     note: Option<Message>,
@@ -104,6 +122,9 @@ struct Sounds {
 enum Step {
     Choosing(Picker),
     Copying(Job<Result<(), SamplesError>>, PathBuf),
+    AskDelete(KeptCopy),
+    /// `None`: the original is gone, nothing was deleted.
+    Deleting(Job<Option<Result<bool, RuntimeError>>>),
     /// The archive chosen, while the question is asked.
     AskReplace(PathBuf),
 }
@@ -113,6 +134,68 @@ enum Asked {
     Back,
     Choose,
     Copy(PathBuf, bool),
+    AskDelete(KeptCopy),
+    Delete(KeptCopy),
+}
+
+/// A folder of working copies of the game, under one core.
+#[derive(Clone)]
+struct KeptCopy {
+    core: String,
+    /// Named only when the core has several: an older one is kept when the file of the game changes.
+    folder: Option<String>,
+    saves_core_dir: PathBuf,
+    /// Never drawn nor copied.
+    dir: PathBuf,
+    /// Last write, shown when the core has several.
+    written: Option<SystemTime>,
+    bytes: u64,
+    kind: CopyKind,
+    /// The files of the game.
+    originals: Vec<PathBuf>,
+}
+
+impl KeptCopy {
+    fn label(&self, l: Lang) -> String {
+        let (core, size) = (&self.core, format_size(l, self.bytes));
+        let core = self.folder.as_ref().map_or_else(
+            || core.clone(),
+            |folder| format!("{core}, {folder}, {}", format_time(l, self.written)),
+        );
+        tr!(
+            l,
+            "Supprimer la copie de travail de {core} ({size})…",
+            "Delete the {core} working copy ({size})…"
+        )
+    }
+}
+
+/// Newest write among the files of a folder of copies, its manifest left out: a launch rewrites it.
+fn last_write(folder: &Path) -> Option<SystemTime> {
+    let entries = std::fs::read_dir(folder).ok()?;
+    entries
+        .flatten()
+        .filter(|e| e.file_name() != ".emu-rust-disks")
+        .filter_map(|e| {
+            if e.file_type().ok()?.is_dir() {
+                last_write(&e.path())
+            } else {
+                e.metadata().ok()?.modified().ok()
+            }
+        })
+        .max()
+}
+
+fn not_deleted(error: &RuntimeError) -> Message {
+    let why = preparation_error(error);
+    Message::new(|l| {
+        let why = why.shown(l);
+        tr!(
+            l,
+            "La copie de travail n'a pas été supprimée : {why}",
+            "The working copy was not deleted: {why}"
+        )
+    })
 }
 
 impl InfosArcade {
@@ -327,8 +410,95 @@ impl LibraryUi {
             files: files.collect(),
             folder: folder.filter(|_| !self.container).map(Path::to_owned),
             arcade,
+            copies: self.kept_copies(game),
             step: None,
             note: None,
+        }
+    }
+
+    /// The working copies of a game of an added machine, under every core that has saves. Reads only.
+    fn kept_copies(&self, game: &Game) -> Vec<KeptCopy> {
+        let Some(system) = emu_library::system(&game.system).filter(|s| s.is_custom()) else {
+            return Vec::new();
+        };
+        let Ok(folders) = std::fs::read_dir(&self.dirs.saves) else {
+            return Vec::new();
+        };
+        let mut cores: Vec<CoreId> = folders
+            .flatten()
+            .filter(|f| f.path().is_dir())
+            .filter_map(|f| CoreId::new(f.file_name().to_str()?))
+            .collect();
+        cores.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        let kind = if system.kind == SystemKind::Computer {
+            CopyKind::Computer
+        } else {
+            CopyKind::Cartridge
+        };
+        let mut sources = vec![game.path.clone()];
+        sources.extend(game.media.iter().cloned());
+        let mut copies = Vec::new();
+        for core in cores {
+            let saves_core_dir = self.dirs.saves.join(core.as_str());
+            let Some(save_name) = self.save_name_under(&core, system, game) else {
+                continue;
+            };
+            let found = emu_runtime::work_folders(&saves_core_dir, &save_name, &sources)
+                .unwrap_or_else(|e| {
+                    let why = crate::ui::text::runtime_detail(&e);
+                    tracing::warn!("working copies of {core} not listed: {why}");
+                    Vec::new()
+                });
+            if found.is_empty() {
+                continue;
+            }
+            let info = self.cores.manager().and_then(|m| m.info(&core));
+            let name = info.map_or_else(|| core.to_string(), |i| i.display_name);
+            let several = found.len() > 1;
+            copies.extend(found.into_iter().map(|folder| {
+                let named = folder.dir.file_name().filter(|_| several);
+                KeptCopy {
+                    core: sanitize_core_line(&name),
+                    folder: named.map(|n| sanitize_core_line(&n.to_string_lossy())),
+                    saves_core_dir: saves_core_dir.clone(),
+                    written: last_write(&folder.dir),
+                    dir: folder.dir,
+                    bytes: folder.bytes,
+                    kind,
+                    originals: sources.clone(),
+                }
+            }));
+        }
+        copies
+    }
+
+    /// The name a launch of `game` under `core` would give its saves; `None`: only its content could tell.
+    fn save_name_under(&self, core: &CoreId, system: &SystemInfo, game: &Game) -> Option<String> {
+        let prefs = cores_ui::preferences(&self.config.cores);
+        let info = self.cores.manager().and_then(|m| m.info(core));
+        let content = if is_m3u(&game.path) {
+            GameContent::Files(vec![game.path.clone()])
+        } else {
+            let computer = system.kind == SystemKind::Computer;
+            crate::computer::dos::game_content(game, computer, None)
+        };
+        let mut spec = naming_spec(core, Some(system), info.as_ref(), &content, &prefs);
+        // As at the launch: the disks of a playlist of the player have its name.
+        if let ContentSpec::Media { set, .. } = &mut spec
+            && is_m3u(&game.path)
+            && set.playlist.is_none()
+        {
+            *set = MediaSet {
+                images: vec![game.path.clone()],
+                ..set.clone()
+            };
+        }
+        let saves = self.dirs.saves.join(core.as_str());
+        let states = self.dirs.states.join(core.as_str());
+        match preview_save_name(&identity_request_for(&spec, &saves, &states)) {
+            SaveNamePreview::Name(name) => Some(name),
+            SaveNamePreview::Homonym { save_name, .. } => Some(save_name),
+            SaveNamePreview::Undecided { .. } => None,
         }
     }
 
@@ -337,6 +507,7 @@ impl LibraryUi {
             return;
         };
         self.poll_sounds(&mut infos, ctx);
+        self.poll_deletion(&mut infos, ctx);
         let l = lang::of(ctx);
         let focus = std::mem::take(&mut self.focus_dialog);
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -378,10 +549,20 @@ impl LibraryUi {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 crate::copyable::copy_button(ui, &lines.join("\n"));
-                if let Some(folder) = &infos.folder
-                    && ui.button(home_text::OPEN_GAME_FOLDER.get(l)).clicked()
-                {
-                    open = Some(folder.clone());
+                let mut stops = Vec::new();
+                for copy in &infos.copies {
+                    let button = ui.button(copy.label(l));
+                    if button.clicked() {
+                        asked = Some(Asked::AskDelete(copy.clone()));
+                    }
+                    stops.push(button);
+                }
+                if let Some(folder) = &infos.folder {
+                    let button = ui.button(home_text::OPEN_GAME_FOLDER.get(l));
+                    if button.clicked() {
+                        open = Some(folder.clone());
+                    }
+                    stops.push(button);
                 }
                 // The menu of the card does not open with a pad.
                 if infos.arcade.is_some() {
@@ -395,6 +576,11 @@ impl LibraryUi {
                     button.request_focus();
                 }
                 close |= button.clicked();
+                stops.push(button);
+                // These labels are long and the row wraps: with a pad, left and right are the only way there.
+                if !infos.copies.is_empty() {
+                    step_along(ui, &stops);
+                }
             });
         });
         if launch_with {
@@ -405,7 +591,7 @@ impl LibraryUi {
             ctx.request_repaint();
         } else {
             if let Some(asked) = asked {
-                self.answer_sounds(&mut infos, asked, ctx);
+                self.answer(&mut infos, asked, ctx);
             }
             self.dialog = Some(Dialog::Infos(infos));
         }
@@ -424,9 +610,67 @@ impl LibraryUi {
         }
     }
 
+    fn answer(&mut self, infos: &mut Infos, asked: Asked, ctx: &egui::Context) {
+        infos.step = match asked {
+            Asked::AskDelete(copy) if originals_there(&copy.originals) => {
+                infos.note = None;
+                Some(Step::AskDelete(copy))
+            }
+            Asked::AskDelete(_) => {
+                infos.note = Some(ORIGINAL_MISSING.into());
+                None
+            }
+            // Off the window thread: it waits for another window that holds the copy, and it may be large.
+            Asked::Delete(copy) if !self.capture => {
+                let job = Job::spawn("delete-copy", notify(ctx), move |_, _| {
+                    // Asked again here, the last moment before the deletion.
+                    originals_there(&copy.originals)
+                        .then(|| emu_runtime::reset_work_dir(&copy.saves_core_dir, &copy.dir))
+                });
+                Some(Step::Deleting(job))
+            }
+            Asked::Delete(_) => None,
+            sounds => return self.answer_sounds(infos, sounds, ctx),
+        };
+        self.focus_dialog = true;
+        ctx.request_repaint();
+    }
+
+    fn poll_deletion(&mut self, infos: &mut Infos, ctx: &egui::Context) {
+        let Some(Step::Deleting(job)) = &mut infos.step else {
+            return;
+        };
+        let done = job.poll().into_iter().find_map(|e| match e {
+            JobEvent::Done(result) => Some(result),
+            JobEvent::Progress(_) => None,
+        });
+        let note: Message = match done {
+            None if !job.is_finished() => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            None => transfer_text::INTERRUPTED.into(),
+            Some(None) => ORIGINAL_MISSING.into(),
+            Some(Some(Err(error))) => {
+                let note = self.for_user(&not_deleted(&error));
+                tracing::warn!("{}", note.log());
+                note
+            }
+            Some(Some(Ok(_))) => {
+                tracing::info!("working copy deleted");
+                COPY_DELETED.into()
+            }
+        };
+        let game = self.games.iter().find(|g| g.id == infos.game);
+        infos.copies = game.map_or_else(Vec::new, |g| self.kept_copies(g));
+        infos.note = Some(note);
+        infos.step = None;
+        self.focus_dialog = true;
+    }
+
     fn answer_sounds(&mut self, infos: &mut Infos, asked: Asked, ctx: &egui::Context) {
         infos.step = match asked {
-            Asked::Back => None,
+            Asked::Back | Asked::AskDelete(_) | Asked::Delete(_) => None,
             Asked::Choose if self.capture => None,
             Asked::Choose => {
                 infos.note = None;
@@ -511,9 +755,27 @@ impl LibraryUi {
     }
 }
 
+/// Left and right from button to button, across the lines of a row. At the ends, egui goes on as usual.
+fn step_along(ui: &Ui, stops: &[Response]) {
+    let Some(at) = stops.iter().position(Response::has_focus) else {
+        return;
+    };
+    let next = stops.get(at + 1);
+    let previous = at.checked_sub(1).and_then(|i| stops.get(i));
+    for (key, to) in [(Key::ArrowLeft, previous), (Key::ArrowRight, next)] {
+        if let Some(button) = to
+            && take_arrow(ui, key)
+        {
+            button.request_focus();
+        }
+    }
+}
+
 fn draw_step(ui: &mut Ui, step: &mut Step, name: &str, focus: bool, escape: bool) -> Option<Asked> {
     let l = lang::of(ui.ctx());
-    ui.label(arcade_text::ADD_SOUNDS.get(l));
+    if !matches!(step, Step::AskDelete(_) | Step::Deleting(_)) {
+        ui.label(arcade_text::ADD_SOUNDS.get(l));
+    }
     match step {
         // It has its own « Annuler », and takes Escape.
         Step::Choosing(Picker::Browser(browser)) => browser.show(ui).map(|outcome| match outcome {
@@ -529,6 +791,30 @@ fn draw_step(ui: &mut Ui, step: &mut Step, name: &str, focus: bool, escape: bool
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(arcade_text::SOUNDS_COPYING.get(l));
+            });
+            None
+        }
+        Step::AskDelete(copy) => {
+            ui.label(copy.label(l).trim_end_matches('…'));
+            ui.add(Label::new(reset_confirm(copy.kind).get(l)).wrap());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let cancel = ui.button(text::LAUNCH_CANCEL.get(l));
+                if focus {
+                    cancel.request_focus();
+                }
+                if ui.button(DELETE_COPY_YES.get(l)).clicked() {
+                    Some(Asked::Delete(copy.clone()))
+                } else {
+                    (cancel.clicked() || escape).then_some(Asked::Back)
+                }
+            })
+            .inner
+        }
+        Step::Deleting(_) => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(DELETING_COPY.get(l));
             });
             None
         }

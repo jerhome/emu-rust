@@ -33,6 +33,7 @@ use crate::computer::vkbd::{
 };
 use crate::config::{MAX_SCALE, MIN_SCALE};
 use crate::config_computer::KeyboardModeChoice;
+use crate::content::{is_m3u, playlist_files};
 use crate::cores_ui::text::labeled;
 use crate::egui_layer::EguiLayer;
 use crate::game_identity::{StateLoad, state_load_plan};
@@ -48,9 +49,9 @@ use crate::launch_prepare::{
 use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
 use crate::ui::{
-    self, AddedDiskView, CaptureOutcome, ComputerView, ConfirmLoad, DisksView, EightBitView,
-    Featured, JoyportView, LaunchView, OsdLevel, Overlay, StatsView, UiAction, UiData,
-    apply_capture, profile_map, text,
+    self, AddedDiskView, CaptureOutcome, ComputerView, ConfirmLoad, CopyKind, DisksView,
+    EightBitView, Featured, JoyportView, LaunchView, OsdLevel, Overlay, StatsView, UiAction,
+    UiData, apply_capture, profile_map, text,
 };
 use crate::{KeyboardInput, LaunchOptions, ScalingChoice, Screen, SyncChoice, UiError};
 
@@ -115,7 +116,19 @@ impl App {
 
     pub(crate) fn can_reset_disks(&mut self) -> bool {
         self.refresh_disks();
-        self.disks_view.as_ref().is_some_and(|d| d.can_reset)
+        self.disks_view.as_ref().is_some_and(|d| d.can_reset) || self.kept_copy().is_some()
+    }
+
+    /// As for a core that writes save files of its own beside the copies.
+    #[cfg(test)]
+    pub(crate) fn set_core_saves(&mut self, files: CoreGameFiles) {
+        self.core_files = Some(files);
+    }
+
+    /// As a DOS core: the mock core is not one.
+    #[cfg(test)]
+    pub(crate) fn pretend_dos(&mut self) {
+        self.dos = true;
     }
 
     pub(crate) fn messages(&self) -> Vec<String> {
@@ -156,6 +169,8 @@ pub(crate) enum Restart {
         /// Save files the core wrote for this game (`game_saves`, design v3.0 §3.5.3); `None` when the core
         /// declares none or the game has no content name.
         core_files: Option<CoreGameFiles>,
+        /// Files of the player the game was made from: without them, a copy may be the last one.
+        originals: Vec<PathBuf>,
     },
 }
 
@@ -188,6 +203,14 @@ impl Restart {
         clean: impl Fn(&Message) -> Message,
     ) -> Option<Message> {
         let reset = matches!(self, Self::ResetDisks { .. });
+        // Asked again here, the last moment before anything is deleted.
+        if let Self::ResetDisks { originals, .. } = self
+            && !originals_there(originals)
+        {
+            let message = clean(&text::reset_failed(title, &text::ORIGINAL_MISSING.into()));
+            tracing::warn!("{}", message.log());
+            return Some(message);
+        }
         match self.apply() {
             Ok(_) => {
                 if reset {
@@ -217,6 +240,7 @@ impl Restart {
                 saves_core_dir,
                 work_dir,
                 core_files,
+                ..
             } => {
                 // First: a refusal (another window) must leave everything in place.
                 let copies = match work_dir {
@@ -259,6 +283,15 @@ impl Restart {
             }
         }
     }
+}
+
+/// Whether every one of these files is still there, the disks a playlist lists included.
+pub(crate) fn originals_there(originals: &[PathBuf]) -> bool {
+    let there = |path: &PathBuf| path.metadata().is_ok();
+    originals.iter().all(|path| {
+        there(path)
+            && (!is_m3u(path) || playlist_files(path).is_some_and(|disks| disks.iter().all(there)))
+    })
 }
 
 /// Pad polling period while nothing else wakes the loop (paused game, open menu): gilrs does not wake winit.
@@ -387,6 +420,10 @@ pub(crate) struct App {
     working_copy: bool,
     /// The files the game was launched with (disk menu: « ajouter une image du même dossier »).
     content_files: Vec<PathBuf>,
+    /// The folder of a game folder, which `content_files` does not have.
+    game_folder: Option<PathBuf>,
+    /// Sources of the disks added in an earlier session.
+    added_sources: Vec<PathBuf>,
     /// Save files of the core deleted with the working copies (« Réinitialiser »).
     core_files: Option<CoreGameFiles>,
     states_warned: bool,
@@ -409,6 +446,8 @@ pub(crate) struct App {
     pad_names: Vec<(emu_runtime::JoypadButton, String)>,
     /// The game belongs to a custom system: the names of the buttons are kept in the cache at the end.
     custom_system: bool,
+    /// The core plays on a private copy of a single file.
+    private_content: bool,
     featured: Option<Featured>,
     soundfont_hint: bool,
     /// System of CDs (`disc = true`): the disk menu and its messages say « CD ».
@@ -943,7 +982,8 @@ impl App {
                 system_input,
                 no_game,
             );
-            let layout_id = keyboard_layout_id(&core_id);
+            let added = system_info.is_some_and(|s| s.is_custom());
+            let layout_id = keyboard_layout_id(&core_id, added);
             // The PC legend follows the layout the core types with (computed from the language, or chosen).
             let layout_value = typed_id
                 .as_ref()
@@ -1071,6 +1111,10 @@ impl App {
                 text::runtime_detail(&e)
             );
         }
+        let game_folder = match &options.content {
+            crate::GameContent::Folder { .. } => options.content.first().map(Path::to_owned),
+            _ => None,
+        };
         let content_files = match &options.content {
             crate::GameContent::Files(f) => f.clone(),
             crate::GameContent::NoGame | crate::GameContent::Folder { .. } => Vec::new(),
@@ -1142,6 +1186,8 @@ impl App {
             disks_view: None,
             working_copy,
             content_files,
+            game_folder,
+            added_sources: Vec::new(),
             core_files,
             states_warned: false,
             cache_advice_given: false,
@@ -1158,6 +1204,7 @@ impl App {
             pad_mode,
             pad_names,
             custom_system,
+            private_content,
             featured,
             soundfont_hint,
             disc,
@@ -1401,6 +1448,20 @@ impl App {
         }
     }
 
+    /// What « reset » throws away, `None` when there is nothing to reset (design v8.6 section 5.5).
+    pub(crate) fn kept_copy(&self) -> Option<CopyKind> {
+        // DOS has its own entry, and nothing of a temporary session is kept.
+        let kept = self.hosted && !self.dos && !self.emulator.is_unprotected();
+        if !kept || !self.emulator.has_kept_copy() {
+            return None;
+        }
+        Some(match (self.private_content, self.custom_system) {
+            (true, _) => CopyKind::Cartridge,
+            (false, true) => CopyKind::Computer,
+            (false, false) => CopyKind::Official,
+        })
+    }
+
     /// Disk menu content; `None` without a disk control interface.
     fn refresh_disks(&mut self) {
         let extensions: Vec<String> = self
@@ -1421,6 +1482,7 @@ impl App {
             })
         });
         let mut content = self.content_files.clone();
+        let mut added_sources = Vec::new();
         self.disks_view = self.emulator.disks().map(|mut d| {
             let current = d.current();
             let added: Vec<AddedDiskView> = d
@@ -1429,6 +1491,7 @@ impl App {
                 .map(|a| {
                     // A restored disk's source is in the list already: not proposed again.
                     content.extend(a.source.clone());
+                    added_sources.extend(a.source.clone());
                     AddedDiskView {
                         name: a
                             .copy
@@ -1453,6 +1516,7 @@ impl App {
                 disc: self.disc,
             }
         });
+        self.added_sources = added_sources;
     }
 
     fn forget_disk(&mut self, copy: &Path, delete: bool) {
@@ -1751,10 +1815,12 @@ impl App {
             return;
         }
         let restart = if reset_disks {
+            // The disks added earlier are read with the menu.
+            self.refresh_disks();
             match self.reset_restart() {
                 Ok(restart) => restart,
-                Err(_) => {
-                    self.overlay.set_notice(text::RESET_UNPROTECTED);
+                Err(why) => {
+                    self.overlay.set_notice(why);
                     return;
                 }
             }
@@ -1765,12 +1831,28 @@ impl App {
         self.exit(event_loop);
     }
 
-    /// What the library does once this game is closed, to reset its disks.
-    pub(crate) fn reset_restart(&self) -> Result<Restart, emu_runtime::RuntimeError> {
+    /// What the library does once this game is closed, to reset its disks; refused with what to tell the player.
+    pub(crate) fn reset_restart(&self) -> Result<Restart, Message> {
+        let work_dir = self
+            .emulator
+            .work_dir_to_reset()
+            .map_err(|_| Message::from(text::RESET_UNPROTECTED))?;
+        let mut originals = self.content_files.clone();
+        originals.extend(self.added_sources.iter().cloned());
+        originals.extend(self.game_folder.clone());
+        if !originals_there(&originals) {
+            return Err(text::ORIGINAL_MISSING.into());
+        }
         Ok(Restart::ResetDisks {
             saves_core_dir: self.options.dirs.saves.join(&self.core_id),
-            work_dir: self.emulator.work_dir_to_reset()?,
-            core_files: self.core_files.clone(),
+            work_dir,
+            // « The other saves are kept »: nothing the core wrote beside the copy of an added game is deleted. A DOS
+            // core says it erases its saves, and does whatever the machine.
+            core_files: self
+                .core_files
+                .clone()
+                .filter(|_| self.dos || (!self.custom_system && !self.private_content)),
+            originals,
         })
     }
 
@@ -2717,6 +2799,7 @@ impl App {
         let mut painted = false;
         let stats = self.overlay.show_stats.then(|| self.stats_view());
         let computer_view = self.computer_view();
+        let kept_copy = self.kept_copy();
         let vkbd_open = self.computer.as_ref().is_some_and(|c| c.vkbd.is_open());
         if (self.overlay.visible() || vkbd_open)
             && let (Some(egui), Some(window)) = (&mut self.egui, &self.window)
@@ -2744,6 +2827,7 @@ impl App {
                 eightbit: &self.eightbit,
                 pad_dualshock: self.pad_mode.map(|m| m == PadMode::DualShock),
                 pad_names: &self.pad_names,
+                kept_copy,
             };
             self.overlay.vkbd_open = vkbd_open;
             let overlay = &mut self.overlay;
@@ -3158,13 +3242,15 @@ impl ApplicationHandler for App {
 }
 
 /// Virtual keyboard and key overrides of a computer core (`data/keyboards/<id>.toml`). Only the layouts of the
-/// released systems: PC, CPC and C64 come with their versions.
-fn keyboard_layout_id(core_id: &str) -> &'static str {
+/// released systems: PC, CPC and C64 come with their versions. `added`: a machine of the player, PC by default.
+fn keyboard_layout_id(core_id: &str, added: bool) -> &'static str {
     match core_id {
         "puae" | "puae2021" => "amiga",
         "dosbox_pure" => "pc",
         "cap32" => "cpc",
         "vice_x64" | "vice_x64sc" => "c64",
+        "hatari" | "hatarib" | "hatari2014" => "atari_st",
+        _ if added => "pc",
         _ => "atari_st",
     }
 }
@@ -3337,9 +3423,15 @@ mod tests {
     fn amiga_cores_get_the_amiga_keyboard_and_its_remap() {
         use crate::computer::input::ComputerKeyboard;
         use emu_runtime::RetroKey;
-        assert_eq!(keyboard_layout_id("puae"), "amiga");
-        assert_eq!(keyboard_layout_id("puae2021"), "amiga");
-        assert_eq!(keyboard_layout_id("hatari"), "atari_st");
+        // A machine added by the user types on a PC keyboard, unless its core has its own.
+        assert_eq!(keyboard_layout_id("px68k", true), "pc");
+        assert_eq!(keyboard_layout_id("px68k", false), "atari_st");
+        for (core, layout) in [("hatari", "atari_st"), ("puae", "amiga"), ("cap32", "cpc")] {
+            assert_eq!(keyboard_layout_id(core, true), layout, "{core}");
+        }
+        assert_eq!(keyboard_layout_id("puae", false), "amiga");
+        assert_eq!(keyboard_layout_id("puae2021", false), "amiga");
+        assert_eq!(keyboard_layout_id("hatari", false), "atari_st");
         let layout = KeyboardLayout::load("amiga").unwrap();
         let key = |name| RetroKey::from_name(name).unwrap();
         let mut kb = ComputerKeyboard::default();
@@ -3362,9 +3454,9 @@ mod tests {
     #[test]
     fn eight_bit_cores_get_their_keyboards_and_remaps() {
         use emu_runtime::RetroKey;
-        assert_eq!(keyboard_layout_id("cap32"), "cpc");
-        assert_eq!(keyboard_layout_id("vice_x64"), "c64");
-        assert_eq!(keyboard_layout_id("vice_x64sc"), "c64");
+        assert_eq!(keyboard_layout_id("cap32", false), "cpc");
+        assert_eq!(keyboard_layout_id("vice_x64", false), "c64");
+        assert_eq!(keyboard_layout_id("vice_x64sc", false), "c64");
         let key = |name| RetroKey::from_name(name).unwrap();
         let cpc = KeyboardLayout::load("cpc").unwrap();
         let remap = KeyRemap::for_layout(&cpc, &BTreeMap::new());
@@ -3445,6 +3537,7 @@ mod tests {
                 patterns: vec!["{game}.save*.adf".to_owned()],
                 adopt_marker: None,
             }),
+            originals: Vec::new(),
         };
         assert!(restart.apply().unwrap());
         assert!(!own.exists());
@@ -3465,6 +3558,7 @@ mod tests {
             saves_core_dir: core.clone(),
             work_dir: None,
             core_files: None,
+            originals: Vec::new(),
         };
         assert!(!restart.apply().unwrap());
         assert!(kept.join("a.st").is_file());
@@ -3487,6 +3581,7 @@ mod tests {
                 patterns: vec!["{game}.save".to_owned()],
                 adopt_marker: None,
             }),
+            originals: Vec::new(),
         };
         let why = restart
             .reset_and_report("Jeu", |m| m.map(|m| format!("{m} [net]")))
@@ -3518,6 +3613,7 @@ mod tests {
                 patterns: vec!["{game}.save*.adf".to_owned()],
                 adopt_marker: Some(marker.clone()),
             }),
+            originals: Vec::new(),
         };
         let why = restart
             .reset_and_report("Jeu\u{202E}x", Message::clone)
