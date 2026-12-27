@@ -2,9 +2,9 @@
 //! player stay out of its reach, and a disk is never in two drives.
 //!
 //! - Anything written, created, renamed or deleted is in the working folder.
-//! - Anything read or listed is there or in one of the given folders (system, saves).
+//! - Anything read or listed is there or in one of the given folders (system, saves), or is a file linked from them.
 //! - A file already open is not opened again, whatever the mode: minivmac puts its disk in two drives, and tries again
-//!   read-only when it cannot write.
+//!   read-only when it cannot write. Nor is it renamed or deleted meanwhile.
 //!
 //! This is no sandbox: the core is native code and can bypass the VFS. Links are followed before a path is judged. The
 //! state is global because the core may call the VFS from any thread; `ProcessGuard` allows one core at a time.
@@ -50,50 +50,76 @@ pub(crate) fn set(confinement: Option<Confinement>) {
     *lock(&CURRENT) = confinement.map(Arc::new);
 }
 
+impl Lease {
+    /// The file to open: links followed, unlike the path the core gave.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Each method returns the path to act on; `None`: refused. The path of the core is not to be used after the check: on
+/// macOS a final slash makes the system follow a link that the check did not.
 impl Confinement {
-    /// Folders of `readable` that do not exist are left out.
+    /// A folder of `readable` that cannot be used is left out, and logged.
     pub(crate) fn new(work: &Path, readable: &[&Path]) -> io::Result<Self> {
+        let canonical = |dir: &&Path| {
+            dir.canonicalize()
+                .inspect_err(|e| {
+                    tracing::warn!("the core cannot read {}: {e}", dir.display());
+                })
+                .ok()
+        };
         Ok(Self {
             work: work.canonicalize()?,
-            readable: readable
-                .iter()
-                .filter_map(|dir| dir.canonicalize().ok())
-                .collect(),
+            readable: readable.iter().filter_map(canonical).collect(),
             open: OpenFiles::default(),
         })
     }
 
-    /// The file or folder exists and may be read or listed.
-    pub(crate) fn may_read(&self, path: &Path) -> bool {
-        path.canonicalize().is_ok_and(|p| self.readable(&p))
+    /// An existing file or folder, to read or list. A link that the player put directly in a readable folder may lead to
+    /// a file elsewhere (a ROM kept with others): the core cannot make such a link through the VFS.
+    pub(crate) fn may_read(&self, path: &Path) -> Option<PathBuf> {
+        let target = path.canonicalize().ok()?;
+        let inside = |dir: &PathBuf| target.starts_with(dir);
+        let linked = || {
+            let link = entry(path)?;
+            let folder = link.parent()?;
+            Some(target.is_file() && self.readable.iter().any(|dir| dir == folder))
+        };
+        (inside(&self.work) || self.readable.iter().any(inside) || linked() == Some(true))
+            .then_some(target)
     }
 
-    /// The entry itself, not what it links to, may be created, renamed or deleted.
-    pub(crate) fn may_change(&self, path: &Path) -> bool {
-        entry(path).is_some_and(|p| self.changeable(&p))
+    /// A new entry. The entry itself, not what it links to.
+    pub(crate) fn may_create(&self, path: &Path) -> Option<PathBuf> {
+        entry(path).filter(|p| self.changeable(p))
     }
 
-    /// To call before opening the file. `None`: refused.
+    /// An entry to rename or delete, or the new name of one. Refused while it is open, or holds an open file: the file
+    /// could be opened again under its other name.
+    pub(crate) fn may_change(&self, path: &Path) -> Option<PathBuf> {
+        self.may_create(path)
+            .filter(|p| !lock(&self.open).iter().any(|open| open.starts_with(p)))
+    }
+
+    /// To call before opening the file.
     pub(crate) fn open(&self, path: &Path, write: bool) -> Option<Lease> {
-        let path = match path.canonicalize() {
-            Ok(path) => path,
-            // A link to nothing: opening it to write would create its target.
-            Err(_) if path.is_symlink() => return None,
-            Err(_) => entry(path)?,
-        };
-        let allowed = if write {
-            self.changeable(&path)
+        let path = if write {
+            let entry = entry(path)?;
+            let target = if entry.is_symlink() {
+                // Fails on a link to nothing, whose target would be created.
+                entry.canonicalize().ok()?
+            } else {
+                entry
+            };
+            Some(target).filter(|p| self.changeable(p))?
         } else {
-            self.readable(&path)
+            self.may_read(path)?
         };
-        (allowed && lock(&self.open).insert(path.clone())).then(|| Lease {
+        lock(&self.open).insert(path.clone()).then(|| Lease {
             open: Arc::clone(&self.open),
             path,
         })
-    }
-
-    fn readable(&self, path: &Path) -> bool {
-        path.starts_with(&self.work) || self.readable.iter().any(|dir| path.starts_with(dir))
     }
 
     fn changeable(&self, path: &Path) -> bool {
@@ -101,14 +127,19 @@ impl Confinement {
     }
 }
 
-/// `path` with its folder made canonical, its last component left as it is.
+/// `path` made canonical, except that a link in last position is not followed, even with a final slash.
 fn entry(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?;
     let folder = match path.parent()? {
         p if p.as_os_str().is_empty() => Path::new("."),
         p => p,
     };
-    Some(folder.canonicalize().ok()?.join(name))
+    let entry = folder.canonicalize().ok()?.join(name);
+    if entry.is_symlink() {
+        return Some(entry);
+    }
+    // The name as the disk spells it, where the case does not count.
+    Some(entry.canonicalize().unwrap_or(entry))
 }
 
 #[cfg(test)]
@@ -170,8 +201,9 @@ mod tests {
         let work = data.join("work");
         let rom = data.join("system").join("rom");
         assert!(bench.limits.open(&rom, false).is_some());
-        assert!(bench.limits.may_read(&data.join("system")) && bench.limits.may_read(&work));
-        assert!(bench.limits.may_change(&work.join("new")));
+        assert!(bench.limits.may_read(&data.join("system")).is_some());
+        assert!(bench.limits.may_read(&work).is_some());
+        assert!(bench.limits.may_change(&work.join("new")).is_some());
         let outside = [
             bench.root.join("disk.img"),
             work.join("..").join("..").join("disk.img"),
@@ -181,11 +213,11 @@ mod tests {
             work.join(".."),
         ];
         for path in &outside {
-            assert!(!bench.limits.may_read(path), "{path:?}");
+            assert!(bench.limits.may_read(path).is_none(), "{path:?}");
             assert!(bench.limits.open(path, false).is_none(), "{path:?}");
         }
         for path in outside.iter().chain([&rom, &work]) {
-            assert!(!bench.limits.may_change(path), "{path:?}");
+            assert!(bench.limits.may_change(path).is_none(), "{path:?}");
             assert!(bench.limits.open(path, true).is_none(), "{path:?}");
         }
     }
@@ -204,11 +236,64 @@ mod tests {
         let nothing = link("nothing.img", &bench.root.join("created.img"));
         let folder = link("folder", &bench.root);
         for path in [&disk, &nothing, &folder.join("disk.img")] {
-            assert!(!bench.limits.may_read(path), "{path:?}");
+            assert!(bench.limits.may_read(path).is_none(), "{path:?}");
             assert!(bench.limits.open(path, false).is_none(), "{path:?}");
             assert!(bench.limits.open(path, true).is_none(), "{path:?}");
         }
-        assert!(!bench.limits.may_change(&folder.join("disk.img")));
-        assert!(bench.limits.may_change(&disk), "the link itself");
+        assert!(bench.limits.may_change(&folder.join("disk.img")).is_none());
+        // The link itself, with a final slash too.
+        let slash = PathBuf::from(format!("{}/", folder.display()));
+        for path in [&folder, &slash] {
+            let entry = bench.limits.may_change(path).unwrap();
+            assert_eq!(entry.as_os_str(), folder_entry(&work).as_os_str());
+        }
+        let slash = PathBuf::from(format!("{}/", nothing.display()));
+        assert!(bench.limits.open(&slash, true).is_none());
+    }
+
+    #[cfg(unix)]
+    fn folder_entry(work: &Path) -> PathBuf {
+        work.canonicalize().unwrap().join("folder")
+    }
+
+    #[test]
+    fn an_open_file_keeps_its_name() {
+        let bench = bench();
+        let work = bench.root.join("data").join("work");
+        let folder = work.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let disk = folder.join("disk.img");
+        let lease = bench.limits.open(&disk, true).unwrap();
+        for path in [&disk, &folder] {
+            assert!(bench.limits.may_change(path).is_none(), "{path:?}");
+        }
+        assert!(bench.limits.may_create(&folder).is_some());
+        assert!(bench.limits.may_change(&work.join("disk.img")).is_some());
+        drop(lease);
+        assert!(bench.limits.may_change(&disk).is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_put_in_the_system_folder_leads_to_a_file_to_read() {
+        let bench = bench();
+        let system = bench.root.join("data").join("system");
+        let original = bench.root.join("disk.img");
+        fs::create_dir(system.join("deep")).unwrap();
+        let link = |name: PathBuf, target: &Path| {
+            let link = system.join(name);
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            link
+        };
+        let rom = link("link.rom".into(), &original);
+        let lease = bench.limits.open(&rom, false).unwrap();
+        assert_eq!(lease.path(), original.canonicalize().unwrap());
+        drop(lease);
+        assert!(bench.limits.open(&rom, true).is_none());
+        let folder = link("folder".into(), &bench.root);
+        let deep = link(Path::new("deep").join("link.rom"), &original);
+        for path in [&folder, &folder.join("disk.img"), &deep] {
+            assert!(bench.limits.may_read(path).is_none(), "{path:?}");
+        }
     }
 }

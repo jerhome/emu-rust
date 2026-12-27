@@ -386,8 +386,9 @@ impl Core {
     }
 
     /// Limits the VFS of this core (`CoreConfig::provide_vfs`) until it is dropped: it writes only in `work_dir`, reads
-    /// and lists only there and in `readable` (a missing folder is left out), and a file already open is not opened
-    /// again. For a core that plays a working copy; to call before the content is loaded. No effect on a core that does
+    /// and lists only there and in `readable` (a missing folder is left out and logged), and a file already open is not
+    /// opened again, renamed or deleted. A link directly in a `readable` folder may lead to a file elsewhere, read only.
+    /// For a core that plays a working copy; to call before the content is loaded. No effect on a core that does
     /// not go through the VFS. Fails when `work_dir` does not exist.
     pub fn confine_vfs(&mut self, work_dir: &Path, readable: &[&Path]) -> std::io::Result<()> {
         confine::set(Some(Confinement::new(work_dir, readable)?));

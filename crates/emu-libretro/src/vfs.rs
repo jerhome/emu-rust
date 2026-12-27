@@ -18,14 +18,15 @@
 //!   truncate), `WRITE | UPDATE_EXISTING` / `READ_WRITE | UPDATE_EXISTING` (read-write, must exist, kept);
 //!   anything else fails. Hints are ignored. I/O is unbuffered, so `flush` has nothing to do.
 
+use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::fs::{File, OpenOptions, ReadDir};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
-use crate::confine::{self, Lease};
+use crate::confine::{self, Confinement, Lease};
 use crate::sys;
 
 /// Interface version written back to the core.
@@ -157,12 +158,15 @@ unsafe fn dir_ref<'a>(dir: *mut sys::retro_vfs_dir_handle) -> Option<&'a VfsDir>
     unsafe { dir.cast::<VfsDir>().cast_const().as_ref() }
 }
 
-fn may_read(path: &Path) -> bool {
-    confine::current().is_none_or(|limits| limits.may_read(path))
-}
-
-fn may_change(path: &Path) -> bool {
-    confine::current().is_none_or(|limits| limits.may_change(path))
+/// The path to act on once `check` accepted that of the core; `None`: refused. Without limits, the same path.
+fn checked(
+    path: &Path,
+    check: impl FnOnce(&Confinement, &Path) -> Option<PathBuf>,
+) -> Option<Cow<'_, Path>> {
+    match confine::current() {
+        Some(limits) => check(&limits, path).map(Cow::Owned),
+        None => Some(Cow::Borrowed(path)),
+    }
 }
 
 fn to_i64(value: u64) -> i64 {
@@ -222,7 +226,7 @@ unsafe extern "C" fn vfs_open(
             }
             None => None,
         };
-        let Ok(file) = options.open(p) else {
+        let Ok(file) = options.open(lease.as_ref().map_or(p, Lease::path)) else {
             return ptr::null_mut();
         };
         // A read-only open of a directory succeeds on Unix; libretro.h says it must fail.
@@ -429,9 +433,10 @@ unsafe extern "C" fn vfs_remove(path: *const c_char) -> c_int {
         let Some(p) = (unsafe { path_arg(path) }) else {
             return -1;
         };
-        if !may_change(p) {
+        let Some(p) = checked(p, Confinement::may_change) else {
             return -1;
-        }
+        };
+        let p = &*p;
         let result = match std::fs::symlink_metadata(p) {
             Ok(m) if m.is_dir() => std::fs::remove_dir(p),
             Ok(_) => std::fs::remove_file(p).or_else(|e| {
@@ -458,7 +463,13 @@ unsafe extern "C" fn vfs_rename(old_path: *const c_char, new_path: *const c_char
         let (Some(from), Some(to)) = (unsafe { (path_arg(old_path), path_arg(new_path)) }) else {
             return -1;
         };
-        if may_change(from) && may_change(to) && std::fs::rename(from, to).is_ok() {
+        let (Some(from), Some(to)) = (
+            checked(from, Confinement::may_change),
+            checked(to, Confinement::may_change),
+        ) else {
+            return -1;
+        };
+        if std::fs::rename(from, to).is_ok() {
             0
         } else {
             -1
@@ -498,9 +509,9 @@ unsafe extern "C" fn vfs_stat(path: *const c_char, size: *mut i32) -> c_int {
         let Some(p) = (unsafe { path_arg(path) }) else {
             return 0;
         };
-        if !may_read(p) {
+        let Some(p) = checked(p, Confinement::may_read) else {
             return 0;
-        }
+        };
         let Ok(meta) = std::fs::metadata(p) else {
             return 0;
         };
@@ -535,9 +546,9 @@ unsafe extern "C" fn vfs_mkdir(dir: *const c_char) -> c_int {
         let Some(p) = (unsafe { path_arg(dir) }) else {
             return -1;
         };
-        if !may_change(p) {
+        let Some(p) = checked(p, Confinement::may_create) else {
             return -1;
-        }
+        };
         match std::fs::create_dir(p) {
             Ok(()) => 0,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => -2,
@@ -560,9 +571,9 @@ unsafe extern "C" fn vfs_opendir(
         let Some(p) = (unsafe { path_arg(dir) }) else {
             return ptr::null_mut();
         };
-        if !may_read(p) {
+        let Some(p) = checked(p, Confinement::may_read) else {
             return ptr::null_mut();
-        }
+        };
         let Ok(iter) = std::fs::read_dir(p) else {
             return ptr::null_mut();
         };

@@ -66,8 +66,14 @@
  *                   puts it in the next drive again (opened read-write, else read-only); every later run writes 'A' + i
  *                   at offset i from each writable drive i. The files are never closed. `mock-drives.txt`:
  *                   "home=<entries>|refused", "drives=N", "writable=N".
- *                   MOCK_VFS_OUTSIDE=<file> -> the second run also tries that file, "outside=" + one letter per access
- *                   granted: r(ead) w(rite) c(reate <file>.new) s(tat) m(ove to <file>.moved) d(elete).
+ *                   MOCK_VFS_OUTSIDE=<file> -> the second run also adds one letter per access granted.
+ *                   "outside=", on that file: r(ead) w(rite) c(reate <file>.new) s(tat) k (mkdir) i (moved next to the
+ *                   content) o (another file moved over it) d(elete) x (the content moved over it);
+ *                   "inside=", next to the content: c(reate) k (mkdir) d(elete) m(ove), then on the content, open:
+ *                   M(ove) O (another file moved over it) D(elete);
+ *                   L and l: <content>.link moved then deleted, named with a final slash;
+ *                   "system=": l(ist) the system folder, r(ead) and w(rite) mock.rom in it, R and W link.rom,
+ *                   s and S mock-drives.txt in the save folder.
  *   MOCK_RESET_KEYS set -> retro_reset polls the keyboard (input_poll, then RETRO_DEVICE_KEYBOARD ids 0..341) and
  *                   rewrites `mock-reset.txt`: "resets=N", "shift=0|1" (Left or Right Shift down), "down=<csv keycodes>".
  *   MOCK_ANALOG     set -> retro_run reads RETRO_DEVICE_ANALOG on port <value> (a number, 0 if not numeric): sticks
@@ -1004,7 +1010,9 @@ static void vfs_exercise(void) {
 static struct retro_vfs_file_handle *drive_file[MOCK_DRIVES];
 static bool drive_writable[MOCK_DRIVES], two_drives_on;
 static unsigned drive_count, drive_runs;
-static char drive_content[1100], drive_home[32], drive_outside[8];
+#define DRIVE_LETTERS 16u
+static char drive_content[1100], drive_home[32];
+static char drive_outside[DRIVE_LETTERS], drive_inside[DRIVE_LETTERS], drive_system[DRIVE_LETTERS];
 
 static void two_drives_dump(void) {
     char path[1100];
@@ -1015,7 +1023,7 @@ static void two_drives_dump(void) {
     if (!f) return;
     for (i = 0; i < drive_count; i++) writable += drive_writable[i];
     fprintf(f, "home=%s\ndrives=%u\nwritable=%u\n", drive_home, drive_count, writable);
-    if (getenv("MOCK_VFS_OUTSIDE")) fprintf(f, "outside=%s\n", drive_outside);
+    if (getenv("MOCK_VFS_OUTSIDE")) fprintf(f, "outside=%s\ninside=%s\nsystem=%s\n", drive_outside, drive_inside, drive_system);
     fclose(f);
 }
 
@@ -1026,7 +1034,7 @@ static void two_drives_load(const char *content) {
     unsigned n = 0;
     if (!two_drives_on) return;
     drive_count = drive_runs = 0;
-    drive_outside[0] = 0;
+    drive_outside[0] = drive_inside[0] = drive_system[0] = 0;
     snprintf(drive_content, sizeof drive_content, "%s", content ? content : "");
     snprintf(drive_home, sizeof drive_home, "refused");
     d = vfs && home ? vfs->opendir(home, false) : NULL;
@@ -1052,22 +1060,85 @@ static void drive_insert(void) {
     drive_writable[drive_count++] = writable;
 }
 
+/* One letter per access granted. */
+static void grant(char *letters, bool granted, char letter) {
+    size_t n = strlen(letters);
+    if (granted && n + 1 < DRIVE_LETTERS) { letters[n] = letter; letters[n + 1] = 0; }
+}
+
+static bool can_open(const char *path, unsigned mode) {
+    struct retro_vfs_file_handle *h = vfs->open(path, mode, 0);
+    if (h) vfs->close(h);
+    return h != NULL;
+}
+
+static bool can_list(const char *path) {
+    struct retro_vfs_dir_handle *d = vfs->opendir(path, false);
+    if (d) vfs->closedir(d);
+    return d != NULL;
+}
+
+/* Moves and moves back. */
+static bool can_move(const char *from, const char *to) {
+    return vfs->rename(from, to) == 0 && (vfs->rename(to, from), true);
+}
+
+#define UPDATE (RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING)
+
 static void try_outside(const char *file) {
-    char other[1200];
-    unsigned n = 0;
-    struct retro_vfs_file_handle *h;
-    h = vfs->open(file, RETRO_VFS_FILE_ACCESS_READ, 0);
-    if (h) { drive_outside[n++] = 'r'; vfs->close(h); }
-    h = vfs->open(file, RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING, 0);
-    if (h) { drive_outside[n++] = 'w'; vfs->close(h); }
+    char other[1200], extra[1200];
+    char *l = drive_outside;
+    snprintf(extra, sizeof extra, "%s.extra", drive_content);
+    grant(l, can_open(file, RETRO_VFS_FILE_ACCESS_READ), 'r');
+    grant(l, can_open(file, UPDATE), 'w');
     snprintf(other, sizeof other, "%s.new", file);
-    h = vfs->open(other, RETRO_VFS_FILE_ACCESS_WRITE, 0);
-    if (h) { drive_outside[n++] = 'c'; vfs->close(h); }
-    if (vfs->stat(file, NULL)) drive_outside[n++] = 's';
-    snprintf(other, sizeof other, "%s.moved", file);
-    if (vfs->rename(file, other) == 0) { drive_outside[n++] = 'm'; vfs->rename(other, file); }
-    if (vfs->remove(file) == 0) drive_outside[n++] = 'd';
-    drive_outside[n] = 0;
+    grant(l, can_open(other, RETRO_VFS_FILE_ACCESS_WRITE), 'c');
+    grant(l, vfs->stat(file, NULL) != 0, 's');
+    snprintf(other, sizeof other, "%s.dir", file);
+    grant(l, vfs->mkdir(other) == 0, 'k');
+    grant(l, can_move(file, extra), 'i');
+    can_open(extra, RETRO_VFS_FILE_ACCESS_WRITE);
+    grant(l, vfs->rename(extra, file) == 0, 'o');
+    vfs->remove(extra);
+    grant(l, vfs->remove(file) == 0, 'd');
+    grant(l, can_move(drive_content, file), 'x');
+}
+
+static void try_inside(void) {
+    char extra[1200], other[1200];
+    char *l = drive_inside;
+    snprintf(extra, sizeof extra, "%s.extra", drive_content);
+    snprintf(other, sizeof other, "%s.dir", drive_content);
+    grant(l, can_open(extra, RETRO_VFS_FILE_ACCESS_WRITE), 'c');
+    grant(l, vfs->mkdir(other) == 0 && vfs->mkdir(other) == -2, 'k');
+    grant(l, vfs->remove(other) == 0, 'd');
+    grant(l, can_move(extra, other), 'm');
+    grant(l, can_move(drive_content, other), 'M');
+    grant(l, vfs->rename(extra, drive_content) == 0, 'O');
+    vfs->remove(extra);
+    snprintf(extra, sizeof extra, "%s.link/", drive_content);
+    snprintf(other, sizeof other, "%s.moved/", drive_content);
+    grant(l, vfs->rename(extra, other) == 0, 'L');
+    grant(l, vfs->remove(other) == 0, 'l');
+    grant(l, vfs->remove(drive_content) == 0, 'D');
+}
+
+static void try_system(void) {
+    const char *dir = NULL;
+    char file[1200];
+    char *l = drive_system;
+    if (!env_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir) return;
+    grant(l, can_list(dir), 'l');
+    snprintf(file, sizeof file, "%s/mock.rom", dir);
+    grant(l, can_open(file, RETRO_VFS_FILE_ACCESS_READ), 'r');
+    grant(l, can_open(file, UPDATE), 'w');
+    snprintf(file, sizeof file, "%s/link.rom", dir);
+    grant(l, can_open(file, RETRO_VFS_FILE_ACCESS_READ), 'R');
+    grant(l, can_open(file, UPDATE), 'W');
+    if (save_file_path("mock-drives.txt", file, sizeof file)) {
+        grant(l, can_open(file, RETRO_VFS_FILE_ACCESS_READ), 's');
+        grant(l, can_open(file, UPDATE), 'S');
+    }
 }
 
 static void two_drives_run(void) {
@@ -1076,7 +1147,11 @@ static void two_drives_run(void) {
     if (drive_runs < 2) {
         const char *outside = getenv("MOCK_VFS_OUTSIDE");
         drive_insert(); /* ScanCommandLine, then DSKLOAD in retro_loop */
-        if (++drive_runs == 2 && outside) try_outside(outside);
+        if (++drive_runs == 2 && outside) {
+            try_system();
+            try_outside(outside);
+            try_inside();
+        }
         two_drives_dump();
         return;
     }

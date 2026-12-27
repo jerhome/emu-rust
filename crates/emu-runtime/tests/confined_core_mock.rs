@@ -28,6 +28,7 @@ use test_dir::{TestDir, tmp_vars};
 static LOCK: Mutex<()> = Mutex::new(());
 
 const DISK: &[u8] = b"a disk of the player";
+const OTHER: &[u8] = b"another file of the player";
 
 struct Bench {
     // Fields drop in this order: the environment is restored before the folder goes and the lock is released.
@@ -39,8 +40,8 @@ struct Bench {
 }
 
 impl Bench {
-    /// The disk of the player is in their home folder. `outside`: the core also tries that disk itself.
-    fn new(outside: bool) -> Self {
+    /// The disk of the player is in their home folder, next to `Other.img`. `outside`: the core also tries that file.
+    fn new(outside: Option<&str>) -> Self {
         let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let core = mock_core::build(Variant::NeedFullpath);
         let root = TestDir::new();
@@ -48,6 +49,11 @@ impl Bench {
         fs::create_dir(&home).unwrap();
         let disk = home.join("Game.img");
         fs::write(&disk, DISK).unwrap();
+        fs::write(home.join("Other.img"), OTHER).unwrap();
+        let system = root.path().join("data").join("system");
+        fs::create_dir_all(&system).unwrap();
+        fs::write(system.join("mock.rom"), b"rom").unwrap();
+        std::os::unix::fs::symlink(home.join("Other.img"), system.join("link.rom")).unwrap();
         let tmp = root.private_tmp();
         let mut vars = tmp_vars(&tmp);
         vars.extend([
@@ -55,8 +61,9 @@ impl Bench {
             ("MOCK_EXTENSIONS", "img"),
             ("MOCK_TWO_DRIVES", "1"),
         ]);
-        if outside {
-            vars.push(("MOCK_VFS_OUTSIDE", disk.to_str().unwrap()));
+        let outside = outside.map(|name| home.join(name));
+        if let Some(outside) = &outside {
+            vars.push(("MOCK_VFS_OUTSIDE", outside.to_str().unwrap()));
         }
         let env = EnvGuard::set(&vars);
         Self {
@@ -136,7 +143,7 @@ fn read(path: &Path) -> Vec<u8> {
 
 #[test]
 fn an_added_computer_has_its_disk_in_one_drive_and_sees_no_home_folder() {
-    let bench = Bench::new(false);
+    let bench = Bench::new(None);
     // The core never closes its files: the second session must get the disk all the same.
     for session in 1..=2 {
         let noted = bench.play(bench.load_computer());
@@ -148,28 +155,45 @@ fn an_added_computer_has_its_disk_in_one_drive_and_sees_no_home_folder() {
 
 #[test]
 fn a_private_copy_is_protected_too() {
-    let bench = Bench::new(false);
+    let bench = Bench::new(None);
     let noted = bench.play(bench.load_file(true));
     assert_eq!(noted, "home=refused\ndrives=1\nwritable=1\n");
     assert_eq!(read(&bench.disk), DISK);
     assert_eq!(read(&bench.copy()), marked(b"A"));
 }
 
+/// The letters are those of `MOCK_VFS_OUTSIDE`. The system folder is read only, also through a link the player put there.
 #[test]
 fn the_disk_of_the_player_is_out_of_reach() {
-    let bench = Bench::new(true);
-    let noted = bench.play(bench.load_computer());
-    assert!(noted.ends_with("\noutside=\n"), "{noted}");
+    let bench = Bench::new(Some("Game.img"));
+    let emu = bench.load_computer();
+    // A link to the home folder: the core may move and delete the link, not what is behind it.
+    let link = bench.copy().with_file_name("Game.img.link");
+    std::os::unix::fs::symlink(bench.disk.parent().unwrap(), &link).unwrap();
+    let noted = bench.play(emu);
+    let (_, noted) = noted.split_once("outside=").unwrap();
+    assert_eq!(noted, "\ninside=ckdmLl\nsystem=lrRs\n");
     assert_eq!(read(&bench.disk), DISK);
-    let home = fs::read_dir(bench.disk.parent().unwrap()).unwrap();
-    assert_eq!(home.count(), 1, "nothing created");
+    let home = bench.disk.parent().unwrap();
+    assert_eq!(read(&home.join("Other.img")), OTHER);
+    assert_eq!(fs::read_dir(home).unwrap().count(), 2, "nothing created");
+}
+
+/// Every access is granted, also right after a session with limits: the previous test proves something.
+#[test]
+fn without_limits_every_access_is_granted() {
+    let bench = Bench::new(Some("Other.img"));
+    bench.play(bench.load_computer());
+    let noted = bench.play(bench.load_file(false));
+    let (_, noted) = noted.split_once("outside=").unwrap();
+    assert_eq!(noted, "rwcskiodx\ninside=ckdmMOD\nsystem=lrwRWsS\n");
 }
 
 /// dosbox_pure and geartowns: they get no working copy from us, and keep the whole VFS.
 #[test]
 fn a_file_opened_in_place_keeps_the_whole_vfs() {
-    let bench = Bench::new(false);
+    let bench = Bench::new(None);
     let noted = bench.play(bench.load_file(false));
-    assert_eq!(noted, "home=1\ndrives=2\nwritable=2\n");
+    assert_eq!(noted, "home=2\ndrives=2\nwritable=2\n");
     assert_eq!(read(&bench.disk), marked(b"AB"));
 }
