@@ -160,7 +160,7 @@ impl KeptCopy {
     /// folder, the only one to know the disks added in the game, does not tell.
     fn last_copies(&self) -> Option<Vec<String>> {
         emu_runtime::work_folder_sources(&self.dir)
-            .filter(|folder| originals_there(&self.originals) && originals_there(&folder.game))
+            .filter(|_| originals_there(&self.originals))
             .and_then(last_copies)
     }
 

@@ -737,20 +737,19 @@ pub(crate) fn last_copies_lost(l: Lang, names: &[String]) -> String {
             let others = others.join(", ");
             tr!(
                 l,
-                "{others} et {last} ont été remises dans la liste et leurs fichiers d'origine ne sont pas connus : ces \
-                 copies sont peut-être les seules. Elles seront perdues.",
-                "{others} and {last} were put back in the list and their original files are not known: these copies may \
-                 be the only ones. They will be lost."
+                "{others} et {last} seront effacées aussi. Leurs fichiers d'origine ne sont pas connus : ces copies \
+                 sont peut-être les seules.",
+                "{others} and {last} will be erased too. Their original files are not known: these copies may be the \
+                 only ones."
             )
         }
         one => {
             let name = one.concat();
             tr!(
                 l,
-                "{name} a été remise dans la liste et son fichier d'origine n'est pas connu : cette copie est \
-                 peut-être la seule. Elle sera perdue.",
-                "{name} was put back in the list and its original file is not known: this copy may be the only one. It \
-                 will be lost."
+                "{name} sera effacée aussi. Son fichier d'origine n'est pas connu : cette copie est peut-être la \
+                 seule.",
+                "{name} will be erased too. Its original file is not known: this copy may be the only one."
             )
         }
     }

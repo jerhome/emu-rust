@@ -18,6 +18,7 @@ use super::{
     check_chosen, copy_name, exists, file_size, is_disk_file_name, is_playlist, list_full,
     parse_playlist, remove_link, work_dir_candidate, work_dir_for,
 };
+use crate::added::{self, OrphanKind};
 use crate::content::{Limits, io_error};
 use crate::content_dir::ContentDir;
 use crate::crash;
@@ -54,8 +55,8 @@ pub struct FolderSources {
     pub game: Vec<PathBuf>,
     /// Those of the disks added from the menu.
     pub added: Vec<PathBuf>,
-    /// Names of the copies put back in the list ([`crate::Disks::adopt_orphan`]) whose source is not known: each may be
-    /// the only one.
+    /// Names of the copies whose source is not known, each maybe the only one: put back in the list
+    /// ([`crate::Disks::adopt_orphan`]), or that the manifest does not name (removed from the list, their copy kept).
     pub unknown: Vec<String>,
 }
 
@@ -1167,6 +1168,9 @@ pub fn work_folder_sources(work_dir: &Path) -> Option<FolderSources> {
                     (None, _) => found.unknown.push(entry.copy),
                 }
             }
+            let unused = added::scan(work_dir.parent()?, work_dir, false).ok()?;
+            let copies = unused.into_iter().filter(|o| o.kind == OrphanKind::Copy);
+            found.unknown.extend(copies.map(|o| o.name));
             Some(found)
         }
         Ok(DirState::Absent) => Some(FolderSources::default()),

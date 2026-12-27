@@ -1385,8 +1385,12 @@ fn a_folder_tells_what_its_copies_were_made_from() {
     manifest.extend_from_slice(line);
     fs::write(folder.join(MANIFEST_NAME), manifest).unwrap();
     fs::write(folder.join("Back.st"), b"back").unwrap();
+    // Removed from the list, its copy kept. Not a list, nor a file being written.
+    for name in ["Removed.st", "Old.m3u", ".Back.st.tmp-1"] {
+        fs::write(folder.join(name), b"x").unwrap();
+    }
     let sources = work_folder_sources(&folder).expect("readable");
-    assert_eq!(sources.unknown, ["Back.st"]);
+    assert_eq!(sources.unknown, ["Back.st", "Removed.st"]);
     assert_eq!(sources.added.len(), 1);
 
     let game = bench.archive(Kind::Zip, "game", GAME);

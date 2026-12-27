@@ -412,7 +412,7 @@ pub fn orphan_copies(
     scan(saves_core_dir, work_dir, true)
 }
 
-fn scan(
+pub(crate) fn scan(
     saves_core_dir: &Path,
     work_dir: &Path,
     clean_temps: bool,

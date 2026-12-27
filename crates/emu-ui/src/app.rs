@@ -317,9 +317,10 @@ pub(crate) fn originals_there(originals: &[PathBuf]) -> bool {
 }
 
 /// The copies of a folder that only the player can give up, for the question to name them: their origin is unknown.
-/// `None`: nothing may be deleted, the file of an added disk is gone.
+/// `None`: nothing may be deleted, a file they were made from is gone.
 pub(crate) fn last_copies(folder: FolderSources) -> Option<Vec<String>> {
-    originals_there(&folder.added).then_some(folder.unknown)
+    let there = originals_there(&folder.game) && originals_there(&folder.added);
+    there.then_some(folder.unknown)
 }
 
 /// Pad polling period while nothing else wakes the loop (paused game, open menu): gilrs does not wake winit.
@@ -3617,7 +3618,7 @@ mod tests {
                 adopt_marker: None,
             }),
             originals: Vec::new(),
-            told: Vec::new(),
+            told: vec!["a.st".to_owned()],
         };
         let why = restart
             .reset_and_report("Jeu", |m| m.map(|m| format!("{m} [net]")))

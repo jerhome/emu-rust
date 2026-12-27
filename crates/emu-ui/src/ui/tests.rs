@@ -1047,15 +1047,15 @@ fn the_menu_resets_a_copy_without_a_disk_menu() {
     assert!(f.painted(&mut o).iter().any(|p| p.text == back_to_original));
 }
 
-/// A copy taken back whose original is not known: every question before a reset names it, « Non » first.
+/// A copy whose original is not known, removed from the list or taken back: every question before a reset names it, « Non » first.
 #[test]
 fn a_reset_names_the_copies_that_may_be_the_only_ones() {
-    let one = "« Extra.st » a été remise dans la liste et son fichier d'origine n'est pas connu : cette copie est \
-               peut-être la seule. Elle sera perdue.";
-    let two = "« Extra.st » et « B.st » ont été remises dans la liste et leurs fichiers d'origine ne sont pas connus : \
-               ces copies sont peut-être les seules. Elles seront perdues.";
+    let one = "« Extra.st » sera effacée aussi. Son fichier d'origine n'est pas connu : cette copie est peut-être la \
+               seule.";
+    let two = "« Extra.st » et « B.st » seront effacées aussi. Leurs fichiers d'origine ne sont pas connus : ces \
+               copies sont peut-être les seules.";
     let english = text::last_copies_lost(crate::lang::Lang::En, &["Extra.st".into()]);
-    assert!(english.starts_with("“Extra.st” was put back in the list"));
+    assert!(english.starts_with("“Extra.st” will be erased too."));
     type Ask = fn(&mut Overlay);
     let asked: [(Screen, bool, Ask); 3] = [
         (Screen::Menu, false, |o| o.confirm_reset = true),
