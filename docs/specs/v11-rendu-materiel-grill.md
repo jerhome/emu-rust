@@ -19,6 +19,7 @@ Ticket #9, grill fait le 2026-12-27 avec l'utilisateur, en trois tours. Il compl
 | T2-Q3 | Résolution au départ | D'origine (×1) pour Dreamcast, Nintendo 64 et PSP, réglable par machine et par jeu. PlayStation : ×2 quand on active la haute résolution (inchangé) |
 | T2-Q4 | Sauvegardes Dreamcast (VMU) | Une carte mémoire par jeu |
 | T2-Q5 | Naomi, Atomiswave | Pas en 11.1. Idée qui intéresse l'utilisateur, à rediscuter ; sans numéro de version |
+| Après le grill | Sega Chihiro | Idée de l'utilisateur, sans numéro de version, à côté de Naomi. Core `xemu` : rendu matériel, Windows seulement (pas de macOS Intel), BIOS à fournir |
 | T3 | Jeux de l'utilisateur | GTA (PlayStation, mesure de vitesse), Crazy Taxi (Dreamcast), GoldenEye (Nintendo 64), God of War (PSP), Sega Rally (Saturn, BIOS à fournir) |
 | T3 | Essais automatiques | GoldenEye et God of War sont réputés lourds : ajouter un jeu libre plus léger par machine, pour distinguer « trop lent » de « ne marche pas » |
 | Q-G, Q-I, Q-J | Questions techniques de la conception | Défauts retenus, annoncés à l'utilisateur, sans objection |
