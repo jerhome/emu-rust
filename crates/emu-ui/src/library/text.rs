@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-use emu_library::ScanReport;
+use emu_library::{DefinitionError, ScanReport};
 
+use super::worker::{DatProgress, DatSummary, ListCount};
 use crate::lang::{Lang, Tr, plural, tr};
 
 /// Untrusted text (game titles and names from DAT files, `.info` contents): bounded, no control characters.
@@ -577,7 +578,17 @@ pub fn covers_summary(l: Lang, found: u32, missing: u32, source_broken: bool) ->
     )
 }
 
-pub fn dat_downloading(l: Lang, system: &str, done: usize, total: usize) -> String {
+pub(crate) fn dat_downloading(l: Lang, progress: &DatProgress) -> String {
+    let (system, done, total) = (&progress.system, progress.done, progress.total);
+    if progress.lists {
+        return tr!(
+            l,
+            "Listes d'arcade : {} ({}/{total})…",
+            "Arcade lists: {} ({}/{total})…",
+            clean(system),
+            done + 1
+        );
+    }
     tr!(
         l,
         "Base de jeux : {} ({}/{total})…",
@@ -587,26 +598,33 @@ pub fn dat_downloading(l: Lang, system: &str, done: usize, total: usize) -> Stri
     )
 }
 
-pub fn dat_download_done(
-    l: Lang,
-    updated: usize,
-    unchanged: usize,
-    failed: &[(String, String)],
-    offline: bool,
-) -> String {
-    let mut s = tr!(
-        l,
-        "Base de jeux : {updated} DAT mis à jour, {unchanged} inchangés",
-        "Game database: DATs updated: {updated}, unchanged: {unchanged}"
-    );
-    if !failed.is_empty() {
-        let names: Vec<String> = failed
+pub fn dat_download_done(l: Lang, summary: &DatSummary) -> String {
+    let mut parts = Vec::new();
+    if !summary.lists_only {
+        let (updated, unchanged) = (summary.updated.len(), summary.unchanged);
+        parts.push(tr!(
+            l,
+            "Base de jeux : {updated} DAT mis à jour, {unchanged} inchangés",
+            "Game database: DATs updated: {updated}, unchanged: {unchanged}"
+        ));
+    }
+    if let Some(ListCount { updated, unchanged }) = summary.lists {
+        parts.push(tr!(
+            l,
+            "Listes d'arcade : {updated} mises à jour, {unchanged} inchangées",
+            "Arcade lists: updated: {updated}, unchanged: {unchanged}"
+        ));
+    }
+    let mut s = parts.join(" · ");
+    if !summary.failed.is_empty() {
+        let names: Vec<String> = summary
+            .failed
             .iter()
-            .map(|(n, e)| format!("{} ({})", clean(n), clean(e)))
+            .map(|(n, e)| format!("{} ({})", clean(n), clean(e.shown(l))))
             .collect();
         s.push_str(&tr!(l, " · échecs : {}", " · failed: {}", names.join(", ")));
     }
-    if offline {
+    if summary.offline {
         s.push_str(&tr!(
             l,
             " · réseau indisponible, téléchargement interrompu",
@@ -801,9 +819,9 @@ pub fn unclassified_line(l: Lang, path: &Path) -> String {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    let ids: Vec<String> = emu_library::systems()
+    // Never the arcade machine: most `.zip` files are not arcade games.
+    let ids: Vec<String> = emu_library::systems_for_extension(&ext)
         .iter()
-        .filter(|s| s.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
         .map(|s| format!("roms/{}/", s.id))
         .collect();
     let advice = if ids.is_empty() {
@@ -2125,6 +2143,32 @@ pub const SEARCH_NOT_FOUND: Tr = Tr::new(
     "No identification database found for this name.",
 );
 
+pub const LIST_NOT_A_LIST: Tr = Tr::new(
+    "la réponse reçue n'est pas une liste de jeux",
+    "the answer is not a list of games",
+);
+pub const EDIT_UPDATE_LISTS: Tr = Tr::new("Mettre à jour les listes", "Update the lists");
+
+/// Why a definition is refused; always in English, except for the arcade machine and the number of cores.
+pub fn definition_error(l: Lang, error: &DefinitionError) -> String {
+    match error {
+        DefinitionError::ArcadeIdTaken(name) => tr!(
+            l,
+            "l'identifiant « arcade » est déjà pris par la machine « {} ». Supprimez-la, puis ajoutez de nouveau \
+             le core",
+            "the identifier \"arcade\" is already taken by the machine \"{}\". Delete it, then add the core again",
+            clean(name)
+        ),
+        DefinitionError::NotForArcade(field) => tr!(
+            l,
+            "la machine Arcade n'accepte pas le champ « {field} »",
+            "the Arcade machine does not take the field \"{field}\""
+        ),
+        DefinitionError::TooManyCores => tr!(l, "trop de cores", "too many cores"),
+        other => other.to_string(),
+    }
+}
+
 /// Such as the sign-in page of a network. Follows « : ».
 pub const SEARCH_NOT_A_DAT: Tr = Tr::new(
     "la réponse reçue n'est pas un DAT avec des jeux",
@@ -2189,7 +2233,18 @@ pub fn added_database_failed(l: Lang, name: &str, why: &str) -> String {
 // ---- Systèmes non testés : ajout terminé ------------------------------------------------------------------
 
 pub const ADDED_TITLE: Tr = Tr::new("Système ajouté", "System added");
+pub const JOINED_TITLE: Tr = Tr::new("Core ajouté", "Core added");
 pub const ADDED_OK: Tr = Tr::same("OK");
+
+/// A core joined the arcade machine, which was already there.
+pub fn joined_arcade_body(l: Lang, core: &str) -> String {
+    let core = clean(core);
+    tr!(
+        l,
+        "{core} a rejoint la machine Arcade. Ses jeux restent dans le dossier roms/arcade/.",
+        "{core} joined the Arcade machine. Its games stay in the roms/arcade/ folder."
+    )
+}
 
 pub fn added_body(l: Lang, names: &[String], ids: &[String], existing: &[String]) -> String {
     let folders = ids

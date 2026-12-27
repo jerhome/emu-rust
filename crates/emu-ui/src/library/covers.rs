@@ -9,7 +9,7 @@
 //! thread ends after it once the library is closed, or with the process. A shared `CancelToken` is set on close or
 //! when downloads are switched off.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -18,6 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
+use emu_assets::cores::CoreId;
 use emu_assets::http::{CancelToken, HttpClient, HttpConfig};
 use emu_assets::{
     AssetError, CoverCache, CoverChain, CoverQuery, CoverSource, CoverSourceKind, IgdbCredentials,
@@ -25,12 +26,15 @@ use emu_assets::{
     decode_cover,
 };
 use emu_library::{
-    CoverKind, CoverRecord, CoverState, Game, GameId, Identification, Library, system,
+    ARCADE_ID, ArcadeCheck, ArcadeGame, CoverKind, CoverRecord, CoverState, Game, GameId,
+    Identification, Library, SystemInfo, arcade_source, system,
 };
 
+use super::arcade::pick_core;
+use super::arcade_ui::machine_cores;
 use super::text;
 use super::worker::Notify;
-use crate::config::Config;
+use crate::config::{Config, DataDirs};
 use crate::config_library::{CoversConfig, CredentialsConfig};
 use crate::lang::Message;
 
@@ -99,6 +103,8 @@ pub(crate) struct CoverSettings {
     pub retry_days: u32,
     pub screenscraper: Option<ScreenScraperCredentials>,
     pub igdb: Option<IgdbCredentials>,
+    /// « Core utilisé » of the arcade machine.
+    pub arcade_core: Option<CoreId>,
 }
 
 impl CoverSettings {
@@ -140,6 +146,16 @@ impl CoverSettings {
             retry_days: covers.retry_days,
             screenscraper,
             igdb,
+            arcade_core: None,
+        }
+    }
+
+    /// [`Self::from_config`] with the core of the arcade machine.
+    fn of(config: &Config, capture: bool) -> Self {
+        let arcade_core = config.cores.preferred.get(ARCADE_ID);
+        Self {
+            arcade_core: arcade_core.and_then(|c| CoreId::new(c.trim())),
+            ..Self::from_config(&config.covers, &config.credentials, capture)
         }
     }
 
@@ -252,6 +268,10 @@ pub(crate) struct WorkerStatus {
 pub(crate) struct Worker {
     db: Library,
     cache: CoverCache,
+    /// Where the installed cores are: the cover of an arcade game depends on the core that plays it.
+    cores_dir: PathBuf,
+    /// What the lists say of the arcade games, read again with the list of games.
+    arcade: BTreeMap<GameId, ArcadeGame>,
     settings: CoverSettings,
     factory: ChainFactory,
     chain: Option<CoverChain>,
@@ -289,6 +309,11 @@ impl Worker {
         let mut w = Self {
             db,
             cache: CoverCache::new(covers_root),
+            cores_dir: covers_root
+                .parent()
+                .map(|root| DataDirs::under(root).cores)
+                .unwrap_or_default(),
+            arcade: BTreeMap::new(),
             settings,
             factory,
             chain,
@@ -520,12 +545,35 @@ impl Worker {
         to_color_image(&bytes)
     }
 
+    /// The core that plays this arcade game: the cover is named by its list.
+    fn arcade_core(&self, arcade: &ArcadeGame) -> Option<CoreId> {
+        let machine = machine_cores();
+        let listed = arcade.checks.iter().filter_map(|c| CoreId::new(&c.core));
+        let installed: Vec<CoreId> = machine
+            .iter()
+            .cloned()
+            .chain(listed)
+            .filter(|core| {
+                let file = format!("{core}_libretro{}", std::env::consts::DLL_SUFFIX);
+                self.cores_dir.join(file).is_file()
+            })
+            .collect();
+        let preferred = self.settings.arcade_core.as_ref();
+        pick_core(arcade, &machine, &installed, preferred).map(|p| p.core)
+    }
+
     /// Downloads, stores and records a cover; returns its bytes. Nothing recorded on an inconclusive error.
     fn fetch(&mut self, game: &Game) -> Option<Vec<u8>> {
         if !self.downloading() || self.tried.contains(&game.id) {
             return None;
         }
-        let query = cover_query(game)?;
+        let query = if system(&game.system).is_some_and(SystemInfo::is_arcade) {
+            let arcade = self.arcade.get(&game.id)?;
+            let core = self.arcade_core(arcade);
+            arcade_cover_query(game, arcade, core.as_ref().map(CoreId::as_str))?
+        } else {
+            cover_query(game)?
+        };
         let token = self.cancel.lock().map(|t| t.clone()).unwrap_or_default();
         let chain = self.chain.as_mut()?;
         let result = chain.fetch_with_deadline(&query, COVER_BUDGET, Some(&token));
@@ -594,6 +642,10 @@ impl Worker {
     /// Games needing a cover, by title (ADR 0014: the rest after the visible ones).
     fn refresh_back(&mut self) {
         self.back.clear();
+        match self.db.arcade_games() {
+            Ok(games) => self.arcade = games,
+            Err(e) => tracing::warn!("covers: {e}"),
+        }
         if !self.settings.download || self.chain.is_none() {
             return;
         }
@@ -665,6 +717,39 @@ fn to_color_image(bytes: &[u8]) -> Option<ColorImage> {
         .then(|| ColorImage::from_rgba_unmultiplied(size, &image.rgba))
 }
 
+/// Named by the list of `core`; a core without one, or whose list does not know the game, takes the first list that
+/// does. `None`: no list knows it, and nothing is asked. libretro-thumbnails only, with the title screen when there is
+/// no box.
+pub(crate) fn arcade_cover_query(
+    game: &Game,
+    arcade: &ArcadeGame,
+    core: Option<&str>,
+) -> Option<CoverQuery> {
+    let named = |check: &ArcadeCheck| Some((arcade_source(&check.core)?, check.title.clone()?));
+    let used = arcade
+        .checks
+        .iter()
+        .find(|check| Some(check.core.as_str()) == core)
+        .and_then(named);
+    let (source, title) = used.or_else(|| arcade.checks.iter().find_map(named))?;
+    Some(CoverQuery {
+        title,
+        identified: true,
+        file_name: game
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        size: game.size,
+        crc32: None,
+        sha1: None,
+        database: source.thumbnails.to_owned(),
+        screenscraper_system: None,
+        igdb_platform: None,
+        title_screen: true,
+    })
+}
+
 pub(crate) fn cover_query(game: &Game) -> Option<CoverQuery> {
     let info = system(&game.system)?;
     let file_name = game
@@ -685,6 +770,7 @@ pub(crate) fn cover_query(game: &Game) -> Option<CoverQuery> {
         database: info.libretro_name().unwrap_or_default().to_owned(),
         screenscraper_system: info.screenscraper,
         igdb_platform: info.igdb,
+        title_screen: false,
     })
 }
 
@@ -729,10 +815,22 @@ pub(crate) struct Covers {
     status: WorkerStatus,
     /// Bumped whenever slots are dropped on purpose; replies of an older generation are ignored.
     generation: u64,
-    settings: (CoversConfig, CredentialsConfig),
+    settings: Configured,
     capture: bool,
     alive: bool,
     cancel: SharedCancel,
+}
+
+/// What [`CoverSettings::of`] reads.
+type Configured = (CoversConfig, CredentialsConfig, Option<String>);
+
+fn configured(config: &Config) -> Configured {
+    let arcade_core = config.cores.preferred.get(ARCADE_ID).cloned();
+    (
+        config.covers.clone(),
+        config.credentials.clone(),
+        arcade_core,
+    )
 }
 
 impl Covers {
@@ -744,7 +842,7 @@ impl Covers {
         capture: bool,
         notify: Notify,
     ) -> Option<Self> {
-        let settings = CoverSettings::from_config(&config.covers, &config.credentials, capture);
+        let settings = CoverSettings::of(config, capture);
         Self::spawn_with(
             db_path,
             covers_root,
@@ -753,7 +851,7 @@ impl Covers {
             notify,
         )
         .map(|mut c| {
-            c.settings = (config.covers.clone(), config.credentials.clone());
+            c.settings = configured(config);
             c.capture = capture;
             c
         })
@@ -998,13 +1096,12 @@ impl CoverProvider for Covers {
     }
 
     fn configure(&mut self, config: &Config) {
-        let now = (config.covers.clone(), config.credentials.clone());
+        let now = configured(config);
         if now == self.settings {
             return;
         }
         self.settings = now;
-        let settings =
-            CoverSettings::from_config(&config.covers, &config.credentials, self.capture);
+        let settings = CoverSettings::of(config, self.capture);
         // Absent cards may now be found.
         self.slots.retain(|_, s| !matches!(s, Slot::Absent));
         self.sent_visible.clear();

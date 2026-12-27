@@ -4,11 +4,14 @@
 use std::collections::BTreeMap;
 
 use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
-use emu_library::{Catalog, CustomSystemDraft, DefinitionOrigin, normalize_name, proposed_id};
+use emu_library::{
+    ARCADE_ID, Catalog, CustomSystemDraft, DefinitionOrigin, MachineTier, arcade_cores, known_tier,
+    normalize_name, proposed_id,
+};
 use emu_runtime::DryRunReport;
 
 use super::Addability;
-use super::addability::{Support, machine_extensions, support, verdict, with_prefs};
+use super::addability::{Support, is_emulator, machine_extensions, support, verdict, with_prefs};
 
 /// What can be done with one machine (one `database` name) of a core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,8 +21,15 @@ pub(crate) enum MachineState {
     AlreadyAdded,
     /// The core reads none of the CD formats emu-rust reads.
     NoDiscFormat,
-    /// An arcade machine: « prévu en 8.5 ».
-    ArcadePlanned,
+    /// The arcade machine exists without this core, which can join it.
+    JoinsArcade,
+}
+
+impl MachineState {
+    /// The user can tick it.
+    pub(crate) fn tickable(self) -> bool {
+        matches!(self, Self::Available | Self::JoinsArcade)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +38,8 @@ pub(crate) struct Machine {
     pub database: Option<String>,
     pub name: String,
     pub state: MachineState,
+    /// What the core makes of it; `Arcade`: the one arcade machine, which every arcade core shares.
+    pub support: Support,
 }
 
 /// One core of the list.
@@ -40,15 +52,58 @@ pub(crate) struct AddRow {
     pub license: Option<String>,
 }
 
-/// The machines of `info` that no official system plays, in the order of the `.info`.
+const ARCADE_NAME: &str = "Arcade";
+/// Of the arcade definition, and no other.
+const ARCADE_EXTENSIONS: [&str; 2] = ["zip", "7z"];
+
+/// The id of the arcade machine, when the user added it.
+fn arcade_machine(catalog: &Catalog) -> Option<&str> {
+    catalog
+        .customs()
+        .find(|c| catalog.system(&c.id).is_some_and(|s| s.is_arcade()))
+        .map(|c| c.id.as_str())
+}
+
+fn arcade_line(info: &CoreInfo, catalog: &Catalog) -> Machine {
+    let state = match arcade_machine(catalog).and_then(|id| catalog.custom(id)) {
+        None => MachineState::Available,
+        Some(machine) if machine.cores.iter().any(|c| c == info.id.as_str()) => {
+            MachineState::AlreadyAdded
+        }
+        Some(_) => MachineState::JoinsArcade,
+    };
+    Machine {
+        database: None,
+        name: ARCADE_NAME.to_owned(),
+        state,
+        support: Support::Arcade,
+    }
+}
+
+/// Whether an official machine (`custom` false) or an added one has this `database`.
+fn has_system(catalog: &Catalog, database: &str, custom: bool) -> bool {
+    catalog
+        .systems()
+        .iter()
+        .chain(catalog.masked_official())
+        .any(|s| s.is_custom() == custom && s.libretro_name() == Some(database))
+}
+
+/// The machines of `info` that no official system plays, in the order of the `.info`. All its arcade databases make
+/// one line.
 fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
+    let emulator = is_emulator(info);
     if info.databases.is_empty() {
+        let supported = support(&info.extensions, None, emulator);
+        if supported == Support::Arcade {
+            return vec![arcade_line(info, catalog)];
+        }
         let raw = info.system_name.as_deref().unwrap_or(&info.display_name);
         let added = catalog.customs().any(|c| {
             c.origin.core == info.id.as_str()
                 && catalog
                     .system(&c.id)
-                    .is_some_and(|s| s.libretro_name().is_none())
+                    .is_some_and(|s| s.libretro_name().is_none() && !s.is_arcade())
         });
         return vec![Machine {
             database: None,
@@ -58,42 +113,41 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
             } else {
                 MachineState::Available
             },
+            support: supported,
         }];
     }
-    let has_database = |database: &str, custom: bool| {
-        catalog
-            .systems()
-            .iter()
-            .chain(catalog.masked_official())
-            .any(|s| s.is_custom() == custom && s.libretro_name() == Some(database))
-    };
-    info.databases
+    let mut machines: Vec<Machine> = Vec::new();
+    // A machine an official system plays is not offered at all.
+    for database in info
+        .databases
         .iter()
-        // A machine an official system plays is not offered at all.
-        .filter(|database| !has_database(database, false))
-        .map(|database| {
-            let state = if has_database(database, true) {
-                MachineState::AlreadyAdded
-            } else {
-                match support(&info.extensions, Some(database)) {
-                    Support::Cartridge | Support::Disc => MachineState::Available,
-                    Support::Arcade => MachineState::ArcadePlanned,
-                    Support::NoDiscFormat | Support::NotProposed => MachineState::NoDiscFormat,
-                }
-            };
-            Machine {
-                database: Some(database.clone()),
-                name: normalize_name(database),
-                state,
+        .filter(|d| !has_system(catalog, d, false))
+    {
+        let supported = support(&info.extensions, Some(database), emulator);
+        if supported == Support::Arcade {
+            if !machines.iter().any(|m| m.support == Support::Arcade) {
+                machines.push(arcade_line(info, catalog));
             }
-        })
-        .collect()
-}
-
-fn is_emulator(info: &CoreInfo) -> bool {
-    info.categories
-        .iter()
-        .any(|c| c.eq_ignore_ascii_case("emulator"))
+            continue;
+        }
+        let state = if has_system(catalog, database, true) {
+            MachineState::AlreadyAdded
+        } else {
+            match supported {
+                Support::Cartridge | Support::Disc => MachineState::Available,
+                // An arcade board whose core reads no `.zip` is no arcade line.
+                _ if known_tier(database) == Some(MachineTier::Arcade) => continue,
+                _ => MachineState::NoDiscFormat,
+            }
+        };
+        machines.push(Machine {
+            database: Some(database.clone()),
+            name: normalize_name(database),
+            state,
+            support: supported,
+        });
+    }
+    machines
 }
 
 /// The rows of the « add » view. `downloadable` tells whether the buildbot offers the core on this platform (or it
@@ -120,9 +174,8 @@ pub(crate) fn add_rows(
                 return None;
             }
             // Only the machines on the row count: a supported one must not make the core look addable.
-            let databases: Vec<Option<&str>> =
-                machines.iter().map(|m| m.database.as_deref()).collect();
-            let verdict = with_prefs(verdict(info, &databases), info, prefs);
+            let supports: Vec<Support> = machines.iter().map(|m| m.support).collect();
+            let verdict = with_prefs(verdict(info, &supports), info, prefs);
             if verdict == Addability::NotProposed {
                 return None;
             }
@@ -137,7 +190,8 @@ pub(crate) fn add_rows(
             let matches = words.is_empty() || {
                 let mut texts = vec![info.display_name.as_str(), info.id.as_str()];
                 // The system name may name a hidden machine: searched only when none is.
-                if machines.len() >= info.databases.len() {
+                let hidden = info.databases.iter().any(|d| has_system(catalog, d, false));
+                if !hidden {
                     texts.extend(info.system_name.as_deref());
                 }
                 texts.extend(machines.iter().map(|m| m.name.as_str()));
@@ -192,6 +246,12 @@ pub(crate) fn drafts_for(
     let mut ids: Vec<String> = Vec::new();
     let mut drafted = Drafted::default();
     for machine in chosen {
+        if machine.support == Support::Arcade {
+            drafted
+                .drafts
+                .push(arcade_draft(info, catalog, now_unix, created_by));
+            continue;
+        }
         let extensions = machine_extensions(raw, machine.database.as_deref());
         if extensions.is_empty() {
             drafted.left_out.push(machine.name.clone());
@@ -221,10 +281,44 @@ pub(crate) fn drafts_for(
     drafted
 }
 
+/// The arcade definition with the core: the machine as it is plus this core, or a new one.
+fn arcade_draft(
+    info: &CoreInfo,
+    catalog: &Catalog,
+    now_unix: u64,
+    created_by: &str,
+) -> CustomSystemDraft {
+    let core = info.id.to_string();
+    if let Some(mut draft) =
+        arcade_machine(catalog).and_then(|id| CustomSystemDraft::from_custom(catalog, id))
+    {
+        draft.cores = arcade_cores(&draft.cores, &core);
+        return draft;
+    }
+    CustomSystemDraft {
+        id: ARCADE_ID.to_owned(),
+        name: ARCADE_NAME.to_owned(),
+        database: None,
+        extensions: ARCADE_EXTENSIONS.map(str::to_owned).to_vec(),
+        dats: Vec::new(),
+        screenscraper: None,
+        igdb: None,
+        cores: arcade_cores(&[], &core),
+        ignored_firmware: Vec::new(),
+        origin: DefinitionOrigin {
+            core,
+            info_name: info.system_name.clone(),
+            created_by: created_by.to_owned(),
+            created_unix: now_unix,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use emu_assets::cores::{HwApi, HwApiKind, RenderNeed};
 
+    use super::super::AddWarning;
     use super::*;
 
     fn info(id: &str, extensions: &[&str], databases: &[&str]) -> CoreInfo {
@@ -443,23 +537,138 @@ mod tests {
         assert!(tmp.path().join("pcenginecd.toml").is_file());
     }
 
+    fn catalog_with(drafted: &Drafted) -> (tempfile::TempDir, Catalog) {
+        let tmp = tempfile::tempdir().unwrap();
+        for draft in &drafted.drafts {
+            let catalog = Catalog::load(tmp.path()).catalog;
+            emu_library::write_custom(tmp.path(), draft, &catalog).unwrap();
+        }
+        let catalog = Catalog::load(tmp.path()).catalog;
+        (tmp, catalog)
+    }
+
+    fn row_of(info: &CoreInfo, catalog: &Catalog) -> Option<AddRow> {
+        let infos = BTreeMap::from([(info.id.clone(), info.clone())]);
+        let prefs = CorePreferences::builtin();
+        add_rows(&infos, &|_| true, catalog, &prefs, true, "").pop()
+    }
+
+    fn shown(machines: &[Machine]) -> Vec<(&str, MachineState)> {
+        machines
+            .iter()
+            .map(|m| (m.name.as_str(), m.state))
+            .collect()
+    }
+
+    fn fbneo() -> CoreInfo {
+        info(
+            "fbneo",
+            &["zip", "7z", "cue", "ccd"],
+            &["FBNeo - Arcade Games"],
+        )
+    }
+
+    fn mame2003_plus() -> CoreInfo {
+        info("mame2003_plus", &["zip"], &["MAME 2003-Plus"])
+    }
+
+    fn drafted(core: &CoreInfo, catalog: &Catalog) -> Drafted {
+        let machines = row_of(core, catalog).unwrap().machines;
+        drafts_for(core, &machines, None, catalog, 1, "t")
+    }
+
     #[test]
-    fn an_arcade_machine_does_not_block_the_cd_machine_of_its_core() {
-        let rows = rows_of(
-            vec![info(
-                "cdi_like",
-                &["zip", "chd", "cue", "iso"],
-                &["MAME", "Philips - CD-i"],
-            )],
-            false,
-            "",
-        );
-        assert!(matches!(rows[0].verdict, Addability::Ok { .. }));
-        let states: Vec<MachineState> = rows[0].machines.iter().map(|m| m.state).collect();
+    fn the_arcade_cores_make_one_machine_with_both() {
+        let official = Catalog::official();
+        let row = row_of(&mame2003_plus(), &official).unwrap();
+        assert_eq!(shown(&row.machines), [("Arcade", MachineState::Available)]);
+        let first = drafted(&mame2003_plus(), &official);
+        let draft = &first.drafts[0];
         assert_eq!(
-            states,
-            [MachineState::ArcadePlanned, MachineState::Available]
+            (draft.id.as_str(), draft.name.as_str()),
+            ("arcade", "Arcade")
         );
+        assert_eq!(draft.extensions, ["zip", "7z"]);
+        assert_eq!(draft.database, None);
+        assert!(draft.dats.is_empty());
+        let (_tmp, catalog) = catalog_with(&first);
+
+        let row = row_of(&fbneo(), &catalog).unwrap();
+        assert_eq!(
+            shown(&row.machines),
+            [("Arcade", MachineState::JoinsArcade)]
+        );
+        assert!(matches!(row.verdict, Addability::Ok { .. }));
+        let joined = drafted(&fbneo(), &catalog);
+        assert_eq!(joined.drafts[0].cores, ["fbneo", "mame2003_plus"]);
+        assert_eq!(joined.drafts[0].origin.core, "mame2003_plus");
+        let row = row_of(&mame2003_plus(), &catalog).unwrap();
+        assert_eq!(
+            shown(&row.machines),
+            [("Arcade", MachineState::AlreadyAdded)]
+        );
+    }
+
+    #[test]
+    fn several_arcade_databases_and_no_database_give_one_arcade_line() {
+        let official = Catalog::official();
+        let several = info("mame_like", &["zip", "chd"], &["MAME", "HBMAME"]);
+        let none = info("fbalpha2012_cps1", &["zip", "7z"], &[]);
+        for core in [several, none] {
+            let row = row_of(&core, &official).unwrap();
+            assert_eq!(shown(&row.machines), [("Arcade", MachineState::Available)]);
+        }
+    }
+
+    #[test]
+    fn an_arcade_database_without_zip_makes_no_arcade_line() {
+        let official = Catalog::official();
+        let geolith = info("geolith", &["neo"], &["SNK - Neo Geo"]);
+        let row = row_of(&geolith, &official).unwrap();
+        assert_eq!(
+            shown(&row.machines),
+            [("SNK - Neo Geo", MachineState::Available)]
+        );
+        assert_eq!(drafted(&geolith, &official).drafts[0].extensions, ["neo"]);
+
+        let cdi = info(
+            "same_cdi",
+            &["chd", "cue", "iso"],
+            &["MAME", "Philips - CD-i"],
+        );
+        let row = row_of(&cdi, &official).unwrap();
+        assert_eq!(
+            shown(&row.machines),
+            [("Philips - CD-i", MachineState::Available)]
+        );
+    }
+
+    #[test]
+    fn an_archive_only_core_that_is_not_an_emulator_is_not_offered() {
+        let mut xrick = info("xrick", &["zip"], &[]);
+        xrick.categories = vec!["Game".to_owned()];
+        assert_eq!(row_of(&xrick, &Catalog::official()), None);
+    }
+
+    #[test]
+    fn an_arcade_core_with_hardware_rendering_stays_refused() {
+        let mut flycast = info("flycast", &["zip", "chd"], &["Sega - Naomi"]);
+        flycast.render = RenderNeed::Hardware(Vec::new());
+        let row = row_of(&flycast, &Catalog::official()).unwrap();
+        assert_eq!(row.verdict, Addability::HardwareRender);
+    }
+
+    #[test]
+    fn only_a_core_without_a_list_warns_that_its_files_are_not_checked() {
+        let official = Catalog::official();
+        let unchecked = |core: &CoreInfo| match row_of(core, &official).unwrap().verdict {
+            Addability::Ok { warnings } => warnings.contains(&AddWarning::NoFileCheck),
+            other => panic!("{other:?}"),
+        };
+        assert!(unchecked(&info("fbalpha2012", &["zip"], &[])));
+        assert!(!unchecked(&fbneo()));
+        assert!(!unchecked(&mame2003_plus()));
+        assert!(!unchecked(&info("a_core", &["xyz"], &[])));
     }
 
     #[test]

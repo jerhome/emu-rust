@@ -652,11 +652,13 @@ fn interrupted() -> Message {
 
 /// Runs the analysis in a worker: own SQLite connection, `plan_tidy` (read only), then the md5 of the few BIOS
 /// candidates. Nothing is written.
+#[allow(clippy::too_many_arguments)] // the folders of one analysis, then what it reads them with
 pub(super) fn spawn_plan(
     db: PathBuf,
     roms: PathBuf,
     journals: PathBuf,
     systems: PathBuf,
+    arcade_lists: PathBuf,
     manager: Option<Arc<CoreManager>>,
     prefs: CorePreferences,
     notify: Notify,
@@ -673,6 +675,7 @@ pub(super) fn spawn_plan(
         let options = TidyOptions::new(&roms, &journals)
             .map_err(|e| failed(&e))?
             .with_systems_dir(&systems)
+            .with_arcade_lists(arcade_lists)
             .with_firmware_names(&names);
         let plan = match library.plan_tidy(&options, cancel, &mut |p: &ScanProgress| {
             progress(p.clone());

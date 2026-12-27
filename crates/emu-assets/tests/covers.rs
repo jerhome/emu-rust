@@ -140,6 +140,7 @@ fn query(title: &str) -> CoverQuery {
         database: "Nintendo - Super Nintendo Entertainment System".into(),
         screenscraper_system: Some(4),
         igdb_platform: Some(19),
+        title_screen: false,
     }
 }
 
@@ -1081,6 +1082,103 @@ fn libretro_a_success_resets_the_404_counter() {
         assert!(source.fetch(&query("Good")).unwrap().is_some());
     }
     assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 0);
+}
+
+// Arcade games: the box, else the title screen (design v8.5 section 10).
+
+fn arcade_query(title: &str) -> CoverQuery {
+    CoverQuery {
+        database: "MAME".into(),
+        screenscraper_system: None,
+        igdb_platform: None,
+        title_screen: true,
+        ..query(title)
+    }
+}
+
+/// The names asked for `Tanks (World) (Rev B)`, box then title screen, on the GitHub mirror then on the other one.
+const ARCADE_NAMES: [&str; 8] = [
+    "/raw/MAME/master/Named_Boxarts/Tanks%20%28World%29%20%28Rev%20B%29.png",
+    "/MAME/Named_Boxarts/Tanks%20%28World%29%20%28Rev%20B%29.png",
+    "/raw/MAME/master/Named_Boxarts/Tanks%20%28World%29.png",
+    "/MAME/Named_Boxarts/Tanks%20%28World%29.png",
+    "/raw/MAME/master/Named_Titles/Tanks%20%28World%29%20%28Rev%20B%29.png",
+    "/MAME/Named_Titles/Tanks%20%28World%29%20%28Rev%20B%29.png",
+    "/raw/MAME/master/Named_Titles/Tanks%20%28World%29.png",
+    "/MAME/Named_Titles/Tanks%20%28World%29.png",
+];
+
+#[test]
+fn the_title_screen_is_asked_after_every_box_on_both_mirrors() {
+    let title = "Tanks (World) (Rev B)";
+    // Neither: absent only once everything was asked.
+    let s = Server::start();
+    assert_eq!(mirrors(&s).fetch(&arcade_query(title)).unwrap(), None);
+    assert_eq!(s.paths(), ARCADE_NAMES);
+    // The title screen, under the shorter name of the second mirror.
+    let s = Server::start();
+    mount_png(&s, ARCADE_NAMES[7]);
+    let found = mirrors(&s).fetch(&arcade_query(title)).unwrap().unwrap();
+    assert_eq!(found.bytes, png());
+    assert_eq!(s.paths(), ARCADE_NAMES);
+    // A box found: no title screen asked.
+    let s = Server::start();
+    mount_png(&s, ARCADE_NAMES[3]);
+    mount_png(&s, ARCADE_NAMES[4]);
+    assert!(mirrors(&s).fetch(&arcade_query(title)).unwrap().is_some());
+    assert_eq!(s.paths(), ARCADE_NAMES[..4]);
+    // Any other system never asks for it.
+    let s = Server::start();
+    mount_png(&s, ARCADE_NAMES[4]);
+    let other = CoverQuery {
+        title_screen: false,
+        ..arcade_query(title)
+    };
+    assert_eq!(mirrors(&s).fetch(&other).unwrap(), None);
+    assert_eq!(s.paths(), ARCADE_NAMES[..4]);
+}
+
+#[test]
+fn a_breakdown_during_the_title_screens_concludes_nothing() {
+    let s = Server::start();
+    for route in [ARCADE_NAMES[4], ARCADE_NAMES[5]] {
+        s.mount(Mock::given(path(route)).respond_with(ResponseTemplate::new(503)));
+    }
+    let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+    assert!(chain.fetch(&arcade_query("Tanks (World) (Rev B)")).is_err());
+    assert_eq!(chain.stats().missing, 0);
+    assert_eq!(s.paths(), ARCADE_NAMES[..6]);
+}
+
+/// The box may be on the mirror that is down: a title screen kept now would hide it for good.
+#[test]
+fn a_breakdown_during_the_boxes_asks_for_no_title_screen() {
+    for down in [0, 1] {
+        let s = Server::start();
+        s.mount(Mock::given(path(ARCADE_NAMES[down])).respond_with(ResponseTemplate::new(503)));
+        mount_png(&s, ARCADE_NAMES[4]);
+        mount_png(&s, ARCADE_NAMES[5]);
+        let mut chain = CoverChain::new(vec![Box::new(mirrors(&s))]);
+        assert!(chain.fetch(&arcade_query("Tanks (World) (Rev B)")).is_err());
+        assert_eq!(chain.stats().missing, 0);
+        let asked = [ARCADE_NAMES[0], ARCADE_NAMES[1], ARCADE_NAMES[3 - down]];
+        assert_eq!(s.paths(), asked);
+    }
+}
+
+/// 4 answers 404 per mirror and per game, but one absence: the witnesses are asked at the 8th game.
+#[test]
+fn a_game_without_box_nor_title_screen_is_one_absence() {
+    let s = Server::start();
+    mount_witnesses(&s);
+    let mut source = mirrors(&s);
+    for n in 0..7 {
+        let query = arcade_query(&format!("Game {n} (Rev B)"));
+        assert_eq!(source.fetch(&query).unwrap(), None);
+    }
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 0);
+    assert_eq!(source.fetch(&arcade_query("Game 7")).unwrap(), None);
+    assert_eq!(s.hits(&raw_witness(WITNESS_MD)), 1);
 }
 
 // ----------------------------------------------------------------------------------------------------------------

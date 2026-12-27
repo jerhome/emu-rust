@@ -12,6 +12,7 @@ use emu_runtime::{
 
 use crate::lang::Tr;
 use crate::launch_firmware::is_added_disc_machine;
+use crate::library::arcade_text;
 
 /// What to boot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +246,8 @@ pub enum LaunchRefusal {
     /// The disc header names an other known system than the game's (a PlayStation disc under `3do/`): the core
     /// would stay on its start screen without an error (7.0, design §3.5; produced by PU1).
     ForeignDisc,
+    /// A `.7z` of the arcade machine, for a core that is not known to read them.
+    Arcade7z,
 }
 
 impl LaunchRefusal {
@@ -259,6 +262,7 @@ impl LaunchRefusal {
                 "Ce disque appartient à un autre système que celui du jeu : rangez-le dans le bon dossier de roms.",
                 "This disc belongs to a different system than the game: move it to the right ROM folder.",
             ),
+            LaunchRefusal::Arcade7z => arcade_text::NO_7Z,
         }
     }
 }
@@ -312,6 +316,29 @@ pub(crate) fn plan_disc_launch(
         },
         rules,
     })
+}
+
+/// Content of a game of the arcade machine (design v8.5 section 8): its archive where it is, never opened. The core looks
+/// for the BIOS and the parent of the game next to it. A `.7z` goes only to a core whose `.info` lists `7z`; without
+/// an `.info`, to one known to read them.
+pub(crate) fn plan_arcade_launch(
+    archive: &Path,
+    core: &CoreId,
+    info: Option<&CoreInfo>,
+) -> Result<ContentSpec, LaunchRefusal> {
+    let reads_7z = || match info {
+        Some(info) => info.extensions.iter().any(|e| e == "7z"),
+        None => emu_library::arcade_source(core.as_str()).is_some_and(|s| s.reads_7z),
+    };
+    if has_7z_ext(archive) && !reads_7z() {
+        return Err(LaunchRefusal::Arcade7z);
+    }
+    Ok(ContentSpec::File(archive.to_owned()))
+}
+
+/// Whether the library planned to hand over an archive as it is ([`plan_arcade_launch`]).
+pub(crate) fn is_archive_in_place(spec: Option<&ContentSpec>) -> bool {
+    matches!(spec, Some(ContentSpec::File(file)) if has_zip_ext(file) || has_7z_ext(file))
 }
 
 /// `spec` with the file of the game in the library instead of the discs, when these start with another one (the disc

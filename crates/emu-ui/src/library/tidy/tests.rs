@@ -554,6 +554,7 @@ fn a_rom_folder_that_cannot_be_read_is_named_without_its_path() {
         roms.clone(),
         dirs.tidy_journals.clone(),
         dirs.custom_systems.clone(),
+        dirs.arcade_lists(),
         None,
         CorePreferences::default(),
         std::sync::Arc::new(|| {}),

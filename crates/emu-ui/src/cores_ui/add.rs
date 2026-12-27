@@ -97,7 +97,7 @@ fn machine_note(l: lang::Lang, state: MachineState) -> Option<&'static str> {
         MachineState::Available => None,
         MachineState::AlreadyAdded => Some(text::MACHINE_ADDED.get(l)),
         MachineState::NoDiscFormat => Some(text::MACHINE_NO_DISC_FORMAT.get(l)),
-        MachineState::ArcadePlanned => Some(text::MACHINE_ARCADE.get(l)),
+        MachineState::JoinsArcade => Some(text::MACHINE_JOINS_ARCADE.get(l)),
     }
 }
 
@@ -107,7 +107,7 @@ fn default_checked(machines: &[Machine]) -> Vec<bool> {
     machines
         .iter()
         .map(|m| {
-            let on = first && m.state == MachineState::Available;
+            let on = first && m.state.tickable();
             first &= !on;
             on
         })
@@ -125,7 +125,7 @@ fn chosen(machines: &[Machine], checked: &[bool]) -> Vec<Machine> {
     machines
         .iter()
         .zip(checked)
-        .filter(|(m, on)| **on && m.state == MachineState::Available)
+        .filter(|(m, on)| **on && m.state.tickable())
         .map(|(m, _)| m.clone())
         .collect()
 }
@@ -432,16 +432,12 @@ impl CoresUi {
                                 Addability::NoDiscFormat => {
                                     (Some(text::ADD_NO_DISC_FORMAT.get(l)), false)
                                 }
-                                Addability::Arcade => (Some(text::ADD_ARCADE.get(l)), false),
                                 _ => (None, false),
                             };
                             if let Some(label) = label {
                                 ui.colored_label(super::WARNING, label);
                             }
-                            let any = row
-                                .machines
-                                .iter()
-                                .any(|m| m.state == MachineState::Available);
+                            let any = row.machines.iter().any(|m| m.state.tickable());
                             // An addable core with nothing left to tick says why, once per reason.
                             if ok && !any {
                                 let mut notes: Vec<&str> = row
@@ -512,6 +508,7 @@ impl CoresUi {
                         AddWarning::KeyboardNeeded => text::WARN_KEYBOARD.get(l),
                         AddWarning::NoSavestates => text::WARN_NO_SAVESTATES.get(l),
                         AddWarning::UnverifiedContent => text::WARN_UNVERIFIED.get(l),
+                        AddWarning::NoFileCheck => text::WARN_NO_FILE_CHECK.get(l),
                     },
                 );
             }
@@ -521,7 +518,7 @@ impl CoresUi {
         for (i, machine) in row.machines.iter().enumerate() {
             let note = machine_note(l, machine.state);
             ui.horizontal_wrapped(|ui| {
-                let enabled = machine.state == MachineState::Available;
+                let enabled = machine.state.tickable();
                 let mut on = checked.get(i).copied().unwrap_or(false) && enabled;
                 let first = ui.add_enabled(
                     enabled,
@@ -750,12 +747,14 @@ fn demo_infos() -> std::collections::BTreeMap<CoreId, CoreInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::custom::Support;
 
     fn machine(name: &str, state: MachineState) -> Machine {
         Machine {
             database: Some(name.to_owned()),
             name: name.to_owned(),
             state,
+            support: Support::Cartridge,
         }
     }
 

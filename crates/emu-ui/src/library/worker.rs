@@ -15,8 +15,10 @@ use emu_library::{
     systems,
 };
 
+use super::arcade_lists::fetch_lists;
 use super::grid::detect_dat_system;
 use super::text;
+use crate::config::DataDirs;
 use crate::lang::Message;
 
 pub(crate) type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -146,12 +148,26 @@ pub(crate) fn decode_gate() -> Arc<Mutex<()>> {
     Arc::clone(&GATE)
 }
 
-pub(crate) fn spawn_scan(db: PathBuf, roots: Vec<PathBuf>, notify: Notify) -> ScanTask {
+/// Folders the scan reads for the arcade machine (8.5).
+pub(crate) struct ArcadeDirs {
+    /// `<core>.xml`.
+    pub lists: PathBuf,
+    pub system: PathBuf,
+}
+
+pub(crate) fn spawn_scan(
+    db: PathBuf,
+    roots: Vec<PathBuf>,
+    arcade: ArcadeDirs,
+    notify: Notify,
+) -> ScanTask {
     Task::spawn_pinning_catalog("scan", notify, move |cancel, progress| {
         let mut library = Library::open_existing(&db).map_err(|e| e.to_string())?;
         let options = ScanOptions {
             roots,
             decode_gate: Some(decode_gate()),
+            arcade_lists: Some(arcade.lists),
+            system_dir: Some(arcade.system),
             ..ScanOptions::default()
         };
         library
@@ -194,21 +210,35 @@ pub(crate) fn spawn_dat_import(
     })
 }
 
-/// Progress of a DAT update: `done` systems out of `total`, `system` being downloaded.
+/// Progress of a DAT update: `done` systems out of `total`, `system` being downloaded. `lists`: these are the arcade
+/// lists, and `system` is a core.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DatProgress {
     pub done: usize,
     pub total: usize,
     pub system: String,
+    pub lists: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ListCount {
+    pub updated: usize,
+    pub unchanged: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DatSummary {
+    /// The arcade lists, when the task asked for them.
+    pub lists: Option<ListCount>,
+    /// Nothing but the lists was asked for.
+    pub lists_only: bool,
+    /// A list was asked and answered: the arcade games are to be scanned again.
+    pub scan_due: bool,
     /// `(system name, entries)`.
     pub updated: Vec<(String, u64)>,
     pub unchanged: usize,
     /// `(system name, message)`; messages never hold a URL (`AssetError`).
-    pub failed: Vec<(String, String)>,
+    pub failed: Vec<(String, Message)>,
     /// Stopped after consecutive network errors.
     pub offline: bool,
 }
@@ -246,7 +276,7 @@ pub(crate) fn spawn_dat_download(
     Task::spawn_pinning_catalog("dat-download", notify, move |cancel, progress| {
         let client = HttpClient::new(http).map_err(|e| e.to_string())?;
         let mut library = Library::open_existing(&db).map_err(|e| e.to_string())?;
-        Ok(download_dats(
+        let mut summary = download_dats(
             &mut library,
             &client,
             &base_url,
@@ -254,7 +284,12 @@ pub(crate) fn spawn_dat_download(
             systems(),
             cancel,
             progress,
-        ))
+        );
+        if !summary.offline && systems().iter().any(SystemInfo::is_arcade) {
+            let lists = DataDirs::arcade_lists_in(&dest_dir);
+            fetch_lists(&client, &base_url, &lists, cancel, &mut summary, progress);
+        }
+        Ok(summary)
     })
 }
 
@@ -355,7 +390,9 @@ pub(crate) fn import_found_dats(
             .and_then(|dat| library.import_dat_source(id, *source, &dat, etag.as_deref()));
         match imported {
             Ok(n) => summary.updated.push((label.clone(), n)),
-            Err(e) => summary.failed.push((label.clone(), e.to_string())),
+            Err(e) => summary
+                .failed
+                .push((label.clone(), Message::same(e.to_string()))),
         }
     }
     summary
@@ -412,6 +449,7 @@ pub(crate) fn download_dats(
             done: i,
             total: jobs.len(),
             system: label.clone(),
+            lists: false,
         });
         // No libretro name: no request and no file (filtered above).
         let name = s.libretro_name().unwrap_or_default();
@@ -435,12 +473,12 @@ pub(crate) fn download_dats(
                 });
                 match imported {
                     Ok(n) => summary.updated.push((label, n)),
-                    Err(e) => summary.failed.push((label, e.to_string())),
+                    Err(e) => summary.failed.push((label, Message::same(e.to_string()))),
                 }
             }
             Err(e) => {
                 let transient = e.is_transient();
-                summary.failed.push((label, e.to_string()));
+                summary.failed.push((label, Message::same(e.to_string())));
                 if transient {
                     network_errors += 1;
                     if network_errors >= DAT_MAX_NETWORK_ERRORS {
@@ -478,7 +516,11 @@ mod tests {
         let held = gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut scan = spawn_scan(db, vec![roms], Arc::new(|| {}));
+        let arcade = ArcadeDirs {
+            lists: tmp.path().join("arcade"),
+            system: tmp.path().join("system"),
+        };
+        let mut scan = spawn_scan(db, vec![roms], arcade, Arc::new(|| {}));
         assert!(
             !scan.wait_end(Duration::from_millis(500)),
             "decoded without the gate"

@@ -19,6 +19,7 @@ use crate::archived_disc::{
     ArchivedDisc, ArchivedDiscRefusal, archived_disc, is_mac_junk, main_track,
 };
 use crate::catalog::{Catalog, catalog};
+use crate::custom::ARCADE_ID;
 use crate::db::{
     DiscIndex, Identified, NameIndex, RedumpSet, SEGA_32X, dat_match, db_error, extension_of,
     identification_text, identify, identify_dos, load_media, sha1_from, to_i64,
@@ -37,6 +38,8 @@ use crate::{
     group_media, hash_reader, name_needs_32x, region_from_name,
 };
 
+mod arcade;
+
 /// Folders are walked without following directory symlinks. A path component equal to a system `id`
 /// (`roms/gb/…`) decides between systems sharing an extension.
 #[derive(Debug, Clone)]
@@ -50,6 +53,10 @@ pub struct ScanOptions {
     /// Held while an entry of a `.7z` is decoded, one archive at a time: shared with whatever else decodes them, so
     /// that the memory of a decoder is taken once in the whole application (ADR 0027).
     pub decode_gate: Option<Arc<Mutex<()>>>,
+    /// Folder of the arcade lists, `<core>.xml` (8.5); read only if the arcade machine exists.
+    pub arcade_lists: Option<PathBuf>,
+    /// `system/`, where FinalBurn Neo also finds BIOS archives.
+    pub system_dir: Option<PathBuf>,
 }
 
 /// The same gate is the same mutex.
@@ -58,6 +65,8 @@ impl PartialEq for ScanOptions {
         self.roots == other.roots
             && self.max_depth == other.max_depth
             && self.max_file_size == other.max_file_size
+            && self.arcade_lists == other.arcade_lists
+            && self.system_dir == other.system_dir
             && match (&self.decode_gate, &other.decode_gate) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -75,6 +84,8 @@ impl Default for ScanOptions {
             max_depth: 8,
             max_file_size: crate::MAX_HASH_SIZE,
             decode_gate: None,
+            arcade_lists: None,
+            system_dir: None,
         }
     }
 }
@@ -194,6 +205,7 @@ pub(crate) fn audio_track_name(path: &Path) -> bool {
     rest[digits.len()..].starts_with(')') && digits.parse::<u32>().is_ok_and(|n| n >= 2)
 }
 
+#[derive(Default)]
 pub(crate) struct Found {
     pub(crate) path: PathBuf,
     /// UTF-8 form of `path` (stored in the base).
@@ -781,7 +793,7 @@ fn cd_machine(cat: &'static Catalog, folders: &[String]) -> Option<&'static Syst
     folders
         .iter()
         .rev()
-        .find_map(|f| cat.system(f))
+        .find_map(|f| cat.system(f).filter(|s| !s.is_arcade()))
         .filter(|s| s.is_custom() && s.disc)
 }
 
@@ -1322,7 +1334,7 @@ fn analyze_archive(
     let custom = machine.is_none()
         && cat
             .customs()
-            .filter(|c| cat.system(&c.id).is_some_and(|s| !s.disc))
+            .filter(|c| cat.system(&c.id).is_some_and(|s| !s.disc && !s.is_arcade()))
             .any(|c| found.folders.contains(&c.id));
     let console_cd = (dos.is_none() && !custom)
         .then(|| {
@@ -2691,17 +2703,22 @@ impl Twin {
     }
 
     /// Same system and size, then the same content ([`ContentId::same`]); without any hash on either side, the
-    /// same file name and mtime (disc images, game folders, files above the hash bound).
+    /// same file name and mtime (disc images, game folders, files above the hash bound). So too for an archive moved
+    /// into the arcade folder or out of it: its system changes with the folder, and only one side has hashes.
     fn same_game(&self, other: &Twin) -> bool {
-        if self.system != other.system
+        let same_system = self.system == other.system;
+        if !(same_system || self.system == ARCADE_ID || other.system == ARCADE_ID)
             || self.file_size != other.file_size
             || self.is_dir != other.is_dir
         {
             return false;
         }
-        self.content.same(&other.content).unwrap_or_else(|| {
-            self.name.is_some() && self.name == other.name && self.mtime == other.mtime
-        })
+        same_system
+            .then(|| self.content.same(&other.content))
+            .flatten()
+            .unwrap_or_else(|| {
+                self.name.is_some() && self.name == other.name && self.mtime == other.mtime
+            })
     }
 }
 
@@ -2823,6 +2840,12 @@ fn merge_moved(
         .map_err(db_error)?;
         tx.execute("DELETE FROM game WHERE id = ?1", [new])
             .map_err(db_error)?;
+        // A cover belongs to the system it was searched in.
+        tx.execute(
+            "DELETE FROM cover WHERE game = ?1 AND ?2 <> (SELECT system FROM game WHERE id = ?1)",
+            params![old, f.2],
+        )
+        .map_err(db_error)?;
         tx.execute(
             "UPDATE game SET path = ?2, entry = ?3, system = ?4, size = ?5, file_size = ?6, mtime_unix = ?7,
                  crc32 = ?8, sha1 = ?9, crc32_nh = ?10, sha1_nh = ?11, title = ?12, identification = ?13,
@@ -2887,21 +2910,31 @@ fn heirs_of(
 }
 
 /// Carries the user data of row `old` to row `new` (same game): favourite if either has it, play counts added,
-/// latest play date, and the covers `new` does not have. `old` is deleted by the caller (its other covers go
-/// with it). Saves and states live in files named after the game, not in the database.
+/// latest play date, the core kept for an arcade game if `new` has none, and the covers `new` does not have, unless
+/// only one of the two is an arcade game: a cover belongs to the system it was searched in. `old` is deleted by the
+/// caller (its other covers go with it). Saves and states live in files named after the game, not in the database.
 fn give_data(tx: &Connection, old: i64, new: i64) -> Result<Vec<String>, LibraryError> {
+    let other_system: bool = tx
+        .prepare_cached(
+            "SELECT o.system <> n.system AND ?3 IN (o.system, n.system) FROM game o, game n WHERE o.id = ?1 AND n.id = ?2",
+        )
+        .and_then(|mut stmt| stmt.query_row(params![old, new, ARCADE_ID], |r| r.get(0)))
+        .optional()
+        .map_err(db_error)?
+        .unwrap_or(false);
     // Both rows have a cached cover of one kind: the staying row's is kept (below), so the file of the other one
     // loses its last row when `old` is deleted. Collected here, removed by the caller once the transaction is
     // committed.
     let orphans: Vec<String> = {
         let mut stmt = tx
             .prepare_cached(
-                "SELECT o.path FROM cover o JOIN cover n ON n.game = ?2 AND n.kind = o.kind
-                 WHERE o.game = ?1 AND o.state = 'cached' AND n.state = 'cached'
+                "SELECT o.path FROM cover o LEFT JOIN cover n
+                     ON n.game = ?2 AND n.kind = o.kind AND n.state = 'cached'
+                 WHERE o.game = ?1 AND o.state = 'cached' AND (?3 OR n.game IS NOT NULL)
                    AND o.path IS NOT NULL AND o.path IS NOT n.path",
             )
             .map_err(db_error)?;
-        stmt.query_map(params![old, new], |r| r.get(0))
+        stmt.query_map(params![old, new, other_system], |r| r.get(0))
             .map_err(db_error)?
             .collect::<Result<_, _>>()
             .map_err(db_error)?
@@ -2918,6 +2951,14 @@ fn give_data(tx: &Connection, old: i64, new: i64) -> Result<Vec<String>, Library
         params![old, new],
     )
     .map_err(db_error)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO arcade_game (game, core) SELECT ?2, core FROM arcade_game WHERE game = ?1",
+        params![old, new],
+    )
+    .map_err(db_error)?;
+    if other_system {
+        return Ok(orphans);
+    }
     // A "missing" answer of the staying row gives way to a cached cover of the old one (a cached cover never does).
     tx.execute(
         "DELETE FROM cover WHERE game = ?2 AND state = 'missing'
@@ -2996,8 +3037,8 @@ struct Leftovers {
 }
 
 /// Sorts the rows marked at the start (and, in a cautious scan, every found row) into rows that can be absorbed
-/// (no user data) and rows that must stay (a favourite, a play, a cover). `has_gone`: without a vanished row there
-/// is nothing to merge, only the marks to keep are computed.
+/// (no user data) and rows that must stay (a favourite, a play, a cover, a kept core). `has_gone`: without a vanished
+/// row there is nothing to merge, only the marks to keep are computed.
 fn select_candidates(
     conn: &Connection,
     existing: &HashMap<String, Existing>,
@@ -3009,7 +3050,8 @@ fn select_candidates(
     let mut pristine = conn
         .prepare_cached(
             "SELECT 1 FROM game g WHERE id = ?1 AND favorite = 0 AND play_count = 0
-             AND last_played_unix IS NULL AND NOT EXISTS (SELECT 1 FROM cover WHERE game = g.id)",
+             AND last_played_unix IS NULL AND NOT EXISTS (SELECT 1 FROM cover WHERE game = g.id)
+             AND NOT EXISTS (SELECT 1 FROM arcade_game WHERE game = g.id)",
         )
         .map_err(db_error)?;
     let mut out = Leftovers::default();
@@ -3093,18 +3135,22 @@ pub(crate) fn row_is_frozen(
         return true;
     };
     // A machine with CDs takes nothing outside its folder: such a row is the other half's, whatever its extension.
-    let outside = || {
-        let folders = Path::new(path).parent().map(Path::components);
-        !folders.is_some_and(|mut f| f.any(|c| c.as_os_str() == system.id.as_str()))
-    };
+    let outside = || !is_below(path, &system.id);
     cat.is_conflicted(&system.id)
         && (!accepts_row(system, path, entry, is_dir)
             || (system.is_custom() && system.disc && outside()))
 }
 
+/// A folder of `path` is named `folder`.
+fn is_below(path: &str, folder: &str) -> bool {
+    let folders = Path::new(path).parent().map(Path::components);
+    folders.is_some_and(|mut f| f.any(|c| c.as_os_str() == folder))
+}
+
 /// Whether `system` would have attributed the stored row (path, recorded zip entry, game folder) to itself, read
 /// from the row alone, never from the disk: the test shared by the scan's frozen rows, the switch and « Oublier ses
-/// jeux » (ADR 0025 §10, §13). A zip is judged by its entry, an unknown entry is not accepted.
+/// jeux » (ADR 0025 §10, §13). A zip is judged by its entry, an unknown entry is not accepted; the arcade machine takes
+/// any archive of its folder.
 pub(crate) fn accepts_row(
     system: &SystemInfo,
     path: &str,
@@ -3113,6 +3159,11 @@ pub(crate) fn accepts_row(
 ) -> bool {
     if is_dir {
         return system.folder_games;
+    }
+    if system.is_arcade() {
+        return entry.is_none()
+            && lower_ext(Path::new(path)).is_some_and(|e| is_archive_ext(&e))
+            && is_below(path, &system.id);
     }
     let name = match lower_ext(Path::new(path)).as_deref() {
         Some(ext) if is_archive_ext(ext) => entry.map(Path::new),
@@ -3187,6 +3238,7 @@ fn run_scan(
     }
 
     let mut existing = load_existing(conn)?;
+    let arcade_files = arcade::split(cat, &existing, &mut found);
     keep_other_systems(cat, &existing, &mut found);
     resolve_media(cat, &mut found, &mut seen, &mut report);
     // Rows of a system absent from the snapshot (definition retired, in error or unreadable, official masked) are
@@ -3339,6 +3391,21 @@ fn run_scan(
         &mut report,
         &mut unclassified,
     )?);
+    // After the other systems: with or without this machine, they get the same rows in the same order.
+    let mut arcade_games = arcade::Outcome::default();
+    if !cancelled {
+        let pass = arcade::Pass {
+            options,
+            cancel,
+            existing: &existing,
+            seen: &mut seen,
+            state: &mut state,
+            report: &mut report,
+        };
+        arcade_games = pass.run(conn, &arcade_files, progress)?;
+        cancelled = arcade_games.cancelled;
+        inserted.append(&mut arcade_games.inserted);
+    }
     if !regions.is_empty() || !cd_32x.is_empty() {
         let tx = conn.transaction().map_err(db_error)?;
         for (id, region) in &regions {
@@ -3443,6 +3510,7 @@ fn run_scan(
             report.removed += deleted;
         }
     }
+    arcade::store_checks(&tx, &arcade_games)?;
     // Same transaction as the purge: the scan has reached its end. A cautious scan merged nothing: the rows with
     // data keep their mark for the next one.
     lift_marks(&tx, if prudent { &data_marks } else { &[] })?;

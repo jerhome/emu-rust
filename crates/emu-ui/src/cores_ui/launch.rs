@@ -280,15 +280,24 @@ pub(crate) fn choose_game_core(
     }
 }
 
-/// Picks the core for a game (`system` = libretro database name, `extension` without dot) then prepares it.
+/// Picks the core for a game (`system` = libretro database name, `extension` without dot) then prepares it. `forced`: the
+/// core of an arcade game, already chosen; `None` everywhere else.
 pub(crate) fn plan_launch(
     manager: &CoreManager,
     prefs: &CorePreferences,
     system: Option<&str>,
     extension: Option<&str>,
     needs: GameNeeds<'_>,
+    forced: Option<&CoreId>,
 ) -> LaunchCheck {
     let installed: Vec<CoreId> = manager.installed().into_iter().map(|c| c.id).collect();
+    if let Some(core) = forced {
+        return if installed.contains(core) {
+            prepare_launch(manager, core)
+        } else {
+            LaunchCheck::NeedsInstall(core.clone())
+        };
+    }
     match choose_game_core(
         system,
         extension,

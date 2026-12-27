@@ -250,8 +250,8 @@ fn a_definition_is_of_cartridges_or_of_cds_never_both() {
     // CDs in the format of cartridges.
     assert_eq!(refused("format = 2", "format = 1"), forbidden("cue"));
     assert_eq!(
-        refused("format = 2", "format = 3"),
-        DefinitionError::NewerFormat(3)
+        refused("format = 2", "format = 4"),
+        DefinitionError::NewerFormat(4)
     );
     assert_eq!(
         refused(r#"["redump"]"#, r#"["no-intro"]"#),

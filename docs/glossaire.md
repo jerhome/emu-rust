@@ -114,3 +114,15 @@ Termes employés dans l'interface anglaise :
 | Piste de données | La piste d'un CD qui contient le programme du jeu ; les autres sont de la musique. C'est souvent la première, mais la deuxième sur PC Engine CD. Son empreinte sert à reconnaître le CD. |
 | Définition | La description d'un système personnalisé : nom, dossier, extensions, cores, sources de reconnaissance. Ni jeu, ni core, ni BIOS. |
 | Export / import | Le passage d'un système personnalisé d'un poste à l'autre, par un fichier : sa définition, les touches et les options de son core. |
+
+## Arcade (8.5)
+
+| Terme | Sens |
+| --- | --- |
+| Liste d'arcade | La liste des jeux qu'un core d'arcade connaît : pour chaque nom de `.zip`, le titre, les fichiers attendus, le jeu parent et le BIOS requis. Chaque core a la sienne. |
+| Core retenu | Le core que l'utilisateur a choisi de garder pour un jeu d'arcade (« Retenir pour ce jeu »). Sans lui, c'est le choix automatique. |
+| Choix automatique | Le core qu'emu-rust prend seul : celui qui trouve tous les fichiers du jeu, FinalBurn Neo à égalité. |
+| Marque (d'arcade) | La pastille d'une vignette qui dit ce que le core du jeu ne trouve pas : « BIOS absent », « jeu parent absent », « autre version », « non pris en charge », « nom à corriger ». Pas de marque : tout est là, ou emu-rust ne sait pas. |
+| Sons à part | Une deuxième archive de sons que quelques jeux lisent, fournie par l'utilisateur. |
+| Partie gratuite | Le réglage de la borne qui permet de jouer sans mettre de pièce. |
+| Jeu parent / variante | Le parent est la version de référence d'un jeu d'arcade ; une variante (autre région, révision, copie) peut avoir besoin des fichiers du parent pour démarrer. |

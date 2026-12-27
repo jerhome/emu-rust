@@ -40,6 +40,8 @@ pub struct TidyOptions {
     /// The custom systems folder (`<data>/systems`), given by the caller: a switch with move reads and checks the
     /// names of `.retired/` there. Never deduced from a catalog; unknown, the switch is refused.
     systems_dir: Option<PathBuf>,
+    /// Folder of the arcade lists, `<core>.xml` (8.5).
+    arcade_lists: Option<PathBuf>,
 }
 
 impl TidyOptions {
@@ -63,7 +65,19 @@ impl TidyOptions {
             max_file_size: defaults.max_file_size,
             firmware_names: Vec::new(),
             systems_dir: None,
+            arcade_lists: None,
         })
+    }
+
+    /// Folder of the arcade lists (`<core>.xml`): with the arcade machine and one list at least, the archives they tell by
+    /// their name and their files go to `roms/arcade/`, BIOS included, before any other rule.
+    pub fn with_arcade_lists(mut self, lists_dir: PathBuf) -> Self {
+        self.arcade_lists = Some(lists_dir);
+        self
+    }
+
+    pub(crate) fn arcade_lists(&self) -> Option<&Path> {
+        self.arcade_lists.as_deref()
     }
 
     /// The custom systems folder: required by `plan_switch` and `apply_switch` (without it
@@ -131,7 +145,8 @@ pub enum TidyReason {
     Library,
     /// Header probe (`disc_info`, `probe_bin`, iNES, Mega Drive / 32X…).
     Header,
-    /// CRC32 / SHA1 (or serial, track 01) in an imported DAT; also the first track of a CD in a `.zip` or `.7z`.
+    /// CRC32 / SHA1 (or serial, track 01) in an imported DAT; also the first track of a CD in a `.zip` or `.7z`, and an
+    /// archive of an arcade list with the files of its game (8.5).
     DatHash,
     /// Extensions of the entries of a `.zip` or `.7z`.
     ArchiveContent,

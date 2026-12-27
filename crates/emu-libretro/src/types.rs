@@ -24,6 +24,37 @@ impl PixelFormat {
     }
 }
 
+/// How far the frontend must turn the image, **counter-clockwise**, to show it upright
+/// (`RETRO_ENVIRONMENT_SET_ROTATION`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Rotation {
+    #[default]
+    None,
+    /// 90 degrees counter-clockwise.
+    Quarter,
+    Half,
+    /// 270 degrees counter-clockwise (90 clockwise).
+    ThreeQuarters,
+}
+
+impl Rotation {
+    /// From the libretro value (quarter turns); `None` above 3.
+    pub const fn from_turns(turns: u32) -> Option<Self> {
+        match turns {
+            0 => Some(Rotation::None),
+            1 => Some(Rotation::Quarter),
+            2 => Some(Rotation::Half),
+            3 => Some(Rotation::ThreeQuarters),
+            _ => None,
+        }
+    }
+
+    /// The upright image has the width and height of the sent one swapped.
+    pub const fn swaps_sides(self) -> bool {
+        matches!(self, Rotation::Quarter | Rotation::ThreeQuarters)
+    }
+}
+
 /// A software frame borrowed from the core for the duration of the video callback.
 ///
 /// Invariant: `data.len() == pitch * (height - 1) + width * format.bytes_per_pixel()` (the last row may not be
@@ -36,6 +67,8 @@ pub struct VideoFrame<'a> {
     /// Bytes between the starts of two consecutive rows.
     pub pitch: usize,
     pub format: PixelFormat,
+    /// Rotation in force when the core sent this frame; `data` is as sent, not turned.
+    pub rotation: Rotation,
 }
 
 /// Copy of `retro_system_info`.
@@ -404,6 +437,24 @@ mod tests {
         assert_eq!(g.display_aspect(), 320.0 / 224.0);
         g.base_height = 0;
         assert_eq!(g.display_aspect(), 4.0 / 3.0);
+    }
+
+    #[test]
+    fn rotation_from_quarter_turns() {
+        assert_eq!(Rotation::default(), Rotation::None);
+        let all = [0, 1, 2, 3].map(|turns| Rotation::from_turns(turns).unwrap());
+        assert_eq!(
+            all,
+            [
+                Rotation::None,
+                Rotation::Quarter,
+                Rotation::Half,
+                Rotation::ThreeQuarters
+            ]
+        );
+        assert_eq!(all.map(Rotation::swaps_sides), [false, true, false, true]);
+        assert_eq!(Rotation::from_turns(4), None);
+        assert_eq!(Rotation::from_turns(u32::MAX), None);
     }
 
     #[test]

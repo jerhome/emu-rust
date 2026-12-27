@@ -42,7 +42,7 @@ pub use emu_libretro::{
     AvInfo, ControllerType, CoreMessage, CoreOption, CoreOptionCategory, CoreOptionValue,
     DiskControlKind, FastForwardOverride, FrameKind, GameGeometry, HwContextKind, HwRenderRequest,
     InputDescriptor, JoypadButton, KeyEvent, KeyModifiers, LibretroError, LogLevel,
-    MAX_INPUT_DESCRIPTORS, MemoryKind, RetroKey, SystemInfo, SystemTiming, mouse_id,
+    MAX_INPUT_DESCRIPTORS, MemoryKind, RetroKey, Rotation, SystemInfo, SystemTiming, mouse_id,
 };
 
 pub use crate::added::{AddedDisk, OrphanCopy, OrphanKind};
@@ -72,7 +72,7 @@ pub use crate::dry_run::{
 pub use crate::emulator::{Emulator, EmulatorOptions, FrameStatus, MAX_CONTENT_SIZE, StateWorkDir};
 pub use crate::error::RuntimeError;
 pub use crate::exit::exit_immediately;
-pub use crate::frame::{FrameRgba, convert_frame};
+pub use crate::frame::{FrameRgba, convert_frame, upright_geometry};
 pub use crate::gl::{GlWindow, Scaling};
 pub use crate::identity::{GameIdentity, IdentityNotice, IdentityRequest, SaveScope};
 pub use crate::identity::{RelocateReport, relocate_identities};

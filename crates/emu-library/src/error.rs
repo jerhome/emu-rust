@@ -22,6 +22,9 @@ pub enum LibraryError {
     TooLarge { path: PathBuf },
     #[error("{path}: unreadable archive: {message}")]
     Archive { path: PathBuf, message: String },
+    /// A list refused by `ArcadeList::load`; the message never quotes it.
+    #[error("{path}: unusable arcade list: {message}")]
+    ArcadeList { path: PathBuf, message: String },
     #[error("unknown system: {0}")]
     UnknownSystem(String),
     #[error("operation canceled")]
@@ -78,6 +81,10 @@ impl LibraryError {
             },
             Self::TooLarge { path } => Self::TooLarge { path: rel(path) },
             Self::Archive { path, message } => Self::Archive {
+                path: rel(path),
+                message,
+            },
+            Self::ArcadeList { path, message } => Self::ArcadeList {
                 path: rel(path),
                 message,
             },

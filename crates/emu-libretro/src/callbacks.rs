@@ -12,6 +12,7 @@
 //!   `Core` is dropped (after `retro_deinit`).
 //! - The `FrontendHandler`: installed by `HandlerGuard` only for the duration of one `retro_run`; the video kinds
 //!   seen (`Hot::frames_seen`) are reset with it.
+//! - The rotation (`Hot::rotation`, `SET_ROTATION`): from the request until the game is unloaded or its load refused.
 //! - `SET_HW_RENDER` and `SET_INPUT_DESCRIPTORS`: copied (never the core's pointers) into `EnvState`, then into
 //!   `Core` after each call into the core.
 //! - Keyboard and disk control function pointers registered by the core (`SET_KEYBOARD_CALLBACK`,
@@ -36,7 +37,7 @@ use crate::options::{self, OptionStore};
 use crate::sys;
 use crate::types::{
     AvInfo, ControllerType, CoreMessage, CoreOption, CoreOptionCategory, FastForwardOverride,
-    GameGeometry, InputDevice, InputQuery, LogLevel, PixelFormat, SerializationQuirks,
+    GameGeometry, InputDevice, InputQuery, LogLevel, PixelFormat, Rotation, SerializationQuirks,
     SystemTiming, VideoFrame,
 };
 use crate::vfs;
@@ -85,6 +86,8 @@ struct Hot {
     /// A panic was caught at the FFI boundary since the handler was installed.
     panicked: Cell<bool>,
     pixel_format: Cell<PixelFormat>,
+    /// Last accepted `SET_ROTATION`; stamped on every frame.
+    rotation: Cell<Rotation>,
     /// `hw::SEEN_*` bits of the video calls since the handler was installed (`Core::take_frame_kind`).
     frames_seen: Cell<u8>,
 }
@@ -96,6 +99,7 @@ thread_local! {
             handler: Cell::new(None),
             panicked: Cell::new(false),
             pixel_format: Cell::new(PixelFormat::Xrgb1555),
+            rotation: Cell::new(Rotation::None),
             frames_seen: Cell::new(0),
         }
     };
@@ -189,6 +193,7 @@ pub(crate) fn install_env(config: &CoreConfig, core_path: &Path) -> EnvInstall {
         hot.handler.set(None);
         hot.panicked.set(false);
         hot.pixel_format.set(PixelFormat::default());
+        hot.rotation.set(Rotation::None);
         hot.frames_seen.set(0);
     });
     EnvInstall {
@@ -207,6 +212,7 @@ impl Drop for EnvInstall {
             hot.owner.set(false);
             hot.handler.set(None);
             hot.pixel_format.set(PixelFormat::default());
+            hot.rotation.set(Rotation::None);
         });
     }
 }
@@ -245,6 +251,10 @@ fn with_env<R>(f: impl FnOnce(&mut EnvState) -> R) -> Option<R> {
 pub(crate) fn pixel_format() -> PixelFormat {
     HOT.try_with(|hot| hot.pixel_format.get())
         .unwrap_or_default()
+}
+
+pub(crate) fn rotation() -> Rotation {
+    HOT.try_with(|hot| hot.rotation.get()).unwrap_or_default()
 }
 
 pub(crate) fn av_info() -> Option<AvInfo> {
@@ -309,8 +319,15 @@ pub(crate) fn hw_render_request() -> Option<HwRenderRequest> {
     with_env(|env| env.hw_render.clone()).flatten()
 }
 
-/// Forgets the per-game declarations (`SET_HW_RENDER`, `SET_INPUT_DESCRIPTORS`) after `retro_unload_game`.
+/// Back to the unrotated image: a rotation belongs to the game that asked for it.
+pub(crate) fn clear_rotation() {
+    let _ = HOT.try_with(|hot| hot.rotation.set(Rotation::None));
+}
+
+/// Forgets the per-game declarations (`SET_HW_RENDER`, `SET_INPUT_DESCRIPTORS`, `SET_ROTATION`) after
+/// `retro_unload_game`.
 pub(crate) fn clear_game_declarations() {
+    clear_rotation();
     with_env(|env| {
         env.hw_render = None;
         env.descriptors.clear();
@@ -471,6 +488,7 @@ unsafe fn frame_from_raw<'a>(
         height,
         pitch,
         format,
+        rotation: rotation(),
     }))
 }
 
@@ -632,6 +650,22 @@ impl EnvState {
                     }
                 };
                 HOT.with(|hot| hot.pixel_format.set(format));
+                true
+            }
+            sys::RETRO_ENVIRONMENT_SET_ROTATION => {
+                // SAFETY: `const unsigned *`.
+                let Some(turns) = (unsafe { read_in::<c_uint>(data) }) else {
+                    return false;
+                };
+                // `false` makes the core turn the image itself, or give up on it.
+                let Some(rotation) = Rotation::from_turns(turns) else {
+                    if !self.logged_commands.contains(&cmd) {
+                        self.logged_commands.push(cmd);
+                        tracing::debug!(turns, "core requested an unknown rotation");
+                    }
+                    return false;
+                };
+                HOT.with(|hot| hot.rotation.set(rotation));
                 true
             }
             sys::RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY => {

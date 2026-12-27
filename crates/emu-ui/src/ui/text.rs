@@ -47,6 +47,27 @@ pub const KEYS_RESTORED: Tr = Tr::new(
     "Built-in layout restored.",
 );
 
+/// The keys bound to one button, « — » without any.
+pub fn keys_list(l: Lang, keys: &[KeyCode]) -> String {
+    if keys.is_empty() {
+        return KEYS_UNBOUND.get(l).to_owned();
+    }
+    keys.iter()
+        .map(|k| key_label(l, *k))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Arcade games only: how to pay and start, with the keys of the player.
+pub fn arcade_coin(l: Lang, coin: &[KeyCode], start: &[KeyCode]) -> String {
+    let (coin, start) = (keys_list(l, coin), keys_list(l, start));
+    tr!(
+        l,
+        "Arcade : Select met une pièce (touche {coin}), Start démarre (touche {start}).",
+        "Arcade: Select inserts a coin (key {coin}), Start starts the game (key {start})."
+    )
+}
+
 pub const OPTIONS_NONE: Tr = Tr::new("Ce core n'a pas d'options.", "This core has no options.");
 pub const OPTIONS_MAIN: Tr = Tr::new("Principales", "Main");
 pub const OPTIONS_GENERAL: Tr = Tr::new("Général", "General");

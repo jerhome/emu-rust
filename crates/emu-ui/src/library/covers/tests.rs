@@ -64,6 +64,7 @@ fn settings(download: bool) -> CoverSettings {
         retry_days: 30,
         screenscraper: None,
         igdb: None,
+        arcade_core: None,
     }
 }
 

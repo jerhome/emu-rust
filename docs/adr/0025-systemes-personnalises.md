@@ -4,7 +4,8 @@ Statut : **accepté, amendé pour la fusion le 2026-11-25**, puis **le 2026-11-2
 base, journal version 2 : « Amendement du 2026-11-26 » ci-dessous) et **le 2026-11-27** (textes de PD1, fusion des
 données au scan, essai à blanc : « Amendement du 2026-11-27 »), puis **le 2026-11-27, lot PC1** (table des ids :
 « Amendement du 2026-11-27 (PC1) ») et **lot PU2** (lancement : « Amendement du 2026-11-27 (PU2) ») et **le 2026-12-25** (8.5 et 8.6 échangées : « Amendement du 2026-12-25 ») ; les
-amendements **priment**. Amendement du **2026-12-26** (8.4, machines à CD) : **accepté**. Historique :
+amendements **priment**. Amendement du **2026-12-26** (8.4, machines à CD) : **accepté**.
+Amendement du **2026-12-26** (8.5, arcade) : **accepté**. Historique :
 accepté le 2026-11-25 par l'utilisateur, sur la ligne PC (`wip-7.1`), après la revue indépendante et quatre relectures courtes ;
 réponses aux questions 8.0 et R1-R3 dans `docs/questions-ouvertes.md`).
 Périmètre : `docs/specs/v7.1-v8.0-utilisateur.md` §8.0 et feuille de route (ligne 8.0) ; étude
@@ -21,6 +22,30 @@ manuels, `.info`, BIOS), 0014 (catalogue, DAT, jaquettes), 0022 (pas de processu
 `emu-ui`, qui a déjà `toml`). Les systèmes personnalisés n'ajoutent aucune migration de `library.sqlite` ; la 8.0
 passe pourtant en v8 pour la marque de scan (amendement du 2026-11-26).** `unsafe` nouveau : `emu-libretro` (copie
 de deux structures C) et `emu-runtime` (`SetErrorMode` sous Windows, §5). Aucun hôte réseau nouveau.
+
+## Amendement du 2026-12-26 (8.5) — arcade
+
+Statut : **accepté le 2026-12-26 par l'utilisateur**. Décisions : `docs/specs/v8.5-arcade-grill.md`. Contrat et découpage :
+`docs/design/v8.5-arcade.md`. Prime sur les §2, §5, §6, §9 et §12.
+
+- **Format 3** (§2) : une seule machine « Arcade », id `arcade`, extensions `zip` et `7z`, sans `database` ni `dat`, 32
+  cores au plus. Un core d'arcade de plus la rejoint. Les formats 1 et 2 gardent les mêmes octets. Une 8.4 refuse le
+  format 3 par son message existant.
+- **Listes d'arcade** : deux fichiers XML de libretro-database (FinalBurn Neo, MAME 2003-Plus), téléchargés, jamais
+  redistribués, lus comme une donnée non fiable. Les autres cores d'arcade n'ont pas de contrôle.
+- **Reconnaissance** (§12) : seulement sous `roms/arcade/`, par le nom de l'archive ; le contenu, lu dans l'en-tête, dit
+  si le jeu est complet. Le rangement demande le nom **et** le contenu.
+- **Base** : version 8 gardée, deux tables annexes (core retenu, contrôle). Une 8.4 ouvre la bibliothèque, garde les
+  jeux d'arcade et les masque.
+- **Choix du core** : pour l'arcade seulement, core retenu pour le jeu, puis core qui reconnaît le fichier, puis
+  FinalBurn Neo.
+- **Lancement et essai à blanc** (§5) : l'archive est lue **en place**, parce que le core cherche le BIOS et le jeu
+  parent à côté d'elle.
+- **BIOS** (§6) : pour les deux cores à liste, le contrôle du jeu remplace celui de la fiche du core.
+- **Ajout** (§9) : le palier `arcade` n'est plus un refus.
+- **Rotation** : emu-rust accepte `SET_ROTATION` de tout core et redresse l'image ; sans demande, rien ne change.
+- **Dépendance nouvelle** : `quick-xml` (MIT) dans `emu-library`, acceptée par la revue. Graphe des crates et hôtes
+  réseau inchangés. **Effet sur les systèmes livrés** (§14) : aucun.
 
 ## Amendement du 2026-12-26 (8.4) — machines à CD, export et import
 

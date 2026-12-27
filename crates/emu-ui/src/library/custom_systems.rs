@@ -10,14 +10,15 @@ use egui::{Button, CollapsingHeader, Key, RichText, TextEdit, Ui};
 use emu_assets::cores::{CoreError, CoreId, CoreManager};
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{
-    CUSTOM_DISC_EXTENSIONS, Catalog, CatalogLoad, CustomSystemDraft, DatSource, DefinitionError,
-    DefinitionProblem, ForgetDats, ForgetScope, LibraryError, RetiredSystem, Retirement,
-    SwitchKind, SwitchMove, SwitchProposal, TidyOptions, custom_games_on_disk, normalize_name,
-    open_switch, parse_bounded_toml, restore_custom, retire_custom, retired_customs,
-    validate_custom, write_custom,
+    ARCADE_ID, CUSTOM_DISC_EXTENSIONS, Catalog, CatalogLoad, CustomSystemDraft, DatSource,
+    DefinitionError, DefinitionProblem, ForgetDats, ForgetScope, LibraryError, RetiredSystem,
+    Retirement, SwitchKind, SwitchMove, SwitchProposal, SystemInfo, TidyOptions,
+    custom_games_on_disk, normalize_name, open_switch, parse_bounded_toml, restore_custom,
+    retire_custom, retired_customs, validate_custom, write_custom,
 };
 use emu_runtime::{FileMode, write_atomic};
 
+use super::arcade_lists::spawn_list_download;
 use super::settings::help_anchor;
 use super::tidy::switch::{EndBlock, EndDue};
 use super::tidy::text as tidy_text;
@@ -54,7 +55,7 @@ pub(super) fn summarize_problems(problems: &[DefinitionProblem]) -> ProblemSumma
             summary.too_many.push(name);
         } else {
             summary.lines.push(Message::new(|l| {
-                text::definition_problem(l, &name, &problem.error.to_string())
+                text::definition_problem(l, &name, &text::definition_error(l, &problem.error))
             }));
         }
     }
@@ -188,6 +189,43 @@ fn untranslated(cause: &dyn std::fmt::Display) -> Message {
     Message::same(cause.to_string())
 }
 
+/// Title and text of the notice of an addition. A core that joined the arcade machine is named; the machine is not said
+/// added again.
+fn added_notice(
+    l: lang::Lang,
+    names: &[String],
+    ids: &[String],
+    existing: &[String],
+    joined: Option<&str>,
+) -> (&'static str, String) {
+    let Some(core) = joined else {
+        let body = text::added_body(l, names, ids, existing);
+        return (text::ADDED_TITLE.get(l), body);
+    };
+    let new = |id: &&String| id.as_str() != ARCADE_ID;
+    let (new_names, new_ids): (Vec<String>, Vec<String>) = names
+        .iter()
+        .zip(ids)
+        .filter(|(_, id)| new(id))
+        .map(|(name, id)| (name.clone(), id.clone()))
+        .unzip();
+    let joined = text::joined_arcade_body(l, core);
+    if new_ids.is_empty() {
+        return (text::JOINED_TITLE.get(l), joined);
+    }
+    let existing: Vec<String> = existing.iter().filter(new).cloned().collect();
+    let added = text::added_body(l, &new_names, &new_ids, &existing);
+    (text::ADDED_TITLE.get(l), format!("{added}\n\n{joined}"))
+}
+
+/// The cause of a refused write, as shown.
+fn refusal(error: &LibraryError) -> Message {
+    match error {
+        LibraryError::Definition(e) => Message::new(|l| text::definition_error(l, e)),
+        other => untranslated(other),
+    }
+}
+
 /// Edited text fields to a definition draft: the name normalized, extensions lower case without dots, numbers
 /// empty or positive.
 pub(super) fn apply_edit(
@@ -266,6 +304,8 @@ pub(in crate::library) enum AfterPublish {
         ids: Vec<String>,
         /// Folders `roms/<id>/` that were already there (their files are scanned).
         existing: Vec<String>,
+        /// Name of the core that joined the arcade machine, already there.
+        joined: Option<String>,
     },
     /// A switch ended (or was undone): the library is scanned again under the new catalog.
     Rescan,
@@ -300,6 +340,7 @@ pub(super) enum Confirm {
         names: Vec<String>,
         ids: Vec<String>,
         existing: Vec<String>,
+        joined: Option<String>,
     },
 }
 
@@ -329,6 +370,10 @@ pub(super) struct State {
     /// A publication of the catalog is due: asked again at every frame until no scan or tidying pins it.
     publish_due: bool,
     after: Vec<AfterPublish>,
+    /// A scan is to be started as soon as the end of the previous one is seen: its thread lets go of the catalog before.
+    scan_due: bool,
+    /// The arcade lists are to be downloaded as soon as no other download of DATs runs.
+    lists_due: bool,
     pub(super) edit: Option<Edit>,
     /// The databases of the CD machines just added, searched without being asked: one search per addition, read in
     /// that order. The names of the machines come with it: a task that dies gives nothing back.
@@ -448,11 +493,21 @@ impl LibraryUi {
 
     /// Once per frame: publishes a due catalog when nothing pins it, then refreshes what depends on it.
     pub(super) fn poll_catalog_publication(&mut self, ctx: &egui::Context) {
+        self.start_due_lists(ctx);
+        self.start_due_scan(ctx);
         if !self.custom_systems.publish_due {
             return;
         }
-        // A unit test never publishes the catalog of the process: the cases that do live in `tests/`.
+        // A unit test never publishes the catalog of the process unasked: it calls `publish_if_due` itself, in a
+        // process of its own.
         if cfg!(test) {
+            return;
+        }
+        self.publish_if_due(ctx);
+    }
+
+    pub(super) fn publish_if_due(&mut self, ctx: &egui::Context) {
+        if !self.custom_systems.publish_due {
             return;
         }
         let Some(load) = crate::try_publish_catalog(&self.dirs) else {
@@ -472,30 +527,69 @@ impl LibraryUi {
         for after in std::mem::take(&mut self.custom_systems.after) {
             self.after_publication(after, ctx);
         }
+        self.start_due_scan(ctx);
+    }
+
+    fn start_due_scan(&mut self, ctx: &egui::Context) {
+        if self.scan.is_none() && std::mem::take(&mut self.custom_systems.scan_due) {
+            self.start_scan(ctx);
+        }
     }
 
     fn after_publication(&mut self, after: AfterPublish, ctx: &egui::Context) {
         match after {
-            AfterPublish::Rescan => self.start_scan(ctx),
+            AfterPublish::Rescan => self.custom_systems.scan_due = true,
             AfterPublish::ImportDats(found) => self.start_found_dats_import(ctx, found),
             AfterPublish::Added {
                 names,
                 ids,
                 existing,
+                joined,
             } => {
                 let roms = self.dirs.root.join("roms");
                 if let Err(e) = emu_library::create_system_folders(&roms) {
                     tracing::warn!("system folders not created: {e}");
                 }
-                self.start_scan(ctx);
+                self.custom_systems.scan_due = true;
                 self.start_added_search(ctx, &ids);
+                let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
+                let arcade = |id: &String| catalog.system(id).is_some_and(SystemInfo::is_arcade);
+                if ids.iter().any(arcade) {
+                    self.update_arcade_lists(ctx);
+                }
                 self.open_dialog(Dialog::CustomSystems(Confirm::Added {
                     names,
                     ids,
                     existing,
+                    joined,
                 }));
             }
         }
+    }
+
+    /// Both lists, at once or after the download of DATs in progress.
+    fn update_arcade_lists(&mut self, ctx: &egui::Context) {
+        self.custom_systems.lists_due = true;
+        self.start_due_lists(ctx);
+    }
+
+    fn start_due_lists(&mut self, ctx: &egui::Context) {
+        if !self.custom_systems.lists_due
+            || self.dat_download.is_some()
+            || self.capture
+            || self.db.is_none()
+        {
+            return;
+        }
+        self.custom_systems.lists_due = false;
+        self.lists_running = true;
+        self.dat_progress = None;
+        self.dat_download = Some(spawn_list_download(
+            self.dirs.arcade_lists(),
+            self.dat_base_url.clone(),
+            self.dat_http.clone(),
+            notify(ctx),
+        ));
     }
 
     /// The files of the search are on the disk: imported at once, or by the next DAT update when one is running.
@@ -694,6 +788,8 @@ impl LibraryUi {
         self.dat.is_some()
             || self.dat_download.is_some()
             || self.publication_waits()
+            || self.custom_systems.lists_due
+            || self.custom_systems.scan_due
             || !self.custom_systems.searches.is_empty()
             || !self.custom_systems.search_failures.is_empty()
             || self
@@ -714,18 +810,33 @@ impl LibraryUi {
         if !drafts.iter().all(|draft| self.switch_allows(&draft.id)) {
             return;
         }
+        // The cores of the arcade machine as it is, to tell the one that joins it.
+        let arcade_cores = catalog
+            .custom(ARCADE_ID)
+            .filter(|_| catalog.system(ARCADE_ID).is_some_and(SystemInfo::is_arcade))
+            .map(|machine| machine.cores.clone());
+        let mut joined = None;
         let (mut names, mut ids, mut failure) = (Vec::new(), Vec::new(), None);
         for draft in drafts {
             match write_custom(&self.dirs.custom_systems, &draft, &catalog) {
                 Ok(_) => {
+                    if draft.id == ARCADE_ID
+                        && let Some(before) = &arcade_cores
+                    {
+                        let new = draft.cores.iter().find(|c| !before.contains(c));
+                        joined = new.map(|c| self.core_name(c));
+                    }
                     names.push(draft.name);
                     ids.push(draft.id);
                 }
-                Err(e) => failure = failure.or(Some(e.to_string())),
+                Err(e) => failure = failure.or(Some(refusal(&e))),
             }
         }
         if let Some(e) = failure {
-            self.set_status(Message::new(|l| text::add_failed(l, &e)), Level::Warn);
+            self.set_status(
+                Message::new(|l| text::add_failed(l, e.shown(l))),
+                Level::Warn,
+            );
         }
         if !ids.is_empty() {
             let roms = self.dirs.root.join("roms");
@@ -738,12 +849,28 @@ impl LibraryUi {
                 names,
                 ids,
                 existing,
+                joined,
             }));
         }
     }
 
+    /// The name of a core as its `.info` gives it, else its id.
+    pub(super) fn core_name(&self, id: &str) -> String {
+        let info = self
+            .cores
+            .manager()
+            .zip(CoreId::new(id))
+            .and_then(|(manager, id)| manager.info(&id));
+        info.map_or_else(|| id.to_owned(), |info| info.display_name)
+    }
+
+    /// A line to say once the scans and the imports that follow are over, so that they do not cover it.
+    pub(super) fn hold_warning(&mut self, line: Message) {
+        self.custom_systems.search_failures.push(line);
+    }
+
     /// `true` when no switch journal blocks the definition `id`; otherwise the refusal is on the status line.
-    fn switch_allows(&mut self, id: &str) -> bool {
+    pub(super) fn switch_allows(&mut self, id: &str) -> bool {
         // `TidyOptions` needs an existing folder as its root; only the journal folder is read here.
         let open = TidyOptions::new(&self.dirs.root, &self.dirs.tidy_journals)
             .and_then(|options| open_switch(&options));
@@ -1041,8 +1168,9 @@ impl LibraryUi {
                 self.request_catalog_publication(then);
             }
             Err(e) => {
+                let cause = refusal(&e);
                 let error =
-                    self.for_user(&Message::new(|l| text::edit_validation(l, &e.to_string())));
+                    self.for_user(&Message::new(|l| text::edit_validation(l, cause.shown(l))));
                 if let Some(edit) = &mut self.custom_systems.edit {
                     edit.error = Some(error);
                 }
@@ -1440,9 +1568,13 @@ impl LibraryUi {
             Cancel,
             Recalc,
             Search,
+            Lists,
         }
         let mut pick = None;
         let working = edit.job.is_some();
+        // Arcade: its extensions are fixed, and it has no database nor number.
+        let arcade = edit.draft.is_arcade();
+        let can_download = self.dat_download.is_none() && !self.capture;
         let escape = self.dialog.is_none() && ui.input(|i| i.key_pressed(Key::Escape));
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1457,15 +1589,17 @@ impl LibraryUi {
                         first.request_focus();
                     }
                     ui.end_row();
-                    ui.label(text::EDIT_EXTENSIONS.get(l));
-                    ui.add(TextEdit::singleline(&mut edit.extensions).desired_width(320.0));
-                    ui.end_row();
-                    ui.label(text::EDIT_SCREENSCRAPER.get(l));
-                    ui.add(TextEdit::singleline(&mut edit.screenscraper).desired_width(120.0));
-                    ui.end_row();
-                    ui.label(text::EDIT_IGDB.get(l));
-                    ui.add(TextEdit::singleline(&mut edit.igdb).desired_width(120.0));
-                    ui.end_row();
+                    if !arcade {
+                        ui.label(text::EDIT_EXTENSIONS.get(l));
+                        ui.add(TextEdit::singleline(&mut edit.extensions).desired_width(320.0));
+                        ui.end_row();
+                        ui.label(text::EDIT_SCREENSCRAPER.get(l));
+                        ui.add(TextEdit::singleline(&mut edit.screenscraper).desired_width(120.0));
+                        ui.end_row();
+                        ui.label(text::EDIT_IGDB.get(l));
+                        ui.add(TextEdit::singleline(&mut edit.igdb).desired_width(120.0));
+                        ui.end_row();
+                    }
                 });
             ui.label(text::EDIT_CORES.get(l));
             let count = edit.draft.cores.len();
@@ -1516,7 +1650,7 @@ impl LibraryUi {
                     }
                 }
             }
-            if edit.draft.database.is_none() {
+            if edit.draft.database.is_none() && !arcade {
                 weak(ui, text::EDIT_NO_DATABASE.get(l));
             }
             if let Some(error) = &edit.error {
@@ -1532,20 +1666,29 @@ impl LibraryUi {
                 if ui.button(text::EDIT_CANCEL.get(l)).clicked() {
                     pick = Some(Pick::Cancel);
                 }
-                if ui
-                    .add_enabled(!working, Button::new(text::EDIT_RECALC.get(l)))
-                    .clicked()
-                {
-                    pick = Some(Pick::Recalc);
-                }
-                if ui
-                    .add_enabled(
-                        !working && edit.draft.database.is_some(),
-                        Button::new(text::EDIT_SEARCH_DAT.get(l)),
-                    )
-                    .clicked()
-                {
-                    pick = Some(Pick::Search);
+                if arcade {
+                    if ui
+                        .add_enabled(can_download, Button::new(text::EDIT_UPDATE_LISTS.get(l)))
+                        .clicked()
+                    {
+                        pick = Some(Pick::Lists);
+                    }
+                } else {
+                    if ui
+                        .add_enabled(!working, Button::new(text::EDIT_RECALC.get(l)))
+                        .clicked()
+                    {
+                        pick = Some(Pick::Recalc);
+                    }
+                    if ui
+                        .add_enabled(
+                            !working && edit.draft.database.is_some(),
+                            Button::new(text::EDIT_SEARCH_DAT.get(l)),
+                        )
+                        .clicked()
+                    {
+                        pick = Some(Pick::Search);
+                    }
                 }
                 if working {
                     ui.spinner();
@@ -1564,6 +1707,7 @@ impl LibraryUi {
             Some(Pick::Cancel) => self.custom_systems.edit = None,
             Some(Pick::Recalc) => self.start_recalc(ctx),
             Some(Pick::Search) => self.start_search(ctx),
+            Some(Pick::Lists) => self.update_arcade_lists(ctx),
             None => {}
         }
     }
@@ -1619,13 +1763,11 @@ impl LibraryUi {
                     names,
                     ids,
                     existing,
-                } => (
-                    text::ADDED_TITLE.get(l),
-                    text::added_body(l, names, ids, existing),
-                    None,
-                    text::ADDED_OK.get(l),
-                    true,
-                ),
+                    joined,
+                } => {
+                    let (title, body) = added_notice(l, names, ids, existing, joined.as_deref());
+                    (title, body, None, text::ADDED_OK.get(l), true)
+                }
             };
             ui.heading(title);
             ui.add(egui::Label::new(&body).selectable(true));
@@ -2026,9 +2168,13 @@ impl LibraryUi {
             catalog, problems, ..
         } = Catalog::load(&self.dirs.custom_systems);
         if let Some(problem) = problems.iter().find(|p| p.id == draft.id) {
-            let (file, cause) = (file_name(&problem.file), problem.error.to_string());
+            let file = file_name(&problem.file);
             return Err(Message::new(|l| {
-                transfer_text::broken_definition(l, &file, &cause)
+                transfer_text::broken_definition(
+                    l,
+                    &file,
+                    &text::definition_error(l, &problem.error),
+                )
             }));
         }
         if let Some(other) = catalog
@@ -2047,8 +2193,7 @@ impl LibraryUi {
         }
         let mut draft = draft.clone();
         let refused = |e: DefinitionError| {
-            let e = e.to_string();
-            Message::new(|l| transfer_text::definition_refused(l, &e))
+            Message::new(|l| transfer_text::definition_refused(l, &text::definition_error(l, &e)))
         };
         let Some(mine) = CustomSystemDraft::from_custom(&catalog, &draft.id) else {
             validate_custom(&draft, &catalog, true).map_err(refused)?;
@@ -2068,12 +2213,10 @@ impl LibraryUi {
         draft.igdb = draft.igdb.or(mine.igdb);
         draft.ignored_firmware = mine.ignored_firmware;
         // First and in their order: the saves are in the folder of the core, the titles come from the first database.
-        let theirs = std::mem::replace(&mut draft.cores, mine.cores);
-        draft.cores.extend(theirs);
+        let theirs = std::mem::take(&mut draft.cores);
+        draft.cores = transfer::united_cores(draft.is_arcade(), mine.cores, theirs);
         let theirs = std::mem::replace(&mut draft.dats, mine.dats);
         draft.dats.extend(theirs);
-        let mut seen = BTreeSet::new();
-        draft.cores.retain(|core| seen.insert(core.clone()));
         let mut seen = Vec::new();
         draft.dats.retain(|dat| {
             let new = !seen.contains(dat);
@@ -2081,8 +2224,9 @@ impl LibraryUi {
             new
         });
         if let Err(e) = validate_custom(&draft, &catalog, false) {
-            let e = e.to_string();
-            return Err(Message::new(|l| transfer_text::not_all_kept(l, &e)));
+            return Err(Message::new(|l| {
+                transfer_text::not_all_kept(l, &text::definition_error(l, &e))
+            }));
         }
         Ok((catalog, draft))
     }
@@ -2290,6 +2434,7 @@ impl LibraryUi {
                     names: vec![draft.name],
                     existing: there.then(|| draft.id.clone()).into_iter().collect(),
                     ids: vec![draft.id],
+                    joined: None,
                 }));
             }
             Err(why) => self.import_failed(why),

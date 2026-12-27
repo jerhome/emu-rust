@@ -13,7 +13,8 @@ use crate::resident::{self, CopyFile};
 use crate::sys;
 use crate::types::{
     AvInfo, ControllerType, CoreMessage, CoreOption, CoreOptionCategory, FastForwardOverride,
-    GameSource, InputQuery, MemoryKind, PixelFormat, SerializationQuirks, SystemInfo, VideoFrame,
+    GameSource, InputQuery, MemoryKind, PixelFormat, Rotation, SerializationQuirks, SystemInfo,
+    VideoFrame,
 };
 
 /// Frontend-side configuration answered through environment callbacks.
@@ -61,7 +62,8 @@ pub trait FrontendHandler {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[non_exhaustive]
 pub struct RunEvents {
-    /// `SET_GEOMETRY` or `SET_SYSTEM_AV_INFO` was received; re-read `Core::av_info`.
+    /// `SET_GEOMETRY` or `SET_SYSTEM_AV_INFO` was received, or the rotation changed; re-read `Core::av_info` and
+    /// `Core::rotation`.
     pub av_info_changed: bool,
     /// `RETRO_ENVIRONMENT_SHUTDOWN` was received.
     pub shutdown_requested: bool,
@@ -102,6 +104,8 @@ pub struct Core {
     system_info: SystemInfo,
     av_info: Option<AvInfo>,
     pixel_format: PixelFormat,
+    /// `SET_ROTATION` value last shown to the caller; compared after each call to report a change.
+    rotation: Rotation,
     game: Option<LoadedGame>,
     /// `retro_run` calls since the game was loaded (`MUST_INITIALIZE` quirk).
     frames_run: u64,
@@ -366,6 +370,7 @@ impl Core {
             system_info,
             av_info: None,
             pixel_format: callbacks::pixel_format(),
+            rotation: Rotation::None,
             game: None,
             frames_run: 0,
             pending_events: RunEvents::default(),
@@ -400,6 +405,13 @@ impl Core {
         self.pixel_format
     }
 
+    /// Last rotation the core asked for (`SET_ROTATION`), [`Rotation::None`] without a request or a game. Read again
+    /// after each `load_game*`, `run` and `reset_with`; a change is reported by `RunEvents::av_info_changed`.
+    /// The frames carry their own (`VideoFrame::rotation`), and [`Core::av_info`] stays as the core announced it.
+    pub fn rotation(&self) -> Rotation {
+        self.rotation
+    }
+
     /// Runs exactly one `retro_run` with `handler` installed as the callback target.
     pub fn run(&mut self, handler: &mut dyn FrontendHandler) -> Result<RunEvents, LibretroError> {
         if self.game.is_none() {
@@ -412,7 +424,8 @@ impl Core {
         unsafe { (self.api.run)() };
         let (events, panicked) = installed.finish();
         self.frame_kind = Some(FrameKind::from_seen(callbacks::frames_seen()));
-        let events = std::mem::take(&mut self.pending_events).merged(events);
+        let mut events = std::mem::take(&mut self.pending_events).merged(events);
+        events.av_info_changed |= self.sync_rotation();
         self.frames_run = self.frames_run.saturating_add(1);
         self.sync_controllers();
 
@@ -472,6 +485,8 @@ impl Core {
         let core_error = log::end_load_error_capture();
         self.sync_controllers();
         if !loaded {
+            // No retro_unload_game follows a refused load.
+            callbacks::clear_rotation();
             return Err(LibretroError::LoadGameFailed {
                 path: rom,
                 core_error,
@@ -499,6 +514,8 @@ impl Core {
         let core_error = log::end_load_error_capture();
         self.sync_controllers();
         if !loaded {
+            // No retro_unload_game follows a refused load.
+            callbacks::clear_rotation();
             return Err(LibretroError::LoadGameFailed {
                 path: PathBuf::new(),
                 core_error,
@@ -550,6 +567,13 @@ impl Core {
         }
     }
 
+    /// Picks up the current rotation; true when it changed. Comparing (rather than flagging the request) also
+    /// catches one sent outside `run`, whose events are dropped, and ignores a repeated value.
+    fn sync_rotation(&mut self) -> bool {
+        let rotation = callbacks::rotation();
+        std::mem::replace(&mut self.rotation, rotation) != rotation
+    }
+
     /// `SET_SUPPORT_NO_GAME` was received with `true`.
     pub fn supports_no_game(&self) -> bool {
         callbacks::supports_no_game()
@@ -583,6 +607,7 @@ impl Core {
         callbacks::set_av_info(Some(av_info));
         self.av_info = Some(av_info);
         self.pixel_format = callbacks::pixel_format();
+        self.sync_rotation();
 
         for port in 0..2 {
             // SAFETY: valid after retro_load_game; RETRO_DEVICE_JOYPAD is supported by every core.
@@ -781,6 +806,7 @@ impl Core {
         unsafe { (self.api.reset)() };
         let (events, panicked) = installed.finish();
         self.pending_events = self.pending_events.merged(events);
+        self.pending_events.av_info_changed |= self.sync_rotation();
         self.sync_controllers();
         if self.av_info.is_some() {
             self.av_info = callbacks::av_info();
@@ -814,6 +840,7 @@ impl Core {
         self.av_info = None;
         callbacks::set_av_info(None);
         callbacks::clear_game_declarations();
+        self.rotation = Rotation::None;
         self.hw_render = None;
         self.descriptors.clear();
         self.frame_kind = None;

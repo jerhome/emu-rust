@@ -241,6 +241,12 @@ impl LibraryUi {
         if self.selected_game().is_some_and(|g| g.is_dir) {
             super::weak(ui, text::DOS_FOLDER_HINT.get(l));
         }
+        if self
+            .selected_game()
+            .is_some_and(|g| self.arcade_pick(g.id).is_some())
+        {
+            super::weak(ui, super::arcade_text::LAUNCH_WITH_KEY.get(l));
+        }
         if let Some(line) = self.cd32x_help() {
             super::weak(ui, line.get(l));
         }
@@ -314,7 +320,7 @@ impl LibraryUi {
     /// What is running, for the folded pane: the update of the DATs, the scan, then the covers.
     fn activity(&self, l: Lang) -> Option<String> {
         if let Some(p) = &self.dat_progress {
-            return Some(text::dat_downloading(l, &p.system, p.done, p.total));
+            return Some(text::dat_downloading(l, p));
         }
         if self.dat_download.is_some() {
             return Some(text::DAT_DOWNLOAD.get(l).to_owned());

@@ -17,7 +17,7 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
-fn game(id: i64, system: &str, path: &str, entry: Option<&str>) -> Game {
+pub(super) fn game(id: i64, system: &str, path: &str, entry: Option<&str>) -> Game {
     Game {
         id: GameId(id),
         system: system.into(),
@@ -658,7 +658,13 @@ fn untrusted_titles_are_sanitized_in_messages() {
         text::dat_unknown_system(Lang::Fr, &evil),
         text::tampered(Lang::Fr, &evil),
         text::game_title(&evil),
-        text::dat_download_done(Lang::Fr, 0, 0, &[(evil.clone(), evil.clone())], false),
+        text::dat_download_done(
+            Lang::Fr,
+            &worker::DatSummary {
+                failed: vec![(evil.clone(), Message::same(evil.clone()))],
+                ..worker::DatSummary::default()
+            },
+        ),
     ] {
         assert!(!msg.contains('\u{1b}') && !msg.contains('\u{7}'), "{msg}");
         assert!(msg.len() < 2 * 512 + 400, "{}", msg.len());
@@ -1736,6 +1742,7 @@ fn cover_status_counts_games_not_searches() {
         retry_days: 7,
         screenscraper: None,
         igdb: None,
+        arcade_core: None,
     };
     let factory: covers::ChainFactory = Box::new(|_| {
         Some(emu_assets::CoverChain::new(vec![
@@ -1994,7 +2001,16 @@ fn the_dat_download_holds_the_catalog_like_a_scan() {
         notify(&ctx),
     );
     assert!(download.pins_catalog());
-    let scan = worker::spawn_scan(h.ui.dirs.library_db.clone(), Vec::new(), notify(&ctx));
+    let arcade = worker::ArcadeDirs {
+        lists: h.ui.dirs.arcade_lists(),
+        system: h.ui.dirs.system.clone(),
+    };
+    let scan = worker::spawn_scan(
+        h.ui.dirs.library_db.clone(),
+        Vec::new(),
+        arcade,
+        notify(&ctx),
+    );
     assert!(scan.pins_catalog());
     // A plain DAT import reads one system only and never held the catalog.
     let import = worker::spawn_dat_import(
@@ -2438,9 +2454,41 @@ fn messages_shown_to_the_user_leave_out_the_data_folder() {
     );
 }
 
+/// For the tests that change what the whole process shares: `true` in the child process, where the test goes on. The
+/// parent runs `test` of `module` there, with `envs`, and checks that it did run.
+fn in_child(module: &str, test: &str, envs: &[(&str, &str)]) -> bool {
+    const CHILD: &str = "EMU_UI_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let module = module.split_once("::").unwrap().1;
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("{module}::{test}"), "--test-threads=1"])
+        .env(CHILD, "1")
+        .envs(envs.iter().copied())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    print!("{said}");
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "child test failed");
+    assert!(said.contains("test result: ok. 1 passed"), "no test ran");
+    false
+}
+
+#[test]
+fn a_child_that_runs_no_test_is_a_failure() {
+    let run = || in_child(module_path!(), "no_such_test", &[]);
+    assert!(std::panic::catch_unwind(run).is_err());
+}
+
 // The mock core only builds on Unix.
 #[cfg(unix)]
 mod added_discs;
+mod arcade_add;
+mod arcade_choice;
+mod arcade_extras;
+mod arcade_launch;
 mod archived_disc;
 #[cfg(unix)]
 mod e2e;

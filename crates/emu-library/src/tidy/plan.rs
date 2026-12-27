@@ -18,10 +18,12 @@ use super::{
     MAX_IGNORED_PATHS, SwitchMove, TidyBlock, TidyMove, TidyOptions, TidyPlan, TidyReason,
     TidyStatus, TidyUnit,
 };
+use crate::arcade::files::{Lists, in_folder, load_lists, recognise};
 use crate::archive::MAX_DISC_ARCHIVE_BYTES;
 use crate::archive::{ArchiveReader, Listed, format_of, is_archive_ext};
 use crate::archived_disc;
 use crate::catalog::{Catalog, catalog};
+use crate::custom::ARCADE_ID;
 use crate::db::{DiscIndex, NameIndex, db_error, identify};
 use crate::disc::cue_file_names;
 use crate::media::{parse_m3u, strip_group_member_name, strip_media_marker};
@@ -160,6 +162,8 @@ struct WalkFile {
     size: u64,
     mtime: i64,
     dev: Option<u64>,
+    /// Its title, for an archive of an arcade list ([`recognise`]).
+    arcade: Option<String>,
 }
 
 struct GameDir {
@@ -247,6 +251,18 @@ fn walk(
     scope: Option<&str>,
 ) -> Result<Walked, LibraryError> {
     let (root, max_depth) = (options.roms_root(), options.max_depth());
+    // A switch moves the files of one system, whatever they are.
+    let machine = cat.arcade().is_some() && scope.is_none();
+    let lists = arcade_lists(options.arcade_lists().filter(|_| machine));
+    let root_name = file_name(&normalize_root(options.scan_root()));
+    // As the scan sees it: what is already in the folder of the machine stays there.
+    let in_arcade = |rel: &Path| {
+        let below = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned());
+        let folders: Vec<String> = std::iter::once(root_name.clone()).chain(below).collect();
+        machine && in_folder(cat, &folders)
+    };
     let mut out = Walked {
         scope: scope.map(str::to_owned),
         ..Walked::default()
@@ -317,6 +333,9 @@ fn walk(
                     out.reserved.insert(id.to_owned());
                 } else if top && is_system_id(cat, &name) {
                     out.already_tidy += count_items(&abs.join(&*name));
+                } else if in_arcade(&child) {
+                    out.already_tidy += count_items(&abs.join(&*name));
+                    out.others.push(child);
                 } else if name.ends_with(PART_SUFFIX) || depth >= max_depth {
                     out.others.push(child);
                 } else {
@@ -328,7 +347,17 @@ fn walk(
                 out.others.push(child);
                 continue;
             }
-            if options.is_firmware_name(&name.to_string_lossy()) {
+            if in_arcade(&rel) {
+                // The root itself is the folder of the machine: the others are not walked.
+                out.already_tidy += 1;
+                out.others.push(child);
+                continue;
+            }
+            let file = abs.join(&name);
+            let arcade = lower_ext(&file)
+                .filter(|e| is_archive_ext(e))
+                .and_then(|_| recognise(&lists, &file, cancel));
+            if arcade.is_none() && options.is_firmware_name(&name.to_string_lossy()) {
                 // A BIOS dropped here by mistake: signalled by the UI, never moved as a game (ADR 0023 §4.2).
                 out.ignore(child.clone());
                 out.others.push(child);
@@ -336,11 +365,12 @@ fn walk(
             }
             match entry.metadata() {
                 Ok(meta) => out.files.push(WalkFile {
-                    abs: abs.join(&name),
+                    abs: file,
                     rel: child,
                     size: meta.len(),
                     mtime: mtime_of(&meta),
                     dev: dev_of(&meta),
+                    arcade,
                 }),
                 Err(e) => {
                     tracing::warn!("tidy: unreadable file {}: {e}", child.display());
@@ -350,7 +380,20 @@ fn walk(
         }
         stack.extend(subdirs.into_iter().rev().map(|d| (d, depth + 1)));
     }
+    // An archive left unread by a cancellation is not one the lists do not know.
+    if scan::is_cancelled(cancel) {
+        return Err(LibraryError::Cancelled);
+    }
     Ok(out)
+}
+
+/// Empty without the arcade machine; a list that cannot be used is left out, as the scan does.
+fn arcade_lists(dir: Option<&Path>) -> Lists {
+    let (lists, refused) = dir.map(load_lists).unwrap_or_default();
+    for (path, e) in refused {
+        tracing::warn!("tidy: cannot use the arcade list {}: {e}", path.display());
+    }
+    lists
 }
 
 fn has_executable(entries: &[fs::DirEntry]) -> bool {
@@ -410,6 +453,7 @@ fn game_dir(root: &Path, rel: PathBuf, max_depth: usize) -> GameDir {
                     size: meta.len(),
                     mtime: mtime_of(&meta),
                     dev: dev_of(&meta),
+                    arcade: None,
                 });
             }
         }
@@ -1388,10 +1432,13 @@ struct KnownRow {
     title: String,
     entry: Option<String>,
     is_dir: bool,
+    /// Its content told it (`sha1`, `crc32_size`, `serial`), not its name or its extension.
+    by_content: bool,
 }
 
 fn known_row(conn: &Connection, key: &str) -> Result<Option<KnownRow>, LibraryError> {
-    conn.prepare_cached("SELECT id, system, title, entry, is_dir FROM game WHERE path = ?1")
+    conn.prepare_cached("SELECT id, system, title, entry, is_dir, identification IN ('sha1', 'crc32_size', 'serial')
+         FROM game WHERE path = ?1")
         .map_err(db_error)?
         .query_row([key], |r| {
             Ok(KnownRow {
@@ -1400,6 +1447,7 @@ fn known_row(conn: &Connection, key: &str) -> Result<Option<KnownRow>, LibraryEr
                 title: r.get(2)?,
                 entry: r.get(3)?,
                 is_dir: r.get::<_, i64>(4)? != 0,
+                by_content: r.get(5)?,
             })
         })
         .optional()
@@ -1531,15 +1579,36 @@ pub(super) fn run_in(
             row_system: None,
             other_volume: root_dev.is_some() && files.iter().any(|f| f.dev != root_dev),
         };
-        if let Some(block) = draft.block.clone() {
-            m.base = TidyStatus::Blocked(block);
-        } else if let Some(row) = scan_root
+        let row = scan_root
             .join(&rel)
             .to_str()
             .map(|key| known_row(conn, key))
             .transpose()?
-            .flatten()
-        {
+            .flatten();
+        // The scan leaves in its system a game told by its content, and hides one whose system is absent.
+        let stays = |row: &KnownRow| {
+            row.system != ARCADE_ID && (row.by_content || cat.system(&row.system).is_none())
+        };
+        let arcade = match (&draft.kind, files.as_slice()) {
+            (DraftKind::File, [file]) => file.arcade.as_ref(),
+            _ => None,
+        };
+        if let Some(block) = draft.block.clone() {
+            m.base = TidyStatus::Blocked(block);
+        } else if let Some(title) = arcade.filter(|_| !row.as_ref().is_some_and(stays)) {
+            unit.title.clone_from(title);
+            unit.system = Some(ARCADE_ID.to_owned());
+            unit.known_game = row.as_ref().map(|row| GameId(row.id));
+            unit.system_change = row
+                .filter(|row| row.system != ARCADE_ID)
+                .map(|row| (row.system, ARCADE_ID.to_owned()));
+            m.base = TidyStatus::Sure(TidyReason::DatHash);
+            state.identified += 1;
+        } else if arcade.is_some() && options.is_firmware_name(&file_name(&rel)) {
+            // Let through for the rule above only.
+            ignored_extra.push(rel.clone());
+            continue;
+        } else if let Some(row) = row {
             // Known game: the system of its row (its saves live under that system's core).
             unit.known_game = Some(GameId(row.id));
             unit.title = row.title.clone();

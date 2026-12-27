@@ -4,6 +4,23 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-27 — 8.5.0-rc.1 écrite, pas publiée (#26, #33 à #35)
+
+- **Code et documentation finis** sur `wip-8.5`, version `8.5.0-rc.1` : machine « Arcade » (FinalBurn Neo, MAME 2003-Plus).
+  Contrat : `docs/design/v8.5-arcade.md` ; ADR 0025 amendée, acceptée ; grill : `docs/specs/v8.5-arcade-grill.md`.
+- **Vérification complète** du code (`0bc99fe`) : 3302 tests réussis, 0 échec, `window` comprise ; relectures faites et corrigées.
+- **À décider par l'utilisateur** : fusion dans `main`, tag et publication de la rc.1, lignes « prévu en 8.5 » des `README`.
+  Les tickets se ferment à la fusion.
+- **Essai réel** : `docs/guide-essai-8.5.md`, dix étapes, empreinte à compléter à la publication. Aucun vrai jeu d'arcade
+  n'a encore été lancé.
+- **Limites connues** : voir `CHANGELOG.md`. Choix de Claude, réversible : marque « autre version » gardée avec FinalBurn Neo,
+  parfois en trop, avec un texte adouci.
+- **Notés, non corrigés** :
+  - `library/custom_systems.rs`, `start_found_dats_import` : une base trouvée pendant le téléchargement des seules listes
+    d'arcade attend la mise à jour suivante ; `dat_work_pending` ne compte pas `dat_queued` ;
+  - `scan/arcade.rs`, `in_lower_case` : `Outrun.zip` et `outrun.zip` côte à côte, le premier n'est pas marqué sous MAME ;
+  - `spawn_plan` (rangement) a trop de paramètres ; des refus d'emu-library restent en anglais.
+
 ## État au 2026-12-26 — 8.4.0 prête, publication sous conditions (#25)
 
 - **Code fini** sur `wip-8.4`, version `8.4.0` : machines à CD ajoutées par l'utilisateur (PC Engine CD, Amiga CD32,

@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 
-use emu_libretro::{PixelFormat, VideoFrame};
+use emu_libretro::{GameGeometry, PixelFormat, Rotation, VideoFrame};
 
 use crate::error::RuntimeError;
 
@@ -12,6 +12,8 @@ pub struct FrameRgba {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
+    /// Rotation applied to the image held; `None` before the first one.
+    rotation: Option<Rotation>,
 }
 
 impl FrameRgba {
@@ -31,7 +33,12 @@ impl FrameRgba {
             width,
             height,
             pixels,
+            rotation: None,
         })
+    }
+
+    pub(crate) fn rotation(&self) -> Option<Rotation> {
+        self.rotation
     }
 
     pub fn width(&self) -> u32 {
@@ -88,7 +95,8 @@ impl FrameRgba {
     }
 }
 
-/// Converts a core frame into `dst`, reusing its allocation when the size is unchanged.
+/// Converts a core frame into `dst`, upright (`VideoFrame::rotation` applied, so `dst` has its sides swapped for a
+/// quarter turn), reusing its allocation when the pixel count is unchanged.
 ///
 /// Channel expansion is fixed so fingerprints are reproducible: 5-bit `v` → `(v << 3) | (v >> 2)`,
 /// 6-bit `v` → `(v << 2) | (v >> 4)`; XRGB8888 ignores the X byte.
@@ -122,11 +130,25 @@ pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
         return;
     }
 
-    dst.width = src.width;
-    dst.height = src.height;
+    (dst.width, dst.height) = if src.rotation.swaps_sides() {
+        (src.height, src.width)
+    } else {
+        (src.width, src.height)
+    };
+    dst.rotation = Some(src.rotation);
     // `resize` keeps the allocation when the size is unchanged: no per-frame allocation.
     dst.pixels.resize(dst_len, 0);
-    if row_bytes == 0 {
+    if dst_len == 0 {
+        return;
+    }
+    if src.rotation != Rotation::None {
+        match src.format {
+            PixelFormat::Xrgb8888 => rotate(src, &mut dst.pixels, xrgb8888),
+            PixelFormat::Rgb565 => rotate(src, &mut dst.pixels, |p| rgb565(u16::from_ne_bytes(p))),
+            PixelFormat::Xrgb1555 => {
+                rotate(src, &mut dst.pixels, |p| xrgb1555(u16::from_ne_bytes(p)));
+            }
+        }
         return;
     }
 
@@ -142,6 +164,29 @@ pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
     }
 }
 
+/// Geometry of the image once upright: sides swapped and aspect corrected for an odd rotation.
+///
+/// A turned cabinet screen is always portrait, and cores disagree on which ratio they announce (the upright one or
+/// the one of the lying image): the smaller of `a` and `1 / a` is kept, not RetroArch's `1 / a`.
+pub fn upright_geometry(geometry: GameGeometry, rotation: Rotation) -> GameGeometry {
+    if !rotation.swaps_sides() {
+        return geometry;
+    }
+    let a = geometry.aspect_ratio;
+    let aspect_ratio = if a.is_finite() && a > 0.0 {
+        a.min(1.0 / a)
+    } else {
+        geometry.base_height as f32 / geometry.base_width.max(1) as f32
+    };
+    GameGeometry {
+        base_width: geometry.base_height,
+        base_height: geometry.base_width,
+        max_width: geometry.max_height,
+        max_height: geometry.max_width,
+        aspect_ratio,
+    }
+}
+
 fn convert_row_8888(src: &[u8], dst: &mut [u8]) {
     for (s, d) in src
         .as_chunks::<4>()
@@ -149,8 +194,46 @@ fn convert_row_8888(src: &[u8], dst: &mut [u8]) {
         .iter()
         .zip(dst.as_chunks_mut::<4>().0)
     {
-        let v = u32::from_ne_bytes(*s);
-        *d = [(v >> 16) as u8, (v >> 8) as u8, v as u8, 0xff];
+        *d = xrgb8888(*s);
+    }
+}
+
+#[inline]
+fn xrgb8888(pixel: [u8; 4]) -> [u8; 4] {
+    let v = u32::from_ne_bytes(pixel);
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8, 0xff]
+}
+
+/// Turned copy of a frame already checked by `convert_frame`: non-empty, `src.data` holding every row, `dst` of
+/// `width * height * 4` bytes. `N` is the size of one source pixel. Filled in the order of the upright image.
+fn rotate<const N: usize>(
+    src: &VideoFrame<'_>,
+    dst: &mut [u8],
+    convert: impl Fn([u8; N]) -> [u8; 4],
+) {
+    let (width, height) = (src.width as usize, src.height as usize);
+    let at = |x: usize, y: usize| {
+        let mut pixel = [0; N];
+        pixel.copy_from_slice(&src.data[y * src.pitch + x * N..][..N]);
+        convert(pixel)
+    };
+    let dst_width = if src.rotation.swaps_sides() {
+        height
+    } else {
+        width
+    };
+    for (row, line) in dst.chunks_exact_mut(dst_width * 4).enumerate() {
+        let pixels = line.as_chunks_mut::<4>().0.iter_mut().enumerate();
+        match src.rotation {
+            Rotation::None => pixels.for_each(|(col, d)| *d = at(col, row)),
+            Rotation::Quarter => pixels.for_each(|(col, d)| *d = at(width - 1 - row, col)),
+            Rotation::Half => {
+                pixels.for_each(|(col, d)| *d = at(width - 1 - col, height - 1 - row));
+            }
+            Rotation::ThreeQuarters => {
+                pixels.for_each(|(col, d)| *d = at(row, height - 1 - col));
+            }
+        }
     }
 }
 
@@ -189,6 +272,116 @@ fn xrgb1555(v: u16) -> [u8; 4] {
 mod tests {
     use super::*;
 
+    /// A 3x2 image, `a b c` over `d e f`, sent with `rotation`; returns the upright size and its letters.
+    fn turned(format: PixelFormat, rotation: Rotation) -> (u32, u32, String) {
+        // One primary or secondary colour per letter: exact in the three formats.
+        const LETTERS: [(char, [u8; 3]); 6] = [
+            ('a', [255, 0, 0]),
+            ('b', [0, 255, 0]),
+            ('c', [0, 0, 255]),
+            ('d', [255, 255, 0]),
+            ('e', [0, 255, 255]),
+            ('f', [255, 0, 255]),
+        ];
+        let bpp = format.bytes_per_pixel();
+        // Padding after each row, odd for good measure; the last row is not padded.
+        let pitch = 3 * bpp + 5;
+        let mut data = vec![0x5a; pitch + 3 * bpp];
+        for (i, (_, [r, g, b])) in LETTERS.iter().enumerate() {
+            let [r, g, b] = [u32::from(*r > 0), u32::from(*g > 0), u32::from(*b > 0)];
+            let at = (i / 3) * pitch + (i % 3) * bpp;
+            let pixel = &mut data[at..at + bpp];
+            match format {
+                PixelFormat::Xrgb8888 => {
+                    pixel.copy_from_slice(&(r * 0xff_0000 + g * 0xff00 + b * 0xff).to_ne_bytes());
+                }
+                PixelFormat::Rgb565 => {
+                    let v = (r * 0xf800 + g * 0x07e0 + b * 0x001f) as u16;
+                    pixel.copy_from_slice(&v.to_ne_bytes());
+                }
+                PixelFormat::Xrgb1555 => {
+                    let v = (r * 0x7c00 + g * 0x03e0 + b * 0x001f) as u16;
+                    pixel.copy_from_slice(&v.to_ne_bytes());
+                }
+            }
+        }
+        let mut dst = FrameRgba::default();
+        convert_frame(
+            &VideoFrame {
+                data: &data,
+                width: 3,
+                height: 2,
+                pitch,
+                format,
+                rotation,
+            },
+            &mut dst,
+        );
+        let letters = dst
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| {
+                assert_eq!(px[3], 255);
+                LETTERS
+                    .iter()
+                    .find(|(_, rgb)| rgb[..] == px[..3])
+                    .map_or('?', |(c, _)| *c)
+            })
+            .collect();
+        (dst.width(), dst.height(), letters)
+    }
+
+    #[test]
+    fn rotation_turns_counter_clockwise_in_every_format() {
+        for format in [
+            PixelFormat::Xrgb8888,
+            PixelFormat::Rgb565,
+            PixelFormat::Xrgb1555,
+        ] {
+            for (rotation, width, height, letters) in [
+                (Rotation::None, 3, 2, "abcdef"),
+                // `c f` / `b e` / `a d`: the right edge is now the top one.
+                (Rotation::Quarter, 2, 3, "cfbead"),
+                // `f e d` / `c b a`.
+                (Rotation::Half, 3, 2, "fedcba"),
+                // `d a` / `e b` / `f c`: the left edge is now the top one.
+                (Rotation::ThreeQuarters, 2, 3, "daebfc"),
+            ] {
+                assert_eq!(
+                    turned(format, rotation),
+                    (width, height, letters.to_owned()),
+                    "{format:?} {rotation:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rotated_frames_reuse_the_allocation_and_accept_empty_sides() {
+        let data = [0u8; 32];
+        let src = |width, height, rotation| VideoFrame {
+            data: &data,
+            width,
+            height,
+            pitch: width as usize * 4,
+            format: PixelFormat::Xrgb8888,
+            rotation,
+        };
+        let mut dst = FrameRgba::default();
+        convert_frame(&src(4, 2, Rotation::None), &mut dst);
+        let ptr = dst.pixels().as_ptr();
+        convert_frame(&src(4, 2, Rotation::Quarter), &mut dst);
+        assert_eq!((dst.width(), dst.height()), (2, 4));
+        assert_eq!(dst.pixels().as_ptr(), ptr);
+        for (width, height) in [(0, 2), (2, 0)] {
+            convert_frame(&src(width, height, Rotation::Quarter), &mut dst);
+            assert_eq!((dst.width(), dst.height()), (height, width));
+            assert!(dst.pixels().is_empty());
+        }
+    }
+
     fn frame_of(
         data: &[u8],
         width: u32,
@@ -202,6 +395,7 @@ mod tests {
             height,
             pitch,
             format,
+            rotation: Rotation::None,
         };
         let mut dst = FrameRgba::default();
         convert_frame(&src, &mut dst);
@@ -278,6 +472,7 @@ mod tests {
             height: 2,
             pitch: 4,
             format: PixelFormat::Rgb565,
+            rotation: Rotation::None,
         };
         let mut dst = frame_of(&[1, 2, 3, 4], 1, 1, 4, PixelFormat::Xrgb8888);
         let before = dst.clone();
@@ -294,6 +489,7 @@ mod tests {
             height: u32::MAX,
             pitch: 0,
             format: PixelFormat::Xrgb8888,
+            rotation: Rotation::None,
         };
         let mut dst = frame_of(&[1, 2, 3, 4], 1, 1, 4, PixelFormat::Xrgb8888);
         let before = dst.clone();
@@ -312,9 +508,60 @@ mod tests {
             height: 2,
             pitch: 8,
             format: PixelFormat::Xrgb8888,
+            rotation: Rotation::None,
         };
         convert_frame(&src, &mut dst);
         assert_eq!(dst.pixels().as_ptr(), ptr);
+    }
+
+    fn geometry(base: (u32, u32), max: (u32, u32), aspect_ratio: f32) -> GameGeometry {
+        GameGeometry {
+            base_width: base.0,
+            base_height: base.1,
+            max_width: max.0,
+            max_height: max.1,
+            aspect_ratio,
+        }
+    }
+
+    #[test]
+    fn upright_geometry_of_a_quarter_turn_swaps_sides_and_stays_portrait() {
+        for rotation in [Rotation::Quarter, Rotation::ThreeQuarters] {
+            // FinalBurn Neo announces the upright 3/4, MAME 2003-Plus the 4/3 of the lying image.
+            for announced in [0.75, 4.0 / 3.0] {
+                assert_eq!(
+                    upright_geometry(geometry((288, 224), (320, 256), announced), rotation),
+                    geometry((224, 288), (256, 320), 0.75),
+                    "{rotation:?} {announced}"
+                );
+            }
+            assert_eq!(
+                upright_geometry(geometry((256, 240), (256, 240), 1.25), rotation).aspect_ratio,
+                0.8
+            );
+            assert_eq!(
+                upright_geometry(geometry((224, 224), (224, 224), 1.0), rotation),
+                geometry((224, 224), (224, 224), 1.0)
+            );
+            // Not announced, or nonsense: the ratio of the swapped sides.
+            for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+                assert_eq!(
+                    upright_geometry(geometry((256, 240), (256, 240), invalid), rotation),
+                    geometry((240, 256), (240, 256), 0.9375),
+                    "{rotation:?} {invalid}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn upright_geometry_without_a_quarter_turn_is_unchanged() {
+        for rotation in [Rotation::None, Rotation::Half] {
+            for aspect in [4.0 / 3.0, 0.75, 0.0, -1.0] {
+                let sent = geometry((288, 224), (320, 256), aspect);
+                assert_eq!(upright_geometry(sent, rotation), sent, "{rotation:?}");
+            }
+        }
     }
 
     #[test]

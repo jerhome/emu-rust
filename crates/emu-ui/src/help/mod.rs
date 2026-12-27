@@ -17,6 +17,12 @@ pub(crate) mod text {
     pub const BUTTON: Tr = Tr::new("Aide", "Help");
     pub const CLOSE: Tr = Tr::new("Fermer", "Close");
     pub const CONTENTS: Tr = Tr::new("Sommaire", "Contents");
+    pub const ARCADE_FREE_PLAY: Tr = Tr::new(
+        "Avec FinalBurn Neo, la partie gratuite est activée d'office quand le jeu la propose. MAME 2003-Plus a son \
+         propre menu pour la partie gratuite.",
+        "With FinalBurn Neo, free play is turned on by itself when the game offers it. MAME 2003-Plus has its own \
+         menu for free play.",
+    );
     pub const KEYS_HINT: Tr = Tr::new(
         "Flèches Haut/Bas : défiler · Gauche/Droite : changer de section · Tab : sommaire · Échap : fermer",
         "Up/Down arrows: scroll · Left/Right: change section · Tab: contents · Esc: close",
@@ -227,6 +233,16 @@ pub(crate) fn show(ui: &mut Ui, doc: &Doc, state: &mut HelpState) -> bool {
                     .color(theme::TEXT_WEAK),
             );
             ui.add_space(theme::SP_S);
+            // Over an arcade game: what the manual cannot say, the keys of this player.
+            if let Some(keys) = crate::arcade_free_play::published(ui.ctx()) {
+                for line in [
+                    crate::ui::text::arcade_coin(l, &keys.coin, &keys.start),
+                    text::ARCADE_FREE_PLAY.get(l).to_owned(),
+                ] {
+                    ui.label(RichText::new(line).color(theme::TEXT));
+                }
+                ui.add_space(theme::SP_S);
+            }
             let out = ScrollArea::vertical()
                 .id_salt("help-scroll")
                 .auto_shrink([false, false])

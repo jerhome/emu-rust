@@ -2,7 +2,8 @@
 //! needs, or works better with, a file the user must provide. State per file (absent, unexpected hash, not
 //! verified) and benefit come from `emu_assets::cores::firmware_advice` (`cores.toml`, md5 of `firmware.toml`) or, for a custom system,
 //! `firmware_advice_from_info` (the `.info` of the core, minus the files the user ignored). A machine with CDs added by
-//! the user follows the rule of its launch instead (`missing_disc_bios`).
+//! the user follows the rule of its launch instead (`missing_disc_bios`), and an arcade game played by a core with a list
+//! has no banner.
 //! Advice only: nothing is downloaded (ADR 0005), the button opens the existing BIOS import. Computed once per
 //! selected game, never per frame. The only notice of the library: nothing is announced « once
 //! per core and file ».
@@ -101,6 +102,9 @@ impl LibraryUi {
     /// or global ones): compute again.
     pub(super) fn forget_firmware_banner(&mut self) {
         self.advice = None;
+        if self.refresh_arcade() {
+            self.refilter(self.selected_game().map(|g| g.id));
+        }
     }
 
     /// Options of the game under `core`, under the name a launch would give it. Nothing is written: looking at a
@@ -146,6 +150,9 @@ impl LibraryUi {
         prefs: &CorePreferences,
         infos: &BTreeMap<CoreId, CoreInfo>,
     ) -> Option<(CoreId, bool)> {
+        if let Some(pick) = self.arcade_pick(game.id) {
+            return Some((pick.core, pick.installed));
+        }
         let system = emu_library::system(&game.system)?;
         let installed: Vec<_> = manager.installed().into_iter().map(|c| c.id).collect();
         let explicit = self.explicit_core(&game.system);
@@ -175,6 +182,10 @@ impl LibraryUi {
         let (core, _) = self.chosen_core(game, manager, &prefs, &infos)?;
         let known = &self.known_firmware;
         let system = emu_library::system(&game.system)?;
+        // The list says what each game lacks; the `.info` names the BIOS of every board.
+        if system.is_arcade() && emu_library::arcade_source(core.as_str()).is_some() {
+            return None;
+        }
         if is_added_disc_machine(system) {
             let files = self.missing_disc_bios(&core, system)?;
             return Some(Banner {

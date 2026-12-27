@@ -79,6 +79,16 @@ impl DataDirs {
         }
     }
 
+    /// Where the arcade lists are.
+    pub(crate) fn arcade_lists(&self) -> PathBuf {
+        Self::arcade_lists_in(&self.database)
+    }
+
+    /// The same for a task that only has the folder of the DAT files.
+    pub(crate) fn arcade_lists_in(database: &Path) -> PathBuf {
+        database.join("arcade")
+    }
+
     /// `<data>/cache`: rebuildable files (DOS folder snapshots under `<cache>/<core_id>/`).
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join("cache")

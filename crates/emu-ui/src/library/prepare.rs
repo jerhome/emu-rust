@@ -17,6 +17,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use egui::{Event, Key, Label, ProgressBar, RichText};
+use emu_library::SystemInfo;
 use emu_runtime::{
     ContentSpec, DiscOffer, PrepareProgress, PreparedLaunch, RuntimeError, UnprotectedCopy,
 };
@@ -25,7 +26,7 @@ use super::worker::Task;
 use super::{Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, notify, text};
 use crate::GameContent;
 use crate::archived_disc::{DiscFailure, FoundDisc, ProbedDisc};
-use crate::content::{has_7z_ext, has_zip_ext, playlist_lists_7z};
+use crate::content::{has_7z_ext, has_zip_ext, is_archive_in_place, playlist_lists_7z};
 use crate::cores_ui;
 use crate::lang::{self, Message, Tr};
 use crate::launch_prepare::{
@@ -185,6 +186,10 @@ impl LibraryUi {
 
     /// `true`: the launch of `args` waits for its archive to be read, then comes back through `launch_listed`.
     pub(super) fn list_before_launch(&mut self, args: &LaunchArgs) -> bool {
+        // The archive of an arcade game is never opened.
+        if emu_library::system(&args.system_id).is_some_and(SystemInfo::is_arcade) {
+            return false;
+        }
         // Nothing to learn from the list of a CD, which may be larger than the archives listed there.
         let listed = || {
             args.extracted.is_some() || sevenz_names::to_list(files_of(&args.content)).is_empty()
@@ -200,6 +205,9 @@ impl LibraryUi {
     pub(super) fn must_prepare_again(&self, request: &LaunchRequest) -> bool {
         if let Some(ContentSpec::ArchivedDisc { disc, .. }) = &request.spec {
             return !disc.content().is_file();
+        }
+        if is_archive_in_place(request.spec.as_ref()) {
+            return false;
         }
         !sevenz_names::to_list(files_of(&request.content)).is_empty()
             || self.with_input(request, |input, extensions| {
@@ -281,7 +289,7 @@ impl LibraryUi {
             ctx.request_repaint();
             return None;
         }
-        if !may_need_preparation(&request.content) {
+        if is_archive_in_place(request.spec.as_ref()) || !may_need_preparation(&request.content) {
             return Some(request);
         }
         if self.preparation.is_some() {

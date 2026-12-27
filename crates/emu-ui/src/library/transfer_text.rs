@@ -123,7 +123,7 @@ fn refused_value(l: Lang, error: &TransferError) -> String {
         ),
         TransferError::Syntax(why) => tr!(l, "syntaxe refusée : {why}", "invalid syntax: {why}"),
         TransferError::Definition(why) => {
-            let why = shown_cause(why);
+            let why = shown_cause(l, why);
             tr!(l, "définition refusée : {why}", "invalid definition: {why}")
         }
         TransferError::UnknownCore(core) => tr!(

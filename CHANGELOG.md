@@ -2,6 +2,61 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.5.0-rc.1] - 2026-12-27
+
+Arcade (#26, #33 à #35) : une machine « Arcade » parmi les systèmes non testés, avec FinalBurn Neo et MAME 2003-Plus.
+Pas encore essayée en vrai (guide d'essai : `docs/guide-essai-8.5.md`). La base de la bibliothèque reste au schéma v8
+(deux tables annexes, aucun accord à donner).
+
+### Ajouté
+
+- **Machine « Arcade »** : un seul dossier, `roms/arcade/`, sous-dossiers compris, archives `.zip` et `.7z` gardées
+  telles quelles et lues à leur place. D'autres cores d'arcade peuvent la rejoindre, sans contrôle des fichiers.
+- **Listes d'arcade** de FinalBurn Neo et MAME 2003-Plus, téléchargées dès l'ajout : titre des jeux, BIOS sans
+  vignette, jaquette ou à défaut écran-titre.
+- **Contrôle des fichiers** au scan, avec une marque sur la vignette : « BIOS absent », « jeu parent absent »,
+  « autre version », « non pris en charge » (disque dur), « nom à corriger ». Le détail est donné avant le lancement,
+  avec « Lancer quand même ».
+- **Choix du core** d'après les fichiers, **Lancer avec…** (clic droit, touche `C`, fenêtre Infos) et
+  « Retenir pour ce jeu ». Chaque core a ses sauvegardes.
+- **Pièce et partie gratuite** : Select met une pièce, rappelé dans l'aide et sur l'écran des touches ; partie gratuite
+  activée avec FinalBurn Neo quand emu-rust reconnaît ce réglage du jeu.
+- **Sons à part** : « Ajouter les sons… » dans la fenêtre Infos.
+- **Rangement** des jeux d'arcade vers `roms/arcade/`, BIOS et jeux parents compris, sans renommage ni écrasement.
+- **Export et import** de la machine d'arcade.
+
+### Modifié
+
+- **Fenêtre d'un jeu** : elle ne dépasse plus l'écran au démarrage, sur toutes les machines. Un jeu qui y tenait garde
+  sa taille.
+- **Rotation demandée par un core** : appliquée, pour tous les cores. Les jeux à écran vertical s'affichent droits.
+- Le manuel décrit l'arcade ; la liste des cores à ajouter ne les grise plus.
+- La définition de la machine d'arcade a un format à part : une 8.4 la signale en erreur et laisse le fichier intact.
+
+### Corrigé
+
+- Après l'ajout d'une machine (à CD comprise), le scan attendu pouvait ne pas partir si un autre finissait au même
+  instant.
+
+### Limites connues
+
+- **Pas essayé en vrai** : aucun jeu d'arcade, ni image tournée, ni son, ni manette, ni partie gratuite, ni ajout de
+  sons, ni rangement, ni export et import de la machine. Couvert par les tests automatiques, avec un core factice.
+- **BIOS incomplet** ou trop ancien non signalé avec FinalBurn Neo.
+- FinalBurn Neo se passe de certains fichiers, que sa liste ne distingue pas : la marque « autre version » est parfois
+  en trop.
+- **Partie gratuite** : quelques jeux écrivent ce réglage d'une façon ambiguë ; emu-rust n'y touche pas. D'autres, comme
+  Street Fighter Alpha 2, ne l'ont pas : mettez une pièce.
+- **Variantes rangées dans l'archive du jeu parent** : pas de vignette pour elles.
+- Jeu déplacé à la main dont la date change : revu comme un nouveau jeu, favori et historique perdus.
+- Rangement, puis scan, puis annulation : les fichiers reviennent, mais un jeu venu d'une autre machine reste classé
+  « Arcade » (favori et historique gardés).
+- Un jeu déjà rangé dans le dossier d'une autre machine n'est pas proposé au rangement vers l'arcade.
+- **Jeux à disque dur** (CHD) : non pris en charge.
+- **`.7z`** : ni contrôlé ni lu par MAME 2003-Plus.
+- Bibliothèque ouverte par une 8.4 : les jeux d'arcade y sont masqués, rien n'est perdu.
+- Pistolet, boule, molette et volant : ces jeux se lancent, sans garantie d'être jouables.
+
 ## [8.4.0] - 2026-12-26
 
 Machines à CD ajoutées (#25) : les systèmes non testés peuvent être des machines à CD. Essayée sur Mac en 8.4.0-rc.1

@@ -16,9 +16,11 @@ use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{Catalog, CustomSystemDraft, SystemInfo, TidyOptions, open_switch, write_custom};
 use emu_runtime::{ContentSpec, DryRunRequest, LibretroError, MultiDisc, RuntimeError};
 
+use super::arcade::CoreOffer;
 use super::custom_systems::switch_refusal;
 use super::{
-    Dialog, Focus, LaunchRequest, Level, LibraryEvent, LibraryUi, disc_text, notify, text,
+    Dialog, Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, arcade_text,
+    disc_text, notify, text,
 };
 use crate::content::{DiscChange, content_spec, disc_change, spec_naming_the_game};
 use crate::cores_ui::{self, CustomLaunchState, CustomStep, custom_launch_steps};
@@ -90,6 +92,20 @@ pub(super) enum CustomDialog {
     NoBios {
         request: LaunchRequest,
         files: Vec<String>,
+    },
+    /// Another core suits an arcade game better, or the one asked for is not installed: installed or added to the machine
+    /// (`offer`), or the launch with the `other` one, of this name.
+    ArcadeCore {
+        args: Box<LaunchArgs>,
+        core: CoreId,
+        offer: CoreOffer,
+        other: Option<(CoreId, String)>,
+        text: Message,
+    },
+    /// Files of an arcade game are missing: the launch anyway.
+    ArcadeFiles {
+        request: LaunchRequest,
+        text: Message,
     },
     /// « Contenu non vérifié » (the core is not in `cores.toml`).
     Accept { request: LaunchRequest },
@@ -174,20 +190,21 @@ pub(super) fn try_game(
     ))
 }
 
-/// A CD to try: the file the core opens and the options of its launch.
-struct DiscTry {
+/// A game to try where it is: the file the core opens and the options of its launch.
+struct TryInPlace {
     file: PathBuf,
     options: Vec<(String, String)>,
 }
 
-/// The dry run of a CD, read where it is: a copy of the sheet would leave its tracks behind, and a CD is too large to
-/// copy. The core still writes only in the folder of the try. Runs on a job thread.
-fn try_disc(
+/// The dry run of a game read where it is: a copy of the sheet of a CD would leave its tracks behind, one of an arcade
+/// archive the BIOS and the parent next to it, and a CD is too large to copy. The core still writes only in the folder of
+/// the try. Runs on a job thread.
+fn try_in_place(
     command: &DryRunCommand,
     cache: &Path,
     system_dir: &Path,
     core: &Path,
-    disc: DiscTry,
+    game: TryInPlace,
     cancelled: &dyn Fn() -> bool,
 ) -> Tried {
     let Some(dir) = try_folder(cache) else {
@@ -195,11 +212,11 @@ fn try_disc(
     };
     let request = DryRunRequest {
         core: core.to_owned(),
-        content: Some(disc.file),
+        content: Some(game.file),
         system_dir: system_dir.to_owned(),
         scratch_dir: dir.path().to_owned(),
         copy_dir: None,
-        options: disc.options,
+        options: game.options,
         frames: DRY_RUN_FRAMES,
     };
     Tried::Verdict(run_dry_run_until(
@@ -211,8 +228,8 @@ fn try_disc(
 }
 
 /// Key of the dry run of `request` (its `core_sha256` empty: the try fills it in, off the interface thread), or why the
-/// game cannot be tried (an archive may need extracting, several files or a folder are not one file to copy). A CD is
-/// known by the file of the library, its archive if it has one, and several CDs by the first.
+/// game cannot be tried (an archive may need extracting, except that of an arcade game; several files or a folder are not
+/// one file to copy). A CD is known by the file of the library, its archive if it has one, and several CDs by the first.
 fn try_key(request: &LaunchRequest, system: &SystemInfo) -> Result<DryRunKey, Tr> {
     let game = match &request.content {
         GameContent::Files(files) if files.len() == 1 => &files[0],
@@ -223,7 +240,7 @@ fn try_key(request: &LaunchRequest, system: &SystemInfo) -> Result<DryRunKey, Tr
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("7z"));
-    if archive && !system.disc {
+    if archive && !system.disc && !system.is_arcade() {
         return Err(text::NOT_TRIED_ARCHIVE);
     }
     let game = game.to_str().ok_or(text::NOT_TRIED_FAILED)?;
@@ -365,7 +382,7 @@ impl LibraryUi {
         let core = request.core_path.clone();
         let game = std::path::PathBuf::from(&key.game);
         let command = self.custom.command.clone();
-        let disc = self.disc_try(&request);
+        let in_place = self.try_where_it_is(&request);
         let job = Job::spawn("dry-run", notify(ctx), move |_, cancel| {
             let Some(sha) = core_sha256(&core) else {
                 return (Tried::NotTried(text::NOT_TRIED_FAILED), String::new());
@@ -377,9 +394,9 @@ impl LibraryUi {
             let tried = match command {
                 Ok(command) => {
                     let cancelled = || cancel.is_cancelled();
-                    match disc {
-                        Some(disc) => {
-                            try_disc(&command, &cache, &system_dir, &core, disc, &cancelled)
+                    match in_place {
+                        Some(game) => {
+                            try_in_place(&command, &cache, &system_dir, &core, game, &cancelled)
                         }
                         None => try_game(&command, &cache, &system_dir, &core, &game, &cancelled),
                     }
@@ -396,10 +413,11 @@ impl LibraryUi {
         });
     }
 
-    /// What to try for a game of a machine with CDs added by the user; `None` for the others.
-    fn disc_try(&self, request: &LaunchRequest) -> Option<DiscTry> {
-        let system =
-            custom_system(request.system.as_deref()?).filter(|s| is_added_disc_machine(s))?;
+    /// What to try for a game of the arcade machine or of one with CDs added by the user; `None` for the others, tried on
+    /// a copy.
+    fn try_where_it_is(&self, request: &LaunchRequest) -> Option<TryInPlace> {
+        let system = custom_system(request.system.as_deref()?)
+            .filter(|s| s.is_arcade() || is_added_disc_machine(s))?;
         let prefs = cores_ui::preferences(&self.config.cores);
         let spec = request
             .spec
@@ -427,7 +445,7 @@ impl LibraryUi {
             &prefs,
             &mut game,
         );
-        Some(DiscTry {
+        Some(TryInPlace {
             file: file.to_owned(),
             options: launch.options,
         })
@@ -686,6 +704,13 @@ impl LibraryUi {
                         text::FIRMWARE_NOTE.get(l)
                     ),
                 ),
+                CustomDialog::ArcadeCore { text, .. } => {
+                    (arcade_text::OFFER_TITLE.get(l), text.shown(l).to_owned())
+                }
+                CustomDialog::ArcadeFiles { text, .. } => (
+                    arcade_text::INCOMPLETE_TITLE.get(l),
+                    text.shown(l).to_owned(),
+                ),
                 CustomDialog::Disc { .. } => (disc_text::WHICH_DISC.get(l), String::new()),
                 CustomDialog::Accept { request } => (
                     text::CUSTOM_ACCEPT_TITLE.get(l),
@@ -727,10 +752,30 @@ impl LibraryUi {
             ui.add(egui::Label::new(&body).selectable(true));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                let other_core = match dialog {
+                    CustomDialog::ArcadeCore { other, .. } => other
+                        .as_ref()
+                        .map(|(_, name)| arcade_text::launch_with_core(l, name)),
+                    _ => None,
+                };
                 let (primary, secondary, cancel_label) = match dialog {
                     CustomDialog::NoBios { .. } => (
                         Some(text::LAUNCH_ANYWAY.get(l)),
                         Some(disc_text::STOP_WARNING.get(l)),
+                        text::LAUNCH_CANCEL.get(l),
+                    ),
+                    CustomDialog::ArcadeCore { offer, .. } => (
+                        Some(if offer.installed {
+                            arcade_text::ADD_AND_LAUNCH.get(l)
+                        } else {
+                            arcade_text::INSTALL_AND_LAUNCH.get(l)
+                        }),
+                        other_core.as_deref(),
+                        text::LAUNCH_CANCEL.get(l),
+                    ),
+                    CustomDialog::ArcadeFiles { .. } => (
+                        Some(text::LAUNCH_ANYWAY.get(l)),
+                        None,
                         text::LAUNCH_CANCEL.get(l),
                     ),
                     CustomDialog::Disc { .. } => (None, None, text::LAUNCH_CANCEL.get(l)),
@@ -777,10 +822,11 @@ impl LibraryUi {
                 }
                 if focus {
                     // As in the other BIOS dialog, a launch without a BIOS is never the default.
-                    first
-                        .filter(|_| !matches!(dialog, CustomDialog::NoBios { .. }))
-                        .unwrap_or(cancel)
-                        .request_focus();
+                    let without = matches!(
+                        dialog,
+                        CustomDialog::NoBios { .. } | CustomDialog::ArcadeFiles { .. }
+                    );
+                    first.filter(|_| !without).unwrap_or(cancel).request_focus();
                 }
             });
         });
@@ -796,9 +842,28 @@ impl LibraryUi {
         };
         self.focus = Some(Focus::Grid);
         match (dialog, pick) {
-            (CustomDialog::NoBios { request, .. }, Pick::Primary) => {
+            (
+                CustomDialog::NoBios { request, .. } | CustomDialog::ArcadeFiles { request, .. },
+                Pick::Primary,
+            ) => {
                 self.events.push(LibraryEvent::Launch(Box::new(request)));
             }
+            (
+                CustomDialog::ArcadeCore {
+                    args, core, offer, ..
+                },
+                Pick::Primary,
+            ) => self.accept_arcade_core(*args, core, offer, ctx),
+            (
+                CustomDialog::ArcadeCore {
+                    args,
+                    other: Some((other, _)),
+                    ..
+                },
+                Pick::Secondary,
+            ) => self.launch_with_core(*args, other),
+            // Nothing was started.
+            (CustomDialog::ArcadeCore { .. }, _) => {}
             (CustomDialog::NoBios { mut request, files }, Pick::Secondary) => {
                 if let Err(why) = self.ignore_bios(request.system.as_deref(), files) {
                     // Shown in the game: the library is about to leave the screen.
@@ -859,6 +924,7 @@ impl LibraryUi {
             // « Annuler »: the launch stops, the core marked in use is released.
             (
                 CustomDialog::Accept { .. }
+                | CustomDialog::ArcadeFiles { .. }
                 | CustomDialog::Disc { .. }
                 | CustomDialog::Untested { .. },
                 _,

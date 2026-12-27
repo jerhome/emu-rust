@@ -2,6 +2,11 @@
 //! flow towards a game played in the same window (`host`). Drawing code never blocks: scan and DAT import run
 //! in `worker` threads; only quick SQLite reads/writes (game list, favorite, last played) happen here.
 
+mod arcade;
+mod arcade_lists;
+mod arcade_samples;
+pub(crate) mod arcade_text;
+mod arcade_ui;
 mod cd32x;
 mod covers;
 mod custom_launch;
@@ -45,6 +50,7 @@ use emu_runtime::ContentSpec;
 
 use self::covers::{CoverProvider, Covers, Placeholder};
 use self::custom_launch::CustomDialog;
+use self::custom_systems::AfterPublish;
 pub(crate) use self::host::run;
 pub(crate) use self::prepare::DISC_CONTENTS;
 pub(crate) use self::worker::decode_gate;
@@ -178,6 +184,8 @@ enum Dialog {
     Unclassified(Vec<PathBuf>),
     /// Files the last scan could not read, with the reasons.
     ScanErrors(ScanErrors),
+    /// « Lancer avec… » of an arcade game.
+    ArcadeCores(Box<arcade_ui::CoreMenu>),
     /// Launch of a custom system (« non testé », dry run) or the notice of an interrupted launch.
     Custom(CustomDialog),
     /// Confirmations of the custom systems (delete, forget) and the notice of an addition.
@@ -215,6 +223,8 @@ pub(crate) struct LaunchArgs {
     disc: Option<Box<Game>>,
     /// The CD of `disc` taken out of its archive, locked as long as this launch may still happen.
     extracted: Option<ProbedDisc>,
+    /// Arcade: the core asked for; `None`: that of [`LibraryUi::arcade_pick`].
+    core: Option<CoreId>,
 }
 
 impl LaunchArgs {
@@ -243,6 +253,7 @@ impl LaunchArgs {
             region: None,
             disc: None,
             extracted: None,
+            core: None,
         }
     }
 }
@@ -330,6 +341,10 @@ pub(crate) struct LibraryUi {
     scan_on_open: bool,
     dat: Option<DatTask>,
     dat_download: Option<DatDownloadTask>,
+    /// `dat_download` is the download of the arcade lists alone.
+    lists_running: bool,
+    /// An update of the databases asked during it: run after.
+    dat_queued: bool,
     dat_progress: Option<DatProgress>,
     /// DAT download offered once per session.
     dat_offered: bool,
@@ -385,6 +400,7 @@ pub(crate) struct LibraryUi {
     tidy: tidy::TidyUi,
     /// Dry run and steps of the launches of custom systems.
     custom: custom_launch::State,
+    arcade: arcade_ui::State,
     /// Definitions of the custom systems: the settings section, the publication of the catalog.
     custom_systems: custom_systems::State,
 }
@@ -488,6 +504,8 @@ impl LibraryUi {
             scan_on_open,
             dat: None,
             dat_download: None,
+            lists_running: false,
+            dat_queued: false,
             dat_progress: None,
             dat_offered: false,
             dat_base_url: worker::DAT_REPO_ROOT.to_owned(),
@@ -523,6 +541,7 @@ impl LibraryUi {
             wizard: None,
             tidy: tidy::TidyUi::default(),
             custom: custom_launch::State::default(),
+            arcade: arcade_ui::State::default(),
             custom_systems: custom_systems::State::default(),
         };
         ui.reload_games();
@@ -633,6 +652,7 @@ impl LibraryUi {
                 Level::Error,
             ),
         }
+        self.load_arcade_games();
         // A game keeps its id when its file is renamed: its name tags may have changed.
         self.forget_firmware_banner();
         self.refilter(keep);
@@ -720,6 +740,10 @@ impl LibraryUi {
         self.scan = Some(worker::spawn_scan(
             self.dirs.library_db.clone(),
             self.scan_roots(),
+            worker::ArcadeDirs {
+                lists: self.dirs.arcade_lists(),
+                system: self.dirs.system.clone(),
+            },
             notify(ctx),
         ));
     }
@@ -753,7 +777,11 @@ impl LibraryUi {
 
     /// « Mettre à jour la base (DAT) » : every catalog system, conditional GET, then import.
     fn start_dat_download(&mut self, ctx: &egui::Context) {
-        if self.capture || self.dat_download.is_some() || self.db.is_none() {
+        if self.capture || self.db.is_none() {
+            return;
+        }
+        if self.dat_download.is_some() {
+            self.dat_queued |= self.lists_running;
             return;
         }
         self.dat_progress = None;
@@ -858,6 +886,7 @@ impl LibraryUi {
             if let Some(result) = done {
                 self.dat_download = None;
                 self.dat_progress = None;
+                self.lists_running = false;
                 match result {
                     Some(Ok(summary)) => {
                         let level = if summary.failed.is_empty() {
@@ -865,19 +894,19 @@ impl LibraryUi {
                         } else {
                             Level::Warn
                         };
-                        let msg = Message::new(|l| {
-                            text::dat_download_done(
-                                l,
-                                summary.updated.len(),
-                                summary.unchanged,
-                                &summary.failed,
-                                summary.offline,
-                            )
-                        });
+                        let msg = Message::new(|l| text::dat_download_done(l, &summary));
+                        // The scan that follows the lists, or the one of the addition, would cover the failures.
+                        if summary.lists.is_some() && !summary.failed.is_empty() {
+                            self.hold_warning(msg.clone());
+                        }
                         self.set_status(msg, level);
-                        if !summary.updated.is_empty() {
+                        let lists = summary.lists.is_some_and(|lists| lists.updated > 0);
+                        if !summary.updated.is_empty() || lists {
                             // Titles changed: covers recorded missing under the old names may now be found.
                             self.covers.retry_missing();
+                        }
+                        if summary.scan_due {
+                            self.request_catalog_publication(Some(AfterPublish::Rescan));
                         }
                     }
                     Some(Err(e)) => {
@@ -1001,8 +1030,21 @@ impl LibraryUi {
         self.launch_game_with(game, None);
     }
 
+    /// An arcade game with the core asked for; `None`: the automatic choice.
+    fn launch_game_on(&mut self, game: Game, core: Option<CoreId>) {
+        let args = Self::launch_args(game, None);
+        match core {
+            Some(core) => self.launch_with_core(args, core),
+            None => self.launch(args),
+        }
+    }
+
     /// `extracted`: the CD of its archive, when an earlier try of this launch extracted it.
     fn launch_game_with(&mut self, game: Game, extracted: Option<ProbedDisc>) {
+        self.launch(Self::launch_args(game, extracted));
+    }
+
+    fn launch_args(game: Game, extracted: Option<ProbedDisc>) -> LaunchArgs {
         let system = emu_library::system(&game.system);
         let computer = system.is_some_and(|s| s.kind == SystemKind::Computer);
         // A DOS zip is `path` (never `entry`); a folder game is `Folder` (`[dos] start` applied by `App::build`).
@@ -1023,7 +1065,7 @@ impl LibraryUi {
                 args.set_extracted(found);
             }
         }
-        self.launch(args);
+        args
     }
 
     /// « Bureau Atari ST »: the machine without a disk (`ContentSpec::NoGame`), keyboard mode.
@@ -1111,12 +1153,15 @@ impl LibraryUi {
             needs_32x,
             explicit: explicit.as_ref(),
         };
+        let picked = args.game_id.and_then(|id| self.arcade_pick(id));
+        let forced = args.core.clone().or(picked.map(|p| p.core));
         let check = cores_ui::plan_launch(
             &manager,
             &prefs,
             database.as_deref(),
             args.ext.as_deref(),
             needs,
+            forced.as_ref(),
         );
         // A custom system: the BIOS files the user ignored do not stop the launch.
         let check = match emu_library::system(&args.system_id)
@@ -1127,9 +1172,22 @@ impl LibraryUi {
             None => check,
         };
         let machine = emu_library::system(&args.system_id).filter(|s| is_added_disc_machine(s));
+        let arcade = emu_library::system(&args.system_id).is_some_and(SystemInfo::is_arcade);
         let (check, missing_bios) = match machine {
             Some(machine) => self.disc_machine_bios(check, machine),
             None => (check, None),
+        };
+        // The `.info` of these cores names the BIOS of every board, most of them foreign to the game.
+        let arcade_list = match &check {
+            LaunchCheck::Ready { id, .. } | LaunchCheck::FirmwareMissing { id, .. } => {
+                arcade && emu_library::arcade_source(id.as_str()).is_some()
+            }
+            _ => false,
+        };
+        let check = if arcade_list {
+            without_firmware(check)
+        } else {
+            check
         };
         // Disc systems (design v6.0 §2.1): the discs of the game for this core; an archive whose CD was not extracted is
         // refused before anything.
@@ -1139,33 +1197,49 @@ impl LibraryUi {
             | LaunchCheck::NeedsInstall(id) => Some(id.clone()),
             _ => None,
         };
-        let spec = match (&args.disc, core) {
-            (Some(game), Some(core)) => {
+        let to_install = matches!(check, LaunchCheck::NeedsInstall(_));
+        let planned = match (&args.disc, args.content.first(), core) {
+            (Some(game), _, Some(core)) => {
                 let extracted = extracted.map(|d| &d.disc);
-                let planned = if machine.is_some() {
+                Some(if machine.is_some() {
                     let info = manager.info(&core);
                     let info = info.as_ref();
                     crate::content::plan_added_disc_launch(game, extracted, &core, &prefs, info)
                 } else {
                     crate::content::plan_disc_launch(game, extracted, &core, &prefs)
-                };
-                match planned {
-                    Ok(spec) => Some(spec),
-                    Err(refusal) => {
-                        if !matches!(check, LaunchCheck::NeedsInstall(_)) {
-                            // `prepare_launch` marked the core in use.
-                            cores_ui::release(&manager);
-                        }
-                        let why = refusal.message();
-                        self.open_dialog(Dialog::Message(Message::new(|l| {
-                            text::game_failed(l, &args.title, why.get(l))
-                        })));
-                        return;
-                    }
-                }
+                })
+            }
+            (None, Some(archive), Some(core)) if arcade => {
+                let info = manager.info(&core);
+                // Without an `.info` yet, the launch that follows the installation decides.
+                (info.is_some() || !to_install)
+                    .then(|| crate::content::plan_arcade_launch(archive, &core, info.as_ref()))
             }
             _ => None,
         };
+        let spec = match planned.transpose() {
+            Ok(spec) => spec,
+            Err(refusal) => {
+                if !to_install {
+                    // `prepare_launch` marked the core in use.
+                    cores_ui::release(&manager);
+                }
+                let why = refusal.message();
+                self.open_dialog(Dialog::Message(Message::new(|l| {
+                    text::game_failed(l, &args.title, why.get(l))
+                })));
+                return;
+            }
+        };
+        if let Some(core) = &forced
+            && let Some(offer) = self.arcade_offer(&args, core, !to_install)
+        {
+            if !to_install {
+                cores_ui::release(&manager);
+            }
+            self.open_dialog(offer);
+            return;
+        }
         let title = args.title.clone();
         let game_id = args.game_id;
         let request = |core: CoreId, core_path: PathBuf, warnings: Vec<Message>| LaunchRequest {
@@ -1186,7 +1260,7 @@ impl LibraryUi {
                 self.open_dialog(Dialog::Custom(CustomDialog::NoBios { request, files }));
                 return;
             }
-            (_, check) if machine.is_some() => check,
+            (_, check) if machine.is_some() || arcade_list => check,
             (_, check) => match self.gate_firmware(&prefs, check, &args, spec.as_ref(), &request) {
                 Some(check) => check,
                 None => return,
@@ -1203,8 +1277,14 @@ impl LibraryUi {
                 } else {
                     vec![Message::new(|l| text::firmware_warning(l, &names))]
                 };
-                self.events
-                    .push(LibraryEvent::Launch(Box::new(request(id, path, warnings))));
+                let request = request(id, path, warnings);
+                match self.incomplete_arcade(&request) {
+                    Some(text) => {
+                        let dialog = CustomDialog::ArcadeFiles { request, text };
+                        self.open_dialog(Dialog::Custom(dialog));
+                    }
+                    None => self.events.push(LibraryEvent::Launch(Box::new(request))),
+                }
             }
             LaunchCheck::NeedsInstall(core) => match game_id {
                 Some(game_id) => self.open_dialog(Dialog::Install {
@@ -1260,14 +1340,12 @@ impl LibraryUi {
         check: LaunchCheck,
         machine: &SystemInfo,
     ) -> (LaunchCheck, Option<Vec<String>>) {
-        match check {
-            LaunchCheck::Ready { id, path, .. } | LaunchCheck::FirmwareMissing { id, path, .. } => {
-                let missing = self.missing_disc_bios(&id, machine);
-                let warnings = Vec::new();
-                (LaunchCheck::Ready { id, path, warnings }, missing)
-            }
-            check => (check, None),
-        }
+        let check = without_firmware(check);
+        let missing = match &check {
+            LaunchCheck::Ready { id, .. } => self.missing_disc_bios(id, machine),
+            _ => None,
+        };
+        (check, missing)
     }
 
     /// Core options of the global settings for `core`.
@@ -1519,6 +1597,8 @@ impl LibraryUi {
         self.save_config();
         self.forget_firmware_banner();
         self.cores.set_preferences(&self.config.cores);
+        // The cover of an arcade game follows its core.
+        self.covers.configure(&self.config);
     }
 
     /// An install requested by a launch dialog finished: relaunch that game (success) or forget it.
@@ -1527,7 +1607,12 @@ impl LibraryUi {
         if matches!(self.dialog, Some(Dialog::Infos(_))) {
             return;
         }
-        for (core, ok) in self.cores.take_completed() {
+        let completed = self.cores.take_completed();
+        if completed.iter().any(|(_, ok)| *ok) {
+            // The cores of the arcade games depend on it, whatever asked for the installation.
+            self.forget_firmware_banner();
+        }
+        for (core, ok) in completed {
             let Some((wanted, game_id)) = self.awaiting_core.clone() else {
                 continue;
             };
@@ -1544,7 +1629,11 @@ impl LibraryUi {
                     self.leave_settings();
                 }
                 self.set_page(Page::Home);
-                self.launch_game_with(game, kept.map(|(_, disc)| disc));
+                if self.arcade_pick(game.id).is_some() {
+                    self.launch_game_on(game, Some(core));
+                } else {
+                    self.launch_game_with(game, kept.map(|(_, disc)| disc));
+                }
             }
         }
     }
@@ -1561,6 +1650,14 @@ impl LibraryUi {
                 cores_ui::AddEvent::Drafts(drafts) => self.add_custom_systems(drafts),
             }
         }
+    }
+
+    /// Installs `core`; the end of the installation starts the game.
+    fn install_for(&mut self, core: CoreId, game: GameId, ctx: &egui::Context) {
+        self.awaiting_core = Some((core.clone(), game));
+        self.cores.request_install(core, ctx);
+        // The tab where the install shows.
+        self.open_cores(CoresTab::Cores);
     }
 
     fn open_dialog(&mut self, dialog: Dialog) {
@@ -1668,6 +1765,10 @@ impl LibraryUi {
         self.start_covers(&ctx);
         self.covers.poll(&ctx);
         self.poll_workers();
+        if self.dat_queued && self.dat_download.is_none() {
+            self.dat_queued = false;
+            self.start_dat_download(&ctx);
+        }
         self.poll_catalog_publication(&ctx);
         self.poll_custom_jobs();
         if self.page != Page::Cores {
@@ -1793,7 +1894,7 @@ impl LibraryUi {
             buttons.extend(copyable_line(ui, WARNING, b.shown(l)));
         }
         if let Some(p) = &self.dat_progress {
-            ui.label(text::dat_downloading(l, &p.system, p.done, p.total));
+            ui.label(text::dat_downloading(l, p));
         } else if self.dat_download.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -1951,6 +2052,9 @@ impl LibraryUi {
         if matches!(self.dialog, Some(Dialog::Custom(_))) {
             return self.custom_dialog(ctx);
         }
+        if matches!(self.dialog, Some(Dialog::ArcadeCores(_))) {
+            return self.arcade_cores_dialog(ctx);
+        }
         if matches!(self.dialog, Some(Dialog::CustomSystems(_))) {
             return self.custom_systems_dialog(ctx);
         }
@@ -2021,6 +2125,7 @@ impl LibraryUi {
                 Dialog::FreeBios { .. }
                 | Dialog::Firmware3 { .. }
                 | Dialog::Custom(_)
+                | Dialog::ArcadeCores(_)
                 | Dialog::CustomSystems(_)
                 | Dialog::Transfer(_)
                 | Dialog::Infos(_)
@@ -2066,6 +2171,7 @@ impl LibraryUi {
                     | Dialog::FreeBios { .. }
                     | Dialog::Firmware3 { .. }
                     | Dialog::Custom(_)
+                    | Dialog::ArcadeCores(_)
                     | Dialog::CustomSystems(_)
                     | Dialog::Transfer(_)
                     | Dialog::Infos(_)
@@ -2110,10 +2216,7 @@ impl LibraryUi {
         }
         match (choice, dialog) {
             (Choice::Install(core, game), _) => {
-                self.awaiting_core = Some((core.clone(), game));
-                self.cores.request_install(core, ctx);
-                // The tab where the install shows.
-                self.open_cores(CoresTab::Cores);
+                self.install_for(core, game, ctx);
             }
             (Choice::DownloadDat, _) => self.start_dat_download(ctx),
             (Choice::Launch, Some(Dialog::Firmware { request, .. })) => {
@@ -2483,6 +2586,17 @@ fn firmware_info(
             .map(|(key, file)| (file.clone(), DiscRegion::from_key(key)))
             .collect(),
         others_present: lf.check.others_present.clone(),
+    }
+}
+
+/// `check` with nothing left to say about the BIOS files of the `.info`.
+fn without_firmware(check: LaunchCheck) -> LaunchCheck {
+    match check {
+        LaunchCheck::Ready { id, path, .. } | LaunchCheck::FirmwareMissing { id, path, .. } => {
+            let warnings = Vec::new();
+            LaunchCheck::Ready { id, path, warnings }
+        }
+        check => check,
     }
 }
 

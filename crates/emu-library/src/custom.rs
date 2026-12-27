@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
+use crate::arcade::{ARCADE_SOURCES, arcade_source};
 use crate::catalog::Catalog;
 use crate::error::LibraryError;
 use crate::systems::{DatSource, InputDefault, SystemInfo, SystemKind, SystemOrigin};
@@ -45,6 +46,7 @@ const MAX_DATABASE: usize = 128;
 const MAX_EXTENSION: usize = 8;
 const MAX_EXTENSIONS: usize = 64;
 const MAX_CORES: usize = 8;
+const MAX_ARCADE_CORES: usize = 32;
 const MAX_CORE_ID: usize = 64;
 const MAX_INFO_NAME: usize = 128;
 const MAX_CREATED_BY: usize = 32;
@@ -167,7 +169,7 @@ fn clip(s: &str) -> String {
     safe_chars(s).take(MAX_QUOTED).collect()
 }
 
-fn is_unsafe_text_char(c: char) -> bool {
+pub(crate) fn is_unsafe_text_char(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -249,7 +251,7 @@ fn reduce(name: &str, manufacturer: bool) -> String {
     }
 }
 
-/// Files of a definition, as TOML (format 1 or 2, ADR 0025 §2). The writer and the reader share these shapes.
+/// Files of a definition, as TOML (format 1, 2 or 3, ADR 0025 §2). The writer and the reader share these shapes.
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct RawDefinition {
@@ -384,16 +386,21 @@ fn string_len(s: &[u8]) -> Option<usize> {
 fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> {
     let text = std::str::from_utf8(bytes).map_err(|_| syntax("text is not UTF-8"))?;
     let table = parse_bounded_toml(text)?;
-    let disc = match table.get("format").and_then(toml::Value::as_integer) {
-        Some(n) if n == i64::from(CUSTOM_FORMAT) => false,
-        Some(n) if n == i64::from(CUSTOM_DISC_FORMAT) => true,
-        Some(n) if n > i64::from(CUSTOM_DISC_FORMAT) => {
+    let format = match table.get("format").and_then(toml::Value::as_integer) {
+        Some(n) if n > i64::from(CUSTOM_ARCADE_FORMAT) => {
             return Err(DefinitionError::NewerFormat(
                 u32::try_from(n).unwrap_or(u32::MAX),
             ));
         }
-        _ => return Err(syntax("format missing or invalid")),
+        Some(n) => u32::try_from(n).unwrap_or(0),
+        None => 0,
     };
+    if !matches!(
+        format,
+        CUSTOM_FORMAT | CUSTOM_DISC_FORMAT | CUSTOM_ARCADE_FORMAT
+    ) {
+        return Err(syntax("format missing or invalid"));
+    }
     if let Some(render) = table.get("render").and_then(toml::Value::as_str)
         && render != "software"
     {
@@ -402,13 +409,22 @@ fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> 
     let raw: RawDefinition = table.try_into().map_err(|e| syntax(e.message()))?;
     // The draft keeps no format, its extensions tell it: a file where the two disagree is refused here.
     let extensions = &raw.system.extensions;
-    let foreign = if disc {
-        extensions.iter().find(|e| !is_custom_disc_extension(e))
-    } else {
-        extensions.first().filter(|_| all_disc(extensions))
+    let foreign = match format {
+        CUSTOM_ARCADE_FORMAT => extensions
+            .iter()
+            .find(|e| !ARCHIVE_EXTENSIONS.contains(&e.as_str())),
+        CUSTOM_DISC_FORMAT => extensions.iter().find(|e| !is_custom_disc_extension(e)),
+        _ => extensions
+            .first()
+            .filter(|_| all_disc(extensions) || all_archives(extensions)),
     };
     if let Some(ext) = foreign {
         return Err(DefinitionError::ForbiddenExtension(clip(ext)));
+    }
+    if format == CUSTOM_ARCADE_FORMAT && !all_archives(extensions) {
+        return Err(DefinitionError::InvalidExtension(
+            "zip and 7z expected".to_owned(),
+        ));
     }
     let mut dats = Vec::with_capacity(raw.system.dat.len());
     for name in &raw.system.dat {
@@ -710,6 +726,10 @@ pub(crate) const MAX_RETIRED_READ: usize = 1024;
 pub const CUSTOM_FORMAT: u32 = 1;
 /// Machine with CDs (8.4): an older version refuses it as a newer format.
 pub const CUSTOM_DISC_FORMAT: u32 = 2;
+/// The arcade machine (8.5): an older version refuses it as a newer format.
+pub const CUSTOM_ARCADE_FORMAT: u32 = 3;
+/// The only id of the arcade machine, refused to a new machine of another kind.
+pub const ARCADE_ID: &str = "arcade";
 pub const MAX_DEFINITION_SIZE: u64 = 64 * 1024;
 pub const MAX_DEFINITION_FILES: usize = 256;
 
@@ -764,7 +784,40 @@ fn all_disc(extensions: &[String]) -> bool {
     !extensions.is_empty() && extensions.iter().all(|e| is_custom_disc_extension(e))
 }
 
+/// Exactly the extensions of the archives, in any order.
+pub(crate) fn all_archives(extensions: &[String]) -> bool {
+    extensions.len() == ARCHIVE_EXTENSIONS.len()
+        && ARCHIVE_EXTENSIONS
+            .iter()
+            .all(|a| extensions.iter().any(|e| e == a))
+}
+
+/// Cores of the arcade machine after adding `core`: those with a list first ([`ARCADE_SOURCES`]), then the order of
+/// addition. No duplicate.
+pub fn arcade_cores(current: &[String], core: &str) -> Vec<String> {
+    let mut added: Vec<&str> = Vec::new();
+    for id in current.iter().map(String::as_str).chain([core]) {
+        if !added.contains(&id) {
+            added.push(id);
+        }
+    }
+    let listed = ARCADE_SOURCES
+        .iter()
+        .map(|s| s.core)
+        .filter(|id| added.contains(id));
+    let others = added
+        .iter()
+        .copied()
+        .filter(|id| arcade_source(id).is_none());
+    listed.chain(others).map(str::to_owned).collect()
+}
+
 impl CustomSystemDraft {
+    /// The arcade machine, written as [`CUSTOM_ARCADE_FORMAT`]: its extensions are exactly [`ARCHIVE_EXTENSIONS`].
+    pub fn is_arcade(&self) -> bool {
+        all_archives(&self.extensions)
+    }
+
     /// A machine with CDs, written as [`CUSTOM_DISC_FORMAT`]: every extension is one of [`CUSTOM_DISC_EXTENSIONS`].
     pub fn is_disc(&self) -> bool {
         all_disc(&self.extensions)
@@ -796,6 +849,14 @@ pub(crate) struct Context {
     active: HashSet<String>,
     /// `database` -> id of the custom system that owns it.
     database_owner: HashMap<String, String>,
+    /// The machine that has [`ARCADE_ID`].
+    arcade: Option<ArcadeOwner>,
+}
+
+enum ArcadeOwner {
+    Arcade,
+    /// Another kind of machine, added before 8.5: its name.
+    Other(String),
 }
 
 impl Context {
@@ -816,11 +877,19 @@ impl Context {
             active: ids.clone(),
             officials: ids,
             database_owner: HashMap::new(),
+            arcade: None,
         }
     }
 
     pub(crate) fn add_custom(&mut self, system: &SystemInfo) {
         self.active.insert(system.id.clone());
+        if system.id == ARCADE_ID {
+            self.arcade = Some(if system.is_arcade() {
+                ArcadeOwner::Arcade
+            } else {
+                ArcadeOwner::Other(system.name.clone())
+            });
+        }
         if let Some(database) = system.libretro_name() {
             self.database_owner
                 .entry(database.to_owned())
@@ -839,6 +908,18 @@ pub(crate) fn validate_id(
 ) -> Result<(), DefinitionError> {
     if !is_valid_id_syntax(&draft.id) {
         return Err(DefinitionError::InvalidId);
+    }
+    if draft.is_arcade() {
+        if draft.id != ARCADE_ID {
+            return Err(DefinitionError::InvalidId);
+        }
+        // Even for an edit: it would replace the definition of the other machine.
+        if let Some(ArcadeOwner::Other(name)) = &ctx.arcade {
+            return Err(DefinitionError::ArcadeIdTaken(clip(name)));
+        }
+    } else if draft.id == ARCADE_ID && (creating || matches!(ctx.arcade, Some(ArcadeOwner::Arcade)))
+    {
+        return Err(DefinitionError::ReservedId);
     }
     if is_forbidden_id(&draft.id) {
         return Err(DefinitionError::ReservedId);
@@ -878,6 +959,18 @@ pub(crate) fn validate_fields(
     if draft.extensions.is_empty() {
         return Err(DefinitionError::NoExtension);
     }
+    let arcade = draft.is_arcade();
+    if arcade {
+        let unused = [
+            ("database", draft.database.is_some()),
+            ("dat", !draft.dats.is_empty()),
+            ("screenscraper", draft.screenscraper.is_some()),
+            ("igdb", draft.igdb.is_some()),
+        ];
+        if let Some((field, _)) = unused.into_iter().find(|(_, set)| *set) {
+            return Err(DefinitionError::NotForArcade(field));
+        }
+    }
     let disc = draft.is_disc();
     let max_extensions = if disc {
         CUSTOM_DISC_EXTENSIONS.len()
@@ -897,7 +990,7 @@ pub(crate) fn validate_fields(
             || PLAYLIST_EXTENSIONS.contains(&ext.as_str())
             // `bin` is the extension of cartridges too (Atari 2600): `cartridge_extensions` decides per core.
             || (ext != "bin" && DISC_EXTENSIONS_8_0.contains(&ext.as_str()));
-        if listed && !disc {
+        if listed && !disc && !arcade {
             return Err(DefinitionError::ForbiddenExtension(ext.clone()));
         }
     }
@@ -912,7 +1005,8 @@ pub(crate) fn validate_fields(
     if draft.cores.is_empty() {
         return Err(DefinitionError::NoCore);
     }
-    if draft.cores.len() > MAX_CORES {
+    let max_cores = if arcade { MAX_ARCADE_CORES } else { MAX_CORES };
+    if draft.cores.len() > max_cores {
         return Err(DefinitionError::TooManyCores);
     }
     if let Some(core) = draft.cores.iter().find(|c| !is_valid_core_id(c)) {
@@ -954,7 +1048,7 @@ pub fn validate_custom(
     validate_fields(draft, &ctx)
 }
 
-/// The text of a definition (format 1 or 2) that is not a file of `systems/`, such as an import: bounded, read and
+/// The text of a definition (format 1, 2 or 3) that is not a file of `systems/`, such as an import: bounded, read and
 /// validated like one ([`Catalog::load`]), without the user's catalog. **Not checked**: that the identifier is free (an
 /// official system or a machine already added may have it), that no other machine has the same `database`, that the
 /// identifier is the name of a file, that the cores are installed. Before using the draft, the caller must go through
@@ -984,7 +1078,9 @@ fn validate_alone(draft: &CustomSystemDraft) -> Result<(), DefinitionError> {
 /// The file of a definition already validated: the only writer of the format. Refuses what no reader would take back.
 fn definition_text(draft: &CustomSystemDraft) -> Result<String, DefinitionError> {
     let raw = RawDefinition {
-        format: if draft.is_disc() {
+        format: if draft.is_arcade() {
+            CUSTOM_ARCADE_FORMAT
+        } else if draft.is_disc() {
             CUSTOM_DISC_FORMAT
         } else {
             CUSTOM_FORMAT
@@ -1402,7 +1498,7 @@ pub fn proposed_id(database: Option<&str>, name: &str, taken: &dyn Fn(&str) -> b
     };
     let mut candidate = base.clone();
     let mut n = 1u32;
-    while taken(&candidate) || is_reserved_id(&candidate, database) {
+    while taken(&candidate) || candidate == ARCADE_ID || is_reserved_id(&candidate, database) {
         n += 1;
         let suffix = n.to_string();
         let keep = MAX_ID - suffix.len();
@@ -1557,6 +1653,11 @@ pub enum DefinitionError {
     UnsafeFirmwarePath(String),
     #[error("too many firmware files")]
     TooManyFirmware,
+    /// Another kind of machine, added before 8.5, has the id of the arcade machine: its name.
+    #[error("the arcade identifier is already taken by the machine {0}")]
+    ArcadeIdTaken(String),
+    #[error("not allowed for the arcade machine: {0}")]
+    NotForArcade(&'static str),
     #[error("too many definitions: file ignored")]
     TooManyDefinitions,
 }

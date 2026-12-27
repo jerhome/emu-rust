@@ -164,6 +164,7 @@ fn query(title: &str) -> CoverQuery {
         database: "Nintendo - Game Boy".into(),
         screenscraper_system: Some(9),
         igdb_platform: Some(33),
+        title_screen: false,
     }
 }
 
