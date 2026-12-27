@@ -1032,9 +1032,11 @@ impl LibraryUi {
 
     /// An arcade game with the core asked for; `None`: the automatic choice.
     fn launch_game_on(&mut self, game: Game, core: Option<CoreId>) {
-        let mut args = Self::launch_args(game, None);
-        args.core = core;
-        self.launch(args);
+        let args = Self::launch_args(game, None);
+        match core {
+            Some(core) => self.launch_with_core(args, core),
+            None => self.launch(args),
+        }
     }
 
     /// `extracted`: the CD of its archive, when an earlier try of this launch extracted it.
@@ -1211,7 +1213,7 @@ impl LibraryUi {
                 let info = manager.info(&core);
                 // Without an `.info` yet, the launch that follows the installation decides.
                 (info.is_some() || !to_install)
-                    .then(|| crate::content::plan_arcade_launch(archive, info.as_ref()))
+                    .then(|| crate::content::plan_arcade_launch(archive, &core, info.as_ref()))
             }
             _ => None,
         };
@@ -1605,7 +1607,12 @@ impl LibraryUi {
         if matches!(self.dialog, Some(Dialog::Infos(_))) {
             return;
         }
-        for (core, ok) in self.cores.take_completed() {
+        let completed = self.cores.take_completed();
+        if completed.iter().any(|(_, ok)| *ok) {
+            // The cores of the arcade games depend on it, whatever asked for the installation.
+            self.forget_firmware_banner();
+        }
+        for (core, ok) in completed {
             let Some((wanted, game_id)) = self.awaiting_core.clone() else {
                 continue;
             };

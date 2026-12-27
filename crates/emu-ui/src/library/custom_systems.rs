@@ -2168,9 +2168,13 @@ impl LibraryUi {
             catalog, problems, ..
         } = Catalog::load(&self.dirs.custom_systems);
         if let Some(problem) = problems.iter().find(|p| p.id == draft.id) {
-            let (file, cause) = (file_name(&problem.file), problem.error.to_string());
+            let file = file_name(&problem.file);
             return Err(Message::new(|l| {
-                transfer_text::broken_definition(l, &file, &cause)
+                transfer_text::broken_definition(
+                    l,
+                    &file,
+                    &text::definition_error(l, &problem.error),
+                )
             }));
         }
         if let Some(other) = catalog
@@ -2220,8 +2224,9 @@ impl LibraryUi {
             new
         });
         if let Err(e) = validate_custom(&draft, &catalog, false) {
-            let e = e.to_string();
-            return Err(Message::new(|l| transfer_text::not_all_kept(l, &e)));
+            return Err(Message::new(|l| {
+                transfer_text::not_all_kept(l, &text::definition_error(l, &e))
+            }));
         }
         Ok((catalog, draft))
     }

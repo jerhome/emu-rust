@@ -926,6 +926,10 @@ fn an_arcade_archive_is_read_in_place_on_the_command_line() {
         assert_eq!(o.spec, Some(ContentSpec::File(file.clone())));
     }
 
+    let other = TestDir::new();
+    let mut o = options(&other, "fbneo", seven.clone());
+    assert!(started(&mut o).unwrap(), "without an .info");
+
     let mut o = options(&dir, "mame2003_plus", zip.clone());
     write_info(&o, "mame2003_plus", "zip");
     assert!(started(&mut o).unwrap());

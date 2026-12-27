@@ -225,6 +225,22 @@ fn a_7z_goes_as_it_is_to_a_core_that_reads_them() {
     assert!(!r.h.ui.must_prepare_again(&request), "started again as is");
 }
 
+/// A core copied by hand comes without its `.info`.
+#[test]
+fn without_an_info_the_core_with_a_list_is_known_to_read_a_7z_or_not() {
+    if !in_child("without_an_info_the_core_with_a_list_is_known_to_read_a_7z_or_not") {
+        return;
+    }
+    for (core, reads) in [("fbneo", true), ("mame2003_plus", false)] {
+        let mut r = room(&[core]);
+        r.put_core(core);
+        let game = r.put_7z("outrun.7z");
+        r.scan();
+        let spec = r.play(&game).map(|request| request.spec);
+        assert_eq!(spec, reads.then(|| Some(ContentSpec::File(game))), "{core}");
+    }
+}
+
 #[test]
 fn a_7z_is_refused_before_anything_when_the_core_does_not_read_them() {
     if !in_child("a_7z_is_refused_before_anything_when_the_core_does_not_read_them") {

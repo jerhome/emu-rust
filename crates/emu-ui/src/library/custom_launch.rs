@@ -16,6 +16,7 @@ use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{Catalog, CustomSystemDraft, SystemInfo, TidyOptions, open_switch, write_custom};
 use emu_runtime::{ContentSpec, DryRunRequest, LibretroError, MultiDisc, RuntimeError};
 
+use super::arcade::CoreOffer;
 use super::custom_systems::switch_refusal;
 use super::{
     Dialog, Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, arcade_text,
@@ -93,13 +94,12 @@ pub(super) enum CustomDialog {
         files: Vec<String>,
     },
     /// Another core suits an arcade game better, or the one asked for is not installed: installed or added to the machine
-    /// (`joins`), or the launch with the `other` one.
+    /// (`offer`), or the launch with the `other` one, of this name.
     ArcadeCore {
         args: Box<LaunchArgs>,
         core: CoreId,
-        installed: bool,
-        joins: bool,
-        other: Option<CoreId>,
+        offer: CoreOffer,
+        other: Option<(CoreId, String)>,
         text: Message,
     },
     /// Files of an arcade game are missing: the launch anyway.
@@ -752,21 +752,25 @@ impl LibraryUi {
             ui.add(egui::Label::new(&body).selectable(true));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                let other_core = match dialog {
+                    CustomDialog::ArcadeCore { other, .. } => other
+                        .as_ref()
+                        .map(|(_, name)| arcade_text::launch_with_core(l, name)),
+                    _ => None,
+                };
                 let (primary, secondary, cancel_label) = match dialog {
                     CustomDialog::NoBios { .. } => (
                         Some(text::LAUNCH_ANYWAY.get(l)),
                         Some(disc_text::STOP_WARNING.get(l)),
                         text::LAUNCH_CANCEL.get(l),
                     ),
-                    CustomDialog::ArcadeCore {
-                        installed, other, ..
-                    } => (
-                        Some(if *installed {
+                    CustomDialog::ArcadeCore { offer, .. } => (
+                        Some(if offer.installed {
                             arcade_text::ADD_AND_LAUNCH.get(l)
                         } else {
                             arcade_text::INSTALL_AND_LAUNCH.get(l)
                         }),
-                        other.as_ref().map(|_| arcade_text::OTHER_CORE.get(l)),
+                        other_core.as_deref(),
                         text::LAUNCH_CANCEL.get(l),
                     ),
                     CustomDialog::ArcadeFiles { .. } => (
@@ -846,25 +850,18 @@ impl LibraryUi {
             }
             (
                 CustomDialog::ArcadeCore {
-                    args,
-                    core,
-                    installed,
-                    joins,
-                    ..
+                    args, core, offer, ..
                 },
                 Pick::Primary,
-            ) => self.accept_arcade_core(*args, core, installed, joins, ctx),
+            ) => self.accept_arcade_core(*args, core, offer, ctx),
             (
                 CustomDialog::ArcadeCore {
-                    mut args,
-                    other: Some(other),
+                    args,
+                    other: Some((other, _)),
                     ..
                 },
                 Pick::Secondary,
-            ) => {
-                args.core = Some(other);
-                self.launch(*args);
-            }
+            ) => self.launch_with_core(*args, other),
             // Nothing was started.
             (CustomDialog::ArcadeCore { .. }, _) => {}
             (CustomDialog::NoBios { mut request, files }, Pick::Secondary) => {

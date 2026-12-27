@@ -21,6 +21,16 @@ pub(crate) struct ArcadePick {
     pub why: PickReason,
 }
 
+/// Why the core offered for a game does not start it at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CoreOffer {
+    /// Its list says that the game is whole.
+    pub complete: bool,
+    pub installed: bool,
+    /// It is not in the arcade machine: accepted, it joins it.
+    pub joins: bool,
+}
+
 /// `machine`: cores of the definition, only them. A list core out of the machine is known by `game.checks` alone.
 /// `preferred`: « Core utilisé » of the cores screen. `None`: `machine` is empty.
 pub(crate) fn pick_core(
@@ -68,7 +78,7 @@ fn default_core<'a>(
         .or(machine.first())
 }
 
-/// An installed core of the machine that is not `core`: « Lancer avec l'autre core ».
+/// An installed core of the machine that is not `core`: the second choice of an offer.
 pub(crate) fn other_core(
     machine: &[CoreId],
     installed: &[CoreId],

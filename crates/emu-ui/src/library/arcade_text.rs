@@ -2,6 +2,7 @@
 
 use emu_library::{ArcadeCheck, ArcadeStatus};
 
+use super::arcade::CoreOffer;
 use super::arcade_samples::SamplesError;
 use crate::lang::{Lang, Tr, tr};
 use crate::ui::text::sanitize_core_text;
@@ -51,9 +52,10 @@ pub(super) fn incomplete(l: Lang, game: &str, core: &str, check: &ArcadeCheck) -
         ),
         ArcadeStatus::BiosMissing => tr!(
             l,
-            "« {game} » a besoin d'un BIOS que {core} ne trouve pas : {files}. Copiez-le dans le dossier du jeu, puis \
-             lancez un scan.",
-            "\"{game}\" needs a BIOS that {core} cannot find: {files}. Copy it into the folder of the game, then scan."
+            "« {game} » a besoin d'un BIOS, absent ou incomplet pour {core} : {files}. Copiez-le dans le dossier du \
+             jeu, puis lancez un scan.",
+            "\"{game}\" needs a BIOS, which is missing or incomplete for {core}: {files}. Copy it into the folder of \
+             the game, then scan."
         ),
         ArcadeStatus::ParentMissing => tr!(
             l,
@@ -67,12 +69,13 @@ pub(super) fn incomplete(l: Lang, game: &str, core: &str, check: &ArcadeCheck) -
             "{core} attend un nom en minuscules : {files}. Renommez le fichier.",
             "{core} expects a name in lower case: {files}. Rename the file."
         ),
+        // FinalBurn Neo does without files that its list does not call optional.
         _ => tr!(
             l,
-            "Ces fichiers de « {game} » ne sont pas ceux que {core} attend, ou sont absents : {files}. Il faut une \
-             autre version du jeu.",
-            "These files of \"{game}\" are missing, or are not the ones {core} expects: {files}. Another version of \
-             the game is needed."
+            "Des fichiers de « {game} » sont absents ou diffèrent de ceux que {core} attend : {files}. Le jeu peut \
+             quand même marcher.",
+            "Some files of \"{game}\" are missing or differ from those {core} expects: {files}. The game may still \
+             work."
         ),
     }
 }
@@ -85,11 +88,16 @@ pub(super) const SEPARATE_SAVES: Tr = Tr::new(
     "Chaque core a ses propres sauvegardes : celles faites avec un core ne sont pas reprises par un autre.",
     "Each core has its own saves: those made with one core are not used by another.",
 );
-pub(super) const OTHER_CORE: Tr = Tr::new("Lancer avec l'autre core", "Launch with the other core");
 pub(super) const OFFER_TITLE: Tr =
     Tr::new("Un autre core pour ce jeu", "Another core for this game");
 pub(super) const ADD_AND_LAUNCH: Tr = Tr::new("Ajouter et lancer", "Add and launch");
 pub(super) const INSTALL_AND_LAUNCH: Tr = Tr::new("Installer et lancer", "Install and launch");
+
+/// The button of the core that can start the game now.
+pub(super) fn launch_with_core(l: Lang, core: &str) -> String {
+    let core = sanitize_core_text(core);
+    tr!(l, "Lancer avec {core}", "Launch with {core}")
+}
 
 pub(super) fn automatic(l: Lang, core: &str) -> String {
     let core = sanitize_core_text(core);
@@ -123,18 +131,10 @@ pub(super) fn core_line(
     }
 }
 
-/// A core that cannot start `game` at once. `complete`: its list says that the game is whole. `joins`: it is not in the
-/// arcade machine.
-pub(super) fn offer(
-    l: Lang,
-    game: &str,
-    core: &str,
-    complete: bool,
-    installed: bool,
-    joins: bool,
-) -> String {
+/// A core that cannot start `game` at once.
+pub(super) fn offer(l: Lang, game: &str, core: &str, offer: CoreOffer) -> String {
     let (game, core) = (sanitize_core_text(game), sanitize_core_text(core));
-    let mut text = if complete {
+    let mut text = if offer.complete {
         tr!(
             l,
             "{core} trouve tous les fichiers de « {game} ». ",
@@ -143,7 +143,7 @@ pub(super) fn offer(
     } else {
         String::new()
     };
-    text.push_str(&match (installed, joins) {
+    text.push_str(&match (offer.installed, offer.joins) {
         (false, false) => tr!(l, "{core} n'est pas installé.", "{core} is not installed."),
         (false, true) => tr!(
             l,

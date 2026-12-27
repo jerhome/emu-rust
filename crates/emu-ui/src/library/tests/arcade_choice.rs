@@ -315,15 +315,24 @@ fn an_incomplete_game_says_what_is_missing_before_it_starts() {
     let [whole, slug, tanksj, zebra, drive] = five_games(&r);
     r.check();
     assert!(r.play(&whole).is_some());
-    for (game, says) in [
-        (&slug, "board.zip"),
-        (&tanksj, "tanks.zip"),
-        (&zebra, "z1, z2"),
-        (&drive, "CHD"),
+    for (game, says_fr, says_en) in [
+        (
+            &slug,
+            "a besoin d'un BIOS, absent ou incomplet pour fbneo : board.zip. Copiez-le",
+            "needs a BIOS, which is missing or incomplete for fbneo: board.zip. Copy it",
+        ),
+        (&tanksj, "tanks.zip", "tanks.zip"),
+        (
+            &zebra,
+            "sont absents ou diffèrent de ceux que fbneo attend : z1, z2. Le jeu peut quand même marcher.",
+            "are missing or differ from those fbneo expects: z1, z2. The game may still work.",
+        ),
+        (&drive, "CHD", "CHD"),
     ] {
         assert!(r.play(game).is_none());
         let (fr, en) = dialog(&mut r);
-        assert!(fr.contains(says) && en.contains(says), "{says}: {fr} {en}");
+        assert!(fr.contains(says_fr), "{fr}");
+        assert!(en.contains(says_en), "{en}");
         assert!(fr.contains("Lancer quand même") && en.contains("Launch anyway"));
         assert_eq!(focused(&mut r.h), "Annuler");
         assert!(answer(&mut r, Pick::Cancel).is_none());
@@ -392,7 +401,10 @@ fn launch_with_shows_the_cores_and_keeps_one_if_asked() {
     // Once.
     launch_with(&mut r, &tanks);
     let mame = format!("{MAME} : {complete}");
-    assert_eq!(press(&mut r, &mame).expect("launched").core.as_str(), MAME);
+    let request = press(&mut r, &mame).expect("launched");
+    let shown = (request.core.as_str(), &*request.title);
+    assert_eq!(shown, (MAME, "Battle Tanks"));
+    assert_eq!(r.titles(), ["A Zebra", "Tanks"]);
     assert_eq!(r.play(&tanks).expect("launched").core.as_str(), FBNEO);
     // Every time.
     launch_with(&mut r, &tanks);
@@ -415,6 +427,11 @@ fn launch_with_shows_the_cores_and_keeps_one_if_asked() {
         Some(Dialog::Custom(CustomDialog::ArcadeFiles { .. }))
     );
     assert!(incomplete);
+    let (fr, en) = dialog(&mut r);
+    assert!(
+        fr.contains("« Zebra »") && en.contains("\"Zebra\""),
+        "{fr} {en}"
+    );
     launch_with(&mut r, &zebra);
     assert!(press(&mut r, "acme_arcade : à installer").is_none());
     assert!(r.h.read().contains("acme_arcade n'est pas installé"));
@@ -457,7 +474,10 @@ fn offered(r: &Room) -> (String, Option<String>) {
     let Some(Dialog::Custom(CustomDialog::ArcadeCore { core, other, .. })) = &r.h.ui.dialog else {
         panic!("a core is offered");
     };
-    (core.to_string(), other.as_ref().map(CoreId::to_string))
+    (
+        core.to_string(),
+        other.as_ref().map(|(core, _)| core.to_string()),
+    )
 }
 
 #[test]
@@ -474,10 +494,11 @@ fn the_core_that_has_everything_is_offered_for_installation() {
     assert!(r.play(&zebra).is_none());
     assert_eq!(offered(&r), both);
     let (fr, en) = dialog(&mut r);
-    assert!(fr.contains("Lancer avec l'autre core") && en.contains("Launch with the other core"));
+    assert!(fr.contains("Lancer avec fbneo"), "{fr}");
+    assert!(en.contains("Launch with fbneo"), "{en}");
     assert!(answer(&mut r, Pick::Secondary).is_none());
     let request = answer(&mut r, Pick::Primary).expect("the files are not those of this core");
-    assert_eq!(request.core.as_str(), FBNEO);
+    assert_eq!((request.core.as_str(), &*request.title), (FBNEO, "Zebra"));
 
     assert!(r.play(&zebra).is_none());
     assert!(answer(&mut r, Pick::Primary).is_none());
@@ -488,6 +509,25 @@ fn the_core_that_has_everything_is_offered_for_installation() {
     r.h.ui.cores.push_completed(mame, true);
     let request = one_launch(r.h.frame(Vec::new())).expect("launched");
     assert_eq!(request.core.as_str(), MAME);
+}
+
+#[test]
+fn a_core_installed_for_no_game_counts_at_once() {
+    if !in_child("a_core_installed_for_no_game_counts_at_once") {
+        return;
+    }
+    let mut r = room(&[FBNEO, MAME]);
+    r.install(FBNEO, READS_ZIP);
+    let (tanks, _) = two_games(&r);
+    r.check();
+    r.h.ui.prefer_core("arcade", CoreId::new(MAME).unwrap());
+    assert_eq!(r.titles(), ["A Zebra", "Tanks"]);
+    r.put_core(MAME);
+    let mame = CoreId::new(MAME).unwrap();
+    r.h.ui.cores.push_completed(mame, true);
+    assert!(one_launch(r.h.frame(Vec::new())).is_none());
+    assert_eq!(r.core_of(&tanks), (MAME.to_owned(), true));
+    assert_eq!(r.titles(), ["A Zebra", "Battle Tanks"]);
 }
 
 fn defined_cores(r: &Room) -> Vec<String> {

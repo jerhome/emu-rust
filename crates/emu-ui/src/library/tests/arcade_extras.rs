@@ -11,7 +11,7 @@ use super::home_screen::{click_text, focused};
 use super::*;
 use crate::keyboard::KeyMap;
 use crate::library::arcade_samples::{
-    MAX_SAMPLES, SamplesError, add_samples, add_within, samples_path,
+    MAX_SAMPLES, SamplesError, add_hooked, add_samples, add_within, samples_path,
 };
 use crate::library::tidy::Stage;
 
@@ -131,6 +131,65 @@ fn a_copy_that_fails_leaves_no_temporary_file() {
     assert!(matches!(result, Err(SamplesError::Io(_))), "{result:?}");
     assert_eq!(names(s.dest.parent().unwrap()), ["gunfight.zip"]);
     assert_eq!(names(&s.dest), ["kept"]);
+}
+
+#[test]
+fn the_copy_left_by_a_killed_program_goes_and_no_other_file_does() {
+    let s = sounds("gunfight.zip", &zip(&[("shot.wav", b"bang")]));
+    let folder = s.dest.parent().unwrap();
+    std::fs::create_dir_all(folder).unwrap();
+    // The name of the copy under way, the same at every start of the program.
+    let ours = ".gunfight.zip.emu-rust-partial.zip";
+    let theirs = [".gunfight.zip.12.tmp", "notes.tmp", "other.zip"];
+    for file in theirs.iter().chain([&ours]) {
+        std::fs::write(folder.join(file), b"left").unwrap();
+    }
+    assert_eq!(add_samples(&s.mine, &s.dest, false), Ok(()));
+    let mut kept = [&theirs[..], &["gunfight.zip"]].concat();
+    kept.sort_unstable();
+    assert_eq!(names(folder), kept);
+}
+
+#[test]
+fn an_archive_shortened_during_the_copy_replaces_nothing() {
+    let s = sounds("gunfight.zip", &zip(&[("shot.wav", b"bang")]));
+    std::fs::create_dir_all(s.dest.parent().unwrap()).unwrap();
+    std::fs::write(&s.dest, b"good").unwrap();
+    let shorten = || std::fs::write(&s.mine, b"PK").unwrap();
+    let result = add_hooked(&s.mine, &s.dest, true, MAX_SAMPLES, &shorten);
+    assert!(matches!(result, Err(SamplesError::Io(_))), "{result:?}");
+    assert_eq!(std::fs::read(&s.dest).unwrap(), b"good");
+    assert_eq!(names(s.dest.parent().unwrap()), ["gunfight.zip"]);
+}
+
+#[test]
+fn a_copy_that_is_no_longer_an_archive_replaces_nothing() {
+    let archive = zip(&[("shot.wav", b"bang")]);
+    let s = sounds("gunfight.zip", &archive);
+    std::fs::create_dir_all(s.dest.parent().unwrap()).unwrap();
+    std::fs::write(&s.dest, b"good").unwrap();
+    // As long as before.
+    let spoil = || std::fs::write(&s.mine, vec![0; archive.len()]).unwrap();
+    let result = add_hooked(&s.mine, &s.dest, true, MAX_SAMPLES, &spoil);
+    assert_eq!(result, Err(SamplesError::NotAnArchive));
+    assert_eq!(std::fs::read(&s.dest).unwrap(), b"good");
+    assert_eq!(names(s.dest.parent().unwrap()), ["gunfight.zip"]);
+}
+
+#[test]
+fn an_archive_of_more_entries_than_the_reader_takes_is_refused() {
+    let entries = |count: usize| {
+        let names: Vec<String> = (0..count).map(|i| format!("{i}.wav")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        sounds("gunfight.zip", &zip(&files))
+    };
+    let most = emu_library::archive::MAX_7Z_ENTRIES;
+    let s = entries(most);
+    assert_eq!(add_samples(&s.mine, &s.dest, false), Ok(()));
+    let s = entries(most + 1);
+    let result = add_samples(&s.mine, &s.dest, false);
+    assert_eq!(result, Err(SamplesError::NotAnArchive));
+    assert!(!s.dest.exists());
 }
 
 const FBNEO: &str = "fbneo";
@@ -259,7 +318,7 @@ fn infos_says_what_each_core_finds_and_what_the_list_warns_of() {
     // What is missing is that of the core used.
     let lines = arcade_lines(&mut r, &slug, Lang::Fr);
     assert_eq!(lines[1], "- fbneo : BIOS absent");
-    assert!(lines[3].contains("« Slug » a besoin d'un BIOS que fbneo ne trouve pas : board.zip."));
+    assert!(lines[3].contains("absent ou incomplet pour fbneo : board.zip."));
     assert_eq!(lines.len(), 4, "{lines:?}");
     assert_eq!(
         arcade_lines(&mut r, &other, Lang::Fr)[1..],
@@ -343,7 +402,10 @@ fn choose_sounds(r: &mut Room, file: &str) {
     r.h.focus("Ajouter les sons…", &[Key::ArrowLeft]);
     r.h.key(Key::Enter);
     until(r, file);
-    r.h.focus(file, &[Key::ArrowDown]);
+    // Down then back up: the folder is listed by another thread, so the first file may get the focus before or after
+    // the first press.
+    use Key::{ArrowDown as Down, ArrowUp as Up};
+    r.h.focus(file, &[Down, Down, Up, Up, Up]);
     r.h.key(Key::Enter);
 }
 
@@ -646,6 +708,53 @@ fn a_refused_arcade_file_says_why_in_both_languages() {
 }
 
 #[test]
+fn the_causes_of_a_refused_import_are_in_both_languages() {
+    if !in_child("the_causes_of_a_refused_import_are_in_both_languages") {
+        return;
+    }
+    let files = tempfile::tempdir().unwrap();
+    let (mut mine, _, _) = exported(&[FBNEO], files.path());
+    for (lang, button, broken, too_many) in [
+        (
+            Lang::Fr,
+            "Importer…",
+            "la machine Arcade n'accepte pas le champ « database »",
+            "du fichier (trop de cores)",
+        ),
+        (
+            Lang::En,
+            "Import…",
+            "the Arcade machine does not take the field \"database\"",
+            "of the file (too many cores)",
+        ),
+    ] {
+        let (tmp, other) = computer();
+        let mut config = Config::default();
+        config.ui.language = Some(lang);
+        let mut h = settings(tmp, &other, config, files.path());
+        mine.cores = (0..32).map(|i| format!("core_{i}")).collect();
+        write_machine(&other, &mine);
+        click(&mut h, button);
+        click(&mut h, FILE);
+        wait(&mut h, too_many);
+
+        let definition = other.custom_systems.join("arcade.toml");
+        let text = std::fs::read_to_string(&definition).unwrap();
+        let edited = text.replacen(
+            "id = \"arcade\"\n",
+            "id = \"arcade\"\ndatabase = \"Zz\"\n",
+            1,
+        );
+        assert_ne!(edited, text);
+        std::fs::write(&definition, edited).unwrap();
+        h.key(Key::Escape);
+        click(&mut h, button);
+        click(&mut h, FILE);
+        wait(&mut h, broken);
+    }
+}
+
+#[test]
 fn infos_says_that_the_name_of_an_archive_has_to_be_corrected() {
     if !in_child("infos_says_that_the_name_of_an_archive_has_to_be_corrected") {
         return;
@@ -661,5 +770,39 @@ fn infos_says_that_the_name_of_an_archive_has_to_be_corrected() {
     check(&mut r);
     let lines = arcade_lines(&mut r, &game, Lang::Fr);
     assert_eq!(lines[1], "- fbneo : nom à corriger", "{lines:?}");
-    assert!(lines[2].contains("outrun.zip"), "{lines:?}");
+    assert_eq!(
+        lines[2],
+        "fbneo attend un nom en minuscules : outrun.zip. Renommez le fichier."
+    );
+}
+
+#[test]
+fn launch_with_of_infos_is_about_the_game_of_the_window() {
+    if !in_child("launch_with_of_infos_is_about_the_game_of_the_window") {
+        return;
+    }
+    let mut r = room(&[FBNEO]);
+    r.install(FBNEO, READS_ZIP);
+    let [gunfight, ..] = three_games(&mut r);
+    let press = |r: &mut Room| {
+        r.h.focus("Lancer avec…", &[Key::ArrowLeft]);
+        let launched = one_launch(r.h.key(Key::Enter));
+        r.h.frame(Vec::new());
+        assert!(launched.is_none());
+    };
+    infos_by_keys(&mut r, &gunfight);
+    // The selection moved under the window.
+    r.h.ui.selected = (r.h.ui.selected + 1) % r.h.ui.visible.len();
+    press(&mut r);
+    assert!(matches!(r.h.ui.dialog, Some(Dialog::ArcadeCores(_))));
+    assert!(r.h.read().contains("Gun Fight\n"));
+    assert_eq!(r.h.ui.selected_game().map(|g| &g.path), Some(&gunfight));
+    r.h.key(Key::Escape);
+
+    // A scan took the game away.
+    infos_by_keys(&mut r, &gunfight);
+    r.h.ui.games.retain(|g| g.path != gunfight);
+    r.h.ui.refilter(None);
+    press(&mut r);
+    assert!(r.h.ui.dialog.is_none(), "no other game is offered");
 }

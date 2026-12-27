@@ -2149,7 +2149,7 @@ pub const LIST_NOT_A_LIST: Tr = Tr::new(
 );
 pub const EDIT_UPDATE_LISTS: Tr = Tr::new("Mettre à jour les listes", "Update the lists");
 
-/// Why a definition is refused; in English whatever the language, except for the arcade machine.
+/// Why a definition is refused; always in English, except for the arcade machine and the number of cores.
 pub fn definition_error(l: Lang, error: &DefinitionError) -> String {
     match error {
         DefinitionError::ArcadeIdTaken(name) => tr!(
@@ -2164,6 +2164,7 @@ pub fn definition_error(l: Lang, error: &DefinitionError) -> String {
             "la machine Arcade n'accepte pas le champ « {field} »",
             "the Arcade machine does not take the field \"{field}\""
         ),
+        DefinitionError::TooManyCores => tr!(l, "trop de cores", "too many cores"),
         other => other.to_string(),
     }
 }

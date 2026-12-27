@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use egui::{Key, Label, ScrollArea, Ui, vec2};
 use emu_assets::jobs::{Job, JobEvent};
-use emu_library::{ArcadeStatus, DiscRegion, Game, Identification};
+use emu_library::{ArcadeStatus, DiscRegion, Game, GameId, Identification};
 
 use super::arcade_samples::{SamplesError, add_samples, samples_path};
 use super::arcade_ui::ArcadeReport;
@@ -67,6 +67,8 @@ const REGIONS: [&str; 38] = [
 ];
 
 pub(super) struct Infos {
+    /// The game of the window.
+    game: GameId,
     title: String,
     system: String,
     core: Option<InfosCore>,
@@ -315,6 +317,7 @@ impl LibraryUi {
             }
         });
         Infos {
+            game: game.id,
             title: sanitize_core_line(&game.title),
             system: sanitize_core_line(system.map_or(&game.system, |s| &s.name)),
             core,
@@ -358,7 +361,7 @@ impl LibraryUi {
                 for line in list {
                     ui.add(Label::new(line).wrap().selectable(true));
                 }
-                // The buttons are on one row: up and down are for the list.
+                // Up and down are for the list: left and right go from button to button.
                 for (key, step) in [(Key::ArrowUp, SCROLL_STEP), (Key::ArrowDown, -SCROLL_STEP)] {
                     if take_arrow(ui, key) {
                         ui.scroll_with_delta(vec2(0.0, step));
@@ -395,8 +398,7 @@ impl LibraryUi {
             });
         });
         if launch_with {
-            // Its game is the selected one, the one of this window.
-            self.open_arcade_cores();
+            self.launch_with_from_infos(infos.game);
         } else if close || open.is_some() {
             self.focus = Some(Focus::Grid);
             // A game may wait for the end of this window.
@@ -409,6 +411,16 @@ impl LibraryUi {
         }
         if let Some(folder) = open {
             self.open_folder(folder);
+        }
+    }
+
+    /// « Lancer avec… » of the game of the window; nothing if the list does not show it any more.
+    fn launch_with_from_infos(&mut self, game: GameId) {
+        self.focus = Some(Focus::Grid);
+        let shown = self.visible.iter().position(|&i| self.games[i].id == game);
+        if let Some(position) = shown {
+            self.selected = position;
+            self.open_arcade_cores();
         }
     }
 

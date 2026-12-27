@@ -319,12 +319,17 @@ pub(crate) fn plan_disc_launch(
 }
 
 /// Content of a game of the arcade machine (design v8.5 section 8): its archive where it is, never opened. The core looks
-/// for the BIOS and the parent of the game next to it. A `.7z` goes only to a core whose `.info` lists `7z`.
+/// for the BIOS and the parent of the game next to it. A `.7z` goes only to a core whose `.info` lists `7z`; without
+/// an `.info`, to one known to read them.
 pub(crate) fn plan_arcade_launch(
     archive: &Path,
+    core: &CoreId,
     info: Option<&CoreInfo>,
 ) -> Result<ContentSpec, LaunchRefusal> {
-    let reads_7z = || info.is_some_and(|i| i.extensions.iter().any(|e| e == "7z"));
+    let reads_7z = || match info {
+        Some(info) => info.extensions.iter().any(|e| e == "7z"),
+        None => emu_library::arcade_source(core.as_str()).is_some_and(|s| s.reads_7z),
+    };
     if has_7z_ext(archive) && !reads_7z() {
         return Err(LaunchRefusal::Arcade7z);
     }

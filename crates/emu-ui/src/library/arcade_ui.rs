@@ -10,7 +10,9 @@ use emu_library::{
     arcade_cores, write_custom,
 };
 
-use super::arcade::{ArcadePick, PickReason, check_of, other_core, pick_core, shown_title};
+use super::arcade::{
+    ArcadePick, CoreOffer, PickReason, check_of, other_core, pick_core, shown_title,
+};
 use super::custom_launch::CustomDialog;
 use super::{
     Dialog, Focus, LaunchArgs, LaunchRequest, Level, LibraryUi, arcade_text, disc_text, text,
@@ -163,36 +165,50 @@ impl LibraryUi {
         if other.is_none() && !joins {
             return None;
         }
-        let complete = automatic && pick.why == PickReason::Complete;
-        let name = self.core_name(core.as_str());
-        Some(Dialog::Custom(CustomDialog::ArcadeCore {
-            text: Message::new(|l| {
-                arcade_text::offer(l, &args.title, &name, complete, installed, joins)
-            }),
-            args: Box::new(args.clone()),
-            core: core.clone(),
+        let offer = CoreOffer {
+            complete: automatic && pick.why == PickReason::Complete,
             installed,
             joins,
-            other,
+        };
+        let name = self.core_name(core.as_str());
+        Some(Dialog::Custom(CustomDialog::ArcadeCore {
+            text: Message::new(|l| arcade_text::offer(l, &args.title, &name, offer)),
+            args: Box::new(args.clone()),
+            core: core.clone(),
+            offer,
+            other: other.map(|core| {
+                let name = self.core_name(core.as_str());
+                (core, name)
+            }),
         }))
+    }
+
+    /// The launch of `args` with `core`, whatever the automatic choice, under the title that this core gives the game.
+    pub(super) fn launch_with_core(&mut self, mut args: LaunchArgs, core: CoreId) {
+        let game = self.games.iter().find(|g| Some(g.id) == args.game_id);
+        if let Some(game) = game
+            && let Some(arcade) = self.arcade.games.get(&game.id)
+        {
+            args.title = shown_title(game, arcade, &core).to_owned();
+        }
+        args.core = Some(core);
+        self.launch(args);
     }
 
     /// The core offered by [`CustomDialog::ArcadeCore`] is accepted: it joins the machine, then the game starts, after
     /// the installation if there is one.
     pub(super) fn accept_arcade_core(
         &mut self,
-        mut args: LaunchArgs,
+        args: LaunchArgs,
         core: CoreId,
-        installed: bool,
-        joins: bool,
+        offer: CoreOffer,
         ctx: &egui::Context,
     ) {
-        if joins && !self.join_arcade_machine(&core) {
+        if offer.joins && !self.join_arcade_machine(&core) {
             return;
         }
-        if installed {
-            args.core = Some(core);
-            self.launch(args);
+        if offer.installed {
+            self.launch_with_core(args, core);
         } else if let Some(game) = args.game_id {
             self.install_for(core, game, ctx);
         }

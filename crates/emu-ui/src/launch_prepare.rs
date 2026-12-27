@@ -599,7 +599,7 @@ fn arcade_archive(
     if !listed && !info.as_ref().is_some_and(announced) {
         return None;
     }
-    let planned = plan_arcade_launch(archive, info.as_ref());
+    let planned = plan_arcade_launch(archive, &core, info.as_ref());
     Some((archive.clone(), planned))
 }
 
