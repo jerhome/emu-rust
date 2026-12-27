@@ -214,7 +214,7 @@ versions of the same file: each one holds its own BIOS files and parent games. T
 files.
 
 **The lists.** Each core has its own: for each archive name, the title of the game and the expected files. It gives the
-title shown. A game missing from the lists keeps its file name and still starts. BIOS files have no card. The cover is
+title shown. A game missing from the lists keeps its file name and may still start. BIOS files have no card. The cover is
 searched for like for the other games (to be turned on); failing that, the title screen.
 
 **The marks.** During the scan, emu-rust compares the archive with the list of the core that will play the game, and
@@ -222,31 +222,32 @@ marks the card:
 
 | Mark | What it means |
 |---|---|
-| **missing BIOS** | The BIOS of the game is not found in its folder |
+| **missing BIOS** | The BIOS of the game is not found, or it is incomplete for this core |
 | **missing parent game** | The archive of the parent game is missing |
 | **other version** | Files are missing, or differ from the ones this core expects |
 | **not supported** | The game needs a hard disk image (CHD) |
 | **wrong file name** | The file name is not in lower case, and this core will not find it: rename it yourself |
 
-Without a mark, either everything is there, or emu-rust does not know (core without a list, game not in the list): the
-**Info** window says so. When you launch a marked game, "This game may not start" names what is missing, with
-**Launch anyway** or **Cancel**. An "other version" mark can be one too many with FinalBurn Neo: the game may work
-anyway.
+Without a mark, either everything is there, or emu-rust does not know. The **Info** window says whether the game is
+missing from the list or its files could not be checked; for a core without a list, it says nothing about the files.
+When you launch a marked game, "This game may not start" names what is missing, with **Launch anyway** or **Cancel**. An
+"other version" mark can be one too many with FinalBurn Neo: the game may work anyway.
 
-**Choosing the core.** emu-rust takes by itself the one that finds every file of the game, FinalBurn Neo if both do. It
-may offer to install the other core or to add it to the machine. To choose yourself: **Launch with…**, by right-clicking
-the card, with the `C` key, or in the **Info** window (with a controller: Triangle, then **Launch with…**). Check
-**Remember for this game** before clicking a core to keep that choice; **Automatic choice** forgets it. Each core has
-its own saves: those made with one are not used by the other.
+**Choosing the core.** emu-rust takes by itself the one that finds every file of the game. If both do, it takes the
+installed one, then your preferred core for this machine, else FinalBurn Neo. It may offer to install the other core or
+to add it to the machine. To choose yourself: **Launch with…**, by right-clicking the card, with the `C` key, or in the
+**Info** window (with a controller: Triangle, then **Launch with…**). Check **Remember for this game** before clicking a
+core to keep that choice; **Automatic choice** forgets it. Each core has its own saves: those made with one are not used
+by the other.
 
 **Launch.** The core reads the archive where it is, without extraction or copy, the test before the first launch
 included. A `.7z` suits FinalBurn Neo, not MAME 2003-Plus ("This core cannot read .7z files. Make a .zip with the same
 name instead.").
 
 **Coin, start, free play.** **Select** inserts a coin, **Start** starts the game: by default Right Shift and Enter on
-the keyboard; Share and Options on the DualShock 4. The key bindings screen shows yours. With FinalBurn Neo, free play is
-turned on by itself when the game offers it; your setting in **Core options** still comes first. With MAME 2003-Plus,
-insert a coin, or set free play in its own menu.
+the keyboard; Share and Options on the DualShock 4. The key bindings screen shows yours. With FinalBurn Neo, free play
+is turned on by itself when emu-rust knows this setting of the game; your setting in **Core options** still comes first.
+With MAME 2003-Plus, insert a coin, or set free play in its own menu.
 
 **Separate sounds.** A few games read sounds from a second archive, which you provide. The **Info** window says whether
 they are there. **Add the sounds…** copies your file, without changing it, to where the core reads it. It must have the

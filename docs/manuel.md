@@ -220,38 +220,38 @@ permis, pour garder deux versions d'un même fichier : chacun contient ses BIOS 
 télécharge jamais ces fichiers.
 
 **Les listes.** Chaque core a la sienne : pour chaque nom d'archive, le titre du jeu et les fichiers attendus. Elle
-donne le titre affiché. Un jeu absent des listes garde son nom de fichier et se lance quand même. Les BIOS n'ont pas de
-vignette. La jaquette est demandée comme pour les autres jeux (à activer) ; à défaut, l'écran-titre.
+donne le titre affiché. Un jeu absent des listes garde son nom de fichier et peut démarrer quand même. Les BIOS n'ont pas
+de vignette. La jaquette est demandée comme pour les autres jeux (à activer) ; à défaut, l'écran-titre.
 
 **Les marques.** Au scan, emu-rust compare l'archive à la liste du core qui lancera le jeu, et marque la vignette :
 
 | Marque | Ce que cela veut dire |
 |---|---|
-| **BIOS absent** | Le BIOS du jeu n'est pas trouvé dans son dossier |
+| **BIOS absent** | Le BIOS du jeu n'est pas trouvé, ou il est incomplet pour ce core |
 | **jeu parent absent** | Il manque l'archive du jeu parent |
 | **autre version** | Des fichiers manquent ou diffèrent de ceux que ce core attend |
 | **non pris en charge** | Le jeu demande l'image d'un disque dur (CHD) |
 | **nom à corriger** | Le nom du fichier n'est pas en minuscules, et ce core ne le trouvera pas : renommez-le vous-même |
 
-Sans marque, soit tout est là, soit emu-rust ne sait pas (core sans liste, jeu absent de la liste) : la fenêtre
-**Infos** le dit. Au lancement d'un jeu marqué, « Ce jeu risque de ne pas démarrer » nomme ce qui manque, avec
-**Lancer quand même** ou **Annuler**. Une marque « autre version » peut être en trop avec FinalBurn Neo : le jeu peut
-marcher quand même.
+Sans marque, soit tout est là, soit emu-rust ne sait pas. La fenêtre **Infos** dit si le jeu est absent de la liste ou
+si ses fichiers n'ont pas pu être contrôlés ; pour un core sans liste, elle ne dit rien des fichiers. Au lancement d'un
+jeu marqué, « Ce jeu risque de ne pas démarrer » nomme ce qui manque, avec **Lancer quand même** ou **Annuler**. Une
+marque « autre version » peut être en trop avec FinalBurn Neo : le jeu peut marcher quand même.
 
-**Choisir le core.** emu-rust prend de lui-même celui qui trouve tous les fichiers du jeu, FinalBurn Neo si les deux
-conviennent. Il peut proposer d'installer l'autre core ou de l'ajouter à la machine. Pour choisir vous-même :
-**Lancer avec…**, au clic droit sur la vignette, avec la touche `C`, ou dans la fenêtre **Infos** (à la manette :
-Triangle, puis **Lancer avec…**). Cochez **Retenir pour ce jeu** avant de cliquer sur un core pour garder ce choix ;
-**Choix automatique** l'oublie. Chaque core a ses propres sauvegardes : celles faites avec l'un ne sont pas reprises
-par l'autre.
+**Choisir le core.** emu-rust prend de lui-même celui qui trouve tous les fichiers du jeu. Si les deux conviennent, il
+prend celui qui est installé, puis votre core préféré pour cette machine, sinon FinalBurn Neo. Il peut proposer
+d'installer l'autre core ou de l'ajouter à la machine. Pour choisir vous-même : **Lancer avec…**, au clic droit sur la
+vignette, avec la touche `C`, ou dans la fenêtre **Infos** (à la manette : Triangle, puis **Lancer avec…**). Cochez
+**Retenir pour ce jeu** avant de cliquer sur un core pour garder ce choix ; **Choix automatique** l'oublie. Chaque core
+a ses propres sauvegardes : celles faites avec l'un ne sont pas reprises par l'autre.
 
 **Lancement.** Le core lit l'archive à sa place, sans extraction ni copie, essai avant le premier lancement compris. Un
 `.7z` convient à FinalBurn Neo, pas à MAME 2003-Plus (« Ce core ne lit pas les .7z. Refaites un .zip du même nom. »).
 
 **Pièce, départ, partie gratuite.** **Select** met une pièce, **Start** démarre : par défaut Maj droite et Entrée au
 clavier ; Share et Options sur la DualShock 4. L'écran des touches rappelle les vôtres. Avec FinalBurn Neo, la partie
-gratuite est activée d'office quand le jeu la propose ; votre réglage dans **Options du core** reste prioritaire. Avec
-MAME 2003-Plus, mettez une pièce, ou réglez la partie gratuite dans son propre menu.
+gratuite est activée d'office quand emu-rust reconnaît ce réglage du jeu ; votre réglage dans **Options du core** reste
+prioritaire. Avec MAME 2003-Plus, mettez une pièce, ou réglez la partie gratuite dans son propre menu.
 
 **Sons à part.** Quelques jeux lisent des sons dans une deuxième archive, que vous fournissez. La fenêtre **Infos** dit
 s'ils sont présents. **Ajouter les sons…** copie votre fichier, sans le modifier, là où le core le lit. Il doit porter

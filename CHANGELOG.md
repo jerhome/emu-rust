@@ -20,7 +20,7 @@ Pas encore essayée en vrai (guide d'essai : `docs/guide-essai-8.5.md`). La base
 - **Choix du core** d'après les fichiers, **Lancer avec…** (clic droit, touche `C`, fenêtre Infos) et
   « Retenir pour ce jeu ». Chaque core a ses sauvegardes.
 - **Pièce et partie gratuite** : Select met une pièce, rappelé dans l'aide et sur l'écran des touches ; partie gratuite
-  activée avec FinalBurn Neo quand le jeu la propose.
+  activée avec FinalBurn Neo quand emu-rust reconnaît ce réglage du jeu.
 - **Sons à part** : « Ajouter les sons… » dans la fenêtre Infos.
 - **Rangement** des jeux d'arcade vers `roms/arcade/`, BIOS et jeux parents compris, sans renommage ni écrasement.
 - **Export et import** de la machine d'arcade.
@@ -45,6 +45,8 @@ Pas encore essayée en vrai (guide d'essai : `docs/guide-essai-8.5.md`). La base
 - **BIOS incomplet** ou trop ancien non signalé avec FinalBurn Neo.
 - FinalBurn Neo se passe de certains fichiers, que sa liste ne distingue pas : la marque « autre version » est parfois
   en trop.
+- **Partie gratuite** : quelques jeux écrivent ce réglage d'une façon ambiguë ; emu-rust n'y touche pas. D'autres, comme
+  Street Fighter Alpha 2, ne l'ont pas : mettez une pièce.
 - **Variantes rangées dans l'archive du jeu parent** : pas de vignette pour elles.
 - Jeu déplacé à la main dont la date change : revu comme un nouveau jeu, favori et historique perdus.
 - Rangement, puis scan, puis annulation : les fichiers reviennent, mais un jeu venu d'une autre machine reste classé
