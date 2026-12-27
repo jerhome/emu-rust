@@ -26,8 +26,10 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
   - `scan/arcade.rs`, `in_lower_case` : `Outrun.zip` et `outrun.zip` côte à côte, le premier n'est pas marqué sous MAME ;
   - `spawn_plan` (rangement) a trop de paramètres ; des refus d'emu-library restent en anglais.
 
-## État au 2026-12-26 — 8.4.0 prête, publication sous conditions (#25)
+## État au 2026-12-26 — 8.4.0 publiée (#25)
 
+- **8.4.0 publiée** le 2026-12-26 à 22:17 : fusion dans `main` et tag `v8.4.0` (`be05326`), paquets, empreintes et image Docker contrôlés,
+  ticket #25 fermé. **Suite** : 8.5, arcade (#26), branche `wip-8.5` (partie de `b5c75a1`, à mettre à jour depuis `main` avant tout code).
 - **Code fini** sur `wip-8.4`, version `8.4.0` : machines à CD ajoutées par l'utilisateur (PC Engine CD, Amiga CD32,
   Neo Geo CD…), base Redump cherchée dès l'ajout, plusieurs disques, BIOS absent signalé, export et import d'une machine.
   Contrat : `docs/design/v8.4-cd.md` ; ADR 0025 amendée, acceptée par l'utilisateur ; grill : `docs/specs/v8.4-cd-grill.md`.
@@ -38,9 +40,6 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **8.4.0-rc.1 publiée** le 2026-12-26 (tag `v8.4.0-rc.1` sur `1548b33`), paquets et empreintes contrôlés.
 - **Corrigé depuis la rc.1**, relu : recherche mot par mot (« Amiga CD32 »), BIOS Neo Geo CD reconnus par sha1, message AROS faux
   au Journal, délai de 60 s et étape affichée pour le test instable du changement de langue (cause non prouvée).
-- **Publication** : accord de l'utilisateur le 2026-12-26 pour pousser, fusionner dans `main`, taguer `v8.4.0`, passer la ligne
-  8.4 des `README` à « livrée » et fermer le #25, si la vérification complète, la CI des trois systèmes et l'essai à blanc des
-  paquets sont verts. Sinon, s'arrêter et le prévenir. Elle est faite si le tag `v8.4.0` existe.
 - **Essai réel du 2026-12-26 sur le Mac** : étapes 1 à 8 OK avec de vrais jeux PC Engine CD (`.zip`), CD32 (`.iso`) et Neo Geo CD
   (pistes MP3). Pas essayé, à voir plus tard : sauvegardes faites dans les jeux, `.chd`, jeu en plusieurs CD ; étape 9 (Amiga sur
   disquettes) OK. L'utilisateur valide la 8.4 (« la 8.4 me va », 21:02).
@@ -92,9 +91,13 @@ Questionnaire et mesures : <https://claude.ai/artifact/NBqf54Xs7KT7tKaFqGHhr2> (
 
 - **Objectif de l'utilisateur** : CI de 5 à 10 minutes par système. Départ : Linux 5 min, Windows 10 min 40, Mac 21 min (13 à
   21 min à travail égal).
-- **Décidé, en cours** : jobs parallèles pour Mac et Windows, gardés seulement si le gain est net ; tests lents allégés sans
-  retirer un cas ; CI de `main` arrêtée en vert si le contenu est identique à une CI verte de la branche ; fichiers des tests
-  en mémoire sous Linux ; préversion publiée sans attendre Docker. CI sur la branche `wip-ci`, tests sur `wip-8.4`.
+- **Fait, livré avec la 8.4.0** : jobs parallèles pour Mac et Windows ; tests lents allégés sans retirer un cas ; CI de `main` sans tests
+  si le contenu est identique à une CI verte de la branche ; fichiers des tests en mémoire sous Linux ; préversion publiée sans
+  attendre Docker (pas encore vue en vrai : la 8.4.0 est une version finale).
+- **CI mesurée, avec cache** (run 52002637135, avant les tests allégés) : Windows 5 min 50 ; Mac 9 min 55 de travail, 15 min avec 5 min
+  d'attente d'une machine. Linux : 9 min 30 à 11 min 15 sans cache, à remesurer avec. Première CI d'une branche sans cache : 16 min.
+- **CI de `main` au contenu déjà validé** : reconnu en 8 s, mais 15 min quand même la première fois pour créer le cache (run 52006469666).
+- **Tests sur OVH** : emu-library 20,9 → 12,3 s ; emu-runtime 23,3 → 11,7 à 15,8 s ; quatre tests d'emu-ui 20,7 → 1,2 s.
 - **Mesuré sur OVH** : 31 tests sur 1 930 font la moitié du temps des suites d'emu-ui, emu-library et emu-runtime ; fichiers en
   mémoire : 3 à 22 % de moins.
 - **Méthode** : suivi à la fin de chaque lot, sans minuterie ; le guide d'essai nomme les jeux choisis à la conception.
