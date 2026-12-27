@@ -61,6 +61,13 @@
  *                   unsupported" + one "entry=<name>|d|f" per non-hidden entry of GET_SYSTEM_DIRECTORY, "write=<n>" /
  *                   "read=<text>" / "size=<n>" (file `mock-vfs-out.bin` in the system directory), "stat=<flags>:<size>".
  *                   Contains "thread" -> the stat is repeated from another thread: "thread_stat=<flags>:<size>".
+ *   MOCK_TWO_DRIVES set -> disks and home folder as minivmac (babdf7b) handles them, through the VFS (asked as above) only:
+ *                   load_game lists getenv("HOME"); the first retro_run puts the content in a drive, the second one
+ *                   puts it in the next drive again (opened read-write, else read-only); every later run writes 'A' + i
+ *                   at offset i from each writable drive i. The files are never closed. `mock-drives.txt`:
+ *                   "home=<entries>|refused", "drives=N", "writable=N".
+ *                   MOCK_VFS_OUTSIDE=<file> -> the second run also tries that file, "outside=" + one letter per access
+ *                   granted: r(ead) w(rite) c(reate <file>.new) s(tat) m(ove to <file>.moved) d(elete).
  *   MOCK_RESET_KEYS set -> retro_reset polls the keyboard (input_poll, then RETRO_DEVICE_KEYBOARD ids 0..341) and
  *                   rewrites `mock-reset.txt`: "resets=N", "shift=0|1" (Left or Right Shift down), "down=<csv keycodes>".
  *   MOCK_ANALOG     set -> retro_run reads RETRO_DEVICE_ANALOG on port <value> (a number, 0 if not numeric): sticks
@@ -239,6 +246,8 @@
 #define RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE (1u << 2)
 #define RETRO_VFS_FILE_ACCESS_READ 1u
 #define RETRO_VFS_FILE_ACCESS_WRITE 2u
+#define RETRO_VFS_FILE_ACCESS_READ_WRITE 3u
+#define RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING 4u
 
 #define RETRO_NUM_CORE_OPTION_VALUES_MAX 128
 
@@ -990,6 +999,95 @@ static void vfs_exercise(void) {
     fclose(f);
 }
 
+/* -- two drives (minivmac) -- */
+#define MOCK_DRIVES 6u
+static struct retro_vfs_file_handle *drive_file[MOCK_DRIVES];
+static bool drive_writable[MOCK_DRIVES], two_drives_on;
+static unsigned drive_count, drive_runs;
+static char drive_content[1100], drive_home[32], drive_outside[8];
+
+static void two_drives_dump(void) {
+    char path[1100];
+    unsigned i, writable = 0;
+    FILE *f;
+    if (!save_file_path("mock-drives.txt", path, sizeof path)) return;
+    f = fopen(path, "w");
+    if (!f) return;
+    for (i = 0; i < drive_count; i++) writable += drive_writable[i];
+    fprintf(f, "home=%s\ndrives=%u\nwritable=%u\n", drive_home, drive_count, writable);
+    if (getenv("MOCK_VFS_OUTSIDE")) fprintf(f, "outside=%s\n", drive_outside);
+    fclose(f);
+}
+
+/* filebrowser_init, called by retro_load_game */
+static void two_drives_load(const char *content) {
+    const char *home = getenv("HOME");
+    struct retro_vfs_dir_handle *d;
+    unsigned n = 0;
+    if (!two_drives_on) return;
+    drive_count = drive_runs = 0;
+    drive_outside[0] = 0;
+    snprintf(drive_content, sizeof drive_content, "%s", content ? content : "");
+    snprintf(drive_home, sizeof drive_home, "refused");
+    d = vfs && home ? vfs->opendir(home, false) : NULL;
+    if (d) {
+        while (vfs->readdir(d)) n++;
+        vfs->closedir(d);
+        snprintf(drive_home, sizeof drive_home, "%u", n);
+    }
+    two_drives_dump();
+}
+
+/* Sony_Insert1 */
+static void drive_insert(void) {
+    bool writable = true;
+    struct retro_vfs_file_handle *h =
+        vfs->open(drive_content, RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING, 0);
+    if (!h) {
+        writable = false;
+        h = vfs->open(drive_content, RETRO_VFS_FILE_ACCESS_READ, 0);
+    }
+    if (!h) return;
+    drive_file[drive_count] = h;
+    drive_writable[drive_count++] = writable;
+}
+
+static void try_outside(const char *file) {
+    char other[1200];
+    unsigned n = 0;
+    struct retro_vfs_file_handle *h;
+    h = vfs->open(file, RETRO_VFS_FILE_ACCESS_READ, 0);
+    if (h) { drive_outside[n++] = 'r'; vfs->close(h); }
+    h = vfs->open(file, RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING, 0);
+    if (h) { drive_outside[n++] = 'w'; vfs->close(h); }
+    snprintf(other, sizeof other, "%s.new", file);
+    h = vfs->open(other, RETRO_VFS_FILE_ACCESS_WRITE, 0);
+    if (h) { drive_outside[n++] = 'c'; vfs->close(h); }
+    if (vfs->stat(file, NULL)) drive_outside[n++] = 's';
+    snprintf(other, sizeof other, "%s.moved", file);
+    if (vfs->rename(file, other) == 0) { drive_outside[n++] = 'm'; vfs->rename(other, file); }
+    if (vfs->remove(file) == 0) drive_outside[n++] = 'd';
+    drive_outside[n] = 0;
+}
+
+static void two_drives_run(void) {
+    unsigned i;
+    if (!two_drives_on || !vfs) return;
+    if (drive_runs < 2) {
+        const char *outside = getenv("MOCK_VFS_OUTSIDE");
+        drive_insert(); /* ScanCommandLine, then DSKLOAD in retro_loop */
+        if (++drive_runs == 2 && outside) try_outside(outside);
+        two_drives_dump();
+        return;
+    }
+    for (i = 0; i < drive_count; i++) {
+        char mark = (char)('A' + i);
+        if (!drive_writable[i]) continue;
+        vfs->seek(drive_file[i], i, 0);
+        vfs->write(drive_file[i], &mark, 1);
+    }
+}
+
 /* -- keyboard read inside retro_reset -- */
 static void reset_poll_keys(void) {
     char path[1100];
@@ -1507,7 +1605,8 @@ MOCK_API void retro_set_environment(retro_environment_t cb) {
     }
     if (disk_mode) register_disk_interface();
     if (env_probe_on) probe_environment();
-    if (vfs_on) vfs_request();
+    two_drives_on = env_flag("MOCK_TWO_DRIVES");
+    if (vfs_on || two_drives_on) vfs_request();
     if (ff_null_on) ff_probe_null();
     declare_controllers();
     if (state_size_a && !env_flag("MOCK_STATE_SIZE_NOQUIRK")) {
@@ -1659,6 +1758,7 @@ MOCK_API bool retro_load_game(const struct retro_game_info *game) {
     }
     ff_on_load();
     vfs_exercise();
+    two_drives_load(game ? game->path : NULL);
     send_descriptors();
     send_handy_descriptors();
     write_content(game);
@@ -1711,6 +1811,7 @@ MOCK_API void retro_run(void) {
     v8_run_hooks();
     v85_run_hooks();
     record_port_inputs();
+    two_drives_run();
     if (!dips_recorded) {
         dips_recorded = true;
         record_dips(false);

@@ -60,7 +60,9 @@ pub struct EmulatorOptions {
     pub core_variables: Vec<(String, String)>,
     /// `<data>/cache`: folder snapshots go to `<cache_dir>/<core_id>/` (design v4.0 §3.2).
     pub cache_dir: PathBuf,
-    /// `CoreConfig::provide_vfs` (`cores.toml` `vfs = true`, `CorePreferences::provides_vfs`).
+    /// `CoreConfig::provide_vfs` (`cores.toml` `vfs = true`, `CorePreferences::provides_vfs`). A core that plays a
+    /// working copy ([`Self::private_content`], [`crate::MediaRules::added`]) is limited to it
+    /// (`Core::confine_vfs`).
     pub provide_vfs: bool,
     /// Re-add disks added from the menu in earlier sessions (design §2.3).
     pub restore_added_disks: bool,
@@ -501,6 +503,7 @@ impl Emulator {
         fs::create_dir_all(&core_state_dir).map_err(io_err(&core_state_dir))?;
         let restore_added_disks = options.restore_added_disks;
 
+        let system_dir = options.system_dir.clone();
         let config = CoreConfig {
             system_dir: options.system_dir,
             save_dir: core_save_dir,
@@ -658,6 +661,17 @@ impl Emulator {
         let disk_control_launch = media_rules
             .as_ref()
             .is_some_and(|r| r.multi_disc == MultiDisc::DiskControl);
+        // minivmac opens its disk twice and lists the home folder (design v8.6-clavier-souris §8.2).
+        let plays_a_copy =
+            private_content || media_rules.as_ref().is_some_and(|r| r.added.is_some());
+        if options.provide_vfs
+            && plays_a_copy
+            && let Some(GameSource::Path(content)) = &source
+            && let Some(work_dir) = content.parent()
+        {
+            core.confine_vfs(work_dir, &[&system_dir, &identity.core_save_dir])
+                .map_err(io_err(work_dir))?;
+        }
         let loaded = match source {
             Some(source) => core.load_game_from(source),
             None => core.load_no_game(),
