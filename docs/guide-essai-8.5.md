@@ -38,9 +38,10 @@ l'application : si l'écran affiche autre chose, notez le texte réel.
    son sans craquement, **Select** (Maj droite) qui met une pièce et **Start** (Entrée) qui démarre.
 7. **Manette.** Rejouez à la manette : pièce avec Share, départ avec Options. Puis Triangle sur la vignette, « Lancer
    avec… ». On doit pouvoir tout faire sans le clavier.
-8. **Partie gratuite sur Metal Slug** (FinalBurn Neo). Avant : notez le tableau des scores. Lancez : on doit pouvoir
+8. **Partie gratuite** (FinalBurn Neo). Sur Metal Slug, notez d'abord le tableau des scores. Lancez : on doit pouvoir
    démarrer sans mettre de pièce. Faites un score, « Sauvegarder l'état », quittez, relancez. On doit voir : l'état se
-   charger, et les scores toujours là.
+   charger, et les scores toujours là. Essayez aussi de démarrer sans pièce sur OutRun, et sur 1942 ou Pac-Man.
+   Street Fighter Alpha 2 n'a pas ce réglage : il demande une pièce, c'est normal.
 9. **Sauvegardes séparées.** Avec un jeu reconnu par les deux cores, sauvegardez un état avec l'un, puis lancez avec
    l'autre. On doit voir : pas d'état chez l'autre, et le premier toujours là au retour.
 10. **Si vous en avez** : des sons à part pour un de ces jeux. Fenêtre « Infos », « Ajouter les sons… ». On doit voir :

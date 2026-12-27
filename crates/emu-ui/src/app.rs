@@ -17,6 +17,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::monitor::MonitorHandle;
 use winit::window::{CursorGrabMode, Fullscreen, WindowAttributes, WindowId};
 
 use crate::computer::dos;
@@ -518,6 +519,17 @@ fn start_window_size(
     (shrunk(w), shrunk(h))
 }
 
+/// The screen the window of a game is bounded to: the primary one, else (Wayland names none) the largest known, so
+/// that a game that fits keeps its size.
+fn screen_to_fit(
+    primary: Option<((u32, u32), f64)>,
+    known: impl Iterator<Item = ((u32, u32), f64)>,
+) -> Option<((u32, u32), f64)> {
+    #[allow(clippy::cast_precision_loss)] // screen sizes
+    let room = |((w, h), factor): ((u32, u32), f64)| w as f64 * h as f64 / (factor * factor);
+    primary.or_else(|| known.max_by(|a, b| room(*a).total_cmp(&room(*b))))
+}
+
 /// Whether the game opens a computer session (keyboard, mouse, virtual keyboard): asked for, or played by the core
 /// of a computer.
 fn opens_computer_session(
@@ -811,10 +823,12 @@ impl App {
         // Arcade free play (design v8.5 §12), before the first image and anything done to the game.
         let free_play = typed_id.as_ref().map_or_else(BTreeMap::new, |id| {
             let of_core = options.config.core_options.get(&core_id);
-            crate::arcade_free_play::apply(&mut emulator, id, &|key| {
-                of_core.is_some_and(|set| set.contains_key(key))
-                    || game_options.options.core_options.contains_key(key)
-            })
+            crate::arcade_free_play::apply(
+                &mut emulator,
+                id,
+                &|key| of_core.is_some_and(|set| set.contains_key(key)),
+                &|key| game_options.options.core_options.contains_key(key),
+            )
         });
         let arcade = typed_id.as_ref().is_some_and(|id| {
             crate::arcade_free_play::plays_arcade(
@@ -2166,6 +2180,42 @@ impl App {
         }
         self.game_options.options.core_options.clear();
         self.game_options_dirty = true;
+        // Half a pair may have been left unset at the launch, the other being the player's.
+        let of_core = self.options.config.core_options.get(&self.core_id);
+        let free: Vec<(String, String)> = self
+            .free_play
+            .iter()
+            .filter(|(k, _)| !of_core.is_some_and(|set| set.contains_key(*k)))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (k, v) in free {
+            self.set_option(&k, &v);
+        }
+        self.refresh_options();
+    }
+
+    /// « Rétablir les valeurs par défaut », for the scope of the options screen.
+    pub(crate) fn restore_default_options(&mut self) {
+        if self.game_scope {
+            return self.default_game_options();
+        }
+        self.refresh_options();
+        // For free play the default is not the value of the core: set as such, no choice of the user remains.
+        self.free_play = CoreId::new(&self.core_id)
+            .map(|id| crate::arcade_free_play::free_play(&id, &self.core_options, &|_| false))
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let changes: Vec<(String, String)> = self
+            .core_options
+            .iter()
+            .filter(|o| o.current != o.default && !self.free_play.contains_key(&o.key))
+            .map(|o| (o.key.clone(), o.default.clone()))
+            .chain(self.free_play.clone())
+            .collect();
+        for (k, v) in changes {
+            self.set_option(&k, &v);
+        }
         self.refresh_options();
     }
 
@@ -2259,19 +2309,7 @@ impl App {
                     self.set_option(&key, &value);
                     self.refresh_options();
                 }
-                UiAction::DefaultOptions if self.game_scope => self.default_game_options(),
-                UiAction::DefaultOptions => {
-                    let changes: Vec<(String, String)> = self
-                        .core_options
-                        .iter()
-                        .filter(|o| o.current != o.default)
-                        .map(|o| (o.key.clone(), o.default.clone()))
-                        .collect();
-                    for (k, v) in changes {
-                        self.set_option(&k, &v);
-                    }
-                    self.refresh_options();
-                }
+                UiAction::DefaultOptions => self.restore_default_options(),
                 UiAction::RestoreKeys(profile) => {
                     let key = profile.key(&self.profile).to_owned();
                     self.options
@@ -2847,11 +2885,11 @@ impl ApplicationHandler for App {
         let av = self.emulator.av_info();
         let base_height = av.geometry.base_height.max(1);
         let aspect = av.geometry.display_aspect();
-        // Wayland has no primary monitor: the first one then.
-        let screen = event_loop
-            .primary_monitor()
-            .or_else(|| event_loop.available_monitors().next())
-            .map(|m| ((m.size().width, m.size().height), m.scale_factor()));
+        let size_of = |m: MonitorHandle| ((m.size().width, m.size().height), m.scale_factor());
+        let screen = screen_to_fit(
+            event_loop.primary_monitor().map(size_of),
+            event_loop.available_monitors().map(size_of),
+        );
         // Logical pixels: the window keeps the same apparent size on HiDPI screens.
         let (width, height) = start_window_size(
             base_height,
@@ -3554,6 +3592,19 @@ mod tests {
         }
         // A configured scale too large for the screen comes down too.
         assert_eq!(start_window_size(224, md, 6, FULL_HD), (1280, 896));
+    }
+
+    #[test]
+    fn without_a_primary_screen_the_largest_one_counts() {
+        let small = ((1280, 720), 1.0);
+        let large = ((1920, 1080), 1.0);
+        // 3840x2160 at 300 % is 1280x720 logical: more pixels, less room.
+        let dense = ((3840, 2160), 3.0);
+        for known in [[small, large, dense], [dense, large, small]] {
+            assert_eq!(screen_to_fit(None, known.into_iter()), Some(large));
+        }
+        assert_eq!(screen_to_fit(Some(small), [large].into_iter()), Some(small));
+        assert_eq!(screen_to_fit(None, std::iter::empty()), None);
     }
 
     #[test]
