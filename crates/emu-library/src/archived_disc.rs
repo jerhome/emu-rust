@@ -586,7 +586,9 @@ impl Contents {
             } else if UNCHECKED.contains(&ext.as_str()) || is_disc_image(&ext) {
                 c.unchecked = true;
             } else if !AUDIO.contains(&ext.as_str()) && !is_m3u(&ext) {
-                if size == 0 || !(is_archive_ext(&ext) || !cat.for_extension(&ext).is_empty()) {
+                if size == 0
+                    || !(is_archive_ext(&ext) || !cat.official_for_extension(&ext).is_empty())
+                {
                     continue;
                 }
                 c.other_game = true;

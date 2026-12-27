@@ -14,7 +14,8 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 - **#36, contrat écrit et relu deux fois** : `docs/design/v8.6-ordinateurs.md`, ADR 0025 amendée, acceptée par
   l'utilisateur le 2026-12-27. Aucun ordinateur n'a été ajouté avec la 8.5 (dit par l'utilisateur) : rien à reprendre.
 - **#36, lot 0 posé** (signatures) : `check.sh` complet sur OVH, 3302 tests réussis, 0 échec. **Suite** : lots 1 (`library-assets`) et 2
-  (`runtime-av`) en parallèle, puis 3 et 4, 5, 6. La branche n'est pas livrable entre les lots 1 et 5.
+  (`runtime-av`) en parallèle, puis 3 et 4, 5, 6. Noté, non corrigé (existait en 8.5) : ajouter un `.m3u` à côté d'un groupe de
+  disquettes fait perdre son favori et son historique (`scan.rs`, `load_twins`). La branche n'est pas livrable entre les lots 1 et 5.
 - **Jeux d'essai fournis** : Saboteur, Star Raiders, L'Aigle d'or (Thomson, à la place de Sapiens), Prince of Persia (Apple II),
   Final Fight, ROM X68000 et Mac II, disque System 6.0.8. SimCity 1.5 plante (« coprocessor not installed ») : autre jeu à choisir.
 

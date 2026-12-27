@@ -11,7 +11,7 @@ use super::*;
 use crate::archive::tests::sevenz;
 use crate::catalog::Catalog;
 use crate::custom::{CustomSystemDraft, DefinitionOrigin, Retirement, retire_custom, write_custom};
-use crate::{DatSource, Library};
+use crate::{Dat, DatEntry, DatSource, Library};
 
 fn leak(catalog: Catalog) -> &'static Catalog {
     Box::leak(Box::new(catalog))
@@ -483,4 +483,39 @@ fn restoring_a_retired_system_finds_all_its_games_again() {
         })
         .unwrap();
     assert_eq!(found, games.len() as i64);
+}
+
+/// A file only a custom system takes says nothing of the CD it is packed with.
+#[test]
+fn a_cd_in_an_archive_is_recognised_the_same_beside_a_file_of_a_custom_system() {
+    let fx = fx();
+    let track = noise(4096, 9);
+    let zip = zip_of(&[
+        ("Foo.cue", b"FILE"),
+        ("Foo.bin", &track),
+        ("notes.dmo", &noise(64, 10)),
+    ]);
+    write(&fx.roms.join("Foo.zip"), &zip);
+    let mut lib = Library::open_in_memory().unwrap();
+    let dat = Dat {
+        name: "test".into(),
+        version: None,
+        entries: vec![DatEntry {
+            game: "Foo".into(),
+            rom_name: "Foo.bin".into(),
+            size: track.len() as u64,
+            crc32: crc32fast::hash(&track),
+            sha1: None,
+            serial: None,
+            region: None,
+        }],
+    };
+    lib.import_dat_source("psx", DatSource::Redump, &dat, None)
+        .unwrap();
+    for cat in [official(), fx.cat] {
+        let plan = fx.plan_in(&lib, cat);
+        let u = unit(&plan, "Foo.zip");
+        assert_eq!(u.status, TidyStatus::Sure(TidyReason::DatHash));
+        assert_eq!(u.system.as_deref(), Some("psx"));
+    }
 }

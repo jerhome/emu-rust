@@ -894,7 +894,7 @@ impl<'w> Builder<'w> {
                 continue;
             }
             let computer = draft.layout == Layout::Flat && draft.files.len() == 1 && {
-                let systems = official_for_extension(self.cat, &ext);
+                let systems = self.cat.official_for_extension(&ext);
                 !systems.is_empty() && systems.iter().all(|s| s.kind == SystemKind::Computer)
             };
             let disc = !computer && is_console_disc(self.cat, &found_of(file, Vec::new(), false));
@@ -1088,15 +1088,6 @@ impl Classified {
     }
 }
 
-/// Systems accepting `ext` that are official: the custom ones only count under their folder (ADR 0025 §12), so they
-/// never change what the tidy decides for a file of an official system, nor are offered as a choice.
-fn official_for_extension<'c>(cat: &'c Catalog, ext: &str) -> Vec<&'c SystemInfo> {
-    cat.for_extension(ext)
-        .into_iter()
-        .filter(|s| !s.is_custom())
-        .collect()
-}
-
 fn ids(systems: &[&SystemInfo]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for s in systems {
@@ -1184,7 +1175,7 @@ impl Classifier<'_> {
             Err(Failure::Unclassified) => {
                 // Folder-only extension outside its folder (`.chd`, `.cue`, `.hdf`…): the candidates are every system
                 // accepting it, folder-only ones included; a single one is rule 5 (extension of one system).
-                let all = official_for_extension(self.cat, &ext);
+                let all = self.cat.official_for_extension(&ext);
                 let c = match all.as_slice() {
                     [one] => Classified::sure(&one.id, TidyReason::Extension, stem(&found.path)),
                     [] => self.custom_extension(&ext, found),
@@ -1269,7 +1260,7 @@ impl Classifier<'_> {
                     let candidate_ids = if is_archive_ext(&ext) {
                         ids(candidates)
                     } else {
-                        ids(&official_for_extension(self.cat, &ext))
+                        ids(&self.cat.official_for_extension(&ext))
                     };
                     self.by_name(candidates, &stem, candidate_ids)?
                 } else {
@@ -1300,7 +1291,7 @@ impl Classifier<'_> {
                     let candidate_ids = if is_archive_ext(&ext) {
                         ids(candidates)
                     } else {
-                        ids(&official_for_extension(self.cat, &ext))
+                        ids(&self.cat.official_for_extension(&ext))
                     };
                     self.by_name(candidates, &stem, candidate_ids)?
                 }
@@ -1394,9 +1385,9 @@ impl Classifier<'_> {
     }
 }
 
-/// Systems accepting `.m3u` and the extension of every entry (all `.m3u` systems when none does).
+/// Official systems accepting `.m3u` and the extension of every entry (all `.m3u` systems when none does).
 fn playlist_candidates(cat: &Catalog, found: &Found, entries: &[scan::EntryCheck]) -> Vec<String> {
-    let all = cat.for_extension("m3u");
+    let all = cat.official_for_extension("m3u");
     // A disc entry attributed by its header names its system: the playlist goes with it.
     let headed: Vec<&SystemInfo> = entries
         .iter()
@@ -1631,7 +1622,7 @@ pub(super) fn run_in(
                 unit.candidates = if switch.is_some() {
                     Vec::new()
                 } else {
-                    official_for_extension(cat, &extension)
+                    cat.official_for_extension(&extension)
                         .iter()
                         .filter(|s| s.id != system)
                         .map(|s| s.id.clone())

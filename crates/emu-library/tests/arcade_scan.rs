@@ -288,7 +288,8 @@ fn an_arcade_definition_is_refused_when_it_is_not_exactly_one() {
     use DefinitionError as E;
     let extensions = r#"["zip", "7z"]"#;
     let forbidden = |ext: &str| E::ForbiddenExtension(ext.into());
-    assert_eq!(refused("format = 3", "format = 4"), E::NewerFormat(4));
+    assert_eq!(refused("format = 3", "format = 5"), E::NewerFormat(5));
+    assert_eq!(refused("format = 3", "format = 4"), forbidden("zip"));
     assert_eq!(refused("format = 3", "format = 1"), forbidden("zip"));
     assert_eq!(refused("format = 3", "format = 2"), forbidden("zip"));
     assert_eq!(

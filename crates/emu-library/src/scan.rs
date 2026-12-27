@@ -19,7 +19,7 @@ use crate::archived_disc::{
     ArchivedDisc, ArchivedDiscRefusal, archived_disc, is_mac_junk, main_track,
 };
 use crate::catalog::{Catalog, catalog};
-use crate::custom::ARCADE_ID;
+use crate::custom::{ARCADE_ID, DISK_IMAGE_EXTENSIONS};
 use crate::db::{
     DiscIndex, Identified, NameIndex, RedumpSet, SEGA_32X, dat_match, db_error, extension_of,
     identification_text, identify, identify_dos, load_media, sha1_from, to_i64,
@@ -617,8 +617,11 @@ impl Walk<'_> {
                     continue;
                 };
                 // Executables are games only as the root of a game folder: loose ones in the root of a
-                // `folder_games` folder are counted, anywhere else they are not ours.
-                if is_executable(&path) {
+                // `folder_games` folder are counted, anywhere else they are not ours, except in the folder of an added
+                // computer that takes them.
+                if is_executable(&path)
+                    && !lower_ext(&path).is_some_and(|e| of_added_computer(cat, &e, &dir_folders))
+                {
                     if games_root {
                         self.report.ignored_loose_executables += 1;
                     }
@@ -756,10 +759,8 @@ fn resolve_media(
         .filter(|(_, f)| !hidden.contains(&f.key))
         .filter(|(_, f)| lower_ext(&f.path).is_some_and(|e| !is_stray(cat, &e, &f.folders)))
         .filter(|(_, f)| {
-            lower_ext(&f.path).is_some_and(|e| {
-                let systems = cat.for_extension(&e);
-                !systems.is_empty() && systems.iter().all(|s| s.kind == SystemKind::Computer)
-            }) || is_console_disc(cat, f)
+            lower_ext(&f.path).is_some_and(|e| groups_disks(cat, &e, &f.folders))
+                || is_console_disc(cat, f)
         })
         .filter(|(_, f)| lower_ext(&f.path).is_some_and(|e| !is_m3u(&e)))
         .map(|(i, f)| (f.path.clone(), i))
@@ -786,6 +787,19 @@ fn resolve_media(
         seen.remove(&f.key);
     }
     found.retain(|f| !hidden.contains(&f.key));
+}
+
+/// Whether the disks `(Disk N)` of extension `ext` in `folders` are one game: the one rule for loose files and for
+/// archives (design v8.6 §6). In the folder of an added machine, that machine decides for its extensions; everywhere
+/// else, the official systems alone.
+fn groups_disks(cat: &'static Catalog, ext: &str, folders: &[String]) -> bool {
+    if let Attribution::Folder(s) = attribute_in(cat, ext, folders)
+        && s.is_custom()
+    {
+        return s.kind == SystemKind::Computer;
+    }
+    let systems = cat.official_for_extension(ext);
+    !systems.is_empty() && systems.iter().all(|s| s.kind == SystemKind::Computer)
 }
 
 /// The machine with CDs added by the user whose folder holds a file: the innermost folder named after a system decides.
@@ -1259,21 +1273,24 @@ fn analyze_archive(
             Fault::FileTooLarge if cd_folder => Failure::from(CD_ARCHIVE_TOO_BIG.to_owned()),
             other => other.into(),
         })?;
-    // First file entry with a catalog extension, as emu-runtime picks the first accepted entry.
-    let mut chosen = None;
+    let useful = game_files(cat, &archive.entries, &found.folders);
+    let computer = added_computer_files(cat, found, &archive.entries);
+    let computer_disks = computer.first().is_some_and(is_disk_image);
     let mut saw_empty = false;
     let mut saw_content = false;
     let mut saw_program = false;
     let mut saw_disc = false;
     // Why the first game entry that cannot be decoded cannot (`.7z`; a zip says it when it is read).
     let mut denied = None;
+    // A game file only an added machine takes, outside its folder, and why it cannot be decoded.
+    let mut foreign: Option<Option<Fault>> = None;
+    // Whether such a file comes before every other game file.
+    let mut foreign_first = None;
     let mut dos_files = Vec::new();
     // CPC / C64 systems that `attribute` really gives a non-empty entry here (`.dsk` = cpc, `.d64` = c64).
     // Other computers (`.st` + `.prg`) and folder-only extensions outside their folder (`.voc`) never count.
     let mut computers: HashSet<&'static str> = HashSet::new();
-    // Every non-empty entry with a catalog extension: (index, name, size, extension).
-    let mut useful: Vec<(usize, String, u64, String)> = Vec::new();
-    for (index, listed) in archive.entries.iter().enumerate() {
+    for listed in &archive.entries {
         let entry = &listed.info;
         if !entry.is_file {
             continue;
@@ -1296,39 +1313,42 @@ fn analyze_archive(
         };
         saw_program |= EXECUTABLE_EXTENSIONS.contains(&ext.as_str());
         saw_disc |= is_disc_image(&ext) && !is_mac_junk(&entry.name);
-        let candidates = cat.for_extension(&ext);
-        if archive.is_7z()
-            && denied.is_none()
+        let fault = || entry.access.fault().filter(|_| archive.is_7z());
+        let game = !takers(cat, &ext, &found.folders, &entry.name).is_empty();
+        if denied.is_none()
             && entry.size > 0
-            && (!candidates.is_empty() || EXECUTABLE_EXTENSIONS.contains(&ext.as_str()))
+            && (game || EXECUTABLE_EXTENSIONS.contains(&ext.as_str()))
         {
-            denied = entry.access.fault();
+            denied = fault();
+        }
+        let foreign_file = !game && !cat.for_extension(&ext).is_empty();
+        if entry.size > 0 && (game || foreign_file) {
+            foreign_first.get_or_insert(foreign_file);
+        }
+        if entry.size > 0 && foreign_file {
+            let known = foreign.take().flatten();
+            foreign = Some(known.or_else(fault));
         }
         if entry.size > 0
             && let Some(id) = ambiguous_computer(cat, &ext, &found.folders)
         {
             computers.insert(id);
         }
-        if entry.size > 0 && !candidates.is_empty() {
-            useful.push((index, name.clone(), entry.size, ext.clone()));
-        }
-        if chosen.is_some() {
-            // Kept walking to see the programs and discs listed after the chosen entry.
-            continue;
-        }
-        if !candidates.is_empty() {
-            if entry.size == 0 {
-                continue;
-            }
-            chosen = Some((index, name, entry.size, candidates));
-        }
+    }
+    if !computer.is_empty() {
+        // Only what is launched has to be read, and the folder has already told the machine.
+        denied = computer
+            .iter()
+            .filter(|_| archive.is_7z())
+            .find_map(|f| archive.entries[f.0].info.access.fault());
+        computers.clear();
     }
     let machine = cd_machine(cat, &found.folders).filter(|_| {
         !useful
             .iter()
             .any(|(_, _, _, ext)| in_official_folder(cat, ext, &found.folders))
     });
-    let program = machine.is_none() && (dosz || saw_program);
+    let program = machine.is_none() && computer.is_empty() && (dosz || saw_program);
     let dos = folder_dos.or_else(|| program.then(|| dos_system(cat)).flatten());
     // No CD in an archive for a machine with cartridges (design v8.1 §9.3.1).
     let custom = machine.is_none()
@@ -1346,7 +1366,7 @@ fn analyze_archive(
         return Err(Fault::FileTooLarge.into());
     }
     // A disc is refused for what it is, below, whatever its compression.
-    if let Some(fault) = denied.filter(|_| dos.is_some() || !saw_disc) {
+    if let Some(fault) = denied.filter(|_| dos.is_some() || !saw_disc || computer_disks) {
         return Err(fault.into());
     }
     if let Some(system) = dos {
@@ -1406,7 +1426,7 @@ fn analyze_archive(
     }
     // What is left with a disc image is in the folder of a machine with cartridges (the tidy still says where it could
     // go).
-    if saw_disc {
+    if saw_disc && !computer_disks {
         return Err(match decode {
             Decode::Never(_) => Failure::UnknownDisc,
             Decode::Gated(_) => ZIPPED_DISC.to_owned().into(),
@@ -1418,15 +1438,24 @@ fn analyze_archive(
     }
     // The tidy: several `.bin` that may be the tracks of a CD.
     let maybe_disc = matches!(decode, Decode::Never(is_disc) if is_disc(&archive.entries));
-    let mut zip_disks = false;
-    if let Some(order) = zip_disk_order(cat, &useful) {
-        // The first disk in disk order is the entry (identified and hashed), not the first in the archive.
-        let (index, name, size, ext) = &useful[order[0]];
-        chosen = Some((*index, name.clone(), *size, cat.for_extension(ext)));
-        zip_disks = true;
+    // The tidy moves files: it leaves alone an archive that starts with the file of an added machine, unless everything in
+    // it is of that machine.
+    if matches!(decode, Decode::Never(_)) && computer.is_empty() && foreign_first == Some(true) {
+        return Err(Failure::Unclassified);
     }
-    let Some((index, name, declared, _)) = chosen else {
-        return Err(if saw_empty {
+    // The first disk in disk order is the entry (identified and hashed), not the first in the archive; without disks, the
+    // first file, as emu-runtime picks the first accepted entry.
+    let (chosen, zip_disks) = if !computer.is_empty() {
+        (computer.first(), computer.len() > 1)
+    } else if let Some(order) = zip_disk_order(cat, &useful, &found.folders) {
+        (Some(&useful[order[0]]), true)
+    } else {
+        (useful.first(), false)
+    };
+    let Some((index, name, declared, _)) = chosen.cloned() else {
+        return Err(if let Some(fault) = foreign {
+            fault.map_or(Failure::Unclassified, Failure::from)
+        } else if saw_empty {
             Failure::Empty
         } else {
             NO_GAME.to_owned().into()
@@ -1573,7 +1602,7 @@ fn archived_disc_system(
 /// Whether the game files of an archive are `.bin` only, one of them in the Redump DAT of a console.
 fn bare_tracks_listed(
     cat: &'static Catalog,
-    useful: &[(usize, String, u64, String)],
+    useful: &[GameFile],
     entries: &[Listed],
     discs: &DiscIndex,
 ) -> bool {
@@ -1650,12 +1679,129 @@ const DISK_EXTENSIONS: &[&str] = &[
     "dim", "stx",
 ];
 
-/// Indexes into `useful`, in disk order (`Disk N` / `Side X`, else alphabetical), when the archive holds two
-/// disks or more and nothing else of the catalog (a `.prg` next to `.st` files leaves the 5.0 behaviour), all of
-/// them of one computer system.
+/// A non-empty file of an archive with the extension of a game: (index of the entry, name, size, extension).
+type GameFile = (usize, String, u64, String);
+
+fn is_disk_image(file: &GameFile) -> bool {
+    DISK_IMAGE_EXTENSIONS.contains(&file.3.as_str())
+}
+
+/// The systems that take the entry `entry` of an archive in `folders`. An added machine counts in its folder only: it
+/// must not change what an archive is elsewhere. An added computer does not see what macOS adds.
+fn takers(
+    cat: &'static Catalog,
+    ext: &str,
+    folders: &[String],
+    entry: &str,
+) -> Vec<&'static SystemInfo> {
+    let mut systems = cat.for_extension(ext);
+    systems.retain(|s| {
+        !s.is_custom()
+            || (folders.contains(&s.id) && !(s.kind == SystemKind::Computer && is_mac_junk(entry)))
+    });
+    systems
+}
+
+/// A playlist in an archive is never a game in the folder of an added computer, which would otherwise take it.
+fn game_files(cat: &'static Catalog, entries: &[Listed], folders: &[String]) -> Vec<GameFile> {
+    let playlists = !in_added_computer(cat, folders);
+    let files = entries.iter().enumerate();
+    files
+        .filter(|(_, e)| e.info.is_file && e.info.size > 0)
+        .filter_map(|(index, e)| {
+            let name = e.file_name.clone()?;
+            let ext = lower_ext(Path::new(&name))?;
+            let game = (playlists || !is_m3u(&ext))
+                && !takers(cat, &ext, folders, &e.info.name).is_empty();
+            game.then_some((index, name, e.info.size, ext))
+        })
+        .collect()
+}
+
+/// What an added computer launches of an archive in its folder (design v8.6 §5.3; emu-runtime has the same rule): every
+/// disk image, in disk order, and nothing else; without any, its first file. Empty: the archive is not one of an added
+/// computer.
+fn added_computer_files(cat: &'static Catalog, found: &Found, entries: &[Listed]) -> Vec<GameFile> {
+    let folders = &found.folders;
+    if !in_added_computer(cat, folders)
+        || cd_machine(cat, folders).is_some()
+        || folder_games_system(cat, folders).is_some()
+        || lower_ext(&found.path).as_deref() == Some("dosz")
+    {
+        return Vec::new();
+    }
+    let mut files = game_files(cat, entries, folders);
+    if files.iter().any(|f| in_official_folder(cat, &f.3, folders)) {
+        return Vec::new();
+    }
+    files
+        .retain(|f| of_added_computer(cat, &f.3, folders) && !is_mac_junk(&entries[f.0].info.name));
+    if !files.iter().any(is_disk_image) {
+        files.truncate(1);
+        return files;
+    }
+    files.retain(is_disk_image);
+    let order = disk_order(&files);
+    order.into_iter().map(|i| files[i].clone()).collect()
+}
+
+/// Whether a file with the extension `ext` in `folders` is of an added computer.
+fn of_added_computer(cat: &'static Catalog, ext: &str, folders: &[String]) -> bool {
+    matches!(attribute_in(cat, ext, folders),
+        Attribution::Folder(s) if s.is_custom() && s.kind == SystemKind::Computer)
+}
+
+fn in_added_computer(cat: &Catalog, folders: &[String]) -> bool {
+    let mut systems = folders.iter().filter_map(|f| cat.system(f));
+    systems.any(|s| s.is_custom() && s.kind == SystemKind::Computer)
+}
+
+/// Whether the archive of an unchanged file still gives the game of its row. Adding a machine, or ticking its box
+/// « computer », changes what is launched without touching the file. The names in the archive are read only where that
+/// may be: in the folder of an added computer, or for a disk of an official one whose extension an added machine takes
+/// too (8.5 did not group those).
+fn archive_agrees(
+    cat: &'static Catalog,
+    old: &Existing,
+    found: &Found,
+    cancel: &AtomicBool,
+) -> bool {
+    let Some(format) = format_of(&found.path).filter(|_| !found.is_dir) else {
+        return true;
+    };
+    let ext = old.entry.as_deref().and_then(|e| lower_ext(Path::new(e)));
+    if !old.media.is_empty() {
+        return ext.is_none_or(|e| groups_disks(cat, &e, &found.folders));
+    }
+    let shared = ext.is_some_and(|e| {
+        DISK_EXTENSIONS.contains(&e.as_str())
+            && cat.for_extension(&e).iter().any(|s| s.is_custom())
+            && groups_disks(cat, &e, &found.folders)
+    });
+    if !shared && !in_added_computer(cat, &found.folders) {
+        return true;
+    }
+    let max = MAX_DISC_ARCHIVE_BYTES.max(MAX_ARCHIVE_SIZE);
+    let Ok(archive) = ArchiveReader::open_bounded(&found.path, format, max, max, cancel) else {
+        return true;
+    };
+    let files = added_computer_files(cat, found, &archive.entries);
+    match files.as_slice() {
+        [] => {
+            let useful = game_files(cat, &archive.entries, &found.folders);
+            !shared || zip_disk_order(cat, &useful, &found.folders).is_none()
+        }
+        [one] => old.entry.as_ref() == Some(&one.1),
+        _ => false,
+    }
+}
+
+/// Indexes into `useful`, in disk order, when the archive holds two disks or more and nothing else of the catalog (a
+/// `.prg` next to `.st` files leaves the 5.0 behaviour), all of them of one official computer.
 fn zip_disk_order(
     cat: &'static Catalog,
-    useful: &[(usize, String, u64, String)],
+    useful: &[GameFile],
+    folders: &[String],
 ) -> Option<Vec<usize>> {
     if useful.len() < 2 || useful.len() > MAX_MEDIA_IMAGES {
         return None;
@@ -1669,16 +1815,21 @@ fn zip_disk_order(
     let common = useful
         .iter()
         .skip(1)
-        .fold(cat.for_extension(&useful[0].3), |acc, u| {
-            let next = cat.for_extension(&u.3);
+        .fold(cat.official_for_extension(&useful[0].3), |acc, u| {
+            let next = cat.official_for_extension(&u.3);
             acc.into_iter()
                 .filter(|s| next.iter().any(|n| n.id == s.id))
                 .collect()
         });
-    if common.is_empty() || !common.iter().all(|s| s.kind == SystemKind::Computer) {
+    if common.is_empty() || !useful.iter().all(|u| groups_disks(cat, &u.3, folders)) {
         return None;
     }
-    let names: Vec<PathBuf> = useful.iter().map(|u| PathBuf::from(&u.1)).collect();
+    Some(disk_order(useful))
+}
+
+/// Indexes into `files` by `Disk N` / `Side X`, else in alphabetical order.
+fn disk_order(files: &[GameFile]) -> Vec<usize> {
+    let names: Vec<PathBuf> = files.iter().map(|f| PathBuf::from(&f.1)).collect();
     let (groups, singles) = group_media(&names);
     let ordered: Vec<PathBuf> = match groups.as_slice() {
         [g] if singles.is_empty() && g.members.len() == names.len() => g.members.clone(),
@@ -1690,7 +1841,7 @@ fn zip_disk_order(
     };
     ordered
         .iter()
-        .map(|o| names.iter().position(|n| n == o))
+        .filter_map(|o| names.iter().position(|n| n == o))
         .collect()
 }
 
@@ -3293,6 +3444,7 @@ fn run_scan(
                 && o.mtime == f.mtime
                 && (o.media == f.media || zip_media_agrees(o, f))
                 && pin_agrees(cat, o, f)
+                && archive_agrees(cat, o, f, cancel)
         }) {
             report.unchanged += 1;
             if let Some(o) = old
@@ -3482,10 +3634,15 @@ fn run_scan(
     for heir in &heirs {
         orphan_covers.extend(give_data(&tx, heir.old, heir.new)?);
     }
-    // Discs that were games of their own before a machine with CDs grouped them: disc => first disc.
+    // Disks that were games of their own before they were grouped (a machine with CDs added, the box « computer » ticked,
+    // an official computer whose disks a machine of 8.5 kept apart): disk => first disk.
     let grouped: HashMap<&String, &String> = found
         .iter()
-        .filter(|f| !is_playlist(f) && cd_machine(cat, &f.folders).is_some())
+        .filter(|f| {
+            !is_playlist(f)
+                && (cd_machine(cat, &f.folders).is_some()
+                    || lower_ext(&f.path).is_some_and(|e| groups_disks(cat, &e, &f.folders)))
+        })
         .flat_map(|f| f.media.iter().skip(1).map(move |disc| (disc, &f.key)))
         .collect();
     for (path, old) in existing.iter().filter(|_| !prudent) {
@@ -3495,10 +3652,12 @@ fn run_scan(
         let mut given = merged.contains(&old.id);
         if !given && let Some(first) = grouped.get(path) {
             let first = load_twins(&tx, std::slice::from_ref(*first))?;
-            if let Some(first) = first.first() {
-                orphan_covers.extend(give_data(&tx, old.id, first.id)?);
-                given = true;
-            }
+            // The first disk could not be listed: this row stays, and joins it at the scan that lists it.
+            let Some(first) = first.first() else {
+                continue;
+            };
+            orphan_covers.extend(give_data(&tx, old.id, first.id)?);
+            given = true;
         }
         let deleted = tx
             .execute("DELETE FROM game WHERE id = ?1", [old.id])
