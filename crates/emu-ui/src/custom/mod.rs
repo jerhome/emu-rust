@@ -3,6 +3,7 @@
 
 mod addability;
 mod draft;
+mod machine;
 mod probe;
 pub(crate) mod transfer;
 

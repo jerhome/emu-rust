@@ -22,6 +22,10 @@ const AMIGA: &str = include_str!("../../data/keyboards/amiga.toml");
 const PC: &str = include_str!("../../data/keyboards/pc.toml");
 const CPC: &str = include_str!("../../data/keyboards/cpc.toml");
 const C64: &str = include_str!("../../data/keyboards/c64.toml");
+const ZX_SPECTRUM: &str = include_str!("../../data/keyboards/zx_spectrum.toml");
+const ATARI800: &str = include_str!("../../data/keyboards/atari800.toml");
+const THOMSON: &str = include_str!("../../data/keyboards/thomson.toml");
+const APPLE2: &str = include_str!("../../data/keyboards/apple2.toml");
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LayoutKey {
@@ -104,7 +108,7 @@ impl From<RawLabel> for LocalizedText {
 }
 
 impl KeyboardLayout {
-    /// Built-in layout by id (`atari_st`, `amiga`, `pc`, `cpc`, `c64`); `None` for an unknown id.
+    /// Built-in layout by id (the name of its file without `.toml`); `None` for an unknown id.
     pub fn load(id: &str) -> Option<Self> {
         let text = match id {
             "atari_st" => ATARI_ST,
@@ -112,6 +116,10 @@ impl KeyboardLayout {
             "pc" => PC,
             "cpc" => CPC,
             "c64" => C64,
+            "zx_spectrum" => ZX_SPECTRUM,
+            "atari800" => ATARI800,
+            "thomson" => THOMSON,
+            "apple2" => APPLE2,
             _ => return None,
         };
         match Self::parse(text) {
@@ -401,6 +409,9 @@ mod tests {
         assert_eq!(q.legend("fr", Lang::En), "A");
         assert_eq!(q.legend("us", Lang::Fr), "Q");
         assert!(KeyboardLayout::load("amiga").is_some());
+        for id in ["zx_spectrum", "atari800", "thomson", "apple2"] {
+            assert!(KeyboardLayout::load(id).is_some(), "{id}");
+        }
         assert!(KeyboardLayout::load("nope").is_none());
         assert!(
             KeyboardLayout::parse("id='x'\nname='x'\n[[row]]\nkeys=[{key='nope',label='?'}]")

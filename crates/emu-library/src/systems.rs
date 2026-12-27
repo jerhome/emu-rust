@@ -331,6 +331,11 @@ impl SystemInfo {
         self.is_custom() && crate::custom::all_archives(&self.extensions)
     }
 
+    /// A computer added by the user: its disks are always working copies.
+    pub fn is_added_computer(&self) -> bool {
+        self.is_custom() && self.kind == SystemKind::Computer && !self.disc
+    }
+
     /// libretro name: DAT file, thumbnails folder. `None` for a custom system without one.
     pub fn libretro_name(&self) -> Option<&str> {
         self.database.as_deref()

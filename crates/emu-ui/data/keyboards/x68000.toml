@@ -1,0 +1,73 @@
+# Sharp X68000 (JIS) keyboard for the frontend's virtual keyboard (same format as atari_st.toml).
+# `key` = libretro key name as read by px68k (keyboard state). Source: libretro/px68k-libretro d61c37b, libretro.c
+# (KeyTable, handle_retrok). Positional: "equals" = ^, "backslash" = ¥, "backquote" = @, "quote" = ":",
+# pagedown = ROLL UP, pageup = ROLL DOWN, end = UNDO, f11 = HELP, print = KIGOU, scrollock = TOUROKU, clear = CLR,
+# lalt = OPT.1, ralt = OPT.2. F12 opens the core's menu and is left out.
+# Unverified: the "[" / "]" legends of "leftbracket" / "rightbracket" (the comments of the core's table disagree).
+# Left out: XF1-XF5, KANA, ROMAN, CODE, HIRAGANA, ZENKAKU (the core wants Compose held with F1-F10, which one key of
+# this format cannot send), COPY, keypad "," (no entry in the core's table) and the "_" key (only sent along with 0).
+# Japanese legends are romanized (the interface font has no kana).
+id = "x68000"
+name = "Sharp X68000"
+
+[[row]]
+keys = [
+  { key = "pause", label = "BREAK", width = 1.5 }, { key = "f1", label = "F1", gap = 0.5 },
+  { key = "f2", label = "F2" }, { key = "f3", label = "F3" }, { key = "f4", label = "F4" },
+  { key = "f5", label = "F5" }, { key = "f6", label = "F6" }, { key = "f7", label = "F7" },
+  { key = "f8", label = "F8" }, { key = "f9", label = "F9" }, { key = "f10", label = "F10" },
+  { key = "print", label = "KIGOU", width = 1.5, gap = 0.5 }, { key = "scrollock", label = "TOUROKU", width = 1.75 },
+  { key = "f11", label = "HELP", width = 1.5 },
+]
+
+[[row]]
+keys = [
+  { key = "escape", label = "ESC" }, { key = "1", label = "1" }, { key = "2", label = "2" },
+  { key = "3", label = "3" }, { key = "4", label = "4" }, { key = "5", label = "5" }, { key = "6", label = "6" },
+  { key = "7", label = "7" }, { key = "8", label = "8" }, { key = "9", label = "9" }, { key = "0", label = "0" },
+  { key = "minus", label = "-" }, { key = "equals", label = "^" }, { key = "backslash", label = "¥" },
+  { key = "backspace", label = "BS" }, { key = "home", label = "HOME", gap = 0.5 }, { key = "insert", label = "INS" },
+  { key = "delete", label = "DEL" }, { key = "clear", label = "CLR", gap = 0.5 }, { key = "kp_divide", label = "/" },
+  { key = "kp_multiply", label = "*" }, { key = "kp_minus", label = "-" },
+]
+
+[[row]]
+keys = [
+  { key = "tab", label = "TAB", width = 1.5 }, { key = "q", label = "Q" }, { key = "w", label = "W" },
+  { key = "e", label = "E" }, { key = "r", label = "R" }, { key = "t", label = "T" }, { key = "y", label = "Y" },
+  { key = "u", label = "U" }, { key = "i", label = "I" }, { key = "o", label = "O" }, { key = "p", label = "P" },
+  { key = "backquote", label = "@" }, { key = "leftbracket", label = "[" },
+  { key = "return", label = "RETURN", width = 1.5 }, { key = "pagedown", label = "ROLL UP", gap = 0.5 },
+  { key = "pageup", label = "ROLL DN" }, { key = "end", label = "UNDO" }, { key = "kp7", label = "7", gap = 0.5 },
+  { key = "kp8", label = "8" }, { key = "kp9", label = "9" }, { key = "kp_plus", label = "+" },
+]
+
+[[row]]
+keys = [
+  { key = "lctrl", label = "CTRL", width = 1.75, sticky = true }, { key = "a", label = "A" },
+  { key = "s", label = "S" }, { key = "d", label = "D" }, { key = "f", label = "F" }, { key = "g", label = "G" },
+  { key = "h", label = "H" }, { key = "j", label = "J" }, { key = "k", label = "K" }, { key = "l", label = "L" },
+  { key = "semicolon", label = ";" }, { key = "quote", label = ":" }, { key = "rightbracket", label = "]" },
+  { key = "kp4", label = "4", gap = 5.25 }, { key = "kp5", label = "5" }, { key = "kp6", label = "6" },
+  { key = "kp_equals", label = "=" },
+]
+
+[[row]]
+keys = [
+  { key = "lshift", label = "SHIFT", width = 2.25, sticky = true }, { key = "z", label = "Z" },
+  { key = "x", label = "X" }, { key = "c", label = "C" }, { key = "v", label = "V" }, { key = "b", label = "B" },
+  { key = "n", label = "N" }, { key = "m", label = "M" }, { key = "comma", label = "," },
+  { key = "period", label = "." }, { key = "slash", label = "/" },
+  { key = "rshift", label = "SHIFT", width = 2.25, sticky = true }, { key = "up", label = "^", gap = 1.5 },
+  { key = "kp1", label = "1", gap = 2.0 }, { key = "kp2", label = "2" }, { key = "kp3", label = "3" },
+  { key = "kp_enter", label = "ENTER" },
+]
+
+[[row]]
+keys = [
+  { key = "capslock", label = "CAPS", width = 1.5 },
+  { key = "lalt", label = "OPT.1", width = 1.5, gap = 0.75, sticky = true },
+  { key = "space", label = "", width = 7.0 }, { key = "ralt", label = "OPT.2", width = 1.5, sticky = true },
+  { key = "left", label = "<-", gap = 2.25 }, { key = "down", label = "v" }, { key = "right", label = "->" },
+  { key = "kp0", label = "0", gap = 1.5 }, { key = "kp_period", label = ".", gap = 1.0 },
+]
