@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
+use emu_ui::assets::cores::Platform;
 use emu_ui::library_db::{
     Catalog, CustomSystemDraft, DatSource, DefinitionOrigin, Library, ScanOptions, system,
     write_custom,
@@ -820,4 +821,257 @@ fn a_search_that_stops_without_a_result_says_so() {
         status.contains("« System pcenginecd » n'a pas pu être cherchée"),
         "{status}"
     );
+}
+
+// ---- the « computer » box (design v8.6 §4) -------------------------------------------------------------------
+
+const BOX: &str = "C'est un ordinateur (clavier, souris, disquettes)";
+
+/// A core installed by hand and its `.info`, no network. The dry-run folder cannot be made, so the probe is not run
+/// and the `.info` alone is used: what every system does.
+fn install_core(root: &Root, id: &str, category: &str, database: &str, extensions: &str) {
+    let platform = Platform::current().expect("a platform the buildbot serves");
+    let cores = &root.dirs.cores;
+    let library = format!("{id}_libretro.{}", platform.library_extension());
+    std::fs::write(cores.join(library), b"x").unwrap();
+    let info = cores.join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(
+        info.join(format!("{id}_libretro.info")),
+        format!(
+            "display_name = \"Core {id}\"\ncategories = \"{category}\"\ndatabase = \"{database}\"\n\
+             supported_extensions = \"{extensions}\"\nhw_render = \"false\"\n"
+        ),
+    )
+    .unwrap();
+    let cache = root.dirs.cache_dir();
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("dry-run"), b"not a folder").unwrap();
+}
+
+/// From the library to the sheet of the only core, then « Ajouter » and the content agreement.
+fn add_the_only_core(h: &mut LibraryHarness) {
+    h.click("Cores");
+    h.click("Ajouter un système non testé…");
+    h.click("Choisir");
+    h.click("Ajouter");
+    h.click("Accepter et continuer");
+}
+
+/// The definition written, once the publication that follows it went through.
+fn written(root: &Root, h: &mut LibraryHarness, id: &str) -> String {
+    let path = root.dirs.custom_systems.join(format!("{id}.toml"));
+    for _ in 0..500 {
+        h.frame();
+        if path.is_file() {
+            h.wait_publication(WAIT);
+            return std::fs::read_to_string(path).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("no definition {id}: {:#?}", h.drawn());
+}
+
+#[test]
+fn the_box_is_ticked_for_a_computer_and_writes_format_4() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(
+        &root,
+        "zzspec",
+        "Emulator",
+        "Sinclair - ZX Spectrum",
+        "tzx|tap|z80|dsk|img|zip",
+    );
+    let mut h = harness(&root);
+    add_the_only_core(&mut h);
+    h.wait_text(BOX);
+    h.click("Ajouter");
+    let text = written(&root, &mut h, "zxspectrum");
+    assert!(text.starts_with("format = 4\n"), "{text}");
+    assert!(
+        text.contains("extensions = [\"tzx\", \"tap\", \"z80\", \"dsk\", \"img\"]"),
+        "{text}"
+    );
+}
+
+/// A core nothing is known of: the question is asked, and « Ajouter » waits for the answer.
+#[test]
+fn a_core_no_source_knows_asks_and_adds_nothing_until_answered() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(&root, "zzfic", "Emulator", "Zz - Fictional", "fic|img");
+    let mut h = harness(&root);
+    add_the_only_core(&mut h);
+    h.wait_text("Est-ce un ordinateur ou une console ?");
+    h.click("Ajouter");
+    for _ in 0..5 {
+        h.frame();
+    }
+    assert!(!root.dirs.custom_systems.join("fictional.toml").exists());
+    h.click("Une console");
+    h.click("Ajouter");
+    let text = written(&root, &mut h, "fictional");
+    assert!(text.starts_with("format = 1\n"), "{text}");
+    assert!(text.contains("extensions = [\"fic\"]"), "{text}");
+}
+
+#[test]
+fn unticking_the_box_when_adding_writes_format_1_without_the_hard_disks() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(
+        &root,
+        "zzspec",
+        "Emulator",
+        "Sinclair - ZX Spectrum",
+        "tap|img",
+    );
+    let mut h = harness(&root);
+    add_the_only_core(&mut h);
+    h.click(BOX);
+    h.click("Ajouter");
+    let text = written(&root, &mut h, "zxspectrum");
+    assert!(text.starts_with("format = 1\n"), "{text}");
+    assert!(text.contains("extensions = [\"tap\"]"), "{text}");
+}
+
+/// A game engine is told before the table of the machines: no box, never a computer.
+#[test]
+fn a_game_engine_gets_no_box_when_added_nor_in_the_settings() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(
+        &root,
+        "zzspec",
+        "Game engine",
+        "Sinclair - ZX Spectrum",
+        "tap",
+    );
+    let mut h = harness(&root);
+    // Not an emulator: only the full list has it.
+    h.click("Cores");
+    h.click("Ajouter un système non testé…");
+    h.click("Tout afficher (moteurs de jeu, cores expérimentaux)");
+    h.click("Choisir");
+    h.click("Ajouter");
+    h.click("Accepter et continuer");
+    let text = written(&root, &mut h, "zxspectrum");
+    assert!(text.starts_with("format = 1\n"), "{text}");
+    h.click("OK");
+    h.open_custom_settings();
+    h.click("Modifier");
+    h.wait_text("Enregistrer");
+    assert!(!h.drawn().iter().any(|t| t == BOX), "{:#?}", h.drawn());
+}
+
+// ---- the box in the settings ---------------------------------------------------------------------------------
+
+const TO_COMPUTER: &str = "Une version 8.5 ou plus ancienne ne pourra plus lire cette machine.";
+const TO_CONSOLE: &str = "Les disquettes ne seront plus regroupées";
+
+/// The settings of the custom systems, on the edit form of the only machine.
+fn editing(root: &Root) -> LibraryHarness {
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(root);
+    h.open_custom_settings();
+    h.click("Modifier");
+    h.wait_text("Enregistrer");
+    h
+}
+
+fn add(root: &Root, draft: &CustomSystemDraft) -> PathBuf {
+    let dir = &root.dirs.custom_systems;
+    write_custom(dir, draft, &Catalog::official()).unwrap()
+}
+
+fn saved(h: &mut LibraryHarness, path: &std::path::Path) -> String {
+    h.click("Enregistrer");
+    h.wait_publication(WAIT);
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn ticking_the_box_in_the_settings_warns_before_format_4_is_written() {
+    let _guard = lock();
+    let root = root();
+    let path = add(&root, &draft("zzfic", Some("Zz - Fictional"), &["fic"]));
+    let mut h = editing(&root);
+    let warned = |h: &LibraryHarness, text: &str| h.drawn().iter().any(|t| t.starts_with(text));
+    assert!(!warned(&h, TO_COMPUTER));
+    h.click(BOX);
+    assert!(warned(&h, TO_COMPUTER), "{:#?}", h.drawn());
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("format = 1\n")
+    );
+    let text = saved(&mut h, &path);
+    assert!(text.starts_with("format = 4\n"), "{text}");
+}
+
+#[test]
+fn unticking_the_box_warns_then_writes_format_1_without_img() {
+    let _guard = lock();
+    let root = root();
+    let mut computer = draft("zzfic", Some("Zz - Fictional"), &["dsk", "img"]);
+    computer.computer = true;
+    computer.dats = Vec::new();
+    let path = add(&root, &computer);
+    let mut h = editing(&root);
+    h.click(BOX);
+    assert!(
+        h.drawn().iter().any(|t| t.starts_with(TO_CONSOLE)),
+        "{:#?}",
+        h.drawn()
+    );
+    let text = saved(&mut h, &path);
+    assert!(text.starts_with("format = 1\n"), "{text}");
+    assert!(text.contains("extensions = [\"dsk\"]"), "{text}");
+}
+
+#[test]
+fn unticking_a_machine_left_without_extension_writes_nothing() {
+    let _guard = lock();
+    let root = root();
+    let mut computer = draft("zzfic", Some("Zz - Fictional"), &["img"]);
+    computer.computer = true;
+    computer.dats = Vec::new();
+    let path = add(&root, &computer);
+    let before = std::fs::read(&path).unwrap();
+    let mut h = editing(&root);
+    h.click(BOX);
+    h.click("Enregistrer");
+    h.wait_text("Définition refusée");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn saving_without_touching_the_box_rewrites_the_same_bytes() {
+    let _guard = lock();
+    let cartridge = draft("zzfic", Some("Zz - Fictional"), &["fic"]);
+    let mut disc = draft("zzfic", Some("Zz - Fictional"), &["cue"]);
+    disc.dats = Vec::new();
+    let mut arcade = draft("arcade", None, &["zip", "7z"]);
+    arcade.dats = Vec::new();
+    let mut computer = draft("zzfic", Some("Zz - Fictional"), &["dsk", "img"]);
+    computer.computer = true;
+    computer.dats = Vec::new();
+    for (format, machine) in [(1, cartridge), (2, disc), (3, arcade), (4, computer)] {
+        let root = root();
+        let path = add(&root, &machine);
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            before.starts_with(&format!("format = {format}\n")),
+            "{before}"
+        );
+        let mut h = editing(&root);
+        let boxed = h.drawn().iter().any(|t| t == BOX);
+        assert_eq!(boxed, format == 1 || format == 4, "format {format}");
+        assert_eq!(saved(&mut h, &path), before);
+    }
 }

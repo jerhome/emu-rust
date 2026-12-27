@@ -2064,6 +2064,23 @@ pub const EDIT_FIRMWARE: Tr = Tr::new(
     "Ne plus avertir pour ces fichiers système",
     "Stop warning about these system files",
 );
+/// Shown before a change of the box « this is a computer » is saved (design v8.6 §4).
+pub const NATURE_TO_COMPUTER: Tr = Tr::new(
+    "Une version 8.5 ou plus ancienne ne pourra plus lire cette machine. Les états sauvegardés faits jusqu'ici ne se \
+     chargeront plus. Les sauvegardes et ce que les jeux ont écrit sont gardés. Certains jeux en archive repartiront \
+     sur une nouvelle copie ; l'ancienne est gardée et reprise si vous revenez en arrière.",
+    "Version 8.5 and older will no longer be able to read this machine. Save states made until now will no longer \
+     load. Saves and what the games have written are kept. Some games in archives will start again from a new \
+     working copy; the old one is kept and used again if you change the box back.",
+);
+pub const NATURE_TO_CONSOLE: Tr = Tr::new(
+    "Les disquettes ne seront plus regroupées et le clavier ne sera plus réservé au jeu. Ce que les jeux ont écrit \
+     est gardé. Certains jeux en archive repartiront sur une nouvelle copie ; l'ancienne est gardée et reprise si \
+     vous revenez en arrière.",
+    "Floppy disks will no longer be grouped and the keyboard will no longer be reserved for the game. What the games \
+     have written is kept. Some games in archives will start again from a new working copy; the old one is kept and \
+     used again if you change the box back.",
+);
 pub const EDIT_SAVE: Tr = Tr::new("Enregistrer", "Save");
 pub const EDIT_CANCEL: Tr = Tr::new("Annuler", "Cancel");
 pub const EDIT_RECALC: Tr = Tr::new("Recalculer depuis le core", "Recalculate from the core");

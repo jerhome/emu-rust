@@ -40,6 +40,8 @@ pub(crate) struct Machine {
     pub state: MachineState,
     /// What the core makes of it; `Arcade`: the one arcade machine, which every arcade core shares.
     pub support: Support,
+    /// The box « this is a computer » was ticked, or the question so answered: set just before the drafting.
+    pub computer: bool,
 }
 
 /// One core of the list.
@@ -77,6 +79,7 @@ fn arcade_line(info: &CoreInfo, catalog: &Catalog) -> Machine {
         name: ARCADE_NAME.to_owned(),
         state,
         support: Support::Arcade,
+        computer: false,
     }
 }
 
@@ -114,6 +117,7 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
                 MachineState::Available
             },
             support: supported,
+            computer: false,
         }];
     }
     let mut machines: Vec<Machine> = Vec::new();
@@ -145,6 +149,7 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
             name: normalize_name(database),
             state,
             support: supported,
+            computer: false,
         });
     }
     machines
@@ -232,7 +237,7 @@ pub(crate) struct Drafted {
     pub left_out: Vec<String>,
 }
 
-/// One definition per chosen machine, with the extensions of its kind (cartridges or CDs); the ids come from `proposed_id` against the systems of `catalog` and the
+/// One definition per chosen machine, with the extensions of its kind (cartridges, CDs or computer); the ids come from `proposed_id` against the systems of `catalog` and the
 /// ids of the same batch. `now_unix` and `created_by` fill the origin.
 pub(crate) fn drafts_for(
     info: &CoreInfo,
@@ -252,7 +257,9 @@ pub(crate) fn drafts_for(
                 .push(arcade_draft(info, catalog, now_unix, created_by));
             continue;
         }
-        let extensions = machine_extensions(raw, machine.database.as_deref());
+        let computer =
+            machine.computer && machine.support == Support::Cartridge && !info.is_game_engine();
+        let extensions = machine_extensions(raw, machine.database.as_deref(), computer);
         if extensions.is_empty() {
             drafted.left_out.push(machine.name.clone());
             continue;
@@ -270,7 +277,7 @@ pub(crate) fn drafts_for(
             igdb: None,
             cores: vec![info.id.to_string()],
             ignored_firmware: Vec::new(),
-            computer: false,
+            computer,
             origin: DefinitionOrigin {
                 core: info.id.to_string(),
                 info_name: info.system_name.clone(),
@@ -754,6 +761,6 @@ mod tests {
         let core = info("fic_core", &["abc", "m3u"], &["Acme - Fictional Console"]);
         assert_eq!(read_extensions(&core, None), ["abc", "m3u"]);
         assert_eq!(read_extensions(&core, Some(&report(&[]))), ["abc", "m3u"]);
-        assert_eq!(machine_extensions(&core.extensions, None), ["abc"]);
+        assert_eq!(machine_extensions(&core.extensions, None, false), ["abc"]);
     }
 }

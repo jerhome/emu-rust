@@ -1,7 +1,8 @@
 //! « Ajouter un système non testé… » (ADR 0025 §9, design 8.0 §1): the list of the cores libretro offers for
 //! machines emu-rust has not tested, the sheet of one core, the acceptance of unexamined content (§7), the install
-//! of the core (the existing manager), then the probe in a child process. The definitions are built here and
-//! handed to the host as an [`AddEvent`]: it writes them, publishes the catalog, creates `roms/<id>/`, scans.
+//! of the core (the existing manager), the probe in a child process, then « computer or console » (design v8.6 §4).
+//! The definitions are built here and handed to the host as an [`AddEvent`]: it writes them, publishes the catalog,
+//! creates `roms/<id>/`, scans.
 //! Nothing here blocks the interface thread: the install and the probe are jobs, polled once per frame.
 
 use std::collections::BTreeSet;
@@ -16,8 +17,8 @@ use emu_runtime::DryRunReport;
 use super::rows::Checks;
 use super::{CoresUi, InstallState, RowAction, Snapshot, text};
 use crate::custom::{
-    AddRow, AddWarning, Addability, Machine, MachineState, ProbeFailure, add_rows, drafts_for,
-    probe_core, probe_outcome,
+    AddRow, AddWarning, Addability, Machine, MachineState, ProbeFailure, ProposedNature, Support,
+    add_rows, drafts_for, probe_core, probe_outcome, proposed_nature,
 };
 use crate::dry_run::DryRunCommand;
 use crate::lang::{self, Message};
@@ -33,6 +34,23 @@ pub(crate) enum AddEvent {
 }
 
 type ProbeJob = Job<Result<DryRunReport, ProbeFailure>>;
+
+/// The box « this is a computer » of one machine (design v8.6 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NatureBox {
+    /// In [`Probed::machines`].
+    machine: usize,
+    /// Nothing answered: the question is asked, and « Ajouter » waits.
+    asked: bool,
+    computer: Option<bool>,
+}
+
+/// A core installed and probed, its definitions still to write.
+struct Probed {
+    info: CoreInfo,
+    machines: Vec<Machine>,
+    report: Option<DryRunReport>,
+}
 
 enum Stage {
     Closed,
@@ -54,6 +72,11 @@ enum Stage {
         core: CoreId,
         machines: Vec<Machine>,
         job: ProbeJob,
+    },
+    /// Computer or console, before writing: cartridge machines and computers only.
+    Nature {
+        probed: Box<Probed>,
+        boxes: Vec<NatureBox>,
     },
 }
 
@@ -335,6 +358,57 @@ impl CoresUi {
                 text::add_failed_probe(l, text::ADD_NO_SHEET.get(l))
             })));
         };
+        let probed = Probed {
+            info,
+            machines,
+            report,
+        };
+        let boxes = self.nature_boxes(&probed);
+        if boxes.is_empty() {
+            return self.write_drafts(probed);
+        }
+        self.add.focus = true;
+        Stage::Nature {
+            probed: Box::new(probed),
+            boxes,
+        }
+    }
+
+    /// None for a game engine, a CD or the arcade machine.
+    fn nature_boxes(&self, probed: &Probed) -> Vec<NatureBox> {
+        let info = &probed.info;
+        if info.is_game_engine() {
+            return Vec::new();
+        }
+        let facts = self.prefs.added_core(&info.id);
+        probed
+            .machines
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.support == Support::Cartridge)
+            .map(|(machine, m)| {
+                let database = m.database.as_deref();
+                let computer = match proposed_nature(facts, database, probed.report.as_ref(), info)
+                {
+                    ProposedNature::Computer => Some(true),
+                    ProposedNature::Console => Some(false),
+                    ProposedNature::Ask => None,
+                };
+                NatureBox {
+                    machine,
+                    asked: computer.is_none(),
+                    computer,
+                }
+            })
+            .collect()
+    }
+
+    fn write_drafts(&mut self, probed: Probed) -> Stage {
+        let Probed {
+            info,
+            machines,
+            report,
+        } = probed;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -372,6 +446,7 @@ impl CoresUi {
                 machines,
                 job,
             } => self.add_probing(ui, escape, core, machines, job),
+            Stage::Nature { probed, boxes } => self.add_nature(ui, escape, probed, boxes),
         };
     }
 
@@ -505,7 +580,6 @@ impl CoresUi {
                     super::WARNING,
                     match warning {
                         AddWarning::Experimental => text::WARN_EXPERIMENTAL.get(l),
-                        AddWarning::KeyboardNeeded => text::WARN_KEYBOARD.get(l),
                         AddWarning::NoSavestates => text::WARN_NO_SAVESTATES.get(l),
                         AddWarning::UnverifiedContent => text::WARN_UNVERIFIED.get(l),
                         AddWarning::NoFileCheck => text::WARN_NO_FILE_CHECK.get(l),
@@ -639,6 +713,72 @@ impl CoresUi {
         }
     }
 
+    fn add_nature(
+        &mut self,
+        ui: &mut Ui,
+        escape: bool,
+        mut probed: Box<Probed>,
+        mut boxes: Vec<NatureBox>,
+    ) -> Stage {
+        let l = lang::of(ui.ctx());
+        ui.heading(text::ADD_TITLE.get(l));
+        ui.label(sanitize_core_text(&probed.info.display_name));
+        let mut focus = std::mem::take(&mut self.add.focus);
+        for nature in &mut boxes {
+            let Some(machine) = probed.machines.get(nature.machine) else {
+                continue;
+            };
+            ui.label(RichText::new(sanitize_core_text(&machine.name)).strong());
+            let first = if nature.asked {
+                ui.label(text::NATURE_QUESTION.get(l));
+                let computer = text::NATURE_COMPUTER.get(l);
+                let first = ui.radio_value(&mut nature.computer, Some(true), computer);
+                ui.radio_value(
+                    &mut nature.computer,
+                    Some(false),
+                    text::NATURE_CONSOLE.get(l),
+                );
+                first
+            } else {
+                let mut on = nature.computer == Some(true);
+                let first = ui.checkbox(&mut on, text::COMPUTER_BOX.get(l));
+                nature.computer = Some(on);
+                first
+            };
+            if std::mem::take(&mut focus) {
+                first.request_focus();
+            }
+        }
+        let answered = boxes.iter().all(|b| b.computer.is_some());
+        let mut next = None;
+        ui.horizontal(|ui| {
+            if ui.button(text::ADD_CANCEL.get(l)).clicked() {
+                next = Some(false);
+            }
+            if ui
+                .add_enabled(answered, Button::new(text::ADD_CONFIRM.get(l)))
+                .clicked()
+            {
+                next = Some(true);
+            }
+        });
+        if escape && next.is_none() {
+            next = Some(false);
+        }
+        match next {
+            Some(true) => {
+                for nature in &boxes {
+                    if let Some(machine) = probed.machines.get_mut(nature.machine) {
+                        machine.computer = nature.computer == Some(true);
+                    }
+                }
+                self.write_drafts(*probed)
+            }
+            Some(false) => self.back_to_list(None),
+            None => Stage::Nature { probed, boxes },
+        }
+    }
+
     fn add_installing(
         &mut self,
         ui: &mut Ui,
@@ -747,7 +887,6 @@ fn demo_infos() -> std::collections::BTreeMap<CoreId, CoreInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::custom::Support;
 
     fn machine(name: &str, state: MachineState) -> Machine {
         Machine {
@@ -755,6 +894,7 @@ mod tests {
             name: name.to_owned(),
             state,
             support: Support::Cartridge,
+            computer: false,
         }
     }
 
@@ -922,6 +1062,15 @@ mod tests {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
+            // Nothing is known of the fictional machine: answered « a console ».
+            ui.add.stage = match std::mem::replace(&mut ui.add.stage, Stage::Closed) {
+                Stage::Nature { probed, boxes } => {
+                    assert!(boxes.iter().all(|b| b.asked), "{boxes:?}");
+                    ui.write_drafts(*probed)
+                }
+                other => other,
+            };
+            events.extend(ui.take_add_events());
             Some((tmp, ui, events))
         }
 
@@ -1159,7 +1308,12 @@ mod tests {
             let machines = chosen(&rows[0].machines, &default_checked(&rows[0].machines));
             ui.add.stage = ui.begin_install(rows[0].core.clone(), machines, &ctx);
             assert!(matches!(ui.add.stage, Stage::Installing { .. }));
-            wait(&mut ui, &|ui| matches!(ui.add.stage, Stage::Closed));
+            wait(&mut ui, &|ui| matches!(ui.add.stage, Stage::Nature { .. }));
+            let Stage::Nature { probed, .. } = std::mem::replace(&mut ui.add.stage, Stage::Closed)
+            else {
+                panic!("no question");
+            };
+            ui.add.stage = ui.write_drafts(*probed);
             assert!(ui.core_installed(&rows[0].core));
             let events = ui.take_add_events();
             let [AddEvent::Drafts(drafts)] = events.as_slice() else {

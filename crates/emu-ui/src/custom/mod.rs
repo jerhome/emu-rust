@@ -6,9 +6,7 @@ mod draft;
 mod probe;
 pub(crate) mod transfer;
 
-// Named by the tests of the « add » view alone.
-#[cfg(test)]
-pub(crate) use self::addability::Support;
 pub use self::addability::{AddWarning, Addability, addability, addability_with};
+pub(crate) use self::addability::{ProposedNature, Support, proposed_nature};
 pub(crate) use self::draft::{AddRow, Machine, MachineState, add_rows, drafts_for};
 pub(crate) use self::probe::{ProbeFailure, probe_core, probe_outcome};

@@ -1712,3 +1712,103 @@ fn a_replaced_machine_keeps_what_the_file_does_not_say() {
     assert_eq!((got.screenscraper, got.igdb), (Some(12), Some(34)));
     assert_eq!(got.ignored_firmware, ["mine.rom"]);
 }
+
+// ---- added computers (design v8.6 §8) ------------------------------------------------------------------------
+
+const TO_COMPUTER: &str = "Une version 8.5 ou plus ancienne ne pourra plus lire cette machine.";
+const TO_CONSOLE: &str = "Les disquettes ne seront plus regroupées";
+
+fn fic_computer() -> CustomSystemDraft {
+    let mut computer = draft("zzfic", FIC, &["fic", "img"], &["fic_core"]);
+    computer.computer = true;
+    computer
+}
+
+#[test]
+fn a_computer_goes_to_another_computer_in_an_envelope_of_format_2() {
+    let _guard = lock();
+    let text = exported(&fic_computer(), config_of_fic());
+    let file: toml::Table = toml::from_str(&text).unwrap();
+    assert_eq!(file["format"].as_integer(), Some(2), "{text}");
+    assert_eq!(file["definition"]["format"].as_integer(), Some(4), "{text}");
+
+    let root = root();
+    if !install(&root, "fic_core") {
+        return;
+    }
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    import(&mut h, FILE);
+    h.wait_text("Système ajouté");
+    let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+    assert_eq!(
+        CustomSystemDraft::from_custom(&catalog, "zzfic"),
+        Some(fic_computer())
+    );
+    assert_eq!(saved(&root).input.keyboard, config_of_fic().input.keyboard);
+}
+
+#[test]
+fn replacing_a_machine_of_another_nature_warns_first() {
+    let _guard = lock();
+    let cartridge = draft("zzfic", FIC, &["fic"], &["fic_core"]);
+    for (mine, theirs, warning, format, extensions) in [
+        (
+            &cartridge,
+            fic_computer(),
+            TO_COMPUTER,
+            4,
+            vec!["fic", "img"],
+        ),
+        // The images of hard disks of the computer in place do not follow into a console.
+        (
+            &fic_computer(),
+            cartridge.clone(),
+            TO_CONSOLE,
+            1,
+            vec!["fic"],
+        ),
+    ] {
+        let text = exported(&theirs, Config::default());
+        let root = root();
+        if !install(&root, "fic_core") {
+            return;
+        }
+        add(&root, mine);
+        offer(&root, FILE, &text);
+        let mut h = harness(&root, Config::default());
+        import(&mut h, FILE);
+        h.wait_text("Remplacer");
+        assert!(drawn(&h).contains(warning), "{}", drawn(&h));
+        h.click("Remplacer");
+        h.wait_text("Système ajouté");
+        let written = std::fs::read_to_string(definition(&root, "zzfic")).unwrap();
+        assert!(
+            written.starts_with(&format!("format = {format}\n")),
+            "{written}"
+        );
+        let catalog = Catalog::load(&root.dirs.custom_systems).catalog;
+        let got = CustomSystemDraft::from_custom(&catalog, "zzfic").unwrap();
+        assert_eq!(got.extensions, extensions, "{written}");
+    }
+}
+
+#[test]
+fn replacing_a_machine_of_the_same_nature_gives_no_warning() {
+    let _guard = lock();
+    let text = exported(&fic_computer(), Config::default());
+    let root = root();
+    if !install(&root, "fic_core") {
+        return;
+    }
+    add(&root, &fic_computer());
+    offer(&root, FILE, &text);
+    let mut h = harness(&root, Config::default());
+    import(&mut h, FILE);
+    h.wait_text("Remplacer");
+    let shown = drawn(&h);
+    assert!(
+        !shown.contains(TO_COMPUTER) && !shown.contains(TO_CONSOLE),
+        "{shown}"
+    );
+}

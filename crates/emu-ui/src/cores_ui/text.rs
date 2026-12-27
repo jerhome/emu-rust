@@ -866,10 +866,19 @@ pub const WARN_NO_FILE_CHECK: Tr = Tr::new(
 );
 
 pub const WARN_EXPERIMENTAL: Tr = Tr::new("Core expérimental.", "Experimental core.");
-pub const WARN_KEYBOARD: Tr = Tr::new(
-    "Ce core veut le clavier complet et la souris : prévus en 8.6, la manette seule peut ne pas suffire.",
-    "This core needs the full keyboard and the mouse: planned for 8.6, the controller alone may not be enough.",
+pub const COMPUTER_BOX: Tr = Tr::new(
+    "C'est un ordinateur (clavier, souris, disquettes)",
+    "This is a computer (keyboard, mouse, floppy disks)",
 );
+pub const NATURE_QUESTION: Tr = Tr::new(
+    "Est-ce un ordinateur ou une console ?",
+    "Is this a computer or a console?",
+);
+pub const NATURE_COMPUTER: Tr = Tr::new(
+    "Un ordinateur (clavier, souris, disquettes)",
+    "A computer (keyboard, mouse, floppy disks)",
+);
+pub const NATURE_CONSOLE: Tr = Tr::new("Une console", "A console");
 pub const WARN_NO_SAVESTATES: Tr = Tr::new(
     "Ce core ne gère pas les états sauvegardés.",
     "This core does not support save states.",

@@ -1,7 +1,11 @@
 //! The only filter of the « add a system » view (ADR 0025 §8, §9): what a `.info` allows.
 
-use emu_assets::cores::{CoreInfo, CorePreferences, RenderNeed};
-use emu_library::{MachineTier, arcade_source, cartridge_extensions, disc_extensions, known_tier};
+use emu_assets::cores::{AddedCoreFacts, CoreInfo, CorePreferences, RenderNeed};
+use emu_library::{
+    MachineTier, arcade_source, cartridge_extensions, computer_extensions, disc_extensions,
+    known_tier,
+};
+use emu_runtime::DryRunReport;
 
 /// Verdict for one core of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,8 +26,6 @@ pub enum Addability {
 #[non_exhaustive]
 pub enum AddWarning {
     Experimental,
-    /// The core wants the keyboard (`needs_kbd_mouse_focus`): keyboard systems come in 8.6.
-    KeyboardNeeded,
     /// `savestate = false` in the `.info`.
     NoSavestates,
     /// Core absent from `cores.toml`: « contenu non vérifié ».
@@ -60,7 +62,8 @@ pub(super) fn support(extensions: &[String], database: Option<&str>, emulator: b
     if tier == Some(MachineTier::Arcade) && lower.iter().any(|e| e == "zip") {
         return Support::Arcade;
     }
-    let cartridge = !cartridge_extensions(&lower).is_empty();
+    let computer = tier == Some(MachineTier::Computer);
+    let cartridge = !media_extensions(&lower, computer).is_empty();
     let disc = match tier {
         Some(MachineTier::Disc) => !disc_extensions(&lower).is_empty(),
         // A machine nothing is known of has CDs when the core reads nothing else than them, `cue` included.
@@ -78,14 +81,70 @@ pub(super) fn support(extensions: &[String], database: Option<&str>, emulator: b
     }
 }
 
+/// The extensions of a machine without CD: a computer also takes the images of hard disks (`img`).
+fn media_extensions(extensions: &[String], computer: bool) -> Vec<String> {
+    if computer {
+        computer_extensions(extensions)
+    } else {
+        cartridge_extensions(extensions)
+    }
+}
+
 /// The extensions of a definition of this machine; empty when it cannot be written.
-pub(super) fn machine_extensions(extensions: &[String], database: Option<&str>) -> Vec<String> {
+pub(super) fn machine_extensions(
+    extensions: &[String],
+    database: Option<&str>,
+    computer: bool,
+) -> Vec<String> {
     // Only a machine already found addable gets here: whether the core is an emulator has been answered.
     const EMULATOR: bool = true;
     match support(extensions, database, EMULATOR) {
-        Support::Cartridge => cartridge_extensions(extensions),
+        Support::Cartridge => media_extensions(extensions, computer),
         Support::Disc => disc_extensions(extensions),
         _ => Vec::new(),
+    }
+}
+
+/// What the box « this is a computer » starts as (design v8.6 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProposedNature {
+    Computer,
+    Console,
+    /// No source answers: the user is asked.
+    Ask,
+}
+
+/// The first source that answers: the shipped facts of the core, the table of the machines, the core itself at the
+/// probe, its `.info`. A « no » of the core or of the `.info` proves nothing. A game engine is never a computer, and
+/// the caller shows no box for it.
+pub(crate) fn proposed_nature(
+    facts: Option<&AddedCoreFacts>,
+    database: Option<&str>,
+    probe: Option<&DryRunReport>,
+    info: &CoreInfo,
+) -> ProposedNature {
+    let of = |computer| {
+        if computer {
+            ProposedNature::Computer
+        } else {
+            ProposedNature::Console
+        }
+    };
+    if info.is_game_engine() {
+        return ProposedNature::Console;
+    }
+    if let Some(computer) = facts.and_then(|f| f.computer) {
+        return of(computer);
+    }
+    match database.and_then(known_tier) {
+        Some(MachineTier::Computer) => return ProposedNature::Computer,
+        Some(MachineTier::Cartridge) => return ProposedNature::Console,
+        _ => {}
+    }
+    if probe.is_some_and(|p| p.keyboard) || info.keyboard_focus == Some(true) {
+        ProposedNature::Computer
+    } else {
+        ProposedNature::Ask
     }
 }
 
@@ -135,13 +194,6 @@ pub(super) fn verdict(info: &CoreInfo, supports: &[Support]) -> Addability {
     let mut warnings = Vec::new();
     if info.experimental {
         warnings.push(AddWarning::Experimental);
-    }
-    let computer = info
-        .databases
-        .iter()
-        .any(|d| known_tier(d) == Some(MachineTier::Computer));
-    if info.keyboard_focus == Some(true) || computer {
-        warnings.push(AddWarning::KeyboardNeeded);
     }
     if info.savestate == Some(false) {
         warnings.push(AddWarning::NoSavestates);
@@ -260,18 +312,73 @@ mod tests {
     fn warnings_follow_the_info_flags() {
         let mut core = info(&["xyz"], &[]);
         core.experimental = true;
-        core.keyboard_focus = Some(true);
         core.savestate = Some(false);
         assert_eq!(
             addability(&core),
             Addability::Ok {
-                warnings: vec![
-                    AddWarning::Experimental,
-                    AddWarning::KeyboardNeeded,
-                    AddWarning::NoSavestates
-                ]
+                warnings: vec![AddWarning::Experimental, AddWarning::NoSavestates]
             }
         );
+    }
+
+    fn report(keyboard: bool) -> DryRunReport {
+        DryRunReport {
+            outcome: emu_runtime::DryRunOutcome::Probed,
+            frames_run: 0,
+            library_name: String::new(),
+            library_version: String::new(),
+            extensions: Vec::new(),
+            need_fullpath: false,
+            supports_no_game: false,
+            hw_render: None,
+            descriptors: Vec::new(),
+            keyboard,
+        }
+    }
+
+    #[test]
+    fn the_first_source_that_answers_ticks_the_box() {
+        use ProposedNature::{Ask, Computer, Console};
+        const SPECTRUM: Option<&str> = Some("Sinclair - ZX Spectrum");
+        const ATARI: Option<&str> = Some("Atari - 2600");
+        let facts = |computer| AddedCoreFacts {
+            computer: Some(computer),
+        };
+        let plain = info(&["xyz"], &[]);
+        let mut focused = plain.clone();
+        focused.keyboard_focus = Some(true);
+        let keyboard = report(true);
+        let silent = report(false);
+        let nature = proposed_nature;
+        // The shipped facts come before everything, the table before the core and the .info.
+        assert_eq!(nature(Some(&facts(true)), ATARI, None, &plain), Computer);
+        assert_eq!(nature(Some(&facts(false)), SPECTRUM, None, &plain), Console);
+        assert_eq!(nature(None, SPECTRUM, Some(&silent), &plain), Computer);
+        assert_eq!(nature(None, ATARI, Some(&keyboard), &focused), Console);
+        assert_eq!(nature(None, None, Some(&keyboard), &plain), Computer);
+        assert_eq!(nature(None, None, Some(&silent), &focused), Computer);
+        assert_eq!(nature(None, None, Some(&silent), &plain), Ask);
+        assert_eq!(nature(None, Some("Acme - Unknown"), None, &plain), Ask);
+        // Nothing is known of an added core that only has other facts.
+        let nothing = AddedCoreFacts::default();
+        assert_eq!(nature(Some(&nothing), None, None, &plain), Ask);
+        // The one shipped fact: the Macintosh, absent from the table.
+        let builtin = CorePreferences::builtin();
+        let mac = CoreId::new("minivmac").unwrap();
+        assert_eq!(
+            nature(builtin.added_core(&mac), None, None, &plain),
+            Computer
+        );
+        let mut engine = focused;
+        engine.categories = vec!["Game engine".to_owned()];
+        assert_eq!(nature(None, SPECTRUM, Some(&keyboard), &engine), Console);
+    }
+
+    #[test]
+    fn a_computer_keeps_the_images_of_hard_disks() {
+        let read: Vec<String> = ["dsk", "img", "zip", "m3u"].map(str::to_owned).to_vec();
+        assert_eq!(machine_extensions(&read, None, true), ["dsk", "img"]);
+        assert_eq!(machine_extensions(&read, None, false), ["dsk"]);
     }
 
     #[test]
