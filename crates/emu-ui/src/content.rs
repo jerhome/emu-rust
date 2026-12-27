@@ -322,9 +322,13 @@ impl LaunchPlan {
     }
 }
 
-/// A computer added by the user: its disks are always working copies.
-pub(crate) fn is_added_computer(system: &SystemInfo) -> bool {
-    system.is_custom() && system.kind == SystemKind::Computer && !system.disc
+/// What the core writes to in `spec` is a copy, never a file of the player. `private`: see [`LaunchPlan::Ready`].
+pub(crate) fn plays_a_copy(spec: &ContentSpec, private: bool) -> bool {
+    match spec {
+        ContentSpec::File(_) => private,
+        ContentSpec::Media { rules, .. } => rules.policy == MediaPolicy::WorkingCopy,
+        _ => false,
+    }
 }
 
 /// What an added computer takes out of an archive.
@@ -365,7 +369,7 @@ pub(crate) fn plan_launch(input: &PlanInput<'_>) -> LaunchPlan {
     if let Some(system) = input.system.filter(|s| s.is_custom()) {
         return if system.disc || system.is_arcade() {
             unchanged()
-        } else if is_added_computer(system) {
+        } else if system.is_added_computer() {
             plan_copies(input, files, Some(system))
         } else if engine {
             LaunchPlan::in_place(first)

@@ -168,7 +168,7 @@ impl Table {
     }
 
     /// Frames until a launch, a dialog or a question.
-    fn go_on(&mut self, mut events: Vec<LibraryEvent>) -> Option<Launched> {
+    pub(super) fn go_on(&mut self, mut events: Vec<LibraryEvent>) -> Option<Launched> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             if let Some(event) = events.pop() {
@@ -192,7 +192,7 @@ impl Table {
     }
 
     /// As the host does.
-    fn options(&self, request: &LaunchRequest) -> LaunchOptions {
+    pub(super) fn options(&self, request: &LaunchRequest) -> LaunchOptions {
         LaunchOptions {
             content: request.content.clone(),
             computer: request.computer,

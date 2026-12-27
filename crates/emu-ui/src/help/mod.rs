@@ -23,6 +23,10 @@ pub(crate) mod text {
         "With FinalBurn Neo, free play is turned on by itself when the game offers it. MAME 2003-Plus has its own \
          menu for free play.",
     );
+    pub const MACHINE_KEYS: Tr = Tr::new(
+        "Touches spéciales des ordinateurs ajoutés",
+        "Special keys of the added computers",
+    );
     pub const KEYS_HINT: Tr = Tr::new(
         "Flèches Haut/Bas : défiler · Gauche/Droite : changer de section · Tab : sommaire · Échap : fermer",
         "Up/Down arrows: scroll · Left/Right: change section · Tab: contents · Esc: close",
@@ -251,11 +255,31 @@ pub(crate) fn show(ui: &mut Ui, doc: &Doc, state: &mut HelpState) -> bool {
                     ui.set_max_width(ui.available_width().min(760.0));
                     if let Some(section) = doc.sections.get(state.section) {
                         render_blocks(ui, &section.blocks);
+                        if section.anchor == KEYBOARD {
+                            machine_keys(ui, l);
+                        }
                     }
                 });
             state.scroll = out.state.clamped_offset().y;
         });
     close
+}
+
+/// What the keys of the added computers are on the keyboard of the player.
+fn machine_keys(ui: &mut Ui, l: Lang) {
+    let title = RichText::new(text::MACHINE_KEYS.get(l));
+    ui.add_space(theme::SP_M);
+    ui.label(title.size(theme::FONT_SECTION).color(theme::ACCENT));
+    ui.add_space(theme::SP_XS);
+    for (machine, keys) in crate::computer::special_keys::special_keys(l) {
+        let keys: Vec<String> = keys
+            .iter()
+            .map(|(key, own)| format!("{key} = {own}"))
+            .collect();
+        let line = crate::cores_ui::text::labeled(l, &machine, &keys.join(", "));
+        ui.label(RichText::new(line).color(theme::TEXT));
+        ui.add_space(theme::SP_XS);
+    }
 }
 
 fn body_format(color: egui::Color32, bold: bool, code: bool) -> TextFormat {
@@ -453,6 +477,62 @@ mod tests {
         assert_eq!(s.section, 0);
         s.open(None);
         assert_eq!(s.section, 0);
+    }
+
+    #[test]
+    fn the_keyboard_section_names_the_keys_of_the_added_computers() {
+        for (l, expected) in [
+            (
+                Lang::Fr,
+                [
+                    "ZX Spectrum : Caps Shift = Maj gauche, Symbol Shift = Ctrl gauche",
+                    "Option = F2, Select = F3, Start = F4",
+                    "Pomme ouverte = Alt, Pomme fermée = Alt Gr",
+                    "STOP = Tab, CNT = Ctrl gauche, RAZ = Alt",
+                ],
+            ),
+            (
+                Lang::En,
+                [
+                    "ZX Spectrum: Caps Shift = Left Shift, Symbol Shift = Left Ctrl",
+                    "Break = Pause, Atari = key below Esc",
+                    "Open Apple = Alt, Closed Apple = Alt Gr",
+                    "STOP = Tab, CNT = Left Ctrl, RAZ = Alt",
+                ],
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            lang::set(&ctx, l);
+            let doc = manual(l);
+            let shown = |section: usize| {
+                let mut state = HelpState {
+                    section,
+                    ..HelpState::default()
+                };
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 20_000.0),
+                    )),
+                    ..egui::RawInput::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    show(ui, doc, &mut state);
+                });
+                out.textures_delta.clear();
+                let text = |s: &egui::epaint::ClippedShape| match &s.shape {
+                    egui::Shape::Text(t) => t.galley.text().to_owned(),
+                    _ => String::new(),
+                };
+                let texts: Vec<String> = out.shapes.iter().map(text).collect();
+                texts.join("\n")
+            };
+            let keyboard = shown(doc.find(KEYBOARD).unwrap());
+            for line in expected {
+                assert!(keyboard.contains(line), "{line}\n{keyboard}");
+            }
+            assert!(!shown(0).contains("Caps Shift ="));
+        }
     }
 
     #[test]

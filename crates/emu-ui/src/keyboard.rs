@@ -3,7 +3,6 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use emu_library::SystemKind;
 use emu_runtime::{InputBackend, InputFrame, JoypadButton, MAX_PORTS};
 use winit::keyboard::KeyCode;
 
@@ -342,7 +341,7 @@ pub fn profile_key_for(system: &emu_library::SystemInfo, style: PadStyle, core_i
 pub fn is_computer_profile(profile: &str) -> bool {
     let added = || {
         let id = profile.split_once('@')?.1;
-        emu_library::system(id).filter(|s| s.is_custom() && s.kind == SystemKind::Computer)
+        emu_library::system(id).filter(|s| s.is_added_computer())
     };
     matches!(
         profile,

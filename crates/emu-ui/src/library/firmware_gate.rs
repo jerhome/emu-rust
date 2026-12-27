@@ -89,6 +89,7 @@ mod tests {
             GameFacts {
                 database: Some(MEGA_CD),
                 region,
+                ..GameFacts::default()
             },
             &none,
             &none,
@@ -244,6 +245,7 @@ mod tests {
                 GameFacts {
                     database: Some("Sony - PlayStation"),
                     region,
+                    ..GameFacts::default()
                 },
                 &none,
                 &none,
@@ -303,6 +305,7 @@ mod tests {
             GameFacts {
                 database: Some("The 3DO Company - 3DO"),
                 region: None,
+                ..GameFacts::default()
             },
             &none,
             &none,

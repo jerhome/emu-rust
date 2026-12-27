@@ -1,10 +1,12 @@
 //! The only way from the interface to `[[added_machines]]` of `cores.toml` (design v8.6, keyboard and mouse, §3.3).
-#![allow(dead_code)] // Lot 0 of #37: the UI lot calls these three and removes this line.
 
 use std::path::Path;
 
-use emu_assets::cores::{AddedMachine, CoreId, CorePreferences};
-use emu_library::SystemInfo;
+use emu_assets::cores::{AddedInput, AddedMachine, CoreId, CoreInfo, CorePreferences, Pretested};
+use emu_library::{InputDefault, SystemInfo};
+
+use super::Support;
+use super::draft::{AddRow, Machine};
 
 /// The entry of the game being launched; `None` for an official system.
 pub(crate) fn machine_of<'a>(
@@ -27,6 +29,71 @@ pub(crate) fn machine_options(machine: &AddedMachine, on_copy: bool) -> Vec<(Str
         .collect()
 }
 
+/// The machines `info` has: those that `cores.toml` offers for the core, else those of the `.info`.
+pub(super) fn databases<'a>(info: &'a CoreInfo, prefs: &'a CorePreferences) -> Vec<&'a str> {
+    let offered = prefs.offered_machines(&info.id);
+    if offered.is_empty() {
+        info.databases.iter().map(String::as_str).collect()
+    } else {
+        offered
+    }
+}
+
+/// `(port, device)` of a launch, in the order they are set: `pad` (the pad mode), then those of the machine. A device
+/// that the core refuses leaves the one before.
+pub(crate) fn machine_ports(
+    mut pad: Vec<(u32, u32)>,
+    machine: Option<&AddedMachine>,
+) -> Vec<(u32, u32)> {
+    let ports = machine.map_or(&[][..], |m| m.ports.as_slice());
+    pad.extend(ports.iter().map(|p| (p.port, p.device)));
+    pad
+}
+
+/// The start mode of a game of `system`, without any choice of the player.
+pub(crate) fn machine_input(
+    machine: Option<&AddedMachine>,
+    system: Option<&SystemInfo>,
+) -> InputDefault {
+    match machine.and_then(|m| m.input) {
+        Some(AddedInput::Joystick) => InputDefault::Joystick,
+        Some(AddedInput::Keyboard) => InputDefault::Keyboard,
+        None => system.map_or(InputDefault::Keyboard, |s| s.default_input),
+    }
+}
+
+/// How emu-rust tried `machine` with `core` before its release.
+pub(crate) fn pretested(
+    prefs: &CorePreferences,
+    core: &CoreId,
+    machine: &Machine,
+) -> Option<Pretested> {
+    let arcade = machine.support == Support::Arcade;
+    let database = machine.database.as_deref().filter(|_| !arcade);
+    prefs.added_machine(core, database)?.pretested
+}
+
+/// The one label of a core in the list, and the machines it is about; none named: all of them. A machine tried by hand
+/// hides those that were tried automatically.
+pub(crate) fn row_pretested<'a>(
+    prefs: &CorePreferences,
+    row: &'a AddRow,
+) -> Option<(Pretested, Vec<&'a str>)> {
+    let of = |label| -> Vec<&'a str> {
+        let machines = row.machines.iter();
+        machines
+            .filter(|m| pretested(prefs, &row.core, m) == Some(label))
+            .map(|m| m.name.as_str())
+            .collect()
+    };
+    let (label, names) = [Pretested::Manual, Pretested::Automatic]
+        .into_iter()
+        .map(|label| (label, of(label)))
+        .find(|(_, names)| !names.is_empty())?;
+    let every = names.len() == row.machines.len();
+    Some((label, if every { Vec::new() } else { names }))
+}
+
 /// The required files of the core that are not in `system_dir`, whatever the system. Empty: the launch goes on.
 pub(crate) fn missing_required(
     prefs: &CorePreferences,
@@ -43,7 +110,10 @@ pub(crate) fn missing_required(
 
 #[cfg(test)]
 mod tests {
+    use emu_assets::cores::PortDevice;
+
     use super::*;
+    use crate::computer::vkbd::KeyboardLayout;
 
     #[test]
     fn copy_options_need_a_working_copy() {
@@ -61,6 +131,42 @@ mod tests {
             machine_options(&machine, true),
             [pair("autorun", "enabled"), pair("protect", "disabled")]
         );
+    }
+
+    #[test]
+    fn the_ports_of_the_machine_come_after_the_pad_mode() {
+        let port = |port, device| PortDevice { port, device };
+        let machine = AddedMachine {
+            ports: vec![port(2, 513), port(0, 3)],
+            ..AddedMachine::default()
+        };
+        let ports = |pad, machine| machine_ports(pad, machine);
+        let pad = vec![(0, 261), (1, 261)];
+        let expected = [(0, 261), (1, 261), (2, 513), (0, 3)];
+        assert_eq!(ports(pad.clone(), Some(&machine)), expected);
+        assert_eq!(ports(pad.clone(), None), pad);
+        assert!(ports(Vec::new(), None).is_empty());
+    }
+
+    /// The machines of the contract (design v8.6, keyboard and mouse, §4) that may name a keyboard.
+    #[test]
+    fn every_keyboard_of_the_data_is_one_of_emu_rust() {
+        let prefs = CorePreferences::builtin();
+        for (core, database, keyboard) in [
+            ("fuse", "Sinclair - ZX Spectrum", "zx_spectrum"),
+            ("fuse", "Sinclair - ZX Spectrum +3", "zx_spectrum"),
+            ("atari800", "Atari - 8-bit Family", "atari800"),
+            ("theodore", "Thomson - MOTO", "thomson"),
+            ("applewin", "Apple - II", "apple2"),
+            ("vice_xvic", "Commodore - VIC-20", "c64"),
+            ("vice_x128", "Commodore - 128", "c64"),
+        ] {
+            let core_id = CoreId::new(core).unwrap();
+            let machine = prefs.added_machine(&core_id, Some(database));
+            let machine = machine.unwrap_or_else(|| panic!("{core}: {database}"));
+            assert_eq!(machine.keyboard.as_deref(), Some(keyboard), "{core}");
+            assert!(KeyboardLayout::load(keyboard).is_some(), "{keyboard}");
+        }
     }
 
     #[test]

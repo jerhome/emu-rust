@@ -2495,6 +2495,8 @@ fn a_child_that_runs_no_test_is_a_failure() {
 mod added_computers;
 #[cfg(unix)]
 mod added_discs;
+#[cfg(unix)]
+mod added_machines;
 mod arcade_add;
 mod arcade_choice;
 mod arcade_extras;

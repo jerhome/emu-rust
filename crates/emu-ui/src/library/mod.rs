@@ -58,8 +58,9 @@ use self::worker::{DatDownloadTask, DatProgress, DatTask, Notify, ScanTask};
 use crate::archived_disc::{DiscPreparer, ProbedDisc};
 use crate::config::{Config, DataDirs};
 use crate::config_library::COVERS_MISSING_RESET;
-use crate::content::{is_added_computer, is_m3u};
+use crate::content::is_m3u;
 use crate::cores_ui::{self, CoresEvent, CoresUi, LaunchCheck};
+use crate::custom::missing_required;
 use crate::lang::{self, Lang, Message};
 use crate::launch_firmware::{
     FirmwareDecision, GameFacts, LaunchFirmware, check_launch_firmware, decide_launch,
@@ -73,6 +74,12 @@ use crate::{FirstDisk, GameContent};
 
 const WARNING: Color32 = crate::theme::WARN;
 const ERROR: Color32 = crate::theme::ERROR;
+
+/// A machine the player added, as an entry of the « Ordinateurs » menu.
+struct AddedComputer {
+    id: String,
+    name: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -338,6 +345,8 @@ pub(crate) struct LibraryUi {
     card_menu: Vec<egui::Id>,
     /// The « Ordinateurs » menu was open at the last frame.
     computers_open: bool,
+    /// Its entries below the official ones, read when it opens.
+    computers_added: Vec<AddedComputer>,
     scroll_to_selected: bool,
     scan: Option<ScanTask>,
     scan_progress: Option<ScanProgress>,
@@ -501,6 +510,7 @@ impl LibraryUi {
             focused: None,
             card_menu: Vec::new(),
             computers_open: false,
+            computers_added: Vec::new(),
             scroll_to_selected: false,
             scan: None,
             scan_progress: None,
@@ -1051,7 +1061,7 @@ impl LibraryUi {
         let system = emu_library::system(&game.system);
         let computer = system.is_some_and(|s| s.kind == SystemKind::Computer);
         // A DOS zip is `path` (never `entry`); a folder game is `Folder` (`[dos] start` applied by `App::build`).
-        let content = if system.is_some_and(is_added_computer) && is_m3u(&game.path) {
+        let content = if system.is_some_and(SystemInfo::is_added_computer) && is_m3u(&game.path) {
             // The game has the name of its playlist; its disks are read from it again at the launch.
             GameContent::Files(vec![game.path.clone()])
         } else {
@@ -1080,7 +1090,13 @@ impl LibraryUi {
     fn launch_desktop(&mut self, system_id: &str) {
         let title = emu_library::system(system_id).map_or_else(
             || system_id.to_owned(),
-            |s| text::desktop_title(self.config.language(), system_id, &s.name),
+            |s| {
+                if s.is_custom() {
+                    s.name.clone()
+                } else {
+                    text::desktop_title(self.config.language(), system_id, &s.name)
+                }
+            },
         );
         self.launch(LaunchArgs::new(
             None,
@@ -1206,7 +1222,7 @@ impl LibraryUi {
             _ => None,
         };
         let to_install = matches!(check, LaunchCheck::NeedsInstall(_));
-        let planned = match (&args.disc, args.content.first(), core) {
+        let planned = match (&args.disc, args.content.first(), core.clone()) {
             (Some(game), _, Some(core)) => {
                 let extracted = extracted.map(|d| &d.disc);
                 Some(if machine.is_some() {
@@ -1247,6 +1263,17 @@ impl LibraryUi {
             }
             self.open_dialog(offer);
             return;
+        }
+        if let Some(core) = core.as_ref().filter(|_| !to_install) {
+            let missing = missing_required(&prefs, core, &self.dirs.system);
+            if !missing.is_empty() {
+                cores_ui::release(&manager);
+                let why = crate::ui::text::required_files_missing(core.as_str(), &missing);
+                self.open_dialog(Dialog::Message(Message::new(|l| {
+                    text::game_failed(l, &args.title, why.shown(l))
+                })));
+                return;
+            }
         }
         let title = args.title.clone();
         let game_id = args.game_id;
@@ -1393,6 +1420,7 @@ impl LibraryUi {
             GameFacts {
                 database,
                 region: args.region,
+                ..GameFacts::default()
             },
             &global,
             &loaded.options.core_options,

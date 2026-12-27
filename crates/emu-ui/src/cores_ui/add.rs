@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use egui::{Button, RichText, ScrollArea, TextEdit, Ui};
-use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
+use emu_assets::cores::{CoreId, CoreInfo, CorePreferences, Pretested};
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::CustomSystemDraft;
 use emu_runtime::DryRunReport;
@@ -18,11 +18,25 @@ use super::rows::Checks;
 use super::{CoresUi, InstallState, RowAction, Snapshot, text};
 use crate::custom::{
     AddRow, AddWarning, Addability, Machine, MachineState, ProbeFailure, ProposedNature, Support,
-    add_rows, drafts_for, probe_core, probe_outcome, proposed_nature,
+    add_rows, drafts_for, pretested, probe_core, probe_outcome, proposed_nature, row_pretested,
 };
 use crate::dry_run::DryRunCommand;
 use crate::lang::{self, Message};
 use crate::ui::text::sanitize_core_text;
+
+/// `machines`: named after the label unless empty.
+fn pretested_label(ui: &mut Ui, label: Pretested, machines: &str) {
+    let l = lang::of(ui.ctx());
+    let (color, label) = match label {
+        Pretested::Manual => (super::GOOD, text::PRETESTED_MANUAL),
+        Pretested::Automatic => (super::WARNING, text::PRETESTED_AUTOMATIC),
+    };
+    if machines.is_empty() {
+        ui.colored_label(color, label.get(l));
+    } else {
+        ui.colored_label(color, text::labeled(l, label.get(l), machines));
+    }
+}
 
 /// What the add flow asks of its host.
 #[derive(Debug, Clone, PartialEq)]
@@ -498,6 +512,10 @@ impl CoresUi {
                                     .weak(),
                             );
                         });
+                        if let Some((label, names)) = row_pretested(&self.prefs, row) {
+                            let names = sanitize_core_text(&names.join(", "));
+                            pretested_label(ui, label, &names);
+                        }
                         ui.horizontal_wrapped(|ui| {
                             let (label, ok) = match &row.verdict {
                                 Addability::Ok { .. } => (None, true),
@@ -606,6 +624,9 @@ impl CoresUi {
                 }
                 if let Some(note) = note {
                     ui.label(RichText::new(note).small().weak());
+                }
+                if let Some(label) = pretested(&self.prefs, &core, machine) {
+                    pretested_label(ui, label, "");
                 }
             });
         }
@@ -966,6 +987,106 @@ mod tests {
             !texts.iter().any(|t| t.contains("Super Nintendo")),
             "{texts:?}"
         );
+    }
+
+    /// Every text of one pass with its colour.
+    fn painted(ctx: &egui::Context, ui: &mut CoresUi) -> Vec<(String, egui::Color32)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    let color = t.galley.job.sections.first().map(|s| s.format.color);
+                    out.push((t.galley.text().to_owned(), color.unwrap_or_default()));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |root| {
+            ui.show(root);
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        out.shapes
+            .iter()
+            .for_each(|s| collect(&s.shape, &mut texts));
+        texts
+    }
+
+    #[test]
+    fn a_machine_already_tried_has_one_label() {
+        use crate::lang::Lang;
+        use emu_assets::cores::{AddedMachine, Pretested};
+        const PCE: &str = "NEC - PC Engine - TurboGrafx 16";
+        const CD: &str = "NEC - PC Engine CD - TurboGrafx-CD";
+        let (manual, automatic) = (Some(Pretested::Manual), Some(Pretested::Automatic));
+        let labels_of = |pce, cd, lang: Lang| {
+            let (_tmp, ctx, mut ui) = list_of(&format!("{PCE}|{CD}"));
+            lang::set(&ctx, lang);
+            let info = "display_name = \"Mixed core\"\ncategories = \"Emulator\"\n\
+                 database = \"NEC - PC Engine - TurboGrafx 16|NEC - PC Engine CD - TurboGrafx-CD\"\n\
+                 supported_extensions = \"pce|cue\"\n";
+            let id = CoreId::new("mixed").unwrap();
+            let info = emu_assets::cores::parse_info(id.clone(), info).unwrap();
+            ui.snapshot.as_mut().unwrap().infos = [(id.clone(), info)].into();
+            let entry = |database: &str, pretested| AddedMachine {
+                core: "mixed".into(),
+                database: Some(database.into()),
+                pretested,
+                ..AddedMachine::default()
+            };
+            ui.prefs = ui
+                .prefs
+                .clone()
+                .with_added_machines(vec![entry(PCE, pce), entry(CD, cd)]);
+            let labels = |ui: &mut CoresUi| -> Vec<(String, egui::Color32)> {
+                painted(&ctx, ui);
+                let mut texts = painted(&ctx, ui);
+                texts.retain(|(t, _)| t.starts_with("Pré-testé") || t.contains("pre-tested"));
+                texts
+            };
+            let list = labels(&mut ui);
+            ui.add.stage = Stage::Sheet {
+                core: id,
+                checked: vec![true, false],
+            };
+            (list, labels(&mut ui))
+        };
+        let label = |text: &str, color| vec![(text.to_owned(), color)];
+        let (green, yellow) = (crate::theme::OK, crate::theme::WARN);
+        let one = |text: &str| label(text, yellow);
+        assert_eq!(
+            labels_of(automatic, automatic, Lang::Fr).0,
+            one("Pré-testé automatiquement")
+        );
+        assert_eq!(
+            labels_of(manual, manual, Lang::En).0,
+            label("Manually pre-tested", green)
+        );
+        // Only one of them: named in the list, beside its name on the sheet.
+        let (list, sheet) = labels_of(None, automatic, Lang::Fr);
+        assert_eq!(list, one(&format!("Pré-testé automatiquement : {CD}")));
+        assert_eq!(sheet, one("Pré-testé automatiquement"));
+        let (list, _) = labels_of(None, automatic, Lang::En);
+        assert_eq!(list, one(&format!("Automatically pre-tested: {CD}")));
+        // Both: the manual one alone in the list.
+        let (list, sheet) = labels_of(manual, automatic, Lang::Fr);
+        assert_eq!(
+            list,
+            label(&format!("Pré-testé manuellement : {PCE}"), green)
+        );
+        assert_eq!(
+            sheet,
+            [
+                ("Pré-testé manuellement".to_owned(), green),
+                ("Pré-testé automatiquement".to_owned(), yellow)
+            ]
+        );
+        assert_eq!(labels_of(None, None, Lang::Fr), (vec![], vec![]));
     }
 
     #[test]

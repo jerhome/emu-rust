@@ -224,6 +224,13 @@ impl VirtualKeyboard {
         }
     }
 
+    #[cfg(all(test, unix))]
+    pub fn layout_id(&self) -> String {
+        self.layout
+            .as_ref()
+            .map_or_else(String::new, |l| l.id.clone())
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -451,6 +458,23 @@ mod tests {
         assert_eq!(remap.map(KeyCode::IntlBackslash), Some(key("oem_102")));
         assert_eq!(retro_key(KeyCode::IntlBackslash), Some(key("less")));
         assert_eq!(remap.map(KeyCode::KeyQ), Some(key("q")));
+    }
+
+    /// The core reads the right Shift and Control only.
+    #[test]
+    fn both_shifts_and_controls_reach_the_atari_800() {
+        use crate::computer::keymap::KeyRemap;
+        use winit::keyboard::KeyCode as K;
+        let layout = KeyboardLayout::load("atari800").unwrap();
+        let remap = KeyRemap::for_layout(&layout, &BTreeMap::new());
+        for (code, name) in [
+            (K::ShiftLeft, "rshift"),
+            (K::ShiftRight, "rshift"),
+            (K::ControlLeft, "rctrl"),
+            (K::ControlRight, "rctrl"),
+        ] {
+            assert_eq!(remap.map(code), Some(key(name)), "{code:?}");
+        }
     }
 
     /// The words printed on some keys are translated; what a key types is not, and follows the emulated layout.

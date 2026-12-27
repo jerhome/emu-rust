@@ -1814,6 +1814,20 @@ pub fn launch_error(e: &crate::UiError) -> Message {
     }
 }
 
+/// The files, below the system folder, without which the core crashes: the game is not started.
+pub fn required_files_missing(core: &str, files: &[String]) -> Message {
+    let files = files.join(", ");
+    Message::new(|l| {
+        tr!(
+            l,
+            "Il manque des fichiers système que vous devez fournir : {files}. Sans eux, le core {core} planterait : \
+             le jeu n'est pas lancé. Copiez-les dans le dossier « system », puis relancez.",
+            "System files that you have to provide are missing: {files}. Without them, the core {core} would crash: \
+             the game was not started. Copy them into the \"system\" folder, then try again."
+        )
+    })
+}
+
 pub fn disk_failed(e: &Message) -> Message {
     Message::new(|l| {
         tr!(

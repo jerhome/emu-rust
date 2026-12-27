@@ -20,8 +20,8 @@ use crate::archived_disc::{DiscFailure, DiscPreparer, FoundDisc};
 use crate::computer::dos;
 use crate::content::{
     LaunchPlan, LaunchRefusal, PlanInput, added_rules, content_spec, direct_rules, has_7z_ext,
-    has_zip_ext, is_added_computer, is_archive_in_place, is_m3u, plan_arcade_launch, plan_launch,
-    playlist_files, playlist_lists_7z, with_launch,
+    has_zip_ext, is_archive_in_place, is_m3u, plan_arcade_launch, plan_launch, playlist_files,
+    playlist_lists_7z, with_launch,
 };
 use crate::game_identity::{ResolvedGame, resolve_game_with};
 use crate::game_options::{GameOptions, LoadedGameOptions};
@@ -130,7 +130,7 @@ fn disk_files(content: &GameContent) -> Option<Vec<PathBuf>> {
 
 /// The system of `input` when it is an added computer, and the extensions its core accepts.
 fn added_computer<'a>(input: &ContentInput<'a>) -> Option<(&'a SystemInfo, Vec<String>)> {
-    let system = input.system.filter(|s| is_added_computer(s))?;
+    let system = input.system.filter(|s| s.is_added_computer())?;
     if input.spec.is_some() {
         return None;
     }
@@ -638,6 +638,23 @@ pub enum GamePreparation {
     Cancelled,
 }
 
+/// The core of `options` would crash without the system files that are missing. Asked again by `App::build`: no launch
+/// goes around it.
+pub(crate) fn refuse_missing_files(options: &LaunchOptions) -> Result<(), UiError> {
+    let Some(core) = CoreId::new(&core_id_from_path(&options.core)) else {
+        return Ok(());
+    };
+    let prefs = crate::cores_ui::preferences(&options.config.cores);
+    let missing = crate::custom::missing_required(&prefs, &core, &options.dirs.system);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(UiError::Content(text::required_files_missing(
+        core.as_str(),
+        &missing,
+    )))
+}
+
 /// The preparation of a command-line launch, before the window opens, on the calling thread. `progress(done, total)`
 /// in bytes. The error is ready to show, without any full path.
 pub fn prepare_game(
@@ -658,6 +675,7 @@ fn prepare_with(
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
 ) -> Result<GamePreparation, Message> {
+    refuse_missing_files(options).map_err(|e| text::launch_error(&e))?;
     let GameContent::Files(files) = &options.content else {
         return Ok(GamePreparation::NotNeeded);
     };

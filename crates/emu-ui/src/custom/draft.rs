@@ -12,6 +12,7 @@ use emu_runtime::DryRunReport;
 
 use super::Addability;
 use super::addability::{Support, is_emulator, machine_extensions, support, verdict, with_prefs};
+use super::machine::databases;
 
 /// What can be done with one machine (one `database` name) of a core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,11 +93,12 @@ fn has_system(catalog: &Catalog, database: &str, custom: bool) -> bool {
         .any(|s| s.is_custom() == custom && s.libretro_name() == Some(database))
 }
 
-/// The machines of `info` that no official system plays, in the order of the `.info`. All its arcade databases make
-/// one line.
-fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
+/// The machines of `info` that no official system plays, in the order of [`databases`]. All its arcade databases make one
+/// line.
+fn machines_of(info: &CoreInfo, catalog: &Catalog, prefs: &CorePreferences) -> Vec<Machine> {
     let emulator = is_emulator(info);
-    if info.databases.is_empty() {
+    let databases = databases(info, prefs);
+    if databases.is_empty() {
         let supported = support(&info.extensions, None, emulator);
         if supported == Support::Arcade {
             return vec![arcade_line(info, catalog)];
@@ -122,9 +124,8 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
     }
     let mut machines: Vec<Machine> = Vec::new();
     // A machine an official system plays is not offered at all.
-    for database in info
-        .databases
-        .iter()
+    for database in databases
+        .into_iter()
         .filter(|d| !has_system(catalog, d, false))
     {
         let supported = support(&info.extensions, Some(database), emulator);
@@ -145,7 +146,7 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
             }
         };
         machines.push(Machine {
-            database: Some(database.clone()),
+            database: Some(database.to_owned()),
             name: normalize_name(database),
             state,
             support: supported,
@@ -174,7 +175,7 @@ pub(crate) fn add_rows(
         .values()
         .filter(|info| downloadable(&info.id))
         .filter_map(|info| {
-            let machines = machines_of(info, catalog);
+            let machines = machines_of(info, catalog, prefs);
             if machines.is_empty() {
                 return None;
             }
@@ -195,7 +196,9 @@ pub(crate) fn add_rows(
             let matches = words.is_empty() || {
                 let mut texts = vec![info.display_name.as_str(), info.id.as_str()];
                 // The system name may name a hidden machine: searched only when none is.
-                let hidden = info.databases.iter().any(|d| has_system(catalog, d, false));
+                let hidden = databases(info, prefs)
+                    .iter()
+                    .any(|d| has_system(catalog, d, false));
                 if !hidden {
                     texts.extend(info.system_name.as_deref());
                 }
@@ -691,7 +694,7 @@ mod tests {
                 "NEC - PC Engine CD - TurboGrafx-CD",
             ],
         );
-        let machines = machines_of(&core, &Catalog::official());
+        let machines = machines_of(&core, &Catalog::official(), &CorePreferences::builtin());
         let drafted = drafts_for(
             &core,
             &machines,
@@ -703,6 +706,42 @@ mod tests {
         assert_eq!(drafted.drafts.len(), 1);
         assert_eq!(drafted.drafts[0].id, "pcenginecd");
         assert_eq!(drafted.left_out, ["NEC - PC Engine - TurboGrafx 16"]);
+    }
+
+    /// The `.info` of b2 names no machine, that of vice_x128 an official one.
+    #[test]
+    fn the_offered_machines_replace_those_of_the_info() {
+        use emu_assets::cores::AddedMachine;
+        let offered = |core: &str, database: &str| AddedMachine {
+            core: core.into(),
+            database: Some(database.into()),
+            offered: true,
+            ..AddedMachine::default()
+        };
+        let prefs = CorePreferences::builtin().with_added_machines(vec![
+            offered("b2", "Acorn - BBC Micro"),
+            offered("vice_x128", "Commodore - 128"),
+        ]);
+        let b2 = info("b2", &["ssd", "dsd"], &[]);
+        let mut x128 = info("vice_x128", &["d64"], &["Commodore - 64"]);
+        x128.display_name = "Commodore - C128 (VICE x128)".into();
+        let infos: BTreeMap<CoreId, CoreInfo> =
+            [b2, x128].into_iter().map(|i| (i.id.clone(), i)).collect();
+        let rows = |search: &str| {
+            let catalog = Catalog::official();
+            add_rows(&infos, &|_| true, &catalog, &prefs, false, search)
+        };
+        let machines: Vec<Vec<String>> = rows("")
+            .iter()
+            .map(|r| r.machines.iter().map(|m| m.name.clone()).collect())
+            .collect();
+        assert_eq!(machines, [["Commodore - 128"], ["Acorn - BBC Micro"]]);
+        assert_eq!(rows("bbc micro")[0].core.as_str(), "b2");
+        assert!(rows("commodore - 64").is_empty());
+        for info in infos.values() {
+            let verdict = crate::custom::addability_with(info, &prefs);
+            assert!(matches!(verdict, Addability::Ok { .. }), "{verdict:?}");
+        }
     }
 
     #[test]
@@ -733,7 +772,8 @@ mod tests {
             &["old"],
             &["Acme - Fictional Console", "Acme - Fictional Console 2"],
         );
-        let machines: Vec<Machine> = machines_of(&core, &Catalog::official());
+        let machines: Vec<Machine> =
+            machines_of(&core, &Catalog::official(), &CorePreferences::builtin());
         let report = report(&["NEW", "zip", "cue"]);
         let drafts = drafts_for(
             &core,

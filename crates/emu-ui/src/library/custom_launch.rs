@@ -27,11 +27,12 @@ use super::{
     disc_text, notify, text,
 };
 use crate::content::{
-    DiscChange, LaunchPlan, content_spec, disc_change, has_7z_ext, has_zip_ext, is_added_computer,
-    playlist_files, spec_naming_the_game,
+    DiscChange, LaunchPlan, content_spec, disc_change, has_7z_ext, has_zip_ext, playlist_files,
+    plays_a_copy, spec_naming_the_game,
 };
 use crate::cores_ui::{self, CustomLaunchState, CustomStep, custom_launch_steps};
 use crate::crash_guard::CrashNotice;
+use crate::custom::machine_of;
 use crate::dry_run::{
     DRY_RUN_FRAMES, DRY_RUN_TIMEOUT, DryRunCommand, DryRunDir, DryRunVerdict, GameCopyError,
     MAX_DISKS_COPY_BYTES, run_dry_run_until,
@@ -162,7 +163,7 @@ fn disc_names(request: &LaunchRequest) -> Vec<String> {
 
 /// A machine whose game is one file read by the core: neither CDs, nor arcade, nor a computer.
 fn is_cartridge_machine(system: &SystemInfo) -> bool {
-    !system.disc && !system.is_arcade() && !is_added_computer(system)
+    !system.disc && !system.is_arcade() && !system.is_added_computer()
 }
 
 /// The folder of one try, removed with the value.
@@ -179,13 +180,13 @@ pub(super) fn try_game(
     cache: &Path,
     system_dir: &Path,
     core: &Path,
-    game: &Path,
+    game: TryFile,
     cancelled: &dyn Fn() -> bool,
 ) -> Tried {
     let Some(dir) = try_folder(cache) else {
         return Tried::NotTried(text::NOT_TRIED_FAILED);
     };
-    let copy = match dir.copy_game(game) {
+    let copy = match dir.copy_game(&game.file) {
         Ok(copy) => copy,
         Err(GameCopyError::TooBig(_)) => return Tried::NotTried(text::NOT_TRIED_TOO_BIG),
         Err(e) => {
@@ -199,7 +200,7 @@ pub(super) fn try_game(
         system_dir: system_dir.to_owned(),
         scratch_dir: dir.path().to_owned(),
         copy_dir: Some(dir.copy_dir()),
-        options: Vec::new(),
+        options: game.options,
         frames: DRY_RUN_FRAMES,
     };
     Tried::Verdict(run_dry_run_until(
@@ -210,10 +211,10 @@ pub(super) fn try_game(
     ))
 }
 
-/// A game to try where it is: the file the core opens and the options of its launch.
-struct TryInPlace {
-    file: PathBuf,
-    options: Vec<(String, String)>,
+/// A game of one file to try: the file of the player and the options of its launch.
+pub(super) struct TryFile {
+    pub file: PathBuf,
+    pub options: Vec<(String, String)>,
 }
 
 /// The dry run of a game read where it is: a copy of the sheet of a CD would leave its tracks behind, one of an arcade
@@ -224,7 +225,7 @@ fn try_in_place(
     cache: &Path,
     system_dir: &Path,
     core: &Path,
-    game: TryInPlace,
+    game: TryFile,
     cancelled: &dyn Fn() -> bool,
 ) -> Tried {
     let Some(dir) = try_folder(cache) else {
@@ -252,6 +253,8 @@ struct TryDisks {
     set: MediaSet,
     rules: MediaRules,
     extensions: Vec<String>,
+    /// Of the launch.
+    options: Vec<(String, String)>,
 }
 
 impl TryDisks {
@@ -341,7 +344,7 @@ fn try_disks(
         system_dir: system_dir.to_owned(),
         scratch_dir: dir.path().to_owned(),
         copy_dir: Some(dir.copy_dir()),
-        options: Vec::new(),
+        options: game.options.clone(),
         frames: DRY_RUN_FRAMES,
     };
     Tried::Verdict(run_dry_run_until(
@@ -357,10 +360,11 @@ fn try_disks(
 /// one file to copy). A CD is known by the file of the library, its archive if it has one, and several CDs by the first.
 /// So are the disks of a computer, which are all prepared for the try.
 fn try_key(request: &LaunchRequest, system: &SystemInfo) -> Result<DryRunKey, Tr> {
-    let whole = system.disc || is_added_computer(system);
+    let whole = system.disc || system.is_added_computer();
     let game = match &request.content {
         GameContent::Files(files) if files.len() == 1 => &files[0],
         GameContent::Files(files) if whole && !files.is_empty() => &files[0],
+        GameContent::NoGame => return Err(text::NOT_TRIED_NO_GAME),
         _ => return Err(text::NOT_TRIED_SEVERAL_FILES),
     };
     let archive = game
@@ -441,9 +445,13 @@ impl LibraryUi {
         let custom = &self.config.custom_systems;
         let engine =
             is_cartridge_machine(system) && info.as_ref().is_some_and(CoreInfo::is_game_engine);
+        let vfs = machine_of(&prefs, &request.core, Some(system)).is_some_and(|m| m.vfs);
         let tried = if engine {
             // A copy of its file alone would not start.
             Err(crate::ui::text::ENGINE_IN_PLACE)
+        } else if vfs {
+            // The dry run gives the core no file access of emu-rust: the game would fail there only.
+            Err(text::NOT_TRIED_VFS)
         } else {
             try_key(&request, system)
         };
@@ -457,7 +465,7 @@ impl LibraryUi {
             dry_run_passed: !works_for_me && self.dry_run_passed(&request, &tried),
         };
         // Before the warning, which is about what is going to be tried. A disc already chosen is alone in its set.
-        let names = if is_added_computer(system) {
+        let names = if system.is_added_computer() {
             match self.with_input(&request, |input, _| content_plan(input)) {
                 Ok(LaunchPlan::AskDisk(names)) => names,
                 Ok(LaunchPlan::Ready { .. }) => Vec::new(),
@@ -535,12 +543,17 @@ impl LibraryUi {
         let cache = self.dirs.cache_dir();
         let system_dir = self.dirs.system.clone();
         let core = request.core_path.clone();
-        let game = std::path::PathBuf::from(&key.game);
         let command = self.custom.command.clone();
         let in_place = self.try_where_it_is(&request);
         let disks = self.disks_to_try(&request);
+        let game = PathBuf::from(&key.game);
+        let copied = ContentSpec::File(game.clone());
+        let game = TryFile {
+            file: game,
+            options: self.options_to_try(&request, &copied, true),
+        };
         let computer = request.system.as_deref().and_then(custom_system);
-        let computer = computer.is_some_and(is_added_computer);
+        let computer = computer.is_some_and(SystemInfo::is_added_computer);
         let job = Job::spawn("dry-run", notify(ctx), move |_, cancel| {
             let Some(sha) = core_sha256(&core) else {
                 return (Tried::NotTried(text::NOT_TRIED_FAILED), String::new());
@@ -562,7 +575,7 @@ impl LibraryUi {
                         // One file alone may lead the core to those of the player (a playlist).
                         (None, None) if computer => Tried::NotTried(text::NOT_TRIED_FAILED),
                         (None, None) => {
-                            try_game(&command, &cache, &system_dir, &core, &game, &cancelled)
+                            try_game(&command, &cache, &system_dir, &core, game, &cancelled)
                         }
                     }
                 }
@@ -581,26 +594,56 @@ impl LibraryUi {
     /// The disks to prepare for the try of a game of an added computer; `None` for the others, or when they cannot be
     /// used.
     fn disks_to_try(&self, request: &LaunchRequest) -> Option<TryDisks> {
-        custom_system(request.system.as_deref()?).filter(|s| is_added_computer(s))?;
-        self.with_input(request, |input, extensions| {
+        custom_system(request.system.as_deref()?).filter(|s| s.is_added_computer())?;
+        let (spec, extensions) = self.with_input(request, |input, extensions| {
             let Ok(LaunchPlan::Ready { spec, .. }) = content_plan(input) else {
                 return None;
             };
-            let ContentSpec::Media { set, rules } = *spec else {
-                return None;
-            };
-            Some(TryDisks {
-                set,
-                rules,
-                extensions,
-            })
+            Some((*spec, extensions))
+        })?;
+        let options = self.options_to_try(request, &spec, plays_a_copy(&spec, false));
+        let ContentSpec::Media { set, rules } = spec else {
+            return None;
+        };
+        Some(TryDisks {
+            set,
+            rules,
+            extensions,
+            options,
         })
+    }
+
+    /// The options of the launch of `request`, for its try.
+    fn options_to_try(
+        &self,
+        request: &LaunchRequest,
+        spec: &ContentSpec,
+        on_copy: bool,
+    ) -> Vec<(String, String)> {
+        let naming = spec_naming_the_game(request.system.as_deref(), Some(spec), &request.content);
+        let mut game =
+            self.unregistered_game_options(&request.core, naming.as_ref().unwrap_or(spec));
+        let facts = GameFacts {
+            database: request.system.as_deref(),
+            region: request.region,
+            on_copy,
+        };
+        let launch = launch_variables(
+            request.core.as_str(),
+            request.content.first(),
+            facts,
+            &self.dirs,
+            &self.config,
+            &cores_ui::preferences(&self.config.cores),
+            &mut game,
+        );
+        launch.options
     }
 
     /// What to try for a game of the arcade machine or of one with CDs added by the user; `None` for the others, tried on
     /// a copy.
-    fn try_where_it_is(&self, request: &LaunchRequest) -> Option<TryInPlace> {
-        let system = custom_system(request.system.as_deref()?)
+    fn try_where_it_is(&self, request: &LaunchRequest) -> Option<TryFile> {
+        custom_system(request.system.as_deref()?)
             .filter(|s| s.is_arcade() || is_added_disc_machine(s))?;
         let prefs = cores_ui::preferences(&self.config.cores);
         let spec = request
@@ -613,25 +656,9 @@ impl LibraryUi {
             ContentSpec::Media { set, .. } => set.images.first().map_or(first, PathBuf::as_path),
             _ => first,
         };
-        let naming = spec_naming_the_game(request.system.as_deref(), Some(&spec), &request.content);
-        let mut game =
-            self.unregistered_game_options(&request.core, naming.as_ref().unwrap_or(&spec));
-        let facts = GameFacts {
-            database: Some(system.core_key()),
-            region: request.region,
-        };
-        let launch = launch_variables(
-            request.core.as_str(),
-            Some(first),
-            facts,
-            &self.dirs,
-            &self.config,
-            &prefs,
-            &mut game,
-        );
-        Some(TryInPlace {
+        Some(TryFile {
             file: file.to_owned(),
-            options: launch.options,
+            options: self.options_to_try(request, &spec, false),
         })
     }
 
@@ -868,7 +895,7 @@ impl LibraryUi {
                 )
         );
         let system = request.system.as_deref().and_then(custom_system);
-        if system.is_some_and(is_added_computer) {
+        if system.is_some_and(SystemInfo::is_added_computer) {
             return self.ask_disk_after(request, error);
         }
         let one_after_the_other = matches!(
@@ -1370,7 +1397,7 @@ mod tests {
         assert_eq!(tried(folder, &core), Err(text::NOT_TRIED_SEVERAL_FILES));
         assert_eq!(
             tried(GameContent::NoGame, &core),
-            Err(text::NOT_TRIED_SEVERAL_FILES)
+            Err(text::NOT_TRIED_NO_GAME)
         );
     }
 
@@ -1394,6 +1421,13 @@ mod tests {
         use std::ffi::OsString;
 
         use super::*;
+
+        fn one_file(game: &Path) -> TryFile {
+            TryFile {
+                file: game.to_owned(),
+                options: Vec::new(),
+            }
+        }
 
         fn shell(script: &str) -> DryRunCommand {
             DryRunCommand {
@@ -1423,7 +1457,7 @@ mod tests {
                 &cache,
                 &base.join("system"),
                 &base.join("core.so"),
-                &game,
+                one_file(&game),
                 &|| false,
             );
             assert!(
@@ -1449,7 +1483,7 @@ mod tests {
                 &cache,
                 &base,
                 &base.join("core.so"),
-                &game,
+                one_file(&game),
                 &|| false,
             );
             assert!(matches!(tried, Tried::NotTried(m) if m == text::NOT_TRIED_TOO_BIG));
@@ -1469,7 +1503,7 @@ mod tests {
                 &cache,
                 &base,
                 &base.join("core.so"),
-                &game,
+                one_file(&game),
                 &|| started.elapsed() > std::time::Duration::from_millis(300),
             );
             assert!(

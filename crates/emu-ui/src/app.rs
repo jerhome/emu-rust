@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use emu_assets::cores::{CoreActions, CoreId, PadDevices};
-use emu_library::InputDefault;
+use emu_assets::cores::{AddedMachine, CoreActions, CoreId, PadDevices};
 use emu_runtime::{
     AudioConfig, AudioOutput, ContentSpec, CoreOption, CoreOptionCategory, Emulator,
     EmulatorOptions, FolderSources, GlWindow, InputBackend, InputFrame, LogLevel, M3uLaunch,
@@ -36,6 +35,7 @@ use crate::config::{MAX_SCALE, MIN_SCALE};
 use crate::config_computer::KeyboardModeChoice;
 use crate::content::{is_m3u, playlist_files};
 use crate::cores_ui::text::labeled;
+use crate::custom::{machine_input, machine_ports};
 use crate::egui_layer::EguiLayer;
 use crate::game_identity::{StateLoad, state_load_plan};
 use crate::game_options::{GameOptions, LoadedGameOptions};
@@ -100,6 +100,18 @@ pub(crate) fn game_frame(
 impl App {
     pub(crate) fn set_game_scope(&mut self, this_game_only: bool) {
         self.game_scope = this_game_only;
+    }
+
+    /// Input mode and virtual keyboard of the session; `None`: no computer session.
+    #[cfg(all(test, unix))]
+    pub(crate) fn session(&self) -> Option<(KeyboardMode, String)> {
+        let c = self.computer.as_ref()?;
+        Some((c.mode, c.vkbd.layout_id()))
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn switch_keyboard_mode(&mut self) {
+        self.toggle_keyboard_mode();
     }
 
     pub(crate) fn plays_arcade(&self) -> bool {
@@ -441,6 +453,8 @@ pub(crate) struct App {
     pub(crate) game_scope: bool,
     /// Global overrides + frontend defaults: what a game override is compared with.
     frontend_options: Vec<(String, String)>,
+    /// Those of an added machine, also in `frontend_options`: its defaults, above those of the core.
+    machine_options: BTreeMap<String, String>,
     /// Options of this machine above the global overrides ([`crate::launch_firmware::imposed_options`]).
     pub(crate) imposed_options: Vec<(String, String)>,
     /// Board settings that turn arcade free play on: above the defaults, under the settings of the user.
@@ -604,7 +618,12 @@ fn opens_computer_session(
     asked: bool,
     core_id: &str,
     system: Option<&emu_library::SystemInfo>,
+    machine: Option<&AddedMachine>,
 ) -> bool {
+    // A machine with CDs that is played with the keyboard and the mouse.
+    if machine.is_some_and(|m| m.session) {
+        return true;
+    }
     // A CD32 shares its core with the Amiga, but it is a console.
     let disc_machine = system.is_some_and(is_added_disc_machine);
     !disc_machine && (asked || is_computer_profile(core_id))
@@ -752,6 +771,7 @@ impl App {
         prepared: Option<PreparedGame>,
         hosted: bool,
     ) -> Result<Self, UiError> {
+        crate::launch_prepare::refuse_missing_files(&options)?;
         let core_id = core_id_from_path(&options.core);
         let prefs = crate::cores_ui::preferences(&options.config.cores);
         let typed_id = CoreId::new(&core_id);
@@ -798,6 +818,7 @@ impl App {
         let facts = GameFacts {
             database: game_database.as_deref(),
             region: options.region,
+            on_copy: crate::content::plays_a_copy(&spec, private_content),
         };
         let no_game = spec == ContentSpec::NoGame;
         // What the core plays says which pad: the names in an archive do not (the `.bin` of a CD).
@@ -806,15 +827,14 @@ impl App {
             _ => options.content.first().map(Path::to_owned),
         }
         .unwrap_or_default();
-        let frontend_options = typed_id
-            .as_ref()
-            .map(|id| prefs.frontend_options(id))
-            .unwrap_or_default();
         let LaunchVariables {
             table_system,
             system: system_info,
             firmware,
             imposed: imposed_options,
+            machine,
+            machine_options,
+            frontend: frontend_options,
             options: core_variables,
         } = launch_variables(
             &core_id,
@@ -867,7 +887,8 @@ impl App {
             assets_dir: options.dirs.assets.clone(),
             core_variables,
             cache_dir: options.dirs.cache_dir(),
-            provide_vfs: typed_id.as_ref().is_some_and(|id| prefs.provides_vfs(id)),
+            provide_vfs: typed_id.as_ref().is_some_and(|id| prefs.provides_vfs(id))
+                || machine.as_ref().is_some_and(|m| m.vfs),
             restore_added_disks: true,
             core_save_scope: save_scope,
             fastforward_override: options.auto_fast_load
@@ -878,10 +899,14 @@ impl App {
             variable_state_size: typed_id
                 .as_ref()
                 .is_some_and(|id| prefs.variable_state_size(id)),
-            // Pad mode of the game (design v7.0 §2.4); empty = JOYPAD on every port, as in 6.0.
-            port_devices: launch_pad
-                .map(|(_, id)| crate::pad_mode::port_devices(id))
-                .unwrap_or_default(),
+            // Pad mode of the game (design v7.0 §2.4), then the ports of an added machine; empty = JOYPAD on every
+            // port, as in 6.0.
+            port_devices: machine_ports(
+                launch_pad
+                    .map(|(_, id)| crate::pad_mode::port_devices(id))
+                    .unwrap_or_default(),
+                machine.as_ref(),
+            ),
             // Both for a `.7z` the emulator extracts itself. Written out: a default gate would be another one.
             archive_cache_bytes: options.config.library.archive_cache_bytes(),
             decode_gate: crate::library::decode_gate(),
@@ -929,8 +954,15 @@ impl App {
             }
         });
         let featured = typed_id.as_ref().and_then(|id| {
-            let system = table_system.clone()?;
-            let keys = prefs.featured_options(id, &system);
+            let mut keys = table_system
+                .as_deref()
+                .map(|system| prefs.featured_options(id, system))
+                .unwrap_or_default();
+            keys.extend(machine.iter().flat_map(|m| m.featured_options.clone()));
+            let system = match &machine {
+                Some(_) => system_info?.name.clone(),
+                None => table_system.clone()?,
+            };
             (!keys.is_empty()).then(|| Featured {
                 title: Message::new(|l| text::featured_title(l, &system)),
                 keys,
@@ -1001,9 +1033,11 @@ impl App {
         }
         let now = Instant::now();
         let mut overlay = Overlay::default();
-        let system_input = system_info.map_or(InputDefault::Keyboard, |s| s.default_input);
+        let system_input = machine_input(machine.as_ref(), system_info);
         let disc = system_info.is_some_and(|s| s.disc);
-        let computer = opens_computer_session(options.computer, &core_id, system_info).then(|| {
+        let opens =
+            opens_computer_session(options.computer, &core_id, system_info, machine.as_ref());
+        let computer = opens.then(|| {
             let input = &game_options.options.input;
             let mode = initial_keyboard_mode(
                 input.keyboard_mode,
@@ -1012,7 +1046,7 @@ impl App {
                 no_game,
             );
             let added = system_info.is_some_and(|s| s.is_custom());
-            let layout_id = keyboard_layout_id(&core_id, added);
+            let layout_id = keyboard_layout_id(&core_id, added, machine.as_ref());
             // The PC legend follows the layout the core types with (computed from the language, or chosen).
             let layout_value = typed_id
                 .as_ref()
@@ -1210,6 +1244,7 @@ impl App {
             game_options_dirty,
             game_scope: false,
             frontend_options,
+            machine_options,
             imposed_options,
             free_play,
             disks_view: None,
@@ -2269,8 +2304,10 @@ impl App {
             })
             .or_else(|| self.free_play.get(key).cloned())
             .or_else(|| {
+                // The last one wins, as in the variables of the launch.
                 self.frontend_options
                     .iter()
+                    .rev()
                     .find(|(k, _)| k == key)
                     .map(|(_, v)| v.clone())
             })
@@ -2327,8 +2364,13 @@ impl App {
         let changes: Vec<(String, String)> = self
             .core_options
             .iter()
-            .filter(|o| o.current != o.default && !self.free_play.contains_key(&o.key))
+            .filter(|o| {
+                o.current != o.default
+                    && !self.free_play.contains_key(&o.key)
+                    && !self.machine_options.contains_key(&o.key)
+            })
             .map(|o| (o.key.clone(), o.default.clone()))
+            .chain(self.machine_options.clone())
             .chain(self.free_play.clone())
             .collect();
         for (k, v) in changes {
@@ -2365,8 +2407,13 @@ impl App {
         if self.game_options.options.core_options.remove(key).is_some() {
             self.game_options_dirty = true;
         }
-        // Free play counts as the default: the value of the core is then a choice, to be kept.
-        let default = self.free_play.get(key).cloned().or_else(|| {
+        // Free play and the settings of the machine count as the default: the value of the core is then a choice, to be
+        // kept.
+        let of_launch = self
+            .free_play
+            .get(key)
+            .or_else(|| self.machine_options.get(key));
+        let default = of_launch.cloned().or_else(|| {
             self.core_options
                 .iter()
                 .find(|o| o.key == key)
@@ -3274,8 +3321,20 @@ impl ApplicationHandler for App {
 }
 
 /// Virtual keyboard and key overrides of a computer core (`data/keyboards/<id>.toml`). Only the layouts of the
-/// released systems: PC, CPC and C64 come with their versions. `added`: a machine of the player, PC by default.
-fn keyboard_layout_id(core_id: &str, added: bool) -> &'static str {
+/// released systems: PC, CPC and C64 come with their versions. `added`: a machine of the player, PC by default;
+/// `machine`: what `cores.toml` says of it.
+fn keyboard_layout_id<'a>(
+    core_id: &str,
+    added: bool,
+    machine: Option<&'a AddedMachine>,
+) -> &'a str {
+    if let Some(id) = machine.and_then(|m| m.keyboard.as_deref()) {
+        if KeyboardLayout::load(id).is_some() {
+            return id;
+        }
+        tracing::warn!("{core_id}: unknown virtual keyboard {id}, that of a PC is shown");
+        return "pc";
+    }
     match core_id {
         "puae" | "puae2021" => "amiga",
         "dosbox_pure" => "pc",
@@ -3393,24 +3452,38 @@ mod tests {
         };
         let cd32 = system(true, SystemOrigin::Custom);
         for core in ["puae", "puae2021"] {
-            assert!(!opens_computer_session(false, core, Some(&cd32)), "{core}");
-            assert!(!opens_computer_session(true, core, Some(&cd32)), "{core}");
+            assert!(
+                !opens_computer_session(false, core, Some(&cd32), None),
+                "{core}"
+            );
+            assert!(
+                !opens_computer_session(true, core, Some(&cd32), None),
+                "{core}"
+            );
         }
         // The floppies of the Amiga, a custom cartridge machine and a core without system stay as they were.
         let floppies = system(false, SystemOrigin::Official);
         let cartridges = system(false, SystemOrigin::Custom);
         for s in [Some(&floppies), Some(&cartridges), None] {
-            assert!(opens_computer_session(false, "puae", s));
-            assert!(!opens_computer_session(false, "genesis_plus_gx", s));
-            assert!(opens_computer_session(true, "genesis_plus_gx", s));
+            assert!(opens_computer_session(false, "puae", s, None));
+            assert!(!opens_computer_session(false, "genesis_plus_gx", s, None));
+            assert!(opens_computer_session(true, "genesis_plus_gx", s, None));
         }
         // An official CD system keeps its rule.
         let official = system(true, SystemOrigin::Official);
         assert!(opens_computer_session(
             true,
             "genesis_plus_gx",
-            Some(&official)
+            Some(&official),
+            None
         ));
+        // Played with the keyboard and the mouse, as the FM Towns.
+        let towns = AddedMachine {
+            session: true,
+            ..AddedMachine::default()
+        };
+        let session = opens_computer_session(false, "geartowns", Some(&cd32), Some(&towns));
+        assert!(session);
     }
 
     #[test]
@@ -3456,14 +3529,14 @@ mod tests {
         use crate::computer::input::ComputerKeyboard;
         use emu_runtime::RetroKey;
         // A machine added by the user types on a PC keyboard, unless its core has its own.
-        assert_eq!(keyboard_layout_id("px68k", true), "pc");
-        assert_eq!(keyboard_layout_id("px68k", false), "atari_st");
+        assert_eq!(keyboard_layout_id("px68k", true, None), "pc");
+        assert_eq!(keyboard_layout_id("px68k", false, None), "atari_st");
         for (core, layout) in [("hatari", "atari_st"), ("puae", "amiga"), ("cap32", "cpc")] {
-            assert_eq!(keyboard_layout_id(core, true), layout, "{core}");
+            assert_eq!(keyboard_layout_id(core, true, None), layout, "{core}");
         }
-        assert_eq!(keyboard_layout_id("puae", false), "amiga");
-        assert_eq!(keyboard_layout_id("puae2021", false), "amiga");
-        assert_eq!(keyboard_layout_id("hatari", false), "atari_st");
+        assert_eq!(keyboard_layout_id("puae", false, None), "amiga");
+        assert_eq!(keyboard_layout_id("puae2021", false, None), "amiga");
+        assert_eq!(keyboard_layout_id("hatari", false, None), "atari_st");
         let layout = KeyboardLayout::load("amiga").unwrap();
         let key = |name| RetroKey::from_name(name).unwrap();
         let mut kb = ComputerKeyboard::default();
@@ -3481,14 +3554,30 @@ mod tests {
         assert!(kb.is_held(key("ralt")) && kb.is_held(key("a")));
     }
 
+    #[test]
+    fn a_keyboard_of_an_added_machine_is_one_of_emu_rust() {
+        let with = |id: &str| AddedMachine {
+            keyboard: Some(id.into()),
+            ..AddedMachine::default()
+        };
+        let id = |machine: &AddedMachine| {
+            keyboard_layout_id("vice_xvic", true, Some(machine)).to_owned()
+        };
+        for known in ["zx_spectrum", "atari800", "thomson", "apple2", "c64"] {
+            assert_eq!(id(&with(known)), known);
+        }
+        assert_eq!(id(&with("vic20")), "pc");
+        assert_eq!(id(&AddedMachine::default()), "pc");
+    }
+
     /// Design v5.0 §6: CPC and C64 keyboards and their `[remap]` (F1-F10 ⇒ CPC keypad, AltGr ⇒ RESTORE, `<` ⇒ £),
     /// identical on the three OSes; the positional map keeps the other keys.
     #[test]
     fn eight_bit_cores_get_their_keyboards_and_remaps() {
         use emu_runtime::RetroKey;
-        assert_eq!(keyboard_layout_id("cap32", false), "cpc");
-        assert_eq!(keyboard_layout_id("vice_x64", false), "c64");
-        assert_eq!(keyboard_layout_id("vice_x64sc", false), "c64");
+        assert_eq!(keyboard_layout_id("cap32", false, None), "cpc");
+        assert_eq!(keyboard_layout_id("vice_x64", false, None), "c64");
+        assert_eq!(keyboard_layout_id("vice_x64sc", false, None), "c64");
         let key = |name| RetroKey::from_name(name).unwrap();
         let cpc = KeyboardLayout::load("cpc").unwrap();
         let remap = KeyRemap::for_layout(&cpc, &BTreeMap::new());

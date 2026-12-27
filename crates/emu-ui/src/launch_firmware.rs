@@ -7,14 +7,15 @@ use std::path::Path;
 
 use emu_assets::LocalizedText;
 use emu_assets::cores::{
-    CoreId, CorePreferences, FirmwareCheck, FirmwareState, FirmwareVariant, KnownFirmware,
-    check_core_firmware,
+    AddedMachine, CoreId, CorePreferences, FirmwareCheck, FirmwareState, FirmwareVariant,
+    KnownFirmware, check_core_firmware,
 };
 
 use crate::computer::amiga::{
     KickstartPlan, amiga_media_kind, plan_kickstart, resolve_amiga_model,
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
+use crate::custom::{machine_of, machine_options};
 use crate::game_options::{GameOptions, effective_core_options_with};
 use crate::lang::Message;
 use crate::{Config, DataDirs, GameContent};
@@ -31,6 +32,8 @@ pub(crate) struct GameFacts<'a> {
     pub database: Option<&'a str>,
     /// `Game::region`.
     pub region: Option<emu_library::DiscRegion>,
+    /// The core plays a copy of the game, by the plan of the launch ([`crate::content::plays_a_copy`]).
+    pub on_copy: bool,
 }
 
 /// Result of the pre-launch check of one game.
@@ -563,12 +566,18 @@ pub(crate) struct LaunchVariables {
     pub firmware: FirmwareSetup,
     /// [`imposed_options`]: what the game goes back to without a value of its own, whatever the settings of the core.
     pub imposed: Vec<(String, String)>,
+    /// The entry of the added machine; `None`: an official one, or nothing is known of it.
+    pub machine: Option<AddedMachine>,
+    /// Its settings for this launch: the default of these options, above that of the core.
+    pub machine_options: BTreeMap<String, String>,
+    /// The settings of emu-rust for the core, then those of the machine: under every setting of the player.
+    pub frontend: Vec<(String, String)>,
     /// Every layer applied, sorted by key.
     pub options: Vec<(String, String)>,
 }
 
 /// The core options `core_id` starts a game with, `game` being the options of that game (updated as by
-/// [`firmware_setup_for`], not saved). One computation for the launch (`App::build`) and for the dry run of a CD.
+/// [`firmware_setup_for`], not saved). One computation for the launch (`App::build`) and for the dry run.
 pub(crate) fn launch_variables(
     core_id: &str,
     first_file: Option<&Path>,
@@ -590,13 +599,27 @@ pub(crate) fn launch_variables(
         .as_ref()
         .map(|id| imposed_options(id, system))
         .unwrap_or_default();
+    // An official game played with the core of an added machine takes nothing from that machine.
+    let of_game = facts
+        .database
+        .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
+    let machine = core
+        .as_ref()
+        .and_then(|id| machine_of(prefs, id, of_game.or(system)))
+        .cloned();
+    let of_machine = machine
+        .as_ref()
+        .map(|m| machine_options(m, facts.on_copy))
+        .unwrap_or_default();
+    let mut frontend = core
+        .as_ref()
+        .map(|id| prefs.frontend_options(id))
+        .unwrap_or_default();
+    frontend.extend(of_machine.iter().cloned());
     let none = BTreeMap::new();
     let options = effective_core_options_with(
         &[],
-        &core
-            .as_ref()
-            .map(|id| prefs.frontend_options(id))
-            .unwrap_or_default(),
+        &frontend,
         &firmware.computed,
         config.core_options.get(core_id).unwrap_or(&none),
         &imposed,
@@ -607,6 +630,9 @@ pub(crate) fn launch_variables(
         system,
         firmware,
         imposed,
+        machine,
+        machine_options: of_machine.into_iter().collect(),
+        frontend,
         options,
     }
 }
@@ -874,7 +900,7 @@ mod tests {
     fn facts(database: &str) -> GameFacts<'_> {
         GameFacts {
             database: Some(database),
-            region: None,
+            ..GameFacts::default()
         }
     }
 
@@ -963,6 +989,7 @@ mod tests {
             let facts = GameFacts {
                 database: Some(MEGA_CD),
                 region,
+                ..GameFacts::default()
             };
             check_launch_firmware(
                 dir.path(),
@@ -1046,6 +1073,7 @@ mod tests {
         let facts = |region| GameFacts {
             database: Some(MEGA_CD),
             region,
+            ..GameFacts::default()
         };
         let lf = |region| {
             check_launch_firmware(

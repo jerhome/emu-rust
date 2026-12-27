@@ -100,9 +100,35 @@ pub(crate) fn preferences(config: &CoresConfig) -> CorePreferences {
         .iter()
         .map(|s| s.core_key().to_owned())
         .collect();
-    CorePreferences::builtin()
+    let prefs = CorePreferences::builtin()
         .with_overrides(&overrides)
-        .with_custom_systems(&customs, &masked)
+        .with_custom_systems(&customs, &masked);
+    #[cfg(all(test, unix))]
+    let prefs = test_machines::replace(prefs);
+    prefs
+}
+
+/// `[[added_machines]]` of a test, for its thread only.
+#[cfg(all(test, unix))]
+pub(crate) mod test_machines {
+    use std::cell::RefCell;
+
+    use emu_assets::cores::{AddedMachine, CorePreferences};
+
+    thread_local! {
+        static MACHINES: RefCell<Option<Vec<AddedMachine>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set(machines: Vec<AddedMachine>) {
+        MACHINES.with_borrow_mut(|m| *m = Some(machines));
+    }
+
+    pub(super) fn replace(prefs: CorePreferences) -> CorePreferences {
+        match MACHINES.with_borrow(Clone::clone) {
+            Some(machines) => prefs.with_added_machines(machines),
+            None => prefs,
+        }
+    }
 }
 
 /// VICE option switching the JiffyDOS ROMs on.

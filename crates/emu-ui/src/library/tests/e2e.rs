@@ -1298,7 +1298,7 @@ fn an_imposed_option_is_what_the_game_goes_back_to() {
             Some(&game),
             crate::launch_firmware::GameFacts {
                 database: Some("Commodore - CD32"),
-                region: None,
+                ..Default::default()
             },
             &BTreeMap::new(),
             &BTreeMap::new(),

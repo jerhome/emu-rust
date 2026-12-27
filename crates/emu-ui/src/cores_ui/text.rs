@@ -795,6 +795,9 @@ pub const ADD_SHOW_ALL: Tr = Tr::new(
     "Show all (game engines, experimental cores)",
 );
 pub const ADD_NO_MATCH: Tr = Tr::new("Aucun core ne correspond.", "No matching core.");
+pub const PRETESTED_MANUAL: Tr = Tr::new("Pré-testé manuellement", "Manually pre-tested");
+pub const PRETESTED_AUTOMATIC: Tr =
+    Tr::new("Pré-testé automatiquement", "Automatically pre-tested");
 pub const ADD_CHOOSE: Tr = Tr::new("Choisir", "Choose");
 pub const ADD_BACK: Tr = Tr::new("Retour à la liste", "Back to the list");
 pub const ADD_CLOSE: Tr = Tr::new("Fermer", "Close");

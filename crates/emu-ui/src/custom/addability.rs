@@ -163,10 +163,14 @@ fn is_format(extension: &str) -> bool {
 /// `CoreInfo` + the rules of `emu-library` (extensions, tiers). Never reports [`AddWarning::UnverifiedContent`]:
 /// that one depends on `cores.toml`, see [`addability_with`].
 pub fn addability(info: &CoreInfo) -> Addability {
-    let databases: Vec<Option<&str>> = if info.databases.is_empty() {
+    addability_of(info, info.databases.iter().map(String::as_str).collect())
+}
+
+fn addability_of(info: &CoreInfo, databases: Vec<&str>) -> Addability {
+    let databases: Vec<Option<&str>> = if databases.is_empty() {
         vec![None]
     } else {
-        info.databases.iter().map(|d| Some(d.as_str())).collect()
+        databases.into_iter().map(Some).collect()
     };
     let emulator = is_emulator(info);
     let supports: Vec<Support> = databases
@@ -204,9 +208,10 @@ pub(super) fn verdict(info: &CoreInfo, supports: &[Support]) -> Addability {
     Addability::Ok { warnings }
 }
 
-/// [`addability`] plus the « unverified content » warning of a core `prefs` has not examined.
+/// [`addability`] for the machines `prefs` offers, plus the « unverified content » warning of a core it has not examined.
 pub fn addability_with(info: &CoreInfo, prefs: &CorePreferences) -> Addability {
-    with_prefs(addability(info), info, prefs)
+    let databases = super::machine::databases(info, prefs);
+    with_prefs(addability_of(info, databases), info, prefs)
 }
 
 pub(super) fn with_prefs(
