@@ -5,13 +5,23 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage :
 ## [8.6.0] - en préparation
 
 Ordinateurs ajoutés (#36, premier lot de la 8.6) : parmi les systèmes non testés, une machine peut être un ordinateur.
-Pas encore essayée en vrai. Le clavier et la souris complets ne sont pas dans ce lot.
+Clavier, souris et machines préréglées (#37). Pas encore essayée en vrai.
 
 ### Ajouté
 
 - **Ordinateurs ajoutés** : case « C'est un ordinateur (clavier, souris, disquettes) » à l'ajout d'un système et dans
   les Réglages. Quand emu-rust ne sait pas, il demande « Est-ce un ordinateur ou une console ? ». Le clavier sert au
   jeu, avec la touche hôte pour les raccourcis.
+- **Clavier et souris** des ordinateurs ajoutés : toutes les touches vont à la machine, souris capturée au premier
+  clic si le core s'en sert, mode de départ (joystick pour le ZX Spectrum et l'Atari 800, clavier pour les autres).
+- **Claviers virtuels** du ZX Spectrum, de l'Atari 800, du Thomson et de l'Apple II ; leurs touches spéciales sont
+  nommées dans l'aide.
+- **Machines préréglées** : réglages posés sous les vôtres, choix du modèle en tête des options, protection en
+  écriture levée sur la copie de travail (Thomson, Apple II).
+- **Démarrage sans jeu** depuis le menu « Ordinateurs » : ZX Spectrum, Atari 800, Thomson, Apple II, VIC-20, Commodore
+  128, BBC Micro et PC-88, s'ils sont ajoutés avec leur core installé.
+- **Labels** « Pré-testé manuellement » et « Pré-testé automatiquement » dans la liste d'ajout et la fiche du core.
+- **BBC Micro et Commodore 128** ajoutables. Le FM Towns devient une machine à CD.
 - **Copie de travail** : un jeu d'un ordinateur ajouté écrit sur une copie, reprise à la partie suivante.
 - **Plusieurs disquettes** : une seule vignette, `.m3u` et archives compris ; changement par le menu « Disquettes… », ou
   choix au lancement (« Quel disque lancer ? ») si le core ne sait pas changer.
@@ -46,7 +56,18 @@ Pas encore essayée en vrai. Le clavier et la souris complets ne sont pas dans c
 
 - Un CD, un jeu d'arcade ou un moteur de jeu ajouté est lu en place : un core qui écrirait dedans le modifierait.
 - Un jeu joué avec deux cores a deux copies, qui ne se voient pas.
-- Les CD d'un ordinateur ajouté ne sont pas pris en charge.
+- Les CD d'un ordinateur ajouté ne sont pas pris en charge (le FM Towns, lui, est une machine à CD).
+- MSX et MSX2 : la manette n'est pas garantie, le clavier occupe sa place. Sans les fichiers système d'origine, seules
+  les cartouches peuvent marcher.
+- Thomson : le clavier virtuel est celui des TO. Avec un MO5 ou un MO6, certaines touches sont fausses.
+- Apple II : avec Prince of Persia, l'écran et les touches Espace et Entrée marchent, mais nous n'avons pas réussi à
+  déplacer le personnage.
+- PC-88 : le réglage de départ convient aux ROM du premier modèle. Avec des ROM plus récentes, changez le modèle pour
+  les jeux qui le demandent.
+- BBC Micro : pas d'états sauvegardés.
+- BBC Micro et Commodore 128 : les jaquettes peuvent manquer.
+- FM Towns : seulement les jeux sur CD, pas de disquettes. Il n'y a pas d'essai avant le lancement : emu-rust dit que
+  l'essai ne sait pas lire les jeux de ce core.
 - Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.
 - Les images copiées d'un jeu, disque dur compris, ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans
   une archive).

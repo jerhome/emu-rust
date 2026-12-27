@@ -88,6 +88,9 @@ rien n'est garanti pour eux.
   matériel (prévu en 11.0), formats de CD non pris en charge. Une machine déjà prise en charge par emu-rust n'est
   proposée nulle part, ni dans la liste, ni dans la fiche, ni par la recherche. Les machines à CD sont décrites dans
   « Machines à CD », les jeux d'arcade dans « Arcade ».
+- **Pré-testé** : dans la liste et sur la fiche, certaines machines portent **Pré-testé manuellement** (en vert : une
+  personne y a joué) ou **Pré-testé automatiquement** (en jaune : des essais sans joueur ont fait tourner au moins un
+  jeu ou un disque). Cela ne veut pas dire que tout marche. La liste propose aussi le BBC Micro et le Commodore 128.
 - **La fiche** d'un core liste ses machines (une case chacune), sa licence, les fichiers système qu'il annonce
   (jamais téléchargés : **Importer un BIOS…** range les vôtres) et ses avertissements (expérimental,
   pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une seule fois par
@@ -142,6 +145,9 @@ Neo Geo CD. Elles s'ajoutent comme les autres, depuis **Ajouter un système non 
 cartouches et une autre des CD avec le même core (PC Engine et PC Engine CD), ce sont deux systèmes, chacun avec son
 dossier.
 
+**FM Towns.** C'est une machine à CD qui se joue au clavier et à la souris : la souris est capturée au premier clic.
+Elle ne lit pas les disquettes.
+
 **Formats.** `.cue` avec ses pistes, `.chd`, et `.iso` si le core l'accepte. Les formats `.ccd`, `.toc`, `.nrg` et
 `.mds` ne sont pas pris en charge : convertissez le CD en `.chd`. Ils sont signalés dans les fichiers non lus.
 
@@ -182,8 +188,7 @@ plusieurs disques, seul le premier, ou celui que vous avez choisi, est essayé.
 <!-- section: custom-computers -->
 ### Ordinateurs ajoutés
 
-Parmi les systèmes non testés, une machine peut être un ordinateur. Rien n'est garanti pour ces machines. Le clavier et
-la souris complets ne sont pas encore là.
+Parmi les systèmes non testés, une machine peut être un ordinateur. Rien n'est garanti pour ces machines.
 
 **Ajouter un ordinateur.** Ajoutez la machine comme les autres, puis cochez
 **C'est un ordinateur (clavier, souris, disquettes)**. emu-rust coche souvent la case lui-même. Quand il ne sait pas, il
@@ -194,7 +199,60 @@ Vous pouvez changer la case dans **Réglages > Systèmes non testés**. emu-rust
 Les vignettes se regroupent, ou se séparent, au scan suivant. Une version 8.5 ne lit plus une machine cochée comme
 ordinateur.
 
-**En jeu.** Le clavier sert au jeu. Les raccourcis passent par la touche hôte (voir « La touche hôte »).
+**Clavier et souris.** Vos touches vont à la machine. La souris est capturée au premier clic dans la fenêtre, si la
+machine s'en sert. La touche hôte ouvre le menu et libère la souris (voir « La touche hôte »). **Touche hôte + M**
+capture ou libère la souris, **Touche hôte + K** ouvre le clavier virtuel, **Touche hôte + J** passe de clavier à
+joystick.
+
+Dans le menu, **Clavier et souris…** règle **Mode du clavier (ce jeu)**, **Capturer la souris au clic (ce jeu)** et
+**Sensibilité de la souris (tous les jeux)**.
+
+**Mode de départ.** Le ZX Spectrum et l'Atari 800 démarrent en joystick. Les autres ordinateurs démarrent en clavier.
+Votre choix pour un jeu est retenu. Le **Mode par défaut** de **Réglages > Ordinateurs** passe aussi avant le réglage
+de la machine. Sans jeu, la machine démarre toujours en clavier. Sur le ZX Spectrum, la manette imite un joystick «
+Cursor » : choisissez ce joystick dans le jeu.
+
+**Clavier virtuel.** Le ZX Spectrum, l'Atari 800, le Thomson et l'Apple II ont chacun le leur. Le VIC-20 et le
+Commodore 128 montrent celui du Commodore 64. Les autres machines montrent un clavier de PC.
+
+**Touches spéciales.** Les touches que votre clavier n'a pas sont à ces endroits. La page d'aide du clavier les
+reprend, sous **Touches spéciales des ordinateurs ajoutés**.
+
+| Machine | Touche de la machine = votre touche |
+|---|---|
+| ZX Spectrum | Caps Shift = Maj gauche, Symbol Shift = Ctrl gauche |
+| Atari 800 | Option = F2, Select = F3, Start = F4, Reset = F5, Help = F6, Break = Pause, Atari = touche sous Échap, Clear = Début, Insert = Inser |
+| Thomson | STOP = Tab, CNT = Ctrl gauche, RAZ = Alt, ACC = Retour arrière, INS = Inser, EFF = Suppr |
+| Apple II | Pomme ouverte = Alt, Pomme fermée = Alt Gr, Control = Ctrl gauche, Delete = Suppr, Reset = Fin |
+
+Le Commodore 128 a des touches à lui (Esc, Alt, Help, pavé numérique) : tapez-les au clavier réel. Sur le BBC Micro,
+F10 est la touche f0.
+
+**Réglages du modèle.** Dans **Options du core**, le choix du modèle est en tête, pour le ZX Spectrum, l'Atari 800, le
+Thomson, l'Apple II et le PC-88. Il se règle pour un jeu ou pour tous. Votre réglage passe toujours avant celui
+d'emu-rust. Exemples : Star Raiders (Atari 800) demande `400/800 (OS B)`, L'Aigle d'or (Thomson) demande `TO7/70`.
+Dans L'Aigle d'or, maintenez la touche un instant.
+
+**Démarrage et cassettes.** Le jeu démarre seul quand le core le permet. Sur le ZX Spectrum, les cassettes se chargent
+seules et en accéléré. Sur le Thomson, si une cassette ne démarre pas, appuyez sur Start à la manette ; elle se charge
+à vitesse normale. Sur l'Atari 800, le démarrage seul d'une cassette n'est pas encore vérifié.
+
+**Sauvegarder sur Thomson et Apple II.** La protection en écriture est levée sur la copie de travail seulement. Vous
+n'avez rien à régler.
+
+**Démarrer sans jeu.** Le menu **Ordinateurs** de la bibliothèque propose aussi le ZX Spectrum, l'Atari 800, le
+Thomson, l'Apple II, le VIC-20, le Commodore 128, le BBC Micro et le PC-88. Une machine n'y figure que si vous l'avez
+ajoutée et si son core est installé.
+
+**Fichiers système.** Certaines machines en demandent, à fournir vous-même. La fiche du core les nomme.
+
+- CD-i : le BIOS `cdimono1.zip`, dans `system/same_cdi/bios/`. Le jeu ne part pas seul : choisissez « PLAY CD-I » avec
+  la manette.
+- MSX et MSX2 : blueMSX demande son dossier `Machines`, fMSX ses fichiers ROM, dans le dossier `system`.
+- PC-88 : des ROM dans `system/quasi88/`. Sans elles, l'écran reste presque vide.
+- FM Towns : les fichiers système du FM Towns.
+- PC-98 : aucun. Les caractères japonais demandent un fichier de police dans `system/np2kai/`.
+- ZX Spectrum, Atari 800, Thomson, Apple II, VIC-20, Commodore 128 et BBC Micro : aucun n'est à fournir.
 
 **Où va ce que le jeu écrit.** Votre fichier n'est jamais modifié. Au lancement, emu-rust en fait une copie de travail,
 dans le dossier des sauvegardes. Le jeu écrit sur cette copie. Vous la retrouvez à la partie suivante. Chaque core a sa
@@ -236,7 +294,18 @@ demande une confirmation de plus avant de la supprimer, en jeu comme dans la fen
 
 **Limites connues.**
 
-- Les CD d'un ordinateur ajouté ne sont pas pris en charge.
+- Les CD d'un ordinateur ajouté ne sont pas pris en charge. Le FM Towns est une machine à CD (voir « Machines à CD »).
+- MSX et MSX2 : la manette n'est pas garantie, le clavier occupe sa place. Sans les fichiers système d'origine, seules
+  les cartouches peuvent marcher.
+- Thomson : le clavier virtuel est celui des TO. Avec un MO5 ou un MO6, certaines touches sont fausses.
+- Apple II : avec Prince of Persia, l'écran et les touches Espace et Entrée marchent, mais nous n'avons pas réussi à
+  déplacer le personnage.
+- PC-88 : le réglage de départ convient aux ROM du premier modèle. Avec des ROM plus récentes, changez le modèle pour
+  les jeux qui le demandent.
+- BBC Micro : pas d'états sauvegardés.
+- BBC Micro et Commodore 128 : les jaquettes peuvent manquer.
+- FM Towns : seulement les jeux sur CD, pas de disquettes. Il n'y a pas d'essai avant le lancement : emu-rust dit que
+  l'essai ne sait pas lire les jeux de ce core.
 - Les images copiées d'un jeu ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans une archive).
 - Une cartouche ajoutée de plus de 2 Gio est refusée.
 - Dans une archive sans image de disquette ni de disque dur, seul le premier jeu est pris.
@@ -360,7 +429,8 @@ fichier par son empreinte et le range au bon endroit grâce au bouton **Importer
   **Tri : récents**), **Scanner**, **Dossier des ROMs**, le menu **Ordinateurs**, **Cores**, **Aide**, **Réglages**
   et **Quitter**.
 - **Menu Ordinateurs** : il démarre une machine sans jeu (bureau Atari ST, Workbench / AROS de l'Amiga, BASIC de
-  l'Amstrad CPC ou du Commodore 64). Flèches Haut et Bas pour choisir, Entrée pour lancer, Échap pour fermer.
+  l'Amstrad CPC ou du Commodore 64). Il liste ensuite les machines que vous avez ajoutées et qui démarrent sans jeu
+  (voir « Ordinateurs ajoutés »). Flèches Haut et Bas pour choisir, Entrée pour lancer, Échap pour fermer.
 - **Scan** : le bouton **Scanner** parcourt vos dossiers. Vous pouvez aussi scanner à chaque ouverture
   (**Réglages > Jeux**). Les jeux sont reconnus par leur contenu, pas seulement par leur nom.
 - **Jaquettes** : elles sont désactivées au départ. Activez-les dans **Réglages > Jaquettes**.

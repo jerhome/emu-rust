@@ -87,6 +87,9 @@ for them.
   filtered by machine. Grayed-out cores say why: hardware rendering (planned for 11.0), CD formats not supported.
   A machine that emu-rust already supports is offered nowhere: not in the list, not in the sheet, not by the search. CD
   machines are described in "CD machines", arcade games in "Arcade".
+- **Pre-tested**: in the list and on the sheet, some machines carry **Manually pre-tested** (green: a person has
+  played on it) or **Automatically pre-tested** (yellow: tests without a player ran at least one game or disk). It
+  does not mean that everything works. The list also offers the BBC Micro and the Commodore 128.
 - **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
   downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, no save states). If emu-rust has
   not examined a core, it first asks for your acceptance, only once per core: it may contain original system files whose
@@ -139,6 +142,9 @@ Among the custom systems, some machines read CDs: for example the PC Engine CD, 
 add them like the others, with **Add a custom system…**. If the same core runs a machine with cartridges and another
 with CDs (PC Engine and PC Engine CD), they are two systems, each with its own folder.
 
+**FM Towns.** It is a CD machine played with the keyboard and the mouse: the mouse is captured at the first click. It
+does not read floppy disks.
+
 **Formats.** `.cue` with its tracks, `.chd`, and `.iso` if the core accepts it. The `.ccd`, `.toc`, `.nrg` and `.mds`
 formats are not supported: convert the CD to `.chd`. They are reported in the skipped files.
 
@@ -177,8 +183,7 @@ a game on several discs, only the first one, or the one you chose, is tested.
 <!-- section: custom-computers -->
 ### Added computers
 
-Among the custom systems, a machine can be a computer. Nothing is guaranteed for these machines. The full keyboard and
-mouse are not there yet.
+Among the custom systems, a machine can be a computer. Nothing is guaranteed for these machines.
 
 **Add a computer.** Add the machine like the others, then check **This is a computer (keyboard, mouse, floppy disks)**.
 emu-rust often checks the box itself. When it does not know, it asks "Is this a computer or a console?". There is no box
@@ -187,7 +192,59 @@ for CDs, arcade and game engines (Doom, Quake…).
 You can change the box in **Settings > Custom systems**. emu-rust says what will change before saving. The cards are
 grouped, or split, at the next scan. Version 8.5 can no longer read a machine checked as a computer.
 
-**In the game.** The keyboard belongs to the game. Shortcuts use the host key (see "The host key").
+**Keyboard and mouse.** Your keys go to the machine. The mouse is captured at the first click in the window, if the
+machine uses it. The host key opens the menu and releases the mouse (see "The host key"). **Host key + M** captures or
+releases the mouse, **Host key + K** opens the virtual keyboard, **Host key + J** switches between keyboard and
+joystick.
+
+In the menu, **Keyboard and mouse…** sets **Keyboard mode (this game)**, **Capture the mouse on click (this game)**
+and **Mouse sensitivity (all games)**.
+
+**Starting mode.** The ZX Spectrum and the Atari 800 start in joystick mode. The other computers start in keyboard
+mode. Your choice for a game is remembered. The **Default mode** of **Settings > Computers** also comes before the
+setting of the machine. Without a game, the machine always starts in keyboard mode. On the ZX Spectrum, the controller
+acts as a "Cursor" joystick: choose that joystick in the game.
+
+**Virtual keyboard.** The ZX Spectrum, the Atari 800, the Thomson and the Apple II each have their own. The VIC-20 and
+the Commodore 128 show the one of the Commodore 64. The other machines show a PC keyboard.
+
+**Special keys.** The keys your keyboard does not have are here. The keyboard page of the help lists them too, under
+**Special keys of the added computers**.
+
+| Machine | Key of the machine = your key |
+|---|---|
+| ZX Spectrum | Caps Shift = Left Shift, Symbol Shift = Left Ctrl |
+| Atari 800 | Option = F2, Select = F3, Start = F4, Reset = F5, Help = F6, Break = Pause, Atari = key below Esc, Clear = Home, Insert = Ins |
+| Thomson | STOP = Tab, CNT = Left Ctrl, RAZ = Alt, ACC = Backspace, INS = Ins, EFF = Del |
+| Apple II | Open Apple = Alt, Closed Apple = Alt Gr, Control = Left Ctrl, Delete = Del, Reset = End |
+
+The Commodore 128 has keys of its own (Esc, Alt, Help, numeric pad): type them on the real keyboard. On the BBC Micro,
+F10 is the f0 key.
+
+**Model settings.** In **Core options**, the choice of the model comes first, for the ZX Spectrum, the Atari 800, the
+Thomson, the Apple II and the PC-88. It can be set for one game or for all. Your setting always comes before the one
+of emu-rust. Examples: Star Raiders (Atari 800) needs `400/800 (OS B)`, L'Aigle d'or (Thomson) needs `TO7/70`. In
+L'Aigle d'or, hold the key down for a moment.
+
+**Starting and tapes.** The game starts by itself when the core allows it. On the ZX Spectrum, tapes load by
+themselves, at high speed. On the Thomson, if a tape does not start, press Start on the controller; it loads at normal
+speed. On the Atari 800, the automatic start of a tape has not been checked yet.
+
+**Saving on Thomson and Apple II.** Write protection is removed on the working copy only. You have nothing to set.
+
+**Starting without a game.** The **Computers** menu of the library also offers the ZX Spectrum, the Atari 800, the
+Thomson, the Apple II, the VIC-20, the Commodore 128, the BBC Micro and the PC-88. A machine is only there if you
+added it and its core is installed.
+
+**System files.** Some machines need them, and you provide them yourself. The sheet of the core names them.
+
+- CD-i: the `cdimono1.zip` BIOS, in `system/same_cdi/bios/`. The game does not start by itself: choose "PLAY CD-I"
+  with the controller.
+- MSX and MSX2: blueMSX needs its `Machines` folder, fMSX its ROM files, in the `system` folder.
+- PC-88: ROM files in `system/quasi88/`. Without them, the screen stays almost empty.
+- FM Towns: the FM Towns system files.
+- PC-98: none. Japanese characters need a font file in `system/np2kai/`.
+- ZX Spectrum, Atari 800, Thomson, Apple II, VIC-20, Commodore 128 and BBC Micro: none to provide.
 
 **Where what the game writes goes.** Your file is never modified. At launch, emu-rust makes a working copy of it, in the
 saves folder. The game writes to this copy. You find it again the next time you play. Each core has its own copy: what
@@ -229,7 +286,18 @@ asks for one more confirmation before deleting it, during the game as well as in
 
 **Known limits.**
 
-- The CDs of an added computer are not supported.
+- The CDs of an added computer are not supported. The FM Towns is a CD machine (see "CD machines").
+- MSX and MSX2: the controller is not guaranteed, the keyboard takes its place. Without the original system files,
+  only cartridges may work.
+- Thomson: the virtual keyboard is the one of the TO models. With an MO5 or MO6, some keys are wrong.
+- Apple II: with Prince of Persia, the screen and the Space and Enter keys work, but we did not manage to move the
+  character.
+- PC-88: the starting setting suits the ROM files of the first model. With newer ones, change the model for the games
+  that need it.
+- BBC Micro: no save states.
+- BBC Micro and Commodore 128: covers may be missing.
+- FM Towns: CD games only, no floppy disks. There is no test before the launch: emu-rust says the test cannot read
+  the games of this core.
 - The images copied from one game cannot exceed 2 GiB in total (512 MiB per image in an archive).
 - An added cartridge larger than 2 GiB is refused.
 - In an archive with no floppy or hard disk image, only the first game is used.
@@ -353,7 +421,8 @@ by its checksum and puts it in the right place with the **Import** button.
 - **Top bar**: the search, the **All games**, **Favorites** and **Recent** views, the sort order (by title or
   **Sort: recent**), **Scan**, **ROM folder**, the **Computers** menu, **Cores**, **Help**, **Settings** and **Quit**.
 - **Computers menu**: it starts a machine without a game (Atari ST desktop, Amiga Workbench / AROS, Amstrad CPC or
-  Commodore 64 BASIC). Up and Down arrows to choose, Enter to start, Esc to close.
+  Commodore 64 BASIC). It then lists the machines you added that start without a game (see "Added
+  computers"). Up and Down arrows to choose, Enter to start, Esc to close.
 - **Scan**: the **Scan** button goes through your folders. You can also scan each time the application opens
   (**Settings > Games**). Games are recognized by their content, not only by their name.
 - **Covers**: they are turned off at first. Turn them on in **Settings > Covers**. To try again for the ones
