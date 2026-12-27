@@ -89,16 +89,17 @@ rien n'est garanti pour eux.
   proposée nulle part, ni dans la liste, ni dans la fiche, ni par la recherche. Les machines à CD sont décrites dans
   « Machines à CD », les jeux d'arcade dans « Arcade ».
 - **La fiche** d'un core liste ses machines (une case chacune), sa licence, les fichiers système qu'il annonce
-  (jamais téléchargés : **Importer un BIOS…** range les vôtres) et ses avertissements (expérimental, clavier complet
-  prévu en 8.6, pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une
-  seule fois par core : il peut contenir des fichiers système d'origine dont le statut n'est pas vérifié. Usage
-  personnel seulement.
+  (jamais téléchargés : **Importer un BIOS…** range les vôtres) et ses avertissements (expérimental,
+  pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une seule fois par
+  core : il peut contenir des fichiers système d'origine dont le statut n'est pas vérifié. Usage personnel seulement.
 - **Ensuite** emu-rust installe le core, lit ses réglages dans un processus à part (un core qui plante n'emporte pas
   l'application), crée le dossier `roms/<identifiant>/`, scanne et vous dit où déposer vos jeux.
 - **Premier lancement de chaque jeu** : un avertissement « système non testé » ; **Essayer puis lancer** fait un essai
   de quelques secondes dans un processus à part. Une cartouche est essayée sur une copie : un jeu en plusieurs
   fichiers, dans une archive ou de plus de 256 Mio n'est pas essayé, et seul l'avertissement s'affiche, à chaque
-  lancement. Un CD est essayé aussi (voir « Machines à CD »), et un jeu d'arcade aussi (voir « Arcade »).
+  lancement. Un CD est essayé aussi (voir « Machines à CD »), et un jeu d'arcade aussi (voir « Arcade »). Les
+  ordinateurs sont décrits dans « Ordinateurs ajoutés » : leur essai suit d'autres règles. Un moteur de jeu n'est pas
+  essayé.
   **Ça marche chez moi** supprime l'avertissement et l'essai pour ce système et ce core (pas l'acceptation du core).
 - **Réglages > Systèmes non testés** : nom, extensions, cores (l'ordre compte), numéros ScreenScraper et IGDB,
   **Ne plus avertir pour ces fichiers système**, **Recalculer depuis le core** (relit les extensions du core),
@@ -178,6 +179,66 @@ non plus. Les Kickstart des autres Amiga ne comptent pas pour l'avertissement.
 **Essai avant le lancement.** Il lit le CD à sa place, sans le copier. Un CD archivé est d'abord extrait. Pour un jeu en
 plusieurs disques, seul le premier, ou celui que vous avez choisi, est essayé.
 
+<!-- section: custom-computers -->
+### Ordinateurs ajoutés
+
+Parmi les systèmes non testés, une machine peut être un ordinateur. Rien n'est garanti pour ces machines. Le clavier et
+la souris complets ne sont pas encore là.
+
+**Ajouter un ordinateur.** Ajoutez la machine comme les autres, puis cochez
+**C'est un ordinateur (clavier, souris, disquettes)**. emu-rust coche souvent la case lui-même. Quand il ne sait pas, il
+demande « Est-ce un ordinateur ou une console ? ». Il n'y a pas de case pour les CD, l'arcade et les moteurs de jeu
+(Doom, Quake…).
+
+Vous pouvez changer la case dans **Réglages > Systèmes non testés**. emu-rust dit ce qui va changer avant d'enregistrer.
+Les vignettes se regroupent, ou se séparent, au scan suivant. Une version 8.5 ne lit plus une machine cochée comme
+ordinateur.
+
+**En jeu.** Le clavier sert au jeu. Les raccourcis passent par la touche hôte (voir « La touche hôte »).
+
+**Où va ce que le jeu écrit.** Votre fichier n'est jamais modifié. Au lancement, emu-rust en fait une copie de travail,
+dans le dossier des sauvegardes. Le jeu écrit sur cette copie. Vous la retrouvez à la partie suivante. Chaque core a sa
+propre copie : ce qui est écrit avec l'un n'existe pas avec l'autre.
+
+**Et une machine qui n'est pas un ordinateur ?** Le jeu joue aussi sur une copie. S'il n'y a rien écrit, elle est
+retirée à la fin de la partie et ne prend pas de place. Sinon, elle est gardée et reprise. Les CD, les jeux d'arcade et
+les moteurs de jeu sont lus à leur place. Avant le premier lancement, emu-rust prévient : « Ce moteur de jeu lit vos
+fichiers directement et pourrait les modifier. » **Ça marche chez moi** supprime cet avertissement.
+
+**Place libre.** Avant de copier, emu-rust vérifie la place. S'il n'y en a pas assez, il le dit et n'écrit rien. Pour
+une copie de plus de 16 Mo environ, il veut garder environ 200 Mo libres en plus. La première copie d'un gros disque dur
+peut figer la fenêtre un moment.
+
+**Plusieurs disquettes.** Les jeux nommés « (Disk 1) », « (Disk 2) »… dans le dossier de la machine n'ont qu'une
+vignette. Un fichier `.m3u` et une archive avec plusieurs images de disquettes marchent aussi. Selon le core, vous
+changez de disquette en jeu (menu **Disquettes…**, ou touche hôte + **D**), ou vous la choisissez au lancement (« Quel
+disque lancer ? »). Un jeu a 32 disquettes au plus.
+
+**Essai avant le lancement.** Toutes les disquettes sont copiées dans un dossier d'essai. Ni votre fichier ni votre
+copie de travail ne sont touchés. Au-delà de 64 Mo, le jeu n'est pas essayé.
+
+**Réinitialiser.** Pour repartir de votre fichier : menu (**Échap**), **Réinitialiser les disquettes…** (directement, ou
+dans l'écran **Disquettes**). Le jeu redémarre. Sur une machine qui n'est pas un ordinateur, l'entrée s'appelle
+**Repartir du fichier d'origine…**. Elle apparaît seulement si une copie existait déjà au lancement.
+
+**Supprimer la copie de travail.** Jeu fermé, ouvrez la fenêtre **Infos** du jeu. Il y a un bouton
+**Supprimer la copie de travail de … (taille)…** par core qui a une copie.
+
+Dans les deux cas, emu-rust demande confirmation. Ce que le jeu a écrit est perdu. Votre fichier d'origine n'est pas
+touché, et les autres sauvegardes du jeu sont gardées. Pour un ordinateur, les états sauvegardés avec cette copie ne se
+chargent plus. Si votre fichier d'origine est introuvable, rien n'est supprimé.
+
+**Limites connues.**
+
+- Les CD d'un ordinateur ajouté ne sont pas pris en charge.
+- Une image de plus de 2 Gio est refusée (512 Mio dans une archive).
+- Une cartouche ajoutée de plus de 2 Gio est refusée.
+- Dans une archive sans image de disquette ni de disque dur, seul le premier jeu est pris.
+- Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.
+- Un core de cartouches qui cherche un fichier à côté du jeu ne le trouve plus.
+- Un CD, un jeu d'arcade ou un moteur de jeu est lu en place : un core qui écrirait dedans le modifierait.
+- Un moteur de jeu dont le core n'a pas de fiche n'est pas reconnu comme tel.
+
 <!-- section: custom-transfer -->
 ### Exporter et importer une machine
 
@@ -188,6 +249,8 @@ Dans **Réglages > Systèmes non testés**, vous pouvez passer une machine ajout
   jeu, ni core, ni BIOS, ni les réglages faits pour un seul jeu, ni les manettes apprises. Une option qui contient un
   dossier de votre ordinateur est laissée de côté, et l'écran le dit ; relisez tout de même le fichier avant de le
   donner.
+- Le fichier d'un ordinateur ajouté ne peut pas être lu par une version 8.5 : elle dit qu'il vient d'une version plus
+  récente. **Remplacer** prend la case « ordinateur » du fichier.
 - **Importer…**, en haut de l'onglet, lit un tel fichier. Rien n'est écrit avant vos réponses aux questions ci-dessous.
 - Si la machine existe déjà : **Remplacer** ou **Annuler**. Les jeux et les sauvegardes ne sont pas touchés : la machine
   garde ses extensions et ses cores, en premier, et ceux du fichier s'y ajoutent. Remplacer une machine à cartouches par
@@ -448,8 +511,9 @@ les copie tous. Le bouton **Journal** du pied de page ouvre le journal sans quit
 <!-- section: host-key -->
 ### La touche hôte (systèmes « ordinateur »)
 
-Sur les ordinateurs (Atari ST, Amiga, PC DOS, Amstrad CPC, Commodore 64), le clavier sert au jeu. Un
-raccourci utilise donc une touche à part, la **touche hôte** : **Ctrl droit** par défaut.
+Sur les ordinateurs (Atari ST, Amiga, PC DOS, Amstrad CPC, Commodore 64 et les ordinateurs que vous avez
+ajoutés), le clavier sert au jeu. Un raccourci utilise donc une touche à part, la **touche hôte** : **Ctrl droit** par
+défaut.
 
 - Touche hôte seule : ouvre le menu.
 - Touche hôte + une lettre : un raccourci (voir le tableau du §4).
@@ -468,6 +532,7 @@ Il y a deux sortes de sauvegarde.
 - **État refusé (disquettes Amiga, Atari ST, Commodore 64 et DOS)** : un état se souvient de la copie de travail avec
   laquelle il a été fait. Il est refusé après **Réinitialiser les disquettes…**, après un déplacement du dossier des
   sauvegardes, ou si ce dossier est ouvert par un autre chemin (un lien, par exemple).
+  La règle vaut aussi pour les ordinateurs que vous avez ajoutés.
 - **État d'avant la version 8.1 (Amiga, Atari ST)** : emu-rust demande confirmation avant de le charger, car le jeu
   pourrait écrire sur d'autres disquettes, même celles d'un autre jeu. La réponse proposée est **Non**.
 - **Sauvegarde en jeu** : celle du jeu lui-même (cartouche avec pile, carte mémoire, fichier de sauvegarde).
@@ -478,6 +543,7 @@ Il y a deux sortes de sauvegarde.
 
 Pour un jeu à plusieurs disquettes : menu **Disquettes**, ou touche hôte + **D** (disquette suivante).
 Vos jeux d'origine ne sont jamais modifiés : le jeu écrit sur une copie de travail.
+Pour les machines que vous avez ajoutées, voir « Ordinateurs ajoutés ».
 
 <!-- section: keyboard -->
 ## 4. Clavier

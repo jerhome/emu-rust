@@ -88,16 +88,17 @@ for them.
   A machine that emu-rust already supports is offered nowhere: not in the list, not in the sheet, not by the search. CD
   machines are described in "CD machines", arcade games in "Arcade".
 - **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
-  downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, full keyboard planned for 8.6, no
-  save states). If emu-rust has not examined a core, it first asks for your acceptance, only once per core: it may
-  contain original system files whose status has not been checked. Personal use only.
+  downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, no save states). If emu-rust has
+  not examined a core, it first asks for your acceptance, only once per core: it may contain original system files whose
+  status has not been checked. Personal use only.
 - **Next**, emu-rust installs the core, reads its settings in a separate process (a core that crashes does not take the
   application down with it), creates the `roms/<identifier>/` folder, scans and tells you where to put your games.
 - **First launch of each game**: an "Untested custom system" warning; **Test, then launch** runs a test of a few seconds
   in a separate process. A cartridge is tested on a copy: a game that is made of several files, is in an archive or is
   larger than 256 MiB is not tested, and only the warning appears, at each launch. A CD is tested too (see "CD
   machines"), and so is an arcade game (see "Arcade"). **Works for me**
-  removes the warning and the test for this system and this core (not the acceptance of the core).
+  removes the warning and the test for this system and this core (not the acceptance of the core). Computers are
+  described in "Added computers": their test follows other rules. A game engine is not tested.
 - **Settings > Custom systems**: name, extensions, cores (the order matters), ScreenScraper and IGDB numbers,
   **Stop warning about these system files**, **Recalculate from the core** (reads the extensions of the core again),
   **Find the identification database** (three requests at most, only one for a CD machine, by the libretro name of the
@@ -173,6 +174,64 @@ warn you** either. The Kickstarts of other Amigas do not count for the warning.
 **Test before the launch.** It reads the CD where it is, without copying it. A CD in an archive is extracted first. For
 a game on several discs, only the first one, or the one you chose, is tested.
 
+<!-- section: custom-computers -->
+### Added computers
+
+Among the custom systems, a machine can be a computer. Nothing is guaranteed for these machines. The full keyboard and
+mouse are not there yet.
+
+**Add a computer.** Add the machine like the others, then check **This is a computer (keyboard, mouse, floppy disks)**.
+emu-rust often checks the box itself. When it does not know, it asks "Is this a computer or a console?". There is no box
+for CDs, arcade and game engines (Doom, Quake…).
+
+You can change the box in **Settings > Custom systems**. emu-rust says what will change before saving. The cards are
+grouped, or split, at the next scan. Version 8.5 can no longer read a machine checked as a computer.
+
+**In the game.** The keyboard belongs to the game. Shortcuts use the host key (see "The host key").
+
+**Where what the game writes goes.** Your file is never modified. At launch, emu-rust makes a working copy of it, in the
+saves folder. The game writes to this copy. You find it again the next time you play. Each core has its own copy: what
+is written with one does not exist with another.
+
+**What about a machine that is not a computer?** The game also plays on a copy. If it wrote nothing there, the copy is
+removed when you quit and takes no space. Otherwise it is kept and used again. CDs, arcade games and game engines are
+read where they are. Before the first launch, emu-rust warns you: "This game engine reads your files directly and could
+change them." **Works for me** removes this warning.
+
+**Free space.** Before copying, emu-rust checks the free space. If there is not enough, it says so and writes nothing.
+For a copy larger than about 16 MB, it wants to keep about 200 MB more free. The first copy of a large hard disk may
+freeze the window for a moment.
+
+**Several floppy disks.** Games named "(Disk 1)", "(Disk 2)"… in the folder of the machine have only one card. A `.m3u`
+file and an archive with several disk images work too. Depending on the core, you change disks during the game
+(**Disks…** menu, or host key + **D**), or you choose one at launch ("Which disk to start?"). A game has 32 disks at
+most.
+
+**Test before the launch.** All the disks are copied into a test folder. Neither your file nor your working copy is
+touched. Above 64 MB, the game is not tested.
+
+**Reset.** To start again from your file: menu (**Esc**), **Reset disks…** (directly, or in the **Floppy disks**
+screen). The game restarts. On a machine that is not a computer, the entry is called
+**Start over from the original file…**. It only appears if a copy already existed at launch.
+
+**Delete the working copy.** With the game closed, open its **Info** window. There is one button
+**Delete the … working copy (size)…** for each core that has a copy.
+
+In both cases, emu-rust asks for confirmation. What the game wrote is lost. Your original file is not touched, and the
+other saves of the game are kept. For a computer, the save states made with this copy no longer load. If your original
+file cannot be found, nothing is deleted.
+
+**Known limits.**
+
+- The CDs of an added computer are not supported.
+- An image larger than 2 GiB is refused (512 MiB in an archive).
+- An added cartridge larger than 2 GiB is refused.
+- In an archive with no floppy or hard disk image, only the first game is used.
+- An archive with a hard disk and floppy disks is taken for a game on several floppy disks.
+- A cartridge core that looks for a file next to the game no longer finds it.
+- A CD, an arcade game or a game engine is read where it is: a core that writes into it would change it.
+- A game engine whose core has no info file is not recognized as such.
+
 <!-- section: custom-transfer -->
 ### Export and import a machine
 
@@ -182,6 +241,8 @@ In **Settings > Custom systems**, you can move a machine you added from one comp
   definition of the machine, the keys (keyboard and controller) and the options of its cores. It contains no game, core
   or BIOS, no setting made for a single game and no controller you set up. An option that holds a folder of your
   computer is left out, and the screen says so; still, read the file again before you give it to someone.
+- The file of an added computer cannot be read by version 8.5: it says the file comes from a newer version.
+  **Replace** takes the "computer" box of the file.
 - **Import…**, at the top of the tab, reads such a file. Nothing is written before you have answered the questions
   below.
 - If the machine already exists: **Replace** or **Cancel**. Games and saves are not touched: the machine
@@ -438,8 +499,8 @@ copies them all. The **Log** button in the footer opens the log without leaving 
 <!-- section: host-key -->
 ### The host key ("computer" systems)
 
-On computers (Atari ST, Amiga, PC DOS, Amstrad CPC, Commodore 64), the keyboard belongs to the game. A shortcut
-therefore uses a separate key, the **host key**: **Right Ctrl** by default.
+On computers (Atari ST, Amiga, PC DOS, Amstrad CPC, Commodore 64 and the computers you added), the keyboard belongs to
+the game. A shortcut therefore uses a separate key, the **host key**: **Right Ctrl** by default.
 
 - Host key alone: opens the menu.
 - Host key + a letter: a shortcut (see the table in section 4).
@@ -458,6 +519,7 @@ There are two kinds of saves.
 - **State refused (Amiga, Atari ST, Commodore 64 and DOS floppy disks)**: a state remembers the working copy it was made
   with. It is refused after **Reset disks…**, after the saves folder has been moved, or if that folder is opened through
   another path (a link, for example).
+  The same applies to the computers you added.
 - **State from before version 8.1 (Amiga, Atari ST)**: emu-rust asks for confirmation before loading it, because the
   game could write to other floppy disks, even those of another game. The suggested answer is **No**.
 - **In-game save**: the one made by the game itself (cartridge with a battery, memory card, save file). It is made

@@ -2,6 +2,55 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.6.0] - en préparation
+
+Ordinateurs ajoutés (#36, premier lot de la 8.6) : parmi les systèmes non testés, une machine peut être un ordinateur.
+Pas encore essayée en vrai. Le clavier et la souris complets ne sont pas dans ce lot.
+
+### Ajouté
+
+- **Ordinateurs ajoutés** : case « C'est un ordinateur (clavier, souris, disquettes) » à l'ajout d'un système et dans
+  les Réglages. Quand emu-rust ne sait pas, il demande « Est-ce un ordinateur ou une console ? ». Le clavier sert au
+  jeu, avec la touche hôte pour les raccourcis.
+- **Copie de travail** : un jeu d'un ordinateur ajouté écrit sur une copie, reprise à la partie suivante.
+- **Plusieurs disquettes** : une seule vignette, `.m3u` et archives compris ; changement par le menu « Disquettes… », ou
+  choix au lancement (« Quel disque lancer ? ») si le core ne sait pas changer.
+- **Réinitialiser ou supprimer la copie de travail** : « Réinitialiser les disquettes… » ou « Repartir du fichier
+  d'origine… » en jeu, « Supprimer la copie de travail… » dans la fenêtre **Infos** du jeu.
+- **Place libre contrôlée** avant de copier un jeu d'une machine ajoutée : s'il n'y en a pas assez, rien n'est écrit.
+
+### Modifié
+
+- **Un jeu d'une machine ajoutée ne modifie plus votre fichier.** Exceptions, lues à leur place : les CD, l'arcade et
+  les moteurs de jeu (un avertissement le dit avant de lancer un moteur de jeu). Une cartouche joue sur une copie,
+  retirée si le jeu n'y a rien écrit.
+- Il en va de même pour un core non examiné choisi pour une machine officielle, et pour la ligne de commande.
+- La définition d'un ordinateur a un format à part : une 8.5 la refuse et ne perd rien. Les autres machines gardent
+  leur format.
+- Export et import d'un ordinateur. Une 8.5 dit que le fichier vient d'une version plus récente.
+
+### Corrigé
+
+- Une machine ajoutée qui prenait la même extension qu'une machine officielle (`.dsk` par exemple) cassait le
+  regroupement des disquettes officielles.
+
+### À savoir en venant de la 8.5
+
+- Un état fait en 8.5 avec une disquette d'une machine officielle, sous un core non examiné, ne se charge plus.
+- Une cartouche ajoutée de plus de 2 Gio est refusée.
+- Une machine à moteur de jeu déjà marquée « Ça marche chez moi » n'affiche pas le nouvel avertissement.
+
+### Limites connues
+
+- Un CD, un jeu d'arcade ou un moteur de jeu ajouté est lu en place : un core qui écrirait dedans le modifierait.
+- Un jeu joué avec deux cores a deux copies, qui ne se voient pas.
+- Les CD d'un ordinateur ajouté ne sont pas pris en charge.
+- Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.
+- Disque dur de plus de 2 Gio (512 Mio dans une archive) : refusé.
+- La première copie d'une grosse image peut figer la fenêtre un moment.
+- Un core de cartouches qui cherche un fichier à côté du jeu ne le trouve plus.
+- Un moteur de jeu dont le core n'a pas de fiche n'est pas reconnu comme tel.
+
 ## [8.5.0] - 2026-12-27
 
 Arcade (#26, #33 à #35) : une machine « Arcade » parmi les systèmes non testés, avec FinalBurn Neo et MAME 2003-Plus.
