@@ -1,6 +1,6 @@
 # Version 8.6 : essai des six cores d'ordinateur sur le Mac de 2015 (#36)
 
-Mesure faite le 2026-12-27, de 18:13 à 18:44 puis de 18:57 à 19:13, sur le Mac de 2015 (`MacBookPro12,1`, macOS 12.7.6).
+Mesure faite le 2026-12-27, de 18:13 à 18:44 puis de 18:57 à 19:47, sur le Mac de 2015 (`MacBookPro12,1`, macOS 12.7.6).
 Ce n'est pas la vérification complète du dépôt. Aucune fenêtre ni aucun son n'ont été ouverts.
 
 ## Résumé
@@ -249,6 +249,76 @@ attente), et le core écrit « I could not open the disk image ». La syntaxe at
 
 Empreintes inchangées : `disk2k.dsk` `739afb1a86dbefbf`, `d1.dsk` `08c13e051deaee5c`, `d2.dsk` `f402601d8c0c0a99`,
 ROM `97f2a22bdb8972bf`.
+
+### Mac OS 7.5 et SimCity 2000 (19:17 à 19:29)
+
+Sur une copie de `sys75.dsk`, préparé par la session à partir des disquettes Mac OS 7.5 (version non « P ») : secteurs
+d'amorçage, System et Finder de « Disk Tools ».
+
+- **Le disque démarre jusqu'au Finder 7.5** sur le Mac II du core. La disquette « Disk Tools » seule n'a donc pas été
+  essayée.
+- Le disque est monté deux fois, comme les autres. Le second volume a pu être retiré en glissant son icône à la
+  corbeille (messages « cannot be found » puis « items that are in use », avec « OK ») : il reste ensuite une icône et
+  un seul fichier ouvert.
+- **SimCity 2000 passe le contrôle de version** et commence à s'installer, puis réclame :
+  « Please insert the disk: SimCity 2000® Disk 2 », avec le seul bouton « Stop ».
+- **La disquette 2 n'a pas pu être insérée.** L'installation n'est donc pas terminée, le jeu n'est pas lancé, et aucun
+  `simcity2000.dsk` n'est produit. L'installation simple de Mac OS 7.5 n'a pas été faite.
+
+Essais pour la disquette 2 (utiles pour #39) :
+
+| Moyen | Résultat |
+|---|---|
+| Menu interne du core (touche **F10**, lue par interrogation), « DF9 » puis « DF8 », choix du fichier | Le chemin s'affiche, le fichier n'est jamais ouvert, ni après « Resume », ni après « Reset », ni après F10 |
+| Contenu `.cmd` désignant deux images | Aucun disque monté |
+| Contenu `.zip` contenant les deux images | Aucun disque monté |
+| Déchargement puis chargement de la disquette en cours de route | Écran noir, la machine redémarre à vide |
+
+**Le sélecteur de fichiers du menu interne s'ouvre sur le dossier personnel de l'utilisateur** (variable `HOME`) et
+permet de parcourir tout le disque. Vu pendant l'essai, puis redirigé vers un dossier temporaire ; aucun fichier n'a
+été ouvert. À prendre en compte dans la conception. La touche L de la manette ouvre aussi le clavier virtuel du core.
+
+### Prince of Persia pour Macintosh (19:29 à 19:33)
+
+Version 1.0 (1992), sur une copie du disque System 6.0.8 préparé par la session.
+
+- Le jeu se lance directement, **en couleurs**, sans réglage dans Monitors.
+- Le fichier « Persia(LC) », absent exprès, n'est pas réclamé.
+- Aucune question de protection au lancement ni au début du premier niveau. **Après le premier niveau : non vérifié.**
+- **Clavier** : avec `minivmac_kbdtype` à `Callback` (défaut), les flèches droite et gauche déplacent le prince. Avec
+  `Poll`, ni les flèches interrogées ni le rappel ne l'ont fait bouger : la voie interrogée n'est pas obtenue.
+- Une partie se lance par le menu « File » à la souris ; espace et entrée pendant l'introduction n'en lancent pas.
+- **Son** : le core en a émis pendant l'introduction ; rien tant que le prince reste immobile. Non jugé à l'oreille.
+
+Temps par image au début du premier niveau, personnage immobile, 3600 images :
+
+| Mode | Médiane (ms) | p95 (ms) | Maximum (ms) | Images hors budget |
+|---|---|---|---|---|
+| à la suite | 1,31 | 1,95 | 4 | 0 |
+| cadencé | 1,54 | 2,60 | 54 | 5 |
+
+Empreintes inchangées : `pop68/disk.dsk` `a09b6430dda147d7`, `sys75/sys75.dsk` `cccad375c8a284fa`, `sc2k/d2.dsk`
+`f402601d8c0c0a99`, ROM `97f2a22bdb8972bf`.
+
+### SimCity 2000 installé sur le disque dur renommé (19:35 à 19:47)
+
+Disque `sys75b.dsk` (100 Mo, préparé par la session principale) : le volume porte le nom « SimCity 2000® Disk 2 »,
+les fichiers de l'installateur sont à sa racine. Essai sur une copie.
+
+- Installation sur ce même disque : réussie (« The software was successfully installed. »), aucune disquette
+  réclamée. Le blocage précédent venait donc seulement de la disquette 2 impossible à insérer.
+- Premier lancement : le jeu demande un nom de propriétaire (saisi : « player »), puis la ville « Happyland »
+  s'ouvre en couleurs. Aucun réglage de l'écran nécessaire.
+- Après redémarrage : le jeu se relance jusqu'à son menu.
+- Prince of Persia sous 7.5 : se lance en couleurs, sans message de mémoire, les flèches déplacent le prince.
+- Extinction par Special > Shut Down ; le volume est marqué « démonté proprement ».
+- Vitesse et mémoire non mesurées (à juger par l'utilisateur). Installation complète de Mac OS 7.5 et
+  renommage du volume non faits : le système minimal suffit au jeu.
+- Le core monte le disque deux fois : deux icônes identiques sur le bureau.
+
+Résultat : `sys75/simcity2000.dsk` (dossier temporaire de la session), sha256
+`41304ba48b6bb6f0754f34dba6b479ed7ac3fde847491b5997abdb2dd176b4c9`. Il contient le système minimal 7.5,
+SimCity 2000 v1.2 et ses villes, Prince of Persia 1.0, l'installateur de SimCity 2000 et le dossier « Install 7.5 ».
 
 ## Écarts avec le grill (`docs/specs/v8.6-ordinateurs-grill.md`)
 
