@@ -13,7 +13,7 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Fiche `.info` | La fiche d'un core sur le buildbot : nom, systèmes, extensions, BIOS attendus. |
 | Système | Une machine que la bibliothèque connaît (Mega Drive, Amiga, PlayStation…), avec son dossier `roms/<système>/`. |
 | Système officiel / personnalisé | Officiel : livré et essayé avec emu-rust (17 aujourd'hui). Personnalisé (8.0) : une machine que tu ajoutes toi-même depuis l'application, marquée « non testé ». |
-| Pré-testé | Label de la liste « Ajouter un système non testé… » (8.6) : nous avons déjà essayé cette machine pour de vrai, avec succès, avec ce core. Elle ne devient pas officielle pour autant. |
+| Pré-testé | Label d'une machine dans la liste « Ajouter un système non testé… » et sur la fiche du core (8.6). « Pré-testé manuellement » (vert) : une personne y a joué avec ce core. « Pré-testé automatiquement » (jaune) : des essais sans joueur ont fait tourner au moins un jeu ou un disque. Une machine n'en a qu'un, et ne devient pas officielle pour autant. |
 | Ordinateur ajouté | Une machine personnalisée qui se comporte comme un ordinateur : clavier complet, souris, disquettes ou cassettes, copie de travail (8.6). |
 | Bascule | Le passage d'une machine que tu as ajoutée vers le système officiel quand emu-rust la prend en charge ; toujours proposée, jamais automatique. |
 | Soft | Le programme entier, jeu ou logiciel (ex. Night Trap, SimCity, System 6.0.8), quel que soit son nombre de supports. |

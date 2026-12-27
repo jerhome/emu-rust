@@ -90,7 +90,8 @@ rien n'est garanti pour eux.
   « Machines à CD », les jeux d'arcade dans « Arcade ».
 - **Pré-testé** : dans la liste et sur la fiche, certaines machines portent **Pré-testé manuellement** (en vert : une
   personne y a joué) ou **Pré-testé automatiquement** (en jaune : des essais sans joueur ont fait tourner au moins un
-  jeu ou un disque). Cela ne veut pas dire que tout marche. La liste propose aussi le BBC Micro et le Commodore 128.
+  jeu ou un disque). Cela ne veut pas dire que tout marche. La liste propose aussi le BBC Micro, le Commodore 128 et
+  le Macintosh.
 - **La fiche** d'un core liste ses machines (une case chacune), sa licence, les fichiers système qu'il annonce
   (jamais téléchargés : **Importer un BIOS…** range les vôtres) et ses avertissements (expérimental,
   pas d'états sauvegardés). Un core qu'emu-rust n'a pas examiné demande d'abord une acceptation, une seule fois par
@@ -207,13 +208,13 @@ joystick.
 Dans le menu, **Clavier et souris…** règle **Mode du clavier (ce jeu)**, **Capturer la souris au clic (ce jeu)** et
 **Sensibilité de la souris (tous les jeux)**.
 
-**Mode de départ.** Le ZX Spectrum et l'Atari 800 démarrent en joystick. Les autres ordinateurs démarrent en clavier.
-Votre choix pour un jeu est retenu. Le **Mode par défaut** de **Réglages > Ordinateurs** passe aussi avant le réglage
-de la machine. Sans jeu, la machine démarre toujours en clavier. Sur le ZX Spectrum, la manette imite un joystick «
-Cursor » : choisissez ce joystick dans le jeu.
+**Mode de départ.** Le ZX Spectrum, l'Atari 800 et le X68000 démarrent en joystick. Les autres ordinateurs démarrent
+en clavier. Votre choix pour un jeu est retenu. Le **Mode par défaut** de **Réglages > Ordinateurs** passe aussi avant
+le réglage de la machine. Sans jeu, la machine démarre toujours en clavier. Sur le ZX Spectrum, la manette imite un
+joystick « Cursor » : choisissez ce joystick dans le jeu.
 
-**Clavier virtuel.** Le ZX Spectrum, l'Atari 800, le Thomson et l'Apple II ont chacun le leur. Le VIC-20 et le
-Commodore 128 montrent celui du Commodore 64. Les autres machines montrent un clavier de PC.
+**Clavier virtuel.** Le ZX Spectrum, l'Atari 800, le Thomson, l'Apple II, le X68000 et le Macintosh ont chacun le
+leur. Le VIC-20 et le Commodore 128 montrent celui du Commodore 64. Les autres machines montrent un clavier de PC.
 
 **Touches spéciales.** Les touches que votre clavier n'a pas sont à ces endroits. La page d'aide du clavier les
 reprend, sous **Touches spéciales des ordinateurs ajoutés**.
@@ -224,6 +225,8 @@ reprend, sous **Touches spéciales des ordinateurs ajoutés**.
 | Atari 800 | Option = F2, Select = F3, Start = F4, Reset = F5, Help = F6, Break = Pause, Atari = touche sous Échap, Clear = Début, Insert = Inser |
 | Thomson | STOP = Tab, CNT = Ctrl gauche, RAZ = Alt, ACC = Retour arrière, INS = Inser, EFF = Suppr |
 | Apple II | Pomme ouverte = Alt, Pomme fermée = Alt Gr, Control = Ctrl gauche, Delete = Suppr, Reset = Fin |
+| Sharp X68000 | OPT.1 = Alt, OPT.2 = Alt Gr, HELP = F11, BREAK = Pause, UNDO = Fin, ROLL UP = Page suiv., ROLL DOWN = Page préc., KIGOU = Impr. écran, TOUROKU = Arrêt défil |
+| Macintosh | ⌘ = Alt, Control = Ctrl gauche |
 
 Le Commodore 128 a des touches à lui (Esc, Alt, Help, pavé numérique) : tapez-les au clavier réel. Sur le BBC Micro,
 F10 est la touche f0.
@@ -304,8 +307,10 @@ demande une confirmation de plus avant de la supprimer, en jeu comme dans la fen
   les jeux qui le demandent.
 - BBC Micro : pas d'états sauvegardés.
 - BBC Micro et Commodore 128 : les jaquettes peuvent manquer.
-- FM Towns : seulement les jeux sur CD, pas de disquettes. Il n'y a pas d'essai avant le lancement : emu-rust dit que
-  l'essai ne sait pas lire les jeux de ce core.
+- FM Towns : seulement les jeux sur CD, pas de disquettes.
+- Un ordinateur ajouté n'accepte pas les fichiers `.cmd`, `.vfl`, `.yaml` et `.rvvm`. Ce sont des textes qui nomment
+  d'autres disques : le core les ouvrirait où ils sont et pourrait modifier vos originaux, sans passer par la copie de
+  travail. Lancez l'image, ou une liste `.m3u`.
 - Les images copiées d'un jeu ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans une archive).
 - Une cartouche ajoutée de plus de 2 Gio est refusée.
 - Dans une archive sans image de disquette ni de disque dur, seul le premier jeu est pris.
@@ -313,6 +318,51 @@ demande une confirmation de plus avant de la supprimer, en jeu comme dans la fen
 - Un core de cartouches qui cherche un fichier à côté du jeu ne le trouve plus.
 - Un CD, un jeu d'arcade ou un moteur de jeu est lu en place : un core qui écrirait dedans le modifierait.
 - Un moteur de jeu dont le core n'a pas de fiche n'est pas reconnu comme tel.
+
+<!-- section: custom-x68000 -->
+### Sharp X68000
+
+**Fichiers système.** Il en faut deux, à vous : `keropi/iplrom.dat` et `keropi/cgrom.dat`, dans le dossier `system`.
+**Importer un BIOS…** les range au bon endroit. Sans eux, le jeu n'est pas lancé, car le core planterait. Le message
+nomme les fichiers qui manquent.
+
+**Disquettes.** Les deux premières disquettes d'un jeu sont déjà dans les deux lecteurs. Le menu **Disquettes…**
+change celle du second lecteur. Pour changer celle du premier, réglez d'abord l'option **Swap Disks on Drive** du core
+sur `FDD0`.
+
+**Disque dur.** Une image `.hdf` est copiée comme les disquettes : le jeu écrit sur la copie. Elle n'a pas encore été
+essayée.
+
+**Clavier et manette.** Le jeu démarre en joystick. Le clavier virtuel est celui du X68000. F12 et le bouton L2 de la
+manette ne sont pas transmis : ils ouvrent le menu du core, qui mettrait vos fichiers d'origine dans les lecteurs.
+
+**Réglages.** La vitesse du processeur, la mémoire et le lecteur changé par le menu sont en tête des
+**Options du core**.
+
+Il n'y a pas de démarrage sans jeu, et pas encore de label « pré-testé ».
+
+<!-- section: custom-macintosh -->
+### Macintosh
+
+**Ajouter.** Le core est Mini vMac, la machine **Apple - Macintosh**.
+
+**La ROM.** Il faut votre fichier `MacII.ROM` (**Importer un BIOS…**). Sans lui, emu-rust prévient avant le lancement,
+avec **Lancer quand même** ; l'écran reste alors noir.
+
+**Disques.** Choisissez l'image, ou une liste (`.m3u`), avant de lancer le jeu. On ne change pas de disquette pendant
+la partie : le menu du core ne charge rien. Un programme qui réclame une deuxième disquette en cours de route ne peut
+donc pas continuer.
+
+**Vos fichiers.** Votre image n'est jamais modifiée : le Mac écrit sur la copie de travail, et le core ne peut lire et
+écrire que là. Il n'y a pas d'essai avant le lancement : emu-rust dit « l'essai n'a pas pu être préparé ». Il n'y a
+pas d'états sauvegardés : sauvegardez dans le jeu.
+
+**Souris et clavier.** Votre souris pilote le pointeur, après un clic dans la fenêtre. Le jeu démarre en clavier, avec
+un clavier virtuel de Macintosh. ⌘ est sur la touche Alt. La touche Option n'existe pas dans ce core. F10, Select et L
+ne sont pas transmis : ils couperaient la souris ou ouvriraient le menu et le clavier du core.
+
+**Limites.** SimCity 1.5 plante (il demande un coprocesseur). Il n'y a pas de démarrage sans jeu, et pas encore de
+label « pré-testé ».
 
 <!-- section: custom-transfer -->
 ### Exporter et importer une machine

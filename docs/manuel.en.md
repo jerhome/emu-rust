@@ -89,7 +89,7 @@ for them.
   machines are described in "CD machines", arcade games in "Arcade".
 - **Pre-tested**: in the list and on the sheet, some machines carry **Manually pre-tested** (green: a person has
   played on it) or **Automatically pre-tested** (yellow: tests without a player ran at least one game or disk). It
-  does not mean that everything works. The list also offers the BBC Micro and the Commodore 128.
+  does not mean that everything works. The list also offers the BBC Micro, the Commodore 128 and the Macintosh.
 - **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
   downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, no save states). If emu-rust has
   not examined a core, it first asks for your acceptance, only once per core: it may contain original system files whose
@@ -200,13 +200,14 @@ joystick.
 In the menu, **Keyboard and mouse…** sets **Keyboard mode (this game)**, **Capture the mouse on click (this game)**
 and **Mouse sensitivity (all games)**.
 
-**Starting mode.** The ZX Spectrum and the Atari 800 start in joystick mode. The other computers start in keyboard
-mode. Your choice for a game is remembered. The **Default mode** of **Settings > Computers** also comes before the
-setting of the machine. Without a game, the machine always starts in keyboard mode. On the ZX Spectrum, the controller
-acts as a "Cursor" joystick: choose that joystick in the game.
+**Starting mode.** The ZX Spectrum, the Atari 800 and the X68000 start in joystick mode. The other computers start in
+keyboard mode. Your choice for a game is remembered. The **Default mode** of **Settings > Computers** also comes
+before the setting of the machine. Without a game, the machine always starts in keyboard mode. On the ZX Spectrum, the
+controller acts as a "Cursor" joystick: choose that joystick in the game.
 
-**Virtual keyboard.** The ZX Spectrum, the Atari 800, the Thomson and the Apple II each have their own. The VIC-20 and
-the Commodore 128 show the one of the Commodore 64. The other machines show a PC keyboard.
+**Virtual keyboard.** The ZX Spectrum, the Atari 800, the Thomson, the Apple II, the X68000 and the Macintosh each
+have their own. The VIC-20 and the Commodore 128 show the one of the Commodore 64. The other machines show a PC
+keyboard.
 
 **Special keys.** The keys your keyboard does not have are here. The keyboard page of the help lists them too, under
 **Special keys of the added computers**.
@@ -217,6 +218,8 @@ the Commodore 128 show the one of the Commodore 64. The other machines show a PC
 | Atari 800 | Option = F2, Select = F3, Start = F4, Reset = F5, Help = F6, Break = Pause, Atari = key below Esc, Clear = Home, Insert = Ins |
 | Thomson | STOP = Tab, CNT = Left Ctrl, RAZ = Alt, ACC = Backspace, INS = Ins, EFF = Del |
 | Apple II | Open Apple = Alt, Closed Apple = Alt Gr, Control = Left Ctrl, Delete = Del, Reset = End |
+| Sharp X68000 | OPT.1 = Alt, OPT.2 = Alt Gr, HELP = F11, BREAK = Pause, UNDO = End, ROLL UP = Page Down, ROLL DOWN = Page Up, KIGOU = Print Screen, TOUROKU = Scroll Lock |
+| Macintosh | ⌘ = Alt, Control = Left Ctrl |
 
 The Commodore 128 has keys of its own (Esc, Alt, Help, numeric pad): type them on the real keyboard. On the BBC Micro,
 F10 is the f0 key.
@@ -296,8 +299,10 @@ asks for one more confirmation before deleting it, during the game as well as in
   that need it.
 - BBC Micro: no save states.
 - BBC Micro and Commodore 128: covers may be missing.
-- FM Towns: CD games only, no floppy disks. There is no test before the launch: emu-rust says the test cannot read
-  the games of this core.
+- FM Towns: CD games only, no floppy disks.
+- An added computer does not accept `.cmd`, `.vfl`, `.yaml` and `.rvvm` files. These are text files that name other
+  disks: the core would open them where they are and could change your originals, bypassing the working copy. Start
+  the image, or a `.m3u` list.
 - The images copied from one game cannot exceed 2 GiB in total (512 MiB per image in an archive).
 - An added cartridge larger than 2 GiB is refused.
 - In an archive with no floppy or hard disk image, only the first game is used.
@@ -305,6 +310,48 @@ asks for one more confirmation before deleting it, during the game as well as in
 - A cartridge core that looks for a file next to the game no longer finds it.
 - A CD, an arcade game or a game engine is read where it is: a core that writes into it would change it.
 - A game engine whose core has no info file is not recognized as such.
+
+<!-- section: custom-x68000 -->
+### Sharp X68000
+
+**System files.** You need two, provided by you: `keropi/iplrom.dat` and `keropi/cgrom.dat`, in the `system` folder.
+**Import a BIOS…** puts them in place. Without them, the game is not launched, because the core would crash. The
+message names the missing files.
+
+**Floppy disks.** The first two disks of a game are already in the two drives. The **Disks…** menu changes the one in
+the second drive. To change the one in the first drive, first set the core option **Swap Disks on Drive** to `FDD0`.
+
+**Hard disk.** An `.hdf` image is copied like floppy disks: the game writes to the copy. It has not been tried yet.
+
+**Keyboard and controller.** The game starts in joystick mode. The virtual keyboard is that of the X68000. F12 and the
+L2 button of the controller are not sent: they open the menu of the core, which would put your original files in the
+drives.
+
+**Settings.** The processor speed, the memory and the drive changed by the menu come first in **Core options**.
+
+There is no start without a game, and no "pre-tested" label yet.
+
+<!-- section: custom-macintosh -->
+### Macintosh
+
+**Add.** The core is Mini vMac, the machine **Apple - Macintosh**.
+
+**The ROM.** You need your `MacII.ROM` file (**Import a BIOS…**). Without it, emu-rust warns you before the launch,
+with **Launch anyway**; the screen then stays black.
+
+**Disks.** Choose the image, or a list (`.m3u`), before you start the game. Disks cannot be changed during the game:
+the menu of the core loads nothing. A program that asks for a second disk along the way therefore cannot go on.
+
+**Your files.** Your image is never modified: the Mac writes to the working copy, and the core can only read and write
+there. There is no test before the launch: emu-rust says "the test could not be prepared". There are no save states:
+save in the game.
+
+**Mouse and keyboard.** Your mouse moves the pointer, after a click in the window. The game starts in keyboard mode,
+with a Macintosh virtual keyboard. ⌘ is on the Alt key. This core has no Option key. F10, Select and L are not sent:
+they would cut the mouse or open the menu and the keyboard of the core.
+
+**Limits.** SimCity 1.5 crashes (it needs a coprocessor). There is no start without a game, and no "pre-tested" label
+yet.
 
 <!-- section: custom-transfer -->
 ### Export and import a machine

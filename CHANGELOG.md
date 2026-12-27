@@ -5,7 +5,7 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage :
 ## [8.6.0] - en préparation
 
 Ordinateurs ajoutés (#36, premier lot de la 8.6) : parmi les systèmes non testés, une machine peut être un ordinateur.
-Clavier, souris et machines préréglées (#37). Pas encore essayée en vrai.
+Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh (#39). Pas encore essayée en vrai.
 
 ### Ajouté
 
@@ -22,6 +22,10 @@ Clavier, souris et machines préréglées (#37). Pas encore essayée en vrai.
   128, BBC Micro et PC-88, s'ils sont ajoutés avec leur core installé.
 - **Labels** « Pré-testé manuellement » et « Pré-testé automatiquement » dans la liste d'ajout et la fiche du core.
 - **BBC Micro et Commodore 128** ajoutables. Le FM Towns devient une machine à CD.
+- **Sharp X68000** : refus de lancer sans `keropi/iplrom.dat` et `keropi/cgrom.dat` (import vérifié), deux disquettes
+  dans les deux lecteurs, clavier virtuel, démarrage en joystick ; F12 et L2 ne sont pas transmis au core.
+- **Macintosh** (Mini vMac) : souris, clavier virtuel (⌘, sans Option), disque choisi avant de lancer ; le core
+  n'écrit que dans la copie de travail ; F10, Select et L ne sont pas transmis.
 - **Copie de travail** : un jeu d'un ordinateur ajouté écrit sur une copie, reprise à la partie suivante.
 - **Plusieurs disquettes** : une seule vignette, `.m3u` et archives compris ; changement par le menu « Disquettes… », ou
   choix au lancement (« Quel disque lancer ? ») si le core ne sait pas changer.
@@ -37,6 +41,8 @@ Clavier, souris et machines préréglées (#37). Pas encore essayée en vrai.
 - Il en va de même pour un core non examiné choisi pour une machine officielle, et pour la ligne de commande.
 - La définition d'un ordinateur a un format à part : une 8.5 la refuse et ne perd rien. Les autres machines gardent
   leur format.
+- Un ordinateur ajouté n'accepte pas les fichiers `.cmd`, `.vfl`, `.yaml` et `.rvvm` : ils nomment d'autres disques,
+  que le core modifierait à leur place d'origine.
 - Export et import d'un ordinateur. Une 8.5 dit que le fichier vient d'une version plus récente.
 - Sur les ordinateurs officiels aussi, « Réinitialiser les disquettes… » est refusé si l'original d'une disquette
   ajoutée est introuvable (clé USB débranchée, par exemple).
@@ -66,8 +72,11 @@ Clavier, souris et machines préréglées (#37). Pas encore essayée en vrai.
   les jeux qui le demandent.
 - BBC Micro : pas d'états sauvegardés.
 - BBC Micro et Commodore 128 : les jaquettes peuvent manquer.
-- FM Towns : seulement les jeux sur CD, pas de disquettes. Il n'y a pas d'essai avant le lancement : emu-rust dit que
-  l'essai ne sait pas lire les jeux de ce core.
+- FM Towns : seulement les jeux sur CD, pas de disquettes.
+- Macintosh : pas de changement de disquette pendant la partie, pas d'essai avant le lancement, pas d'états
+  sauvegardés, pas de touche Option ; SimCity 1.5 plante.
+- X68000 : le menu « Disquettes » change le second lecteur (le premier après réglage d'une option du core) ; disque
+  dur pas essayé.
 - Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.
 - Les images copiées d'un jeu, disque dur compris, ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans
   une archive).
