@@ -60,13 +60,21 @@ belongs to the game: shortcuts go through **Right Ctrl**.
 | Arcade: Neo Geo | to be added, untested | `arcade` | FinalBurn Neo | **you provide it** |
 | Arcade: CPS2 | to be added, untested | `arcade` | FinalBurn Neo | none |
 | Arcade: other boards | to be added, untested | `arcade` | FinalBurn Neo or MAME 2003-Plus | depends on the game |
-| Sharp X68000 | planned for 8.6 | — | to be chosen | **you provide it** |
+| Sharp X68000 | planned for 8.6 | — | px68k | **you provide it** |
 | Macintosh 68k | planned for 8.6 | — | minivmac | **you provide it** |
-| Thomson | planned for 8.6 | — | theodore, to be checked | **you provide it** |
-| Oric | planned for 8.6 | — | oricutron, to be checked | **you provide it** |
-| ZX Spectrum | planned for 8.6 | — | to be chosen | **you provide it** |
-| Apple II | planned for 8.6 | — | to be found | **you provide it** |
-| Atari 800 | planned for 8.6 | — | atari800 | **you provide it** |
+| Thomson TO7/MO5/TO8 | planned for 8.6 | — | theodore | none |
+| ZX Spectrum | planned for 8.6 | — | fuse | none |
+| Apple II | planned for 8.6 | — | applewin | none |
+| Atari 800 | planned for 8.6 | — | atari800 | none |
+| ZX81 | planned for 8.6 | — | 81 | none |
+| MSX, MSX2 | planned for 8.6 | — | bluemsx | optional, advised |
+| NEC PC-88 | planned for 8.6 | — | quasi88 | **you provide it** |
+| NEC PC-98 | planned for 8.6 | — | np2kai | optional, advised |
+| FM Towns | planned for 8.6 | — | geartowns | **you provide it** |
+| Philips CD-i | planned for 8.6 | — | same_cdi | **you provide it** |
+| VIC-20 | planned for 8.6 | — | vice_xvic | none |
+| Commodore 128 | planned for 8.6 | — | vice_x128 | none |
+| BBC Micro | planned for 8.6 | — | b2 | none |
 | Nintendo 64 | planned for 9.1 | — | mupen64plus_next | none |
 | Dreamcast | planned for 9.2 | — | flycast | optional, to be checked |
 | PSP | planned for 9.4 | — | ppsspp | none, to be checked |
@@ -100,7 +108,7 @@ The keyboard works everywhere. A controller that is not recognized properly is s
 | 8.3 | Everyday comfort: less dense screens (tabs, collapsible panel), better cover matching, an "Info" sheet for each game | released |
 | 8.4 | CD machines. Tested: PC Engine CD, Amiga CD32, Neo Geo CD | released |
 | 8.5 | Arcade, with FinalBurn Neo and MAME 2003-Plus. Tested: Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | released |
-| 8.6 | Computers. Planned for testing: Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | planned |
+| 8.6 | Computers, keyboard and mouse. Fifteen machines planned (see the systems table), including Macintosh, ZX Spectrum, Apple II, MSX2 and PC-98 | in progress |
 | 9.0 | Hardware rendering (3D cores) | planned |
 | 10.0 | Web (WASM) and mobile edition, limited to 8- and 16-bit machines | under study |
 | 11.0 | Linux distribution for ARM ([issue #40](../../issues/40)) | under study |

@@ -59,13 +59,21 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 | Arcade : Neo Geo | à ajouter, non testé | `arcade` | FinalBurn Neo | **à fournir** |
 | Arcade : CPS2 | à ajouter, non testé | `arcade` | FinalBurn Neo | aucun |
 | Arcade : autres bornes | à ajouter, non testé | `arcade` | FinalBurn Neo ou MAME 2003-Plus | selon le jeu |
-| Sharp X68000 | prévu en 8.6 | — | à choisir | **à fournir** |
+| Sharp X68000 | prévu en 8.6 | — | px68k | **à fournir** |
 | Macintosh 68k | prévu en 8.6 | — | minivmac | **à fournir** |
-| Thomson | prévu en 8.6 | — | theodore, à vérifier | **à fournir** |
-| Oric | prévu en 8.6 | — | oricutron, à vérifier | **à fournir** |
-| ZX Spectrum | prévu en 8.6 | — | à choisir | **à fournir** |
-| Apple II | prévu en 8.6 | — | à trouver | **à fournir** |
-| Atari 800 | prévu en 8.6 | — | atari800 | **à fournir** |
+| Thomson TO7/MO5/TO8 | prévu en 8.6 | — | theodore | aucun |
+| ZX Spectrum | prévu en 8.6 | — | fuse | aucun |
+| Apple II | prévu en 8.6 | — | applewin | aucun |
+| Atari 800 | prévu en 8.6 | — | atari800 | aucun |
+| ZX81 | prévu en 8.6 | — | 81 | aucun |
+| MSX, MSX2 | prévu en 8.6 | — | bluemsx | facultatif, conseillé |
+| NEC PC-88 | prévu en 8.6 | — | quasi88 | **à fournir** |
+| NEC PC-98 | prévu en 8.6 | — | np2kai | facultatif, conseillé |
+| FM Towns | prévu en 8.6 | — | geartowns | **à fournir** |
+| Philips CD-i | prévu en 8.6 | — | same_cdi | **à fournir** |
+| VIC-20 | prévu en 8.6 | — | vice_xvic | aucun |
+| Commodore 128 | prévu en 8.6 | — | vice_x128 | aucun |
+| BBC Micro | prévu en 8.6 | — | b2 | aucun |
 | Nintendo 64 | prévu en 9.1 | — | mupen64plus_next | aucun |
 | Dreamcast | prévu en 9.2 | — | flycast | facultatif, à vérifier |
 | PSP | prévu en 9.4 | — | ppsspp | aucun, à vérifier |
@@ -99,7 +107,7 @@ l'application s'en souvient.
 | 8.3 | Confort au quotidien : écrans moins denses (onglets, volet repliable), jaquettes mieux trouvées, fiche « Infos » d'un jeu | livrée |
 | 8.4 | Machines à CD. Essayées : PC Engine CD, Amiga CD32, Neo Geo CD | livrée |
 | 8.5 | Arcade, avec FinalBurn Neo et MAME 2003-Plus. Essayés : Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | livrée |
-| 8.6 | Ordinateurs. Prévus aux essais : Sharp X68000, Macintosh 68k, Thomson, Oric, ZX Spectrum, Apple II, Atari 800 | prévue |
+| 8.6 | Ordinateurs, clavier et souris. Quinze machines prévues (tableau des systèmes), dont Macintosh, ZX Spectrum, Apple II, MSX2 et PC-98 | en cours |
 | 9.0 | Rendu matériel (cores 3D) | prévue |
 | 10.0 | Édition web (WASM) et mobile, limitée aux machines 8 et 16 bits | à l'étude |
 | 11.0 | Distribution Linux pour ARM ([ticket #40](../../issues/40)) | à l'étude |
