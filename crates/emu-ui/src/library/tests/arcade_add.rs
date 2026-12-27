@@ -586,3 +586,45 @@ fn the_end_of_an_update_of_the_lists_speaks_of_lists() {
         "Arcade lists: updated: 1, unchanged: 1"
     );
 }
+
+/// The thread of a scan lets go of the catalog a moment before the interface sees that the scan is over.
+#[test]
+fn a_scan_asked_by_a_publication_is_not_lost_while_the_last_one_ends() {
+    use crate::library::custom_systems::AfterPublish;
+    if !in_child("a_scan_asked_by_a_publication_is_not_lost_while_the_last_one_ends") {
+        return;
+    }
+    let server = Server::new();
+    let added = AfterPublish::Added {
+        names: Vec::new(),
+        ids: Vec::new(),
+        existing: Vec::new(),
+        joined: None,
+    };
+    for after in [AfterPublish::Rescan, added] {
+        let mut h = harness(false);
+        use_server(&mut h, &server);
+        add(&mut h, "fbneo");
+        let found = |h: &Harness| h.ui.games.iter().any(|g| g.system == "arcade");
+        assert!(!found(&h));
+        put_game(&h);
+        // Over, and not seen yet: nothing holds the catalog.
+        h.ui.scan = Some(ScanTask::spawn("scan", Arc::new(|| {}), |_, _| {
+            Err("the scan before".to_owned())
+        }));
+        // Asked twice: one scan is enough.
+        h.ui.request_catalog_publication(Some(AfterPublish::Rescan));
+        h.ui.request_catalog_publication(Some(after));
+        h.ui.publish_if_due(&h.ctx.clone());
+        assert!(!h.ui.publication_waits());
+        settle(&mut h);
+        assert!(found(&h));
+
+        h.ui.request_catalog_publication(Some(AfterPublish::Rescan));
+        h.ui.request_catalog_publication(Some(AfterPublish::Rescan));
+        h.ui.publish_if_due(&h.ctx.clone());
+        assert!(h.ui.scan.is_some());
+        assert!(!h.ui.dat_work_pending(), "no other scan waits");
+        settle(&mut h);
+    }
+}

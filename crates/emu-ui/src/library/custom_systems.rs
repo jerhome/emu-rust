@@ -370,6 +370,8 @@ pub(super) struct State {
     /// A publication of the catalog is due: asked again at every frame until no scan or tidying pins it.
     publish_due: bool,
     after: Vec<AfterPublish>,
+    /// A scan is to be started as soon as the end of the previous one is seen: its thread lets go of the catalog before.
+    scan_due: bool,
     /// The arcade lists are to be downloaded as soon as no other download of DATs runs.
     lists_due: bool,
     pub(super) edit: Option<Edit>,
@@ -492,6 +494,7 @@ impl LibraryUi {
     /// Once per frame: publishes a due catalog when nothing pins it, then refreshes what depends on it.
     pub(super) fn poll_catalog_publication(&mut self, ctx: &egui::Context) {
         self.start_due_lists(ctx);
+        self.start_due_scan(ctx);
         if !self.custom_systems.publish_due {
             return;
         }
@@ -524,11 +527,18 @@ impl LibraryUi {
         for after in std::mem::take(&mut self.custom_systems.after) {
             self.after_publication(after, ctx);
         }
+        self.start_due_scan(ctx);
+    }
+
+    fn start_due_scan(&mut self, ctx: &egui::Context) {
+        if self.scan.is_none() && std::mem::take(&mut self.custom_systems.scan_due) {
+            self.start_scan(ctx);
+        }
     }
 
     fn after_publication(&mut self, after: AfterPublish, ctx: &egui::Context) {
         match after {
-            AfterPublish::Rescan => self.start_scan(ctx),
+            AfterPublish::Rescan => self.custom_systems.scan_due = true,
             AfterPublish::ImportDats(found) => self.start_found_dats_import(ctx, found),
             AfterPublish::Added {
                 names,
@@ -540,7 +550,7 @@ impl LibraryUi {
                 if let Err(e) = emu_library::create_system_folders(&roms) {
                     tracing::warn!("system folders not created: {e}");
                 }
-                self.start_scan(ctx);
+                self.custom_systems.scan_due = true;
                 self.start_added_search(ctx, &ids);
                 let catalog = Catalog::load(&self.dirs.custom_systems).catalog;
                 let arcade = |id: &String| catalog.system(id).is_some_and(SystemInfo::is_arcade);
@@ -779,6 +789,7 @@ impl LibraryUi {
             || self.dat_download.is_some()
             || self.publication_waits()
             || self.custom_systems.lists_due
+            || self.custom_systems.scan_due
             || !self.custom_systems.searches.is_empty()
             || !self.custom_systems.search_failures.is_empty()
             || self
