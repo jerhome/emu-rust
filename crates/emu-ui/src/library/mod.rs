@@ -4,6 +4,7 @@
 
 mod arcade;
 mod arcade_lists;
+mod arcade_samples;
 pub(crate) mod arcade_text;
 mod arcade_ui;
 mod cd32x;

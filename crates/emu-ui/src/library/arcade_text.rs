@@ -2,6 +2,7 @@
 
 use emu_library::{ArcadeCheck, ArcadeStatus};
 
+use super::arcade_samples::SamplesError;
 use crate::lang::{Lang, Tr, tr};
 use crate::ui::text::sanitize_core_text;
 
@@ -17,6 +18,7 @@ pub(super) fn mark(status: ArcadeStatus) -> Option<Tr> {
         ArcadeStatus::ParentMissing => Tr::new("jeu parent absent", "missing parent game"),
         ArcadeStatus::OtherVersion => Tr::new("autre version", "other version"),
         ArcadeStatus::HardDisk => Tr::new("non pris en charge", "not supported"),
+        ArcadeStatus::BadName => Tr::new("nom à corriger", "wrong file name"),
         ArcadeStatus::Unchecked | ArcadeStatus::Complete | ArcadeStatus::Unknown => return None,
     })
 }
@@ -59,6 +61,11 @@ pub(super) fn incomplete(l: Lang, game: &str, core: &str, check: &ArcadeCheck) -
              dossier du jeu, puis lancez un scan.",
             "\"{game}\" needs the files of another game, which {core} cannot find: {files}. Copy them into the folder \
              of the game, then scan."
+        ),
+        ArcadeStatus::BadName => tr!(
+            l,
+            "{core} attend un nom en minuscules : {files}. Renommez le fichier.",
+            "{core} expects a name in lower case: {files}. Rename the file."
         ),
         _ => tr!(
             l,
@@ -150,4 +157,102 @@ pub(super) fn offer(
         ),
     });
     text
+}
+
+pub(super) const FILE_CHECK: Tr = Tr::new("Contrôle des fichiers :", "File check:");
+
+/// The files of the game were not compared with the list of `core`.
+pub(super) fn not_checked(l: Lang, core: &str) -> String {
+    let core = sanitize_core_text(core);
+    tr!(
+        l,
+        "{core} n'a pas pu contrôler les fichiers : l'archive est illisible, sa liste n'est pas encore là, ou ce core \
+         ne lit pas ce format.",
+        "{core} could not check the files: the archive cannot be read, its list is not there yet, or this core does \
+         not read this format."
+    )
+}
+
+/// `file`: the name of the archive.
+pub(super) fn not_listed(l: Lang, file: &str, core: &str) -> String {
+    let (file, core) = (sanitize_core_text(file), sanitize_core_text(core));
+    tr!(
+        l,
+        "{file} n'est pas dans la liste de {core} : ses fichiers ne sont pas contrôlés. Le jeu peut démarrer quand \
+         même.",
+        "{file} is not in the list of {core}: its files are not checked. The game may start anyway."
+    )
+}
+
+pub(super) fn poor(l: Lang, core: &str) -> String {
+    let core = sanitize_core_text(core);
+    tr!(
+        l,
+        "D'après sa liste, {core} émule mal ce jeu.",
+        "According to its list, {core} does not emulate this game well."
+    )
+}
+
+pub(super) fn sounds(l: Lang, name: &str, present: bool) -> String {
+    let name = sanitize_core_text(name);
+    if present {
+        tr!(
+            l,
+            "Sons à part : présents ({name}.zip)",
+            "Separate sounds: present ({name}.zip)"
+        )
+    } else {
+        tr!(
+            l,
+            "Sons à part : absents ({name}.zip). Le jeu démarre sans eux.",
+            "Separate sounds: missing ({name}.zip). The game starts without them."
+        )
+    }
+}
+
+pub(super) const ADD_SOUNDS: Tr = Tr::new("Ajouter les sons…", "Add the sounds…");
+pub(super) const SOUNDS_CHOOSING: Tr = Tr::new(
+    "Choisissez le fichier dans la fenêtre du système.",
+    "Choose the file in the window of the system.",
+);
+pub(super) const SOUNDS_COPYING: Tr = Tr::new("Copie des sons…", "Copying the sounds…");
+pub(super) const SOUNDS_ADDED: Tr = Tr::new("Les sons ont été ajoutés.", "The sounds were added.");
+pub(super) const REPLACE: Tr = Tr::new("Remplacer", "Replace");
+
+pub(super) fn sounds_there(l: Lang, file: &str) -> String {
+    let file = sanitize_core_text(file);
+    tr!(
+        l,
+        "{file} est déjà là. Le remplacer ?",
+        "{file} is already there. Replace it?"
+    )
+}
+
+pub(super) fn sounds_refused(l: Lang, error: &SamplesError) -> String {
+    match error {
+        SamplesError::WrongName { expected } => {
+            let expected = sanitize_core_text(expected);
+            tr!(
+                l,
+                "Ce fichier porte un autre nom : il faut « {expected} ».",
+                "This file has another name: \"{expected}\" is needed."
+            )
+        }
+        SamplesError::NotAnArchive => tr!(
+            l,
+            "Ce fichier n'est pas une archive .zip lisible.",
+            "This file is not a readable .zip archive."
+        ),
+        SamplesError::TooLarge => tr!(
+            l,
+            "Fichier trop gros : 256 Mio au plus.",
+            "File too large: 256 MiB at most."
+        ),
+        SamplesError::Exists => tr!(l, "Le fichier est déjà là.", "The file is already there."),
+        SamplesError::Io(why) => tr!(
+            l,
+            "Les sons n'ont pas pu être copiés : {why}",
+            "The sounds could not be copied: {why}"
+        ),
+    }
 }

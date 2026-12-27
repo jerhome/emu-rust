@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use emu_library::{
-    Catalog, CustomSystemDraft, DefinitionError, custom_text, parse_bounded_toml, parse_custom,
+    Catalog, CustomSystemDraft, DefinitionError, arcade_cores, custom_text, parse_bounded_toml,
+    parse_custom,
 };
 use emu_runtime::{JoypadButton, MAX_PORTS};
 use serde::de::IntoDeserializer;
@@ -15,6 +16,8 @@ use winit::keyboard::KeyCode;
 use crate::config::Config;
 use crate::gamepad::{PadButton, retropad_from_name, retropad_name};
 use crate::keyboard::{KeyMap, is_modifier_key};
+use crate::lang::Lang;
+use crate::library::text::definition_error;
 use crate::ui::text::is_format_char;
 
 /// The reader of the file must not read more.
@@ -65,7 +68,7 @@ pub(crate) enum TransferError {
     NoFormat,
     #[error("invalid syntax: {0}")]
     Syntax(String),
-    #[error("invalid definition: {}", shown_cause(.0))]
+    #[error("invalid definition: {}", shown(&.0.to_string(), MAX_MESSAGE))]
     Definition(DefinitionError),
     /// Settings for a core the definition does not list.
     #[error("not a core of this machine: {0}")]
@@ -123,9 +126,9 @@ fn is_unsafe(c: char) -> bool {
     c.is_control() || is_format_char(c) || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
-/// What emu-library says of a definition, safe to show.
-pub(crate) fn shown_cause(error: &DefinitionError) -> String {
-    shown(&error.to_string(), MAX_MESSAGE)
+/// Why a definition is refused, safe to show; translated for the refusals of the arcade machine alone.
+pub(crate) fn shown_cause(l: Lang, error: &DefinitionError) -> String {
+    shown(&definition_error(l, error), MAX_MESSAGE)
 }
 
 fn quoted(text: &str) -> String {
@@ -451,6 +454,17 @@ fn key_code(name: &str) -> Option<KeyCode> {
 pub(crate) enum Keep {
     Mine,
     File,
+}
+
+/// The cores of a machine replaced by a file: `mine` first, in their order, since the saves are in the folder of the
+/// core. The arcade machine has its own order.
+pub(crate) fn united_cores(arcade: bool, mine: Vec<String>, theirs: Vec<String>) -> Vec<String> {
+    let all = mine.into_iter().chain(theirs);
+    if arcade {
+        return all.fold(Vec::new(), |cores, core| arcade_cores(&cores, &core));
+    }
+    let mut seen = BTreeSet::new();
+    all.filter(|core| seen.insert(core.clone())).collect()
 }
 
 /// `config` with the settings of `file`: the one to save. What the file does not mention never changes.

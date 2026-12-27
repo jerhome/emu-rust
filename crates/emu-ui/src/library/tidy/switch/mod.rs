@@ -348,7 +348,8 @@ pub(crate) fn spawn_switch_plan(
         }
         let options = TidyOptions::new(&roms, &dirs.tidy_journals)
             .map_err(|e| failed(&e))?
-            .with_systems_dir(&dirs.custom_systems);
+            .with_systems_dir(&dirs.custom_systems)
+            .with_arcade_lists(dirs.arcade_lists());
         if open_switch(&options).map_err(|e| failed(&e))?.is_some() {
             return Err(text::SWITCH_JOURNAL_OPEN.into());
         }

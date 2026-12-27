@@ -76,6 +76,7 @@ impl LibraryUi {
             self.dirs.root.join("roms"),
             self.dirs.tidy_journals.clone(),
             self.dirs.custom_systems.clone(),
+            self.dirs.arcade_lists(),
             self.cores.manager().cloned(),
             crate::cores_ui::preferences(&self.config.cores),
             notify(ctx),

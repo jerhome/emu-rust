@@ -21,6 +21,8 @@ pub struct ArcadeSource {
     pub(crate) system_folders: &'static [&'static str],
     /// The list tells the revisions of a BIOS, only one of which is needed, from its other files.
     pub(crate) marks_bios_revisions: bool,
+    /// The core knows a game only by the exact name of its archive, capitals included, on every system.
+    pub(crate) exact_name: bool,
 }
 
 impl ArcadeSource {
@@ -40,6 +42,7 @@ pub const ARCADE_SOURCES: &[ArcadeSource] = &[
         reads_7z: true,
         system_folders: &["fbneo", ""],
         marks_bios_revisions: false,
+        exact_name: true,
     },
     ArcadeSource {
         core: "mame2003_plus",
@@ -49,6 +52,7 @@ pub const ARCADE_SOURCES: &[ArcadeSource] = &[
         reads_7z: false,
         system_folders: &[],
         marks_bios_revisions: true,
+        exact_name: false,
     },
 ];
 
@@ -61,6 +65,8 @@ pub enum ArcadeStatus {
     ParentMissing,
     OtherVersion,
     HardDisk,
+    /// Every file is there, but the core only opens the archive under another case of its name: the one in `missing`.
+    BadName,
     Unknown,
 }
 
@@ -71,6 +77,7 @@ const STATUS_KEYS: &[(ArcadeStatus, &str)] = &[
     (ArcadeStatus::ParentMissing, "parent_missing"),
     (ArcadeStatus::OtherVersion, "other_version"),
     (ArcadeStatus::HardDisk, "hard_disk"),
+    (ArcadeStatus::BadName, "bad_name"),
     (ArcadeStatus::Unknown, "unknown"),
 ];
 
@@ -98,7 +105,7 @@ pub struct ArcadeCheck {
     pub core: String,
     pub title: Option<String>,
     pub status: ArcadeStatus,
-    /// `neogeo.zip`, `puckman.zip`, or the files of another version.
+    /// `neogeo.zip`, `puckman.zip`, the files of another version, or the right name of the archive (`BadName`).
     pub missing: Vec<String>,
     /// The list says that the emulation is not good.
     pub poor: bool,

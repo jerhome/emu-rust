@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use common::{TestDir, zip_bytes};
 use emu_library::ArcadeStatus::{
-    BiosMissing, Complete, HardDisk, OtherVersion, ParentMissing, Unchecked, Unknown,
+    BadName, BiosMissing, Complete, HardDisk, OtherVersion, ParentMissing, Unchecked, Unknown,
 };
 use emu_library::{
     ArcadeCheck, ArcadeGame, ArcadeStatus, Catalog, CustomSystemDraft, DefinitionOrigin, GameId,
@@ -504,6 +504,135 @@ fn a_parent_the_list_does_not_describe_is_a_bios() {
     for game in ["roms/arcade/brave.zip", "roms/arcade/bravej.zip"] {
         assert_eq!(env.results(game)[1], is(Complete, &[]));
     }
+}
+
+/// A BIOS the list does not describe, there but unreadable: nobody knows.
+#[test]
+fn an_undescribed_parent_that_cannot_be_read_is_not_a_bios_found() {
+    let mut env = Env::new();
+    env.list(
+        "mame2003_plus",
+        &list_of(&[("name=\"brave\" romof=\"psarc95\"", roms(&["b1"], ""))]),
+    );
+    let game = "roms/arcade/brave.zip";
+    env.put(game, &["b1"]);
+    common::write(&env.path("roms/arcade/psarc95.zip"), b"damaged");
+    assert_eq!(env.results(game)[1], is(Unchecked, &[]));
+}
+
+// ---- the case of the names ----
+
+/// Whether the disk of the test tells `a` from `A`: Linux in general, neither macOS nor Windows.
+fn tells_case(env: &Env) -> bool {
+    !env.path("ROMS").exists()
+}
+
+/// FinalBurn Neo compares the name of the game with `strcmp`, on every system. MAME 2003-Plus ignores the case there,
+/// then opens the name of its list: only the disk decides.
+#[test]
+fn a_game_named_in_capitals_is_told_with_the_name_to_give() {
+    let mut env = Env::new();
+    let bad = |name: &str| is(BadName, &[name]);
+    let by_disk = if tells_case(&env) {
+        bad("alone.zip")
+    } else {
+        is(Complete, &[])
+    };
+    for file in ["Alone.zip", "ALONE.ZIP"] {
+        let path = format!("roms/arcade/{file}");
+        env.put(&path, &["a1"]);
+        assert_eq!(
+            env.results(&path),
+            [bad("alone.zip"), by_disk.clone()],
+            "{file}"
+        );
+        assert_eq!(env.check(&path, "fbneo").title.as_deref(), Some("alone"));
+        // Never renamed.
+        let names = fs::read_dir(env.path("roms/arcade")).unwrap();
+        let names: Vec<_> = names.map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [file]);
+        env.remove(&path);
+    }
+    env.put("roms/arcade/Alone.7z", &["a1"]);
+    assert_eq!(
+        env.results("roms/arcade/Alone.7z"),
+        [bad("alone.7z"), is(Unchecked, &[])]
+    );
+    // Only the extension: the name is right for both cores.
+    env.put("roms/arcade/a/alone.ZIP", &["a1"]);
+    assert_eq!(
+        env.results("roms/arcade/a/alone.ZIP"),
+        [by_disk.clone(), by_disk]
+    );
+}
+
+#[test]
+fn another_problem_comes_before_the_name() {
+    let mut env = Env::new();
+    let game = "roms/arcade/Tanks.zip";
+    env.put(game, &["t1", "t2"]);
+    let bios = is(BiosMissing, &["board.zip"]);
+    assert_eq!(env.results(game), [bios.clone(), bios]);
+    env.put(game, &["t1"]);
+    assert_eq!(env.results(game)[0], is(OtherVersion, &["board.zip", "t2"]));
+    common::write(&env.path(game), b"damaged");
+    assert_eq!(env.results(game)[0], is(Unchecked, &[]));
+}
+
+/// A core opens `board.zip`: whether `Board.zip` answers to that name is up to the disk.
+#[test]
+fn a_parent_or_a_bios_counts_under_the_name_the_disk_gives_it() {
+    let mut env = Env::new();
+    let game = "roms/arcade/tanksj.zip";
+    env.put(game, &["tj1"]);
+    env.put("roms/arcade/Tanks.zip", &["t1", "t2"]);
+    env.put("roms/arcade/BOARD.ZIP", BIOS);
+    let expected = if tells_case(&env) {
+        is(ParentMissing, &["tanks.zip", "board.zip"])
+    } else {
+        is(Complete, &[])
+    };
+    assert_eq!(env.results(game), [expected.clone(), expected]);
+
+    env.remove("roms/arcade/Tanks.zip");
+    env.remove("roms/arcade/BOARD.ZIP");
+    env.put("roms/arcade/tanks.zip", &["t1", "t2"]);
+    for bios in ["system/Board.zip", "system/fbneo/Board.7z"] {
+        env.put(bios, BIOS);
+        let missing = is(BiosMissing, &["board.zip"]);
+        let fbneo = if tells_case(&env) {
+            missing.clone()
+        } else {
+            is(Complete, &[])
+        };
+        assert_eq!(env.results(game), [fbneo, missing], "{bios}");
+        env.remove(bios);
+    }
+}
+
+/// Two names that only the case tells: a core opens the right one, whatever the other holds.
+#[test]
+fn the_right_name_wins_over_the_same_in_capitals() {
+    let mut env = Env::new();
+    if !tells_case(&env) {
+        return;
+    }
+    env.put("roms/arcade/tanks.zip", &["t1", "t2"]);
+    env.put("roms/arcade/board.zip", BIOS);
+    env.put("roms/arcade/Board.zip", &["other"]);
+    env.put("roms/arcade/Tanks.zip", &["old"]);
+    let complete = is(Complete, &[]);
+    assert_eq!(
+        env.results("roms/arcade/tanks.zip"),
+        [complete.clone(), complete.clone()]
+    );
+    env.put("roms/arcade/board.zip", &["other"]);
+    env.put("roms/arcade/Board.zip", BIOS);
+    let missing = is(BiosMissing, &["board.zip"]);
+    assert_eq!(
+        env.results("roms/arcade/tanks.zip"),
+        [missing.clone(), missing]
+    );
 }
 
 /// A list is untrusted: parents in a loop, a long chain, thousands of missing files, a game without any file.

@@ -2487,6 +2487,7 @@ fn a_child_that_runs_no_test_is_a_failure() {
 mod added_discs;
 mod arcade_add;
 mod arcade_choice;
+mod arcade_extras;
 mod arcade_launch;
 mod archived_disc;
 #[cfg(unix)]

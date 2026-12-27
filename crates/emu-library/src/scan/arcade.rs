@@ -4,11 +4,11 @@
 use std::rc::Rc;
 
 use super::*;
-use crate::ArcadeCheck;
 use crate::arcade::check::{Content, check};
 use crate::arcade::files::{Lists, in_folder, load_lists, read_header};
 use crate::arcade::{ArcadeList, ArcadeSource};
 use crate::db::load_arcade_checks;
+use crate::{ArcadeCheck, ArcadeStatus};
 
 /// The archives of the arcade folder.
 #[derive(Default)]
@@ -58,12 +58,26 @@ fn known_by_content(old: &Existing, found: &Found) -> bool {
         && old.file_size == to_i64(found.file_size)
 }
 
-/// Archives by their name without extension, in lower case.
+/// Archives by their name without extension, in lower case, as is their path.
 type Shelf = HashMap<String, Vec<PathBuf>>;
 
+/// Under the only name a core opens, the one of its list: `NeoGeo.zip` counts if the disk also answers to `neogeo.zip`.
+/// Asked to the disk itself: the system does not tell (a Windows folder seen from Linux, a Mac disk that tells the case).
 fn put_away(shelf: &mut Shelf, path: &Path) {
-    let name = stem_of(path).to_ascii_lowercase();
-    shelf.entry(name).or_default().push(path.to_path_buf());
+    let Some(path) = in_lower_case(path) else {
+        return;
+    };
+    let paths = shelf.entry(stem_of(&path)).or_default();
+    if !paths.contains(&path) {
+        paths.push(path);
+    }
+}
+
+/// `path` with the name of its file in lower case, if the disk opens it so.
+fn in_lower_case(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let lower = path.with_file_name(name.to_ascii_lowercase());
+    (lower == path || lower.is_file()).then_some(lower)
 }
 
 /// The archives a core may open, each one read once per scan.
@@ -165,9 +179,18 @@ impl<'a> Archives<'a> {
             }
         }
         let folder = path.parent().unwrap_or(path);
-        check(list, source, name, &own, &mut |parent| {
+        let mut check = check(list, source, name, &own, &mut |parent| {
             self.of_parent(source, folder, parent)
-        })
+        });
+        // Any other problem comes first: a new name would not be enough.
+        if check.status == ArcadeStatus::Complete
+            && ((source.exact_name && stem_of(path) != name) || in_lower_case(path).is_none())
+        {
+            check.status = ArcadeStatus::BadName;
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            check.missing = vec![file.to_ascii_lowercase()];
+        }
+        check
     }
 }
 

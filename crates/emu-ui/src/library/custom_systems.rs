@@ -2209,12 +2209,10 @@ impl LibraryUi {
         draft.igdb = draft.igdb.or(mine.igdb);
         draft.ignored_firmware = mine.ignored_firmware;
         // First and in their order: the saves are in the folder of the core, the titles come from the first database.
-        let theirs = std::mem::replace(&mut draft.cores, mine.cores);
-        draft.cores.extend(theirs);
+        let theirs = std::mem::take(&mut draft.cores);
+        draft.cores = transfer::united_cores(draft.is_arcade(), mine.cores, theirs);
         let theirs = std::mem::replace(&mut draft.dats, mine.dats);
         draft.dats.extend(theirs);
-        let mut seen = BTreeSet::new();
-        draft.cores.retain(|core| seen.insert(core.clone()));
         let mut seen = Vec::new();
         draft.dats.retain(|dat| {
             let new = !seen.contains(dat);

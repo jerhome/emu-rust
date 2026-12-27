@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use egui::Key;
 use emu_assets::cores::CoreId;
 use emu_library::{
-    ARCADE_ID, ArcadeCheck, ArcadeGame, Catalog, CustomSystemDraft, GameId, arcade_cores,
-    write_custom,
+    ARCADE_ID, ArcadeCheck, ArcadeGame, ArcadeStatus, Catalog, CustomSystemDraft, GameId,
+    arcade_cores, write_custom,
 };
 
 use super::arcade::{ArcadePick, PickReason, check_of, other_core, pick_core, shown_title};
@@ -27,6 +27,23 @@ pub(super) struct CoreMenu {
     automatic: String,
     /// « Retenir pour ce jeu ».
     keep: bool,
+}
+
+/// One core in « Infos ».
+pub(super) struct CoreReport {
+    pub name: String,
+    pub status: Option<ArcadeStatus>,
+    pub installed: bool,
+    pub kept: bool,
+}
+
+/// What « Infos » says of an arcade game.
+pub(super) struct ArcadeReport {
+    pub cores: Vec<CoreReport>,
+    /// The core that plays the game, its name and what its list says.
+    pub core: CoreId,
+    pub name: String,
+    pub check: Option<ArcadeCheck>,
 }
 
 #[derive(Default)]
@@ -101,6 +118,29 @@ impl LibraryUi {
     pub(super) fn arcade_mark(&self, game: GameId) -> Option<Tr> {
         let core = self.arcade_pick(game)?.core;
         arcade_text::mark(self.arcade_problem(game, &core)?.status)
+    }
+
+    /// For « Infos »: each core of the machine with what its list says, installed and kept, then the core that plays
+    /// the game. That one is last among the rows when it is out of the machine. `None`: not an arcade game.
+    pub(super) fn arcade_report(&self, game: GameId) -> Option<ArcadeReport> {
+        let arcade = self.arcade.games.get(&game)?;
+        let picked = self.arcade.pick(arcade)?.core;
+        let mut cores = self.arcade.machine.clone();
+        if !cores.contains(&picked) {
+            cores.push(picked.clone());
+        }
+        let row = |core: &CoreId| CoreReport {
+            name: self.core_name(core.as_str()),
+            status: check_of(arcade, core).map(|c| c.status),
+            installed: self.arcade.installed.contains(core),
+            kept: arcade.kept_core.as_deref() == Some(core.as_str()),
+        };
+        Some(ArcadeReport {
+            cores: cores.iter().map(row).collect(),
+            name: self.core_name(picked.as_str()),
+            check: check_of(arcade, &picked).cloned(),
+            core: picked,
+        })
     }
 
     /// The core of `args` cannot start at once (`installed` false, or out of the machine) and there is something to choose:

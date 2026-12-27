@@ -174,12 +174,20 @@ fn compare(
             }
         }
     }
+    let unmet = |board: &Board| board.asked == 0 || board.found < board.asked;
+    // It may be the right BIOS: only its name is known, and nothing of it could be read.
+    let unread_bios = parents.iter().zip(&boards).any(|(parent, board)| {
+        let archives = &parent.archives;
+        parent.entry.is_none()
+            && unmet(board)
+            && !archives.is_empty()
+            && !archives.iter().any(|c| c.readable)
+    });
     let absent_bios: Vec<usize> = (0..parents.len())
         .filter(|&i| {
             let (parent, board) = (&parents[i], &boards[i]);
             if parent.entry.is_none() {
-                return parent.archives.is_empty()
-                    && (board.asked == 0 || board.found < board.asked);
+                return parent.archives.is_empty() && unmet(board);
             }
             if source.marks_bios_revisions {
                 board.fixed_missing || (board.revisions > 0 && board.revisions_found == 0)
@@ -198,7 +206,7 @@ fn compare(
         }
     } else if !absent_bios.is_empty() {
         ArcadeStatus::BiosMissing
-    } else if list.files(entry).is_empty() {
+    } else if unread_bios || list.files(entry).is_empty() {
         // Nothing to compare.
         ArcadeStatus::Unchecked
     } else {
