@@ -68,6 +68,9 @@ Convention : une version faite et fusionnée dans `main` commence sa cellule « 
 
 Idées gardées, sans numéro de version : on les place dans une version quand l'utilisateur le décide.
 
+- **Bornes Sega 3D** (idées de l'utilisateur du 2026-12-27, après la 11.x) : **Naomi et Atomiswave**, avec le core de la
+  Dreamcast (`flycast`) ; **Chihiro** (OutRun 2, The House of the Dead III…), avec le core `xemu` : rendu matériel, Windows
+  seulement, fichiers système à fournir, sans doute lourd pour l'Iris Xe. Détail : `docs/specs/v11-rendu-materiel-grill.md`.
 - **Jeux d'arcade à disque dur** (demande de l'utilisateur du 2026-12-26, grill de la 8.5) : lire l'image de disque (`.chd`)
   dont ont besoin 30 jeux de MAME 2003-Plus. En 8.5, ces jeux sont marqués « non pris en charge ».
 - **Images des états sauvegardés** (décision de l'utilisateur du 2026-12-26, conception de la 8.5) : une petite image par
