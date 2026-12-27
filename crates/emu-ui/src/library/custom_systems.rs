@@ -29,18 +29,45 @@ use crate::custom::transfer::{self, Exported, Keep, LeftOut, MachineFile, Transf
 use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
 use crate::lang::{self, Message, Tr};
 
-/// The nature the machine `draft` replaces would take, when it is not the one it has.
-fn nature_change(catalog: &Catalog, draft: &CustomSystemDraft) -> Option<bool> {
+/// What a change of nature of an added machine does, to be said before it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NatureChange {
+    /// It becomes a computer.
+    computer: bool,
+    /// It stops taking `img`, so the next scan drops those games.
+    loses_img: bool,
+}
+
+/// The change from the machine `before` to one that is a computer or not.
+fn nature_change(before: &CustomSystemDraft, computer: bool) -> Option<NatureChange> {
+    (before.computer != computer).then(|| NatureChange {
+        computer,
+        loses_img: !computer && before.extensions.iter().any(|e| e == "img"),
+    })
+}
+
+/// That of the machine `draft` replaces, if any.
+fn replaced_nature(catalog: &Catalog, draft: &CustomSystemDraft) -> Option<NatureChange> {
     let mine = CustomSystemDraft::from_custom(catalog, &draft.id)?;
-    (mine.computer != draft.computer).then_some(draft.computer)
+    nature_change(&mine, draft.computer)
+}
+
+fn lists_img(extensions: &str) -> bool {
+    extensions
+        .split([',', ';', ' '])
+        .any(|e| e.trim().trim_start_matches('.').eq_ignore_ascii_case("img"))
 }
 
 /// Shown before the change of nature is written.
-fn nature_warning(computer: bool) -> Tr {
-    if computer {
+fn draw_nature_warning(ui: &mut Ui, l: lang::Lang, change: NatureChange) {
+    let warning = if change.computer {
         text::NATURE_TO_COMPUTER
     } else {
         text::NATURE_TO_CONSOLE
+    };
+    ui.colored_label(super::WARNING, warning.get(l));
+    if change.loses_img {
+        ui.colored_label(super::WARNING, text::NATURE_LOSES_IMG.get(l));
     }
 }
 
@@ -383,6 +410,8 @@ pub(super) struct Edit {
     was_computer: bool,
     /// The box « this is a computer » is shown: neither a CD, the arcade machine nor a game engine.
     boxed: bool,
+    /// The `.info` of the first core lists `img`.
+    reads_img: bool,
 }
 
 #[derive(Default)]
@@ -1112,10 +1141,17 @@ impl LibraryUi {
         };
         let mut firmware: Vec<String> = Vec::new();
         let mut engine = false;
+        let mut reads_img = false;
         if let Some(manager) = self.cores.manager() {
             for core in &draft.cores {
                 if let Some(info) = CoreId::new(core).and_then(|c| manager.info(&c)) {
                     engine |= info.is_game_engine();
+                    // « Recalculer » asks the first core.
+                    reads_img |= draft.cores.first() == Some(core)
+                        && info
+                            .extensions
+                            .iter()
+                            .any(|e| e.eq_ignore_ascii_case("img"));
                     for file in &info.firmware {
                         if !firmware.contains(&file.path) {
                             firmware.push(file.path.clone());
@@ -1134,6 +1170,7 @@ impl LibraryUi {
         self.custom_systems.edit = Some(Edit {
             was_computer: draft.computer,
             boxed,
+            reads_img,
             name: draft.name.clone(),
             extensions: draft.extensions.join(", "),
             screenscraper: draft
@@ -1643,9 +1680,16 @@ impl LibraryUi {
                     !working,
                     egui::Checkbox::new(&mut edit.draft.computer, label),
                 );
-                if edit.draft.computer != edit.was_computer {
-                    let warning = nature_warning(edit.draft.computer);
-                    ui.colored_label(super::WARNING, warning.get(l));
+                // `edit.draft` holds the extensions of the disk until « Enregistrer ».
+                let before = CustomSystemDraft {
+                    computer: edit.was_computer,
+                    ..edit.draft.clone()
+                };
+                if let Some(change) = nature_change(&before, edit.draft.computer) {
+                    draw_nature_warning(ui, l, change);
+                    if change.computer && edit.reads_img && !lists_img(&edit.extensions) {
+                        ui.colored_label(super::WARNING, text::NATURE_OFFERS_IMG.get(l));
+                    }
                 }
             }
             ui.label(text::EDIT_CORES.get(l));
@@ -1940,8 +1984,8 @@ pub(super) struct Import {
     /// The machine was already there.
     replace: bool,
     keep: Keep,
-    /// The machine replaced changes nature: `Some(true)` it becomes a computer.
-    nature_change: Option<bool>,
+    /// The machine replaced changes nature.
+    nature_change: Option<NatureChange>,
     /// One of these is enough, and one of these is installed: those of the machine already there, which have its
     /// saves, else those of the file.
     cores: Vec<String>,
@@ -2302,7 +2346,7 @@ impl LibraryUi {
         let cores = catalog
             .custom(&file.draft.id)
             .map_or_else(|| file.draft.cores.clone(), |mine| mine.cores.clone());
-        let nature_change = nature_change(&catalog, &file.draft);
+        let nature_change = replaced_nature(&catalog, &file.draft);
         let import = Import {
             nature_change,
             unverified: cores.iter().filter(|c| !examined(c)).cloned().collect(),
@@ -2501,7 +2545,7 @@ impl LibraryUi {
         let (catalog, draft) = self.import_catalog(&import.file.draft)?;
         // The warning of a change of nature must have been shown for what is written.
         if catalog.custom(&draft.id).is_some() != import.replace
-            || nature_change(&catalog, &draft) != import.nature_change
+            || replaced_nature(&catalog, &draft) != import.nature_change
         {
             return Err(transfer_text::MACHINE_CHANGED.into());
         }
@@ -2724,8 +2768,8 @@ fn draw_transfer(ctx: &egui::Context, step: &mut Transfer, focus: bool) -> Optio
             }
             Transfer::AskReplace(import, name) => {
                 ui.label(transfer_text::replace_body(l, name));
-                if let Some(computer) = import.nature_change {
-                    ui.colored_label(super::WARNING, nature_warning(computer).get(l));
+                if let Some(change) = import.nature_change {
+                    draw_nature_warning(ui, l, change);
                 }
                 answers.push((transfer_text::REPLACE, TransferPick::Yes));
             }

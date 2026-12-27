@@ -1075,3 +1075,45 @@ fn saving_without_touching_the_box_rewrites_the_same_bytes() {
         assert_eq!(saved(&mut h, &path), before);
     }
 }
+
+const LOSES_IMG: &str = "Les jeux en .img ne seront plus dans la bibliothèque";
+const ADDS_IMG: &str = "Ce core lit aussi les images de disque dur (.img)";
+
+fn shows(h: &LibraryHarness, start: &str) -> bool {
+    h.drawn().iter().any(|t| t.starts_with(start))
+}
+
+#[test]
+fn unticking_a_machine_with_img_says_its_games_leave_the_library_before_saving() {
+    let _guard = lock();
+    for (extensions, said) in [(&["dsk", "img"][..], true), (&["dsk"][..], false)] {
+        let root = root();
+        let mut computer = draft("zzfic", Some("Zz - Fictional"), extensions);
+        computer.computer = true;
+        computer.dats = Vec::new();
+        let path = add(&root, &computer);
+        let before = std::fs::read_to_string(&path).unwrap();
+        let mut h = editing(&root);
+        assert!(!shows(&h, LOSES_IMG));
+        h.click(BOX);
+        assert_eq!(shows(&h, LOSES_IMG), said, "{:#?}", h.drawn());
+        // Ticked again before saving: nothing is lost.
+        h.click(BOX);
+        assert!(!shows(&h, LOSES_IMG));
+        assert_eq!(saved(&mut h, &path), before);
+    }
+}
+
+#[test]
+fn ticking_a_machine_whose_core_reads_img_offers_the_recalculation() {
+    let _guard = lock();
+    for (read, offered) in [("fic|img", true), ("fic", false)] {
+        let root = root();
+        install_core(&root, "fic_core", "Emulator", "Zz - Fictional", read);
+        add(&root, &draft("zzfic", Some("Zz - Fictional"), &["fic"]));
+        let mut h = editing(&root);
+        assert!(!shows(&h, ADDS_IMG));
+        h.click(BOX);
+        assert_eq!(shows(&h, ADDS_IMG), offered, "{read}: {:#?}", h.drawn());
+    }
+}

@@ -1793,6 +1793,29 @@ fn replacing_a_machine_of_another_nature_warns_first() {
     }
 }
 
+const LOSES_IMG: &str = "Les jeux en .img ne seront plus dans la bibliothèque";
+
+#[test]
+fn replacing_a_computer_with_img_by_a_console_says_its_games_leave_the_library() {
+    let _guard = lock();
+    let cartridge = draft("zzfic", FIC, &["fic"], &["fic_core"]);
+    let mut without_img = fic_computer();
+    without_img.extensions = vec!["fic".into()];
+    let text = exported(&cartridge, Config::default());
+    for (mine, said) in [(fic_computer(), true), (without_img, false)] {
+        let root = root();
+        if !install(&root, "fic_core") {
+            return;
+        }
+        add(&root, &mine);
+        offer(&root, FILE, &text);
+        let mut h = harness(&root, Config::default());
+        import(&mut h, FILE);
+        h.wait_text("Remplacer");
+        assert_eq!(drawn(&h).contains(LOSES_IMG), said, "{}", drawn(&h));
+    }
+}
+
 #[test]
 fn replacing_a_machine_of_the_same_nature_gives_no_warning() {
     let _guard = lock();

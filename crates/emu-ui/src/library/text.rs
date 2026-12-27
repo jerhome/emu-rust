@@ -2081,6 +2081,18 @@ pub const NATURE_TO_CONSOLE: Tr = Tr::new(
      have written is kept. Some games in archives will start again from a new working copy; the old one is kept and \
      used again if you change the box back.",
 );
+/// Added to the above when a computer with `img` becomes a console, which does not take it.
+pub const NATURE_LOSES_IMG: Tr = Tr::new(
+    "Les jeux en .img ne seront plus dans la bibliothèque : leurs favoris et leur historique seront perdus. Les \
+     fichiers restent en place.",
+    "Games in .img will no longer be in the library: their favorites and play history will be lost. The files stay \
+     where they are.",
+);
+/// A machine ticked as a computer lacks `img`, which its core reads.
+pub const NATURE_OFFERS_IMG: Tr = Tr::new(
+    "Ce core lit aussi les images de disque dur (.img) : « Recalculer depuis le core » les ajoute.",
+    "This core also reads hard disk images (.img): \"Recalculate from the core\" adds them.",
+);
 pub const EDIT_SAVE: Tr = Tr::new("Enregistrer", "Save");
 pub const EDIT_CANCEL: Tr = Tr::new("Annuler", "Cancel");
 pub const EDIT_RECALC: Tr = Tr::new("Recalculer depuis le core", "Recalculate from the core");
