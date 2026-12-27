@@ -705,3 +705,78 @@ refus noté plus haut valait sans ces fichiers. Fichier fautif non isolé (BIOS 
 - L'autre machine ajoutée est chargée ; dossier des définitions identique à l'octet près après deux ouvertures.
 - Import de l'export (enveloppe 2) : « Ce fichier vient d'une version plus récente d'emu-rust. Mettez emu-rust à
   jour, puis réessayez. » ; rien d'écrit dans le dossier de données.
+
+## Essais du #37 avec les vrais cores (27 au 28 décembre, fini à 00:22)
+
+Commit essayé : `c16b4a7` pour les essais à la main, `cfa65c7` pour les tests automatiques (la branche est depuis à `9689e3a`, non réessayé). Cores du buildbot libretro
+du jour (Linux x86_64 sur OVH, macOS x86_64 sur le Mac quand il faut une ROM de l'utilisateur, sans fenêtre ni son).
+Tous les programmes d'OVH sont libres ou fabriqués pour l'essai. Les ROM de l'utilisateur sont restées sur le Mac.
+
+Tests : `crates/emu-runtime/tests/added_machines_real.rs` (`#[ignore]`), 15 réussis et 2 en échec (défauts 1 et 2).
+`minivmac_real.rs` : 2 réussis. Le core `applewin` du buildbot demande GLIBCXX 3.4.32 : sur OVH, le binaire de test
+est lancé avec le chargeur de `/snap/core24`.
+
+### Résultat par machine
+
+| Machine (core) | Touche tapée reçue | Port, souris | Options des données | Sans jeu |
+|---|---|---|---|---|
+| ZX Spectrum (`fuse`) | OK | manette Cursor port 1, clavier gardé : OK | annoncées | OK |
+| Atari 8 bits (`atari800`) | OK, Shift droit seul | souris annoncée | annoncées | OK (écran AltirraOS) |
+| Thomson (`theodore`) | OK | sans objet | annoncées | OK |
+| Apple II (`applewin`) | OK | sans objet | annoncées | OK (« Apple //e ») |
+| ZX81 (`81`) | OK par le port 2, rien sans lui | port 2 = 259 : OK | annoncées | refusé par le core |
+| PC-88 (`quasi88`) | OK (N88 V1S) | sans objet | annoncées | OK (ROM de l'utilisateur) |
+| MSX2 et MSX (`fmsx`) | OK avec le port 1 sur « Keyboard », rien sans | port 1 = 3 : OK | annoncées | non proposé |
+| MSX2 (`bluemsx`) | non vérifié (dossiers `Machines` absents) | non vérifié | annoncées | non vérifié |
+| Spectravideo (`bluemsx`) | non vérifié (ROM SVI absentes) | non vérifié | annoncées | non vérifié |
+| PC-98 (`np2kai`) | OK (N88-BASIC(86), `bios.rom` de l'utilisateur) | souris annoncée | aucune | non proposé |
+| FM Towns (`geartowns`) | non vérifié (rien ne s'affiche sans système) | souris annoncée, pointeur non vérifié | aucune | écran TOWNS |
+| VIC-20 (`vice_xvic`) | OK | sans objet | aucune | OK |
+| Commodore 128 (`vice_x128`) | OK, ponctuation juste en `symbolic` | sans objet | annoncées | OK |
+| BBC Micro (`b2`) | OK | sans objet | annoncées | OK |
+| CD-i (`same_cdi`) | pas de clavier | non vérifié | aucune | refusé par le core |
+| X68000 (`px68k`) | non refait | non refait (souris prouvée au #36) | annoncées | écran d'erreur |
+| Macintosh (`minivmac`) | non essayé ici | non essayé ici | aucune | non essayé ici |
+
+### Sauvegardes et cassettes
+
+| Essai | Résultat |
+|---|---|
+| Thomson : `SAVE` sur la copie, relu au lancement suivant ; original intact ; sans la levée, rien n'est écrit | OK |
+| PC-88 : écriture avec `q88_save_to_disk_image` ; sans l'option, copie inchangée | OK |
+| MSX2 (`fmsx`) : `save"qa"`, `files`, relu au lancement suivant sur la copie | OK |
+| Apple II : secteur écrit, retrouvé au lancement suivant, original intact | OK, mais défaut 1 |
+| Cassette ZX Spectrum (`.tap` fabriqué) démarre sans rien taper | OK |
+| Cassette Thomson (Mabool, CC0) : démarre seule avec `theodore_rom = MO5` ; reste au menu en Auto et TO7/70 | partiel |
+| Cassette Atari (`.cas` fabriqué) avec la ROM `ATARIXL.ROM` de l'utilisateur | OK |
+| Cassette Atari sans ROM, réglages des données | KO (défaut 2) |
+
+### ZX81
+
+- Le clavier agit par le port 2 (`ports = [{ port = 1, device = 259 }]`) ; sans ce réglage, la touche est ignorée.
+- `81_sound = auto` vaut la carte **Quicksilva** : un programme Quicksilva fait du son, un programme Zon X-81 reste
+  muet (il faut « Zon X-81 »). `none` est muet. Ce n'est pas une détection automatique pour un programme inconnu.
+- Avis : la machine mérite « Pré-testé automatiquement » (clavier par le port 2 vert dans les tests). Les données
+  n'ont pas encore `pretested` sur cette entrée.
+
+### Défauts
+
+1. **`applewin` écrit dans sa propre copie, hors de la copie de travail** (majeur). Avec
+   `applewin_floppy_write_protect = disabled`, le core recopie la disquette en
+   `saves/applewin/<nom>-<empreinte>.dsk` et n'écrit que là ; il la réutilise ensuite. La copie de `<nom>.disks/` ne
+   change jamais. « Supprimer la copie de travail… » et la remise à zéro des disquettes ne suppriment donc pas la
+   sauvegarde : au lancement suivant, l'ancienne revient (vu : secteur d'amorçage modifié à la main dans la copie du
+   core, `.disks` supprimé, c'est la version modifiée qui démarre). Source : AppleWin `27fb3fb`,
+   `source/frontends/libretro/diskcontrol.cpp`, `copyToSaveFolder`. Code concerné :
+   `crates/emu-runtime/src/media/copies.rs`, `reset_work_dir` et `delete_work_folder` (agent runtime).
+   Test : `deleting_the_working_copy_removes_the_apple_ii_save`.
+2. **Cassette Atari sans ROM système** (mineur). Avec l'AltirraOS intégré et `atari800_sioaccel = enabled` (défaut),
+   une cassette à amorce finit sur l'écran du BASIC ; avec `disabled`, ou avec `ATARIXL.ROM`, elle démarre.
+   Le commentaire de `crates/emu-assets/data/cores.toml` (« nothing to set ») est faux dans ce cas
+   (agent library-assets). Essayé avec une cassette fabriquée seulement.
+   Test : `an_atari_cassette_starts_without_typing_with_the_settings_of_the_data`.
+
+### Non prouvé
+
+- `bluemsx` (les deux machines), disquette sous `np2kai`, clavier et pointeur de la FM Towns, capture de la souris à
+  l'écran (interface), son entendu, états du CD-i, clavier virtuel à l'écran.
