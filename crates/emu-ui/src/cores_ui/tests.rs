@@ -108,6 +108,7 @@ fn plan_launch_picks_installed_proposes_or_gives_up() {
         Some("Sega - Mega Drive - Genesis"),
         Some("md"),
         GameNeeds::default(),
+        None,
     );
     let LaunchCheck::NeedsInstall(core) = check else {
         panic!("{check:?}");
@@ -120,6 +121,7 @@ fn plan_launch_picks_installed_proposes_or_gives_up() {
         Some("Nowhere"),
         Some("zzz"),
         GameNeeds::default(),
+        None,
     );
     assert!(matches!(check, LaunchCheck::NoCore));
     assert!(
@@ -136,6 +138,7 @@ fn plan_launch_picks_installed_proposes_or_gives_up() {
         Some("Nintendo - Game Boy"),
         Some("gb"),
         GameNeeds::default(),
+        None,
     );
     assert!(matches!(
         check,

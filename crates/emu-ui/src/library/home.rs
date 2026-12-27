@@ -511,7 +511,7 @@ impl LibraryUi {
         let menu_open = Popup::is_any_open(ui.ctx());
         if !dialog_open && !menu_open && (focused || nothing_focused) {
             let page = self.page_rows;
-            let (navs, enter, fav, programs, reset, mark) = ui.input(|i| {
+            let (navs, enter, fav, programs, reset, mark, cores) = ui.input(|i| {
                 let mut navs = Vec::new();
                 for (key, nav) in [
                     (Key::ArrowLeft, Nav::Left),
@@ -534,6 +534,7 @@ impl LibraryUi {
                     focused && i.key_pressed(Key::P) && i.modifiers.is_none(),
                     focused && i.key_pressed(Key::R) && i.modifiers.is_none(),
                     focused && i.key_pressed(Key::X) && i.modifiers.is_none(),
+                    focused && i.key_pressed(Key::C) && i.modifiers.is_none(),
                 )
             });
             if !navs.is_empty() {
@@ -582,6 +583,9 @@ impl LibraryUi {
             if mark {
                 self.toggle_cd32x();
             }
+            if cores {
+                self.open_arcade_cores();
+            }
         }
 
         let mut area = ScrollArea::vertical()
@@ -608,6 +612,7 @@ impl LibraryUi {
         let mut infos_pos = None;
         let mut reset_pos = None;
         let mut mark_pos = None;
+        let mut cores_pos = None;
         let mut card_menu = Vec::new();
         let mut on_screen = Vec::new();
         let out = area.show_rows(ui, CARD_H, rows, |ui, range| {
@@ -637,7 +642,8 @@ impl LibraryUi {
                     if resp.secondary_clicked() {
                         clicked = Some(pos);
                     }
-                    // One menu for every card (design v7.5 §3, v8.3 §5): the window, the cover, then the CD 32X mark when offered.
+                    // One menu for every card (design v7.5 §3, v8.3 §5, v8.5 §7): the window, the cores of an arcade
+                    // game, the cover, then the CD 32X mark when offered.
                     let manual = &self.config.library.cd32x;
                     let toggle = cd32x::can_toggle(game, manual)
                         .then(|| cd32x::cd32x_mark(game, manual) == Cd32xMark::Manual);
@@ -651,6 +657,14 @@ impl LibraryUi {
                         if infos.clicked() {
                             infos_pos = Some(pos);
                             ui.close();
+                        }
+                        if self.arcade_pick(game.id).is_some() {
+                            let cores = ui.button(super::arcade_text::LAUNCH_WITH.get(l));
+                            card_menu.push(cores.id);
+                            if cores.clicked() {
+                                cores_pos = Some(pos);
+                                ui.close();
+                            }
                         }
                         let reset = ui.button(text::COVER_RESET.get(l));
                         card_menu.push(reset.id);
@@ -675,12 +689,14 @@ impl LibraryUi {
                         take_arrow(ui, Key::ArrowLeft);
                         take_arrow(ui, Key::ArrowRight);
                     });
+                    let mut badges = grid::badges(game, manual);
+                    badges.extend(self.arcade_mark(game.id).map(|mark| mark.get(l)));
                     let texture = self.covers.texture(ui.ctx(), game);
                     paint_card(
                         ui,
                         rect,
                         game,
-                        &grid::badges(game, manual),
+                        &badges,
                         texture.as_ref(),
                         pos == self.selected,
                         focused,
@@ -695,7 +711,8 @@ impl LibraryUi {
             && !self.card_menu.is_empty()
             && ui.memory(|m| m.focused().is_none_or(|id| self.card_menu.contains(&id)));
         self.card_menu = card_menu;
-        if escape || left || infos_pos.or(reset_pos).or(mark_pos).is_some() {
+        let chosen = infos_pos.or(cores_pos).or(reset_pos).or(mark_pos);
+        if escape || left || chosen.is_some() {
             self.card_menu.clear();
             focus_resp.request_focus();
             ui.ctx().request_repaint();
@@ -710,6 +727,10 @@ impl LibraryUi {
         if let Some(pos) = infos_pos {
             self.selected = pos;
             self.open_infos();
+        }
+        if let Some(pos) = cores_pos {
+            self.selected = pos;
+            self.open_arcade_cores();
         }
         if let Some(pos) = reset_pos {
             self.selected = pos;

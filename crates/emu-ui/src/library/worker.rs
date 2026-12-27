@@ -210,12 +210,14 @@ pub(crate) fn spawn_dat_import(
     })
 }
 
-/// Progress of a DAT update: `done` systems out of `total`, `system` being downloaded.
+/// Progress of a DAT update: `done` systems out of `total`, `system` being downloaded. `lists`: these are the arcade
+/// lists, and `system` is a core.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DatProgress {
     pub done: usize,
     pub total: usize,
     pub system: String,
+    pub lists: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -447,6 +449,7 @@ pub(crate) fn download_dats(
             done: i,
             total: jobs.len(),
             system: label.clone(),
+            lists: false,
         });
         // No libretro name: no request and no file (filtered above).
         let name = s.libretro_name().unwrap_or_default();

@@ -855,7 +855,7 @@ impl LibraryUi {
     }
 
     /// The name of a core as its `.info` gives it, else its id.
-    fn core_name(&self, id: &str) -> String {
+    pub(super) fn core_name(&self, id: &str) -> String {
         let info = self
             .cores
             .manager()
@@ -870,7 +870,7 @@ impl LibraryUi {
     }
 
     /// `true` when no switch journal blocks the definition `id`; otherwise the refusal is on the status line.
-    fn switch_allows(&mut self, id: &str) -> bool {
+    pub(super) fn switch_allows(&mut self, id: &str) -> bool {
         // `TidyOptions` needs an existing folder as its root; only the journal folder is read here.
         let open = TidyOptions::new(&self.dirs.root, &self.dirs.tidy_journals)
             .and_then(|options| open_switch(&options));

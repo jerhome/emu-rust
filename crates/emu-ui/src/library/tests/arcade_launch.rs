@@ -7,7 +7,7 @@ use super::*;
 
 const KEY: &str = "arcade";
 /// What the archives of the games hold.
-const CHIP: &[u8] = b"the chip of an arcade board";
+pub(super) const CHIP: &[u8] = b"the chip of an arcade board";
 
 /// The arcade machine is published for the whole process: see [`super::in_child`].
 fn in_child(test: &str) -> bool {
@@ -23,7 +23,7 @@ fn in_child(test: &str) -> bool {
     )
 }
 
-fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in files {
         zip.start_file(*name, zip::write::SimpleFileOptions::default())
@@ -33,13 +33,13 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-struct Room {
-    h: Harness,
-    dirs: DataDirs,
+pub(super) struct Room {
+    pub(super) h: Harness,
+    pub(super) dirs: DataDirs,
 }
 
 /// The arcade machine with `cores`, in this order, none of them installed.
-fn room(cores: &[&str]) -> Room {
+pub(super) fn room(cores: &[&str]) -> Room {
     let mut h = harness(false);
     let root = std::fs::canonicalize(&h.ui.dirs.root).unwrap();
     let dirs = DataDirs::under(&root);
@@ -78,7 +78,12 @@ fn room(cores: &[&str]) -> Room {
 
 impl Room {
     /// The core and its `.info`, whose lines are `info`. The library is opened again.
-    fn install(&mut self, core: &str, info: &str) {
+    pub(super) fn install(&mut self, core: &str, info: &str) {
+        self.put_core(core);
+        self.describe(core, info);
+    }
+
+    pub(super) fn put_core(&self, core: &str) {
         let library = format!("{core}_libretro{}", std::env::consts::DLL_SUFFIX);
         let library = self.dirs.cores.join(library);
         #[cfg(unix)]
@@ -89,11 +94,10 @@ impl Room {
         .unwrap();
         #[cfg(not(unix))]
         std::fs::write(library, b"not loaded").unwrap();
-        self.describe(core, info);
     }
 
     /// The `.info` alone.
-    fn describe(&mut self, core: &str, info: &str) {
+    pub(super) fn describe(&mut self, core: &str, info: &str) {
         let folder = self.dirs.cores.join("info");
         std::fs::create_dir_all(&folder).unwrap();
         let text = format!("display_name = \"{core}\"\n{info}\n");
@@ -102,12 +106,12 @@ impl Room {
         self.h.frame(Vec::new());
     }
 
-    fn games_folder(&self) -> PathBuf {
+    pub(super) fn games_folder(&self) -> PathBuf {
         self.dirs.root.join("roms").join(KEY)
     }
 
     /// `roms/arcade/<folder>/<file>`; an empty `folder` is none.
-    fn put(&self, folder: &str, file: &str, bytes: &[u8]) -> PathBuf {
+    pub(super) fn put(&self, folder: &str, file: &str, bytes: &[u8]) -> PathBuf {
         let folder = match folder {
             "" => self.games_folder(),
             folder => self.games_folder().join(folder),
@@ -118,13 +122,13 @@ impl Room {
         path
     }
 
-    fn put_7z(&self, file: &str) -> PathBuf {
+    pub(super) fn put_7z(&self, file: &str) -> PathBuf {
         let path = self.put("", file, b"");
         crate::test_archive::write_7z(&path, &[("epr-10380b.133", CHIP)]);
         path
     }
 
-    fn scan(&mut self) {
+    pub(super) fn scan(&mut self) {
         let options = ScanOptions {
             roots: vec![self.dirs.root.join("roms")],
             ..ScanOptions::default()
@@ -136,7 +140,7 @@ impl Room {
     }
 
     /// Enter on the game of `archive`.
-    fn play(&mut self, archive: &Path) -> Option<LaunchRequest> {
+    pub(super) fn play(&mut self, archive: &Path) -> Option<LaunchRequest> {
         self.h.ui.dialog = None;
         self.h.ui.game_over(None, None);
         let game = self.h.ui.games.iter().find(|g| g.path == archive);
@@ -151,7 +155,7 @@ impl Room {
     }
 }
 
-fn one_launch(events: Vec<LibraryEvent>) -> Option<LaunchRequest> {
+pub(super) fn one_launch(events: Vec<LibraryEvent>) -> Option<LaunchRequest> {
     let mut requests = events.into_iter().map(|e| match e {
         LibraryEvent::Launch(request) => *request,
         other => panic!("only launches: {other:?}"),
@@ -161,8 +165,8 @@ fn one_launch(events: Vec<LibraryEvent>) -> Option<LaunchRequest> {
     request
 }
 
-const READS_ZIP: &str = "supported_extensions = \"zip\"";
-const READS_BOTH: &str = "supported_extensions = \"zip|7z\"";
+pub(super) const READS_ZIP: &str = "supported_extensions = \"zip\"";
+pub(super) const READS_BOTH: &str = "supported_extensions = \"zip|7z\"";
 
 /// `cores.toml` does not know this core: any other archive would be a working copy.
 #[test]

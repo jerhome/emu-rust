@@ -18,7 +18,8 @@ use emu_runtime::{ContentSpec, DryRunRequest, LibretroError, MultiDisc, RuntimeE
 
 use super::custom_systems::switch_refusal;
 use super::{
-    Dialog, Focus, LaunchRequest, Level, LibraryEvent, LibraryUi, disc_text, notify, text,
+    Dialog, Focus, LaunchArgs, LaunchRequest, Level, LibraryEvent, LibraryUi, arcade_text,
+    disc_text, notify, text,
 };
 use crate::content::{DiscChange, content_spec, disc_change, spec_naming_the_game};
 use crate::cores_ui::{self, CustomLaunchState, CustomStep, custom_launch_steps};
@@ -90,6 +91,21 @@ pub(super) enum CustomDialog {
     NoBios {
         request: LaunchRequest,
         files: Vec<String>,
+    },
+    /// Another core suits an arcade game better, or the one asked for is not installed: installed or added to the machine
+    /// (`joins`), or the launch with the `other` one.
+    ArcadeCore {
+        args: Box<LaunchArgs>,
+        core: CoreId,
+        installed: bool,
+        joins: bool,
+        other: Option<CoreId>,
+        text: Message,
+    },
+    /// Files of an arcade game are missing: the launch anyway.
+    ArcadeFiles {
+        request: LaunchRequest,
+        text: Message,
     },
     /// « Contenu non vérifié » (the core is not in `cores.toml`).
     Accept { request: LaunchRequest },
@@ -688,6 +704,13 @@ impl LibraryUi {
                         text::FIRMWARE_NOTE.get(l)
                     ),
                 ),
+                CustomDialog::ArcadeCore { text, .. } => {
+                    (arcade_text::OFFER_TITLE.get(l), text.shown(l).to_owned())
+                }
+                CustomDialog::ArcadeFiles { text, .. } => (
+                    arcade_text::INCOMPLETE_TITLE.get(l),
+                    text.shown(l).to_owned(),
+                ),
                 CustomDialog::Disc { .. } => (disc_text::WHICH_DISC.get(l), String::new()),
                 CustomDialog::Accept { request } => (
                     text::CUSTOM_ACCEPT_TITLE.get(l),
@@ -735,6 +758,22 @@ impl LibraryUi {
                         Some(disc_text::STOP_WARNING.get(l)),
                         text::LAUNCH_CANCEL.get(l),
                     ),
+                    CustomDialog::ArcadeCore {
+                        installed, other, ..
+                    } => (
+                        Some(if *installed {
+                            arcade_text::ADD_AND_LAUNCH.get(l)
+                        } else {
+                            arcade_text::INSTALL_AND_LAUNCH.get(l)
+                        }),
+                        other.as_ref().map(|_| arcade_text::OTHER_CORE.get(l)),
+                        text::LAUNCH_CANCEL.get(l),
+                    ),
+                    CustomDialog::ArcadeFiles { .. } => (
+                        Some(text::LAUNCH_ANYWAY.get(l)),
+                        None,
+                        text::LAUNCH_CANCEL.get(l),
+                    ),
                     CustomDialog::Disc { .. } => (None, None, text::LAUNCH_CANCEL.get(l)),
                     CustomDialog::Accept { .. } => (
                         Some(text::CUSTOM_ACCEPT_YES.get(l)),
@@ -779,10 +818,11 @@ impl LibraryUi {
                 }
                 if focus {
                     // As in the other BIOS dialog, a launch without a BIOS is never the default.
-                    first
-                        .filter(|_| !matches!(dialog, CustomDialog::NoBios { .. }))
-                        .unwrap_or(cancel)
-                        .request_focus();
+                    let without = matches!(
+                        dialog,
+                        CustomDialog::NoBios { .. } | CustomDialog::ArcadeFiles { .. }
+                    );
+                    first.filter(|_| !without).unwrap_or(cancel).request_focus();
                 }
             });
         });
@@ -798,9 +838,35 @@ impl LibraryUi {
         };
         self.focus = Some(Focus::Grid);
         match (dialog, pick) {
-            (CustomDialog::NoBios { request, .. }, Pick::Primary) => {
+            (
+                CustomDialog::NoBios { request, .. } | CustomDialog::ArcadeFiles { request, .. },
+                Pick::Primary,
+            ) => {
                 self.events.push(LibraryEvent::Launch(Box::new(request)));
             }
+            (
+                CustomDialog::ArcadeCore {
+                    args,
+                    core,
+                    installed,
+                    joins,
+                    ..
+                },
+                Pick::Primary,
+            ) => self.accept_arcade_core(*args, core, installed, joins, ctx),
+            (
+                CustomDialog::ArcadeCore {
+                    mut args,
+                    other: Some(other),
+                    ..
+                },
+                Pick::Secondary,
+            ) => {
+                args.core = Some(other);
+                self.launch(*args);
+            }
+            // Nothing was started.
+            (CustomDialog::ArcadeCore { .. }, _) => {}
             (CustomDialog::NoBios { mut request, files }, Pick::Secondary) => {
                 if let Err(why) = self.ignore_bios(request.system.as_deref(), files) {
                     // Shown in the game: the library is about to leave the screen.
@@ -861,6 +927,7 @@ impl LibraryUi {
             // « Annuler »: the launch stops, the core marked in use is released.
             (
                 CustomDialog::Accept { .. }
+                | CustomDialog::ArcadeFiles { .. }
                 | CustomDialog::Disc { .. }
                 | CustomDialog::Untested { .. },
                 _,

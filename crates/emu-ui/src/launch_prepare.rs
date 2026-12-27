@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
-use emu_library::{DiscRegion, LibraryError};
+use emu_library::{ARCADE_ID, DiscRegion, LibraryError};
 use emu_runtime::{
     ContentSpec, ExtractedDisc, GameIdentity, M3uLaunch, MediaPolicy, PrepareOptions,
     PrepareProgress, PreparedLaunch, RuntimeError, SaveScope, UnprotectedCopy, core_id_from_path,
@@ -18,8 +18,8 @@ use crate::app::{launch_text, with_default_start};
 use crate::archived_disc::{DiscFailure, DiscPreparer, FoundDisc};
 use crate::computer::dos;
 use crate::content::{
-    LaunchRefusal, content_spec, direct_rules, has_7z_ext, has_zip_ext, is_m3u, playlist_lists_7z,
-    with_launch,
+    LaunchRefusal, content_spec, direct_rules, has_7z_ext, has_zip_ext, is_archive_in_place,
+    is_m3u, plan_arcade_launch, playlist_lists_7z, with_launch,
 };
 use crate::game_identity::{ResolvedGame, resolve_game_with};
 use crate::game_options::{GameOptions, LoadedGameOptions};
@@ -379,7 +379,7 @@ fn prepare_with(
     let GameContent::Files(files) = &options.content else {
         return Ok(GamePreparation::NotNeeded);
     };
-    if !may_need_preparation(&options.content) {
+    if !may_need_preparation(&options.content) || is_archive_in_place(options.spec.as_ref()) {
         return Ok(GamePreparation::NotNeeded);
     }
     let hidden = text::HiddenFolders::of_launch(options);
@@ -456,16 +456,17 @@ pub fn log_disc_notices(notices: &[DiscNotice]) {
 /// Outcome of [`prepare_archived_disc`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiscPreparation {
-    /// Not the CD of a console in an archive, or not a core that plays one: the launch goes on as before.
+    /// Neither the CD of a console in an archive for a core that plays one, nor an arcade game: the launch goes on as before.
     NotADisc,
-    /// `options.spec` and `options.region` are set, and `options.game_system` when it was not.
+    /// `options.spec` is set, with `options.region` for a CD, and `options.game_system` when it was not and is known.
     Ready,
     /// [`crate::request_shutdown`] was called (Ctrl+C): no incomplete CD is left.
     Cancelled,
 }
 
 /// The CD of a command line (`--rom` with one `.zip` or `.7z`, design v8.1 §9.3.7): extracted to the cache without a
-/// question, before [`prepare_game`], on the calling thread. The error is ready to show, without any full path.
+/// question, before [`prepare_game`], on the calling thread. The archive of an arcade game is left where it is. The error
+/// is ready to show, without any full path.
 pub fn prepare_archived_disc(
     options: &mut LaunchOptions,
     notice: &mut dyn FnMut(DiscNotice),
@@ -487,6 +488,17 @@ fn prepare_disc_with(
     progress: &mut dyn FnMut(u64, u64),
     cancel: &AtomicBool,
 ) -> Result<DiscPreparation, Message> {
+    if let Some((archive, planned)) = arcade_archive(options) {
+        let spec = planned.map_err(|refusal| {
+            text::archive_refused(std::slice::from_ref(&archive), &refusal.message().into())
+        })?;
+        options.spec = Some(spec);
+        if options.game_system.is_none() {
+            let machine = emu_library::system(ARCADE_ID).filter(|s| s.is_arcade());
+            options.game_system = machine.map(|s| s.core_key().to_owned());
+        }
+        return Ok(DiscPreparation::Ready);
+    }
     let Some((archive, core)) = disc_candidate(options) else {
         return Ok(DiscPreparation::NotADisc);
     };
@@ -555,6 +567,40 @@ fn prepare_disc_with(
         notice,
     );
     Ok(DiscPreparation::Ready)
+}
+
+/// The one archive of a command line for an arcade core, and how it is handed over: where it is, as in the library. An
+/// arcade core is one whose list emu-rust reads, or one of the arcade machine that announces such archives.
+fn arcade_archive(
+    options: &LaunchOptions,
+) -> Option<(PathBuf, Result<ContentSpec, LaunchRefusal>)> {
+    let GameContent::Files(files) = &options.content else {
+        return None;
+    };
+    let [archive] = files.as_slice() else {
+        return None;
+    };
+    if options.spec.is_some() || !(has_zip_ext(archive) || has_7z_ext(archive)) {
+        return None;
+    }
+    let core = CoreId::new(&core_id_from_path(&options.core))?;
+    let listed = emu_library::arcade_source(core.as_str()).is_some();
+    let of_the_machine = || {
+        let machine = emu_library::catalog().custom(ARCADE_ID);
+        machine.is_some_and(|m| m.cores.iter().any(|c| c == core.as_str()))
+    };
+    if !listed && !of_the_machine() {
+        return None;
+    }
+    let info = crate::cores_ui::open_core_manager(&options.dirs, &options.config)
+        .ok()
+        .and_then(|manager| manager.info(&core));
+    let announced = |i: &CoreInfo| i.extensions.iter().any(|e| e == "zip" || e == "7z");
+    if !listed && !info.as_ref().is_some_and(announced) {
+        return None;
+    }
+    let planned = plan_arcade_launch(archive, info.as_ref());
+    Some((archive.clone(), planned))
 }
 
 /// The single `.zip` or `.7z` of a command line whose core plays the CDs of a console, and that core.

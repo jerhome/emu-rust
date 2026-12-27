@@ -171,8 +171,9 @@ fn the_two_cores_make_one_machine_and_both_lists_are_downloaded() {
         game.map(|g| g.title.clone())
     };
     // The scan that follows the lists, not only that of the addition.
-    assert_eq!(title(&h).as_deref(), Some("Out Run (FBNeo)"));
+    assert_eq!(title(&h).as_deref(), Some("Out Run (MAME)"));
     add(&mut h, "fbneo");
+    assert_eq!(title(&h).as_deref(), Some("Out Run (FBNeo)"));
     let catalog = emu_library::catalog();
     assert_eq!(catalog.customs().count(), 1);
     let cores = &catalog.custom("arcade").unwrap().cores;
@@ -182,7 +183,7 @@ fn the_two_cores_make_one_machine_and_both_lists_are_downloaded() {
     std::fs::create_dir_all(&h.ui.dirs.cores).unwrap();
     let library = format!("mame2003_plus_libretro{}", std::env::consts::DLL_SUFFIX);
     std::fs::write(h.ui.dirs.cores.join(library), b"never loaded").unwrap();
-    let asked = asked_for_covers(&h);
+    let asked = asked_for_covers(&h, None);
     let arcade = asked.iter().find(|q| q.title_screen).expect("asked");
     assert_eq!(arcade.database, "MAME");
     assert_eq!(arcade.title, "Out Run (MAME)");
@@ -202,8 +203,8 @@ impl CoverSource for Recorder {
     }
 }
 
-/// What the cover worker asks for the games of the library.
-fn asked_for_covers(h: &Harness) -> Vec<CoverQuery> {
+/// What the cover worker asks for the games of the library. `preferred`: « Core utilisé » of the arcade machine.
+pub(super) fn asked_for_covers(h: &Harness, preferred: Option<&str>) -> Vec<CoverQuery> {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let kept = Arc::clone(&asked);
     let factory: ChainFactory = Box::new(move |_| {
@@ -216,6 +217,7 @@ fn asked_for_covers(h: &Harness) -> Vec<CoverQuery> {
         retry_days: 30,
         screenscraper: None,
         igdb: None,
+        arcade_core: preferred.and_then(CoreId::new),
     };
     let db = Library::open_existing(&h.ui.dirs.library_db).unwrap();
     let (tx, _rx) = std::sync::mpsc::channel();
@@ -627,4 +629,31 @@ fn a_scan_asked_by_a_publication_is_not_lost_while_the_last_one_ends() {
         assert!(!h.ui.dat_work_pending(), "no other scan waits");
         settle(&mut h);
     }
+}
+
+#[test]
+fn the_progress_of_the_lists_speaks_of_lists() {
+    let server = Server::with_lists();
+    let tmp = tempfile::tempdir().unwrap();
+    let client = HttpClient::new(http()).unwrap();
+    let (mut said, cancel) = (Vec::new(), AtomicBool::new(false));
+    let mut summary = DatSummary::default();
+    fetch_lists(
+        &client,
+        &server.base(),
+        tmp.path(),
+        &cancel,
+        &mut summary,
+        &mut |p| {
+            said.push([Lang::Fr, Lang::En].map(|l| text::dat_downloading(l, &p)));
+        },
+    );
+    assert_eq!(
+        said[0],
+        [
+            "Listes d'arcade : fbneo (1/2)…",
+            "Arcade lists: fbneo (1/2)…"
+        ]
+    );
+    assert_eq!(said.len(), 2);
 }

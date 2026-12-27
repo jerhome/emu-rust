@@ -17,7 +17,7 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
-fn game(id: i64, system: &str, path: &str, entry: Option<&str>) -> Game {
+pub(super) fn game(id: i64, system: &str, path: &str, entry: Option<&str>) -> Game {
     Game {
         id: GameId(id),
         system: system.into(),
@@ -1742,6 +1742,7 @@ fn cover_status_counts_games_not_searches() {
         retry_days: 7,
         screenscraper: None,
         igdb: None,
+        arcade_core: None,
     };
     let factory: covers::ChainFactory = Box::new(|_| {
         Some(emu_assets::CoverChain::new(vec![
@@ -2485,6 +2486,7 @@ fn a_child_that_runs_no_test_is_a_failure() {
 #[cfg(unix)]
 mod added_discs;
 mod arcade_add;
+mod arcade_choice;
 mod arcade_launch;
 mod archived_disc;
 #[cfg(unix)]

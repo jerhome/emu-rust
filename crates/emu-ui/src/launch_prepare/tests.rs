@@ -904,3 +904,41 @@ mod archived_disc {
         }
     }
 }
+
+/// The command line as `emu-app` runs it, up to the window.
+fn started(options: &mut LaunchOptions) -> Result<bool, Message> {
+    prepare_archived_disc(options, &mut |n| panic!("{n:?}"), &mut |_, _| {})?;
+    let ready = prepare_game(options, &mut |_, _| panic!("extracted"))?;
+    Ok(matches!(ready, GamePreparation::NotNeeded))
+}
+
+/// The core looks for the BIOS and the parent of the game next to the archive.
+#[test]
+fn an_arcade_archive_is_read_in_place_on_the_command_line() {
+    let dir = TestDir::new();
+    let seven = archive(&dir, "mslug.7z", "201-p1.p1");
+    let zip = seven.with_extension("zip");
+    std::fs::write(&zip, b"never opened").unwrap();
+    for file in [&zip, &seven] {
+        let mut o = options(&dir, "fbneo", file.clone());
+        write_info(&o, "fbneo", "zip|7z");
+        assert!(started(&mut o).unwrap(), "{file:?}");
+        assert_eq!(o.spec, Some(ContentSpec::File(file.clone())));
+    }
+
+    let mut o = options(&dir, "mame2003_plus", zip.clone());
+    write_info(&o, "mame2003_plus", "zip");
+    assert!(started(&mut o).unwrap());
+    assert_eq!(o.spec, Some(ContentSpec::File(zip.clone())));
+    let mut o = options(&dir, "mame2003_plus", seven);
+    let refused = started(&mut o).unwrap_err();
+    assert_eq!(
+        refused.shown(Lang::Fr),
+        "mslug.7z : Ce core ne lit pas les .7z. Refaites un .zip du même nom."
+    );
+
+    let mut o = options(&dir, "gambatte", zip);
+    write_info(&o, "gambatte", "gb|gbc");
+    prepare_archived_disc(&mut o, &mut |_| {}, &mut |_, _| {}).unwrap();
+    assert_eq!(o.spec, None, "another machine");
+}

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use emu_library::{DefinitionError, ScanReport};
 
-use super::worker::{DatSummary, ListCount};
+use super::worker::{DatProgress, DatSummary, ListCount};
 use crate::lang::{Lang, Tr, plural, tr};
 
 /// Untrusted text (game titles and names from DAT files, `.info` contents): bounded, no control characters.
@@ -578,7 +578,17 @@ pub fn covers_summary(l: Lang, found: u32, missing: u32, source_broken: bool) ->
     )
 }
 
-pub fn dat_downloading(l: Lang, system: &str, done: usize, total: usize) -> String {
+pub(crate) fn dat_downloading(l: Lang, progress: &DatProgress) -> String {
+    let (system, done, total) = (&progress.system, progress.done, progress.total);
+    if progress.lists {
+        return tr!(
+            l,
+            "Listes d'arcade : {} ({}/{total})…",
+            "Arcade lists: {} ({}/{total})…",
+            clean(system),
+            done + 1
+        );
+    }
     tr!(
         l,
         "Base de jeux : {} ({}/{total})…",

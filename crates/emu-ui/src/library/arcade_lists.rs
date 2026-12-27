@@ -51,11 +51,11 @@ pub(crate) fn fetch_lists(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let label = format!("Arcade ({})", source.core);
         progress(DatProgress {
             done,
             total: ARCADE_SOURCES.len(),
-            system: label,
+            system: source.core.to_owned(),
+            lists: true,
         });
         match fetch_list(client, repo_root, dir, source) {
             Ok(true) => count.updated += 1,
