@@ -27,9 +27,9 @@ Les jeux sont fournis par l'utilisateur ; emu-rust ne télécharge aucune ROM ni
 | 8.5 arcade | MAME 2003-Plus (core léger, recommandé) | OutRun | romset MAME 0.78 ; complète FinalBurn Neo |
 | 8.5 arcade | MAME actuel (core complet, lourd) | OutRun (même jeu, romset à jour) | romset exactement à la version du core ; à comparer avec 2003-Plus |
 | 8.6 ordinateurs | Sharp X68000 | Final Fight | conversion arcade, disquettes, son FM / MIDI |
-| 8.6 ordinateurs | Macintosh 68k (**Mac II**, core `minivmac`) — étude faite (`docs/etude-mac68k.md`), faisable avec limites | SimCity Classic | ROM **Mac II** (`MacII.ROM`) + disquette System 6/7 bootable fournies par l'utilisateur ; pas de souris libretro (pointeur au stick), pas de changement de disque libretro ni d'états ; 7 questions ouvertes |
-| 8.6 ordinateurs | Thomson (TO7/70 ou MO5 selon la version du jeu) | Sapiens (Loriciels) | « Informatique pour tous », core `theodore` (à vérifier) ; machine exacte à vérifier |
-| 8.6 ordinateurs | Oric Atmos | L'Aigle d'Or (Loriciels) | cassette `.tap`, core `oricutron` (état à vérifier) |
+| 8.6 ordinateurs | Macintosh 68k (**Mac II**, core `minivmac`) — étude faite (`docs/etude-mac68k.md`), retenu avec limites | SimCity Classic | ROM **Mac II** (`MacII.ROM`) + disquette System 6/7 bootable fournies par l'utilisateur ; vraie souris ; pas de changement de disque libretro ni d'états |
+| 8.6 ordinateurs | Thomson (TO7/70 ou MO5 selon la version du jeu) | Sapiens (Loriciels) | « Informatique pour tous », core `theodore` ; modèle exact à vérifier |
+| retiré de la 8.6 (2026-12-27) | Oric Atmos | L'Aigle d'Or (Loriciels) | aucun core libretro |
 | 8.6 ordinateurs | ZX Spectrum | Saboteur | cassette / chargement ; comparaison avec la version CPC |
 
 ## 9.x — rendu matériel (OpenGL d'abord ; DirectX 11 sans urgence ; Vulkan encore moins)
@@ -56,6 +56,6 @@ Après la 8.6 (décision de l'utilisateur du 2026-11-26).
 |---|---|---|---|
 | 8.4 CD | Neo Geo CD | Metal Slug | core `neocd` ; BIOS Neo Geo CD fourni par l'utilisateur |
 | 8.0 cartouches | ColecoVision | Zaxxon | core `gearcoleco` ou `bluemsx` (à choisir) ; BIOS ColecoVision fourni par l'utilisateur |
-| 8.6 ordinateurs | Apple II | Prince of Persia | **core libretro à vérifier** (existence / maintenance) ; disquettes `.dsk`/`.woz` |
-| 8.6 ordinateurs | Atari 800 / XL | Star Raiders | core `atari800` ; ROM système (OS/BASIC) à vérifier |
+| 8.6 ordinateurs | Apple II | Prince of Persia | core `applewin` ; disquettes `.dsk`/`.woz` |
+| 8.6 ordinateurs | Atari 800 / XL | Star Raiders | core `atari800` ; ROM système intégrées au core |
 | à placer | ScummVM | à choisir (ex. Beneath a Steel Sky, gratuit et légal ; Monkey Island / Day of the Tentacle si possédés) | moteur, pas une plate-forme : détection des jeux par dossier, pas par ROM — à concevoir à part |

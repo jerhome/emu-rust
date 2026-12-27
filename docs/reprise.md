@@ -4,6 +4,15 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-27 — 8.6 commencée (#27)
+
+- **Grill fait** avec l'utilisateur : `docs/specs/v8.6-ordinateurs-grill.md`. Branche `wip-8.6`, partie de `wip-8.5`,
+  dont les points de reprise partiront dans `main` avec la 8.6. Aucun code écrit.
+- **Suite** : to-spec, puis conception par l'architecte (ADR 0025 amendée, format 4) et découpage en lots. Premier lot :
+  ne plus jamais écrire sur le fichier d'origine, et réparer le regroupement des disquettes officielles.
+- **À confirmer à la conception** : règles du label « pré-testé ».
+- **À préparer par l'utilisateur** : image System 6.0.8 + SimCity (procédure dans `docs/questions-ouvertes.md`).
+
 ## État au 2026-12-27 — 8.5.0 publiée (#26, #33 à #35)
 
 - **Code et documentation finis** sur `wip-8.5`, version `8.5.0` : machine « Arcade » (FinalBurn Neo, MAME 2003-Plus).

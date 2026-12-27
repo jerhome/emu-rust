@@ -3,6 +3,10 @@
 Date : 2026-11-23 (architecte). Statut : **étude**, ni ADR ni découpage. Aucun code touché, rien compilé ni exécuté,
 aucun binaire ni ROM téléchargé : lecture seule du buildbot (index), des `.info` et du code source du core.
 
+> **Corrigé le 2026-12-27** (grill de la 8.6, `docs/specs/v8.6-ordinateurs-grill.md`) : le core **lit bien**
+> `RETRO_DEVICE_MOUSE`, et c'est son mode par défaut sur PC et Mac (`libretro/retrostubs.c`). Tout ce que cette étude
+> dit de la souris au stick est donc faux, sauf après un appui sur Select. Basilisk II réexaminé et écarté.
+
 ## Verdict
 
 **Faisable avec limites** (palier 8.2 « ordinateurs »). Deux surprises par rapport au plan d'essais

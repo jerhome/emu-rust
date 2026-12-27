@@ -428,6 +428,9 @@ L'utilisateur confirmera plus tard, sans bloquer aucune validation ni release :
 
 ### Mac 68k (étude du 2026-11-23, `docs/etude-mac68k.md`)
 
+> **Corrigé le 2026-12-27** : minivmac lit la vraie souris ; la question 4 (souris convertie en stick) est sans objet.
+> Décisions à jour : `docs/specs/v8.6-ordinateurs-grill.md`.
+
 Constat : le seul core libretro (minivmac, buildbot OK sur nos 3 cibles) émule un **Mac II** (pas un Mac Plus), sans
 savestates, sans changement de disque libretro, et **sans `RETRO_DEVICE_MOUSE`** (pointeur piloté par le stick gauche).
 

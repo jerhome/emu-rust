@@ -13,6 +13,8 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Fiche `.info` | La fiche d'un core sur le buildbot : nom, systèmes, extensions, BIOS attendus. |
 | Système | Une machine que la bibliothèque connaît (Mega Drive, Amiga, PlayStation…), avec son dossier `roms/<système>/`. |
 | Système officiel / personnalisé | Officiel : livré et essayé avec emu-rust (17 aujourd'hui). Personnalisé (8.0) : une machine que tu ajoutes toi-même depuis l'application, marquée « non testé ». |
+| Pré-testé | Label de la liste « Ajouter un système non testé… » (8.6) : nous avons déjà essayé cette machine pour de vrai, avec succès, avec ce core. Elle ne devient pas officielle pour autant. |
+| Ordinateur ajouté | Une machine personnalisée qui se comporte comme un ordinateur : clavier complet, souris, disquettes ou cassettes, copie de travail (8.6). |
 | Bascule | Le passage d'une machine que tu as ajoutée vers le système officiel quand emu-rust la prend en charge ; toujours proposée, jamais automatique. |
 | Soft | Le programme entier, jeu ou logiciel (ex. Night Trap, SimCity, System 6.0.8), quel que soit son nombre de supports. |
 | ROM | Le contenu d'un support du soft, copié dans un fichier (`.md`, `.adf`, `.cue`…). Tu les fournis ; emu-rust n'en télécharge que du domaine public ou homebrew. |
@@ -64,7 +66,7 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 
 | Terme | Sens |
 | --- | --- |
-| Copie de travail | La copie qu'emu-rust extrait d'une archive (`.zip`, `.7z`) au lancement et garde d'une partie à l'autre : le core y écrit (disquettes, sauvegardes) sans jamais toucher à l'archive. |
+| Copie de travail | La copie d'un jeu, tirée d'une archive (`.zip`, `.7z`) ou d'une disquette non archivée, qu'emu-rust fait au lancement et garde d'une partie à l'autre : le core y écrit (disquettes, sauvegardes) sans jamais toucher au fichier d'origine. |
 | Copie DOS d'un `.7z` | Le `.zip` complet qu'emu-rust fabrique à partir d'un jeu DOS en `.7z`, quand le core ne lit pas ce format. Il peut être supprimé sans perte : la progression est enregistrée à part. |
 | Cache d'extraction | La place disque réservée aux copies de travail, aux copies DOS tirées d'un `.7z` et aux CD extraits (2 Go par défaut, réglable). Quand il faut de la place, les moins récemment utilisés sont retirés : les CD extraits et les copies DOS toujours, les disquettes seulement si elles viennent d'un `.7z` et si le jeu n'y a rien écrit. |
 | Préparation | L'extraction ou la conversion d'un `.7z` avant de démarrer l'émulateur, avec une barre de progression et « Annuler ». |
