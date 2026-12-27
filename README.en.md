@@ -75,10 +75,10 @@ belongs to the game: shortcuts go through **Right Ctrl**.
 | VIC-20 | planned for 8.6 | — | vice_xvic | none |
 | Commodore 128 | planned for 8.6 | — | vice_x128 | none |
 | BBC Micro | planned for 8.6 | — | b2 | none |
-| Nintendo 64 | planned for 11.1 | — | mupen64plus_next | none |
-| Dreamcast | planned for 11.2 | — | flycast | optional, to be checked |
-| PSP | planned for 11.4 | — | ppsspp | none, to be checked |
-| Saturn | planned for 11.4 | — | to be chosen | to be specified |
+| Nintendo 64 | planned for 11.2 | — | mupen64plus_next | none |
+| Dreamcast | planned for 11.1 | — | flycast | optional, to be checked |
+| PSP | planned for 11.3 | — | ppsspp | none, to be checked |
+| Saturn | planned for 11.3 | — | to be chosen | to be specified |
 
 For planned systems, the core and the files to provide may still change.
 

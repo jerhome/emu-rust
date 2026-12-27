@@ -74,10 +74,10 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 | VIC-20 | prévu en 8.6 | — | vice_xvic | aucun |
 | Commodore 128 | prévu en 8.6 | — | vice_x128 | aucun |
 | BBC Micro | prévu en 8.6 | — | b2 | aucun |
-| Nintendo 64 | prévu en 11.1 | — | mupen64plus_next | aucun |
-| Dreamcast | prévu en 11.2 | — | flycast | facultatif, à vérifier |
-| PSP | prévu en 11.4 | — | ppsspp | aucun, à vérifier |
-| Saturn | prévu en 11.4 | — | à choisir | à préciser |
+| Nintendo 64 | prévu en 11.2 | — | mupen64plus_next | aucun |
+| Dreamcast | prévu en 11.1 | — | flycast | facultatif, à vérifier |
+| PSP | prévu en 11.3 | — | ppsspp | aucun, à vérifier |
+| Saturn | prévu en 11.3 | — | à choisir | à préciser |
 
 Pour les systèmes prévus, le core et les fichiers à fournir peuvent encore changer.
 
