@@ -434,17 +434,10 @@ Aucun n'utilise le rappel clavier : les touches doivent être fournies à l'inte
   pas prouvés. **C-BIOS ne gère ni disquette ni BASIC** : avec un `.dsk` ou un `.m3u`, blueMSX refuse le
   chargement et fMSX reste noir. Disquettes, cassettes, souris : non prouvés (BIOS propriétaires nécessaires).
 
-### CD-i : le core se charge seulement
+### CD-i : le BIOS seul ne montrait rien, voir « CD-i : Astérix » plus bas
 
-- `supports_no_game=false` ; un `.iso` ou `.cue` factice est refusé faute de BIOS.
-- Fichier attendu : `system/same_cdi/bios/cdimono1.zip`, contenant `cdi200.rom`,
-  `zx405037p__cdi_servo_2.1__b43t__llek9215.mc68hc705c8a_withtestrom.7201` et
-  `zx405042p__cdi_slave_2.0__b43t__zzmk9213.mc68hc705c8a_withtestrom.7206` (`vmpega.rom` facultatif).
-- Empreinte : le `.info` de same_cdi n'en publie pas. Ceux d'OpenCDI et de zcdi donnent pour `cdi200.rom` le MD5
-  `2969341396aa61e0143dc2351aaa6ef6`.
-- Autres cores : `opencdi` et `zcdi` ont un `.info` mais aucune version trouvée sur le buildbot pour macOS
-  x86_64 ; `cdi2015` n'existe que pour Linux et Windows. Sur macOS il ne reste que same_cdi.
-- Non prouvé : tout le reste (image, son, manette, sauvegardes).
+Essai de 19:53 sans BIOS : le core se chargeait seulement. Le reste est prouvé plus bas avec le BIOS de
+l'utilisateur.
 
 ## Preuves complémentaires : MSX2 et PC-98 (20:00 à 20:03)
 
@@ -490,3 +483,217 @@ essai sur une copie de l'image `.atr` qu'il contient (`caaf163f206f`). Core atar
 - Non prouvé : le son à l'oreille, une partie complète, une manette réelle.
 
 Images `captures86/atari800-starraiders-*.png`.
+
+## Jeux à cassette avant l'essai de l'utilisateur (à partir de 20:04)
+
+### Thomson : L'Aigle d'or (theodore) : jouable en TO7/70
+
+Fichier `Aigle d'Or, L' (1985)(Loriciels)[b].zip` (sha256 `9fd8350be30d`), copie de son `.k7` (`72cc6241f817`). La
+marque `[b]` n'a pas gêné : le jeu se charge et se joue.
+
+1. Ouvrir le `.k7` avec theodore, réglage `theodore_rom` = `TO7/70` (`Auto` choisit un TO8 qui reste bloqué
+   sur le dessin du château).
+2. Appuyer sur **Start** à la manette : le core lance la cassette.
+3. À « Laissez le magneto en position lecture », attendre une dizaine de secondes puis appuyer sur **Espace** (un
+   appui trop tôt est perdu : recommencer).
+4. Le titre arrive en quelques secondes. Espace pour passer le titre, l'histoire puis l'écran des commandes.
+5. Après « Chargement en cours », choisir **1** (entrer dans le château). Compter environ une minute en tout.
+6. Jouer au clavier, en **maintenant** les touches : flèches pour marcher, Espace pour s'arrêter, I pour
+   l'inventaire, A s'accroupir, S et D sauter, O ouvrir, P prendre. Des appuis très brefs (0,16 s) sont ignorés.
+   La manette n'agit pas sur le personnage.
+
+Vu : personnage qui marche à droite puis à gauche, inventaire affiché, mort et écran « Veux-tu rejouer ? ».
+Son émis. Fichier non modifié (protection en écriture de cassette active par défaut). États sauvegardés.
+Vitesse : médiane 0,32 ms, p95 0,53 ms. Images `captures86/theodore-aigle-*.png`.
+
+### ZX Spectrum : Saboteur (fuse) : jouable en 48K
+
+Fichier `Saboteur.tzx.zip` (sha256 `9da9c4c34e13`), copie de la face 1 (`87fa5d6dd6aa`). Réglages par défaut :
+Spectrum 48K, chargement automatique et rapide (aucun `LOAD ""` à taper).
+
+1. Ouvrir la face 1 avec fuse et attendre quelques secondes : écran « £100 REWARD ».
+2. **Espace** : tableau des scores, puis menu (J, K, P, R, S).
+3. Taper **P** (manette « Protek », touches curseur), puis **S** (commencer).
+4. Niveau de difficulté : taper **1**.
+5. Le bateau arrive, puis le ninja nage. Au clavier : **5** gauche, **8** droite, **7** haut, **6** bas,
+   **0** tir. Maintenir les touches.
+6. Manette : elle n'agit que si le type de manette du port 1 est « Cursor Joystick » (257). Sans ce choix, le core
+   n'associe aucune touche à la manette. Que l'interface d'emu-rust propose ce choix pour fuse n'a pas été vérifié.
+
+Vu : le ninja nage vers la droite, grimpe, lance son étoile et perd de l'énergie. Son émis, fichier non modifié,
+états sauvegardés. Vitesse : médiane 0,17 à 0,20 ms, p95 0,27 à 0,34 ms. La face 2 n'a pas été essayée.
+Images `captures86/fuse-saboteur-*.png`.
+
+### CD-i : Astérix, Le Défi de César (same_cdi) : joue avec le BIOS `cdimono1`
+
+BIOS `cdimono1.zip` (sha256 `315306e1cbb2`) dans `system/same_cdi/bios/`, disque en copie (`.bin` `01459434a547`,
+`.cue` `8f5d87ee80ae`). Aucun réglage changé (ni région ni modèle demandés ; `same_cdi_video_standard` : pal).
+
+- Sans contenu : refusé (`supports_no_game=false`). Le `.zip` du jeu est refusé : il faut le `.cue` extrait.
+- Le BIOS affiche le lecteur Philips. Le jeu ne part pas seul : appuyer sur le bouton de la manette (B du
+  libretro) sur « PLAY CD-I ». Croix : pointeur déplacé (vu avant et après).
+- Logos, longue introduction (environ 2 min 30 sans la passer), puis menu JOUER / REJOUER / RÈGLE / FIN ;
+  la surbrillance de JOUER disparaît quand on pousse la croix.
+- Image 768 x 280, 50 images/s annoncées (jeu européen), son 48 kHz émis.
+- Vitesse, machine chargée (charge 8 à 11) : libre médiane 7,96 ms, p95 13,76, p99 28, pire 211, 74 images sur
+  3600 au-delà de 20 ms ; cadencé médiane 9,57, p95 26,27, p99 55, 320 au-delà. À remesurer machine au repos.
+- États : sérialisation et relecture acceptées (5,6 Mo), reprise en jeu non vérifiée à l'image.
+- Fichiers du jeu inchangés (SHA-256). Écritures dans `save/same_cdi/` (`cfg/`, `nvram/<jeu>/`).
+- Non prouvé : une partie jouée (le bouton B sur JOUER n'a rien lancé à l'essai), la souris (`same_cdi_mouse_enable`, désactivée par défaut).
+
+Étiquette : justifiée pour « BIOS et un disque en `.cue` », avec la réserve de vitesse.
+
+### ZX81 : trois jeux de la collection fournie (81) : jouables, clavier à brancher
+
+Copies de trois `.p` : 3D Monster Maze (`706210ad45c5`), Mazogs (`3cd6c08cf203`), Galaxians (`1e7b4dd16008`).
+Fichiers inchangés après essai. Aucun BIOS, aucune option changée (16 Ko d'office, `81_highres` auto).
+
+- **Réglage nécessaire** : le clavier n'est lu que si le **port 2** reçoit le périphérique « Sinclair Keyboard »
+  (259). Sans ce choix le core ne lit que les manettes. Un jeu s'arrête alors sur `0/0` (Monster Maze,
+  Galaxians) : taper **R** puis **Entrée** (RUN).
+- Monster Maze : une lettre (pas Espace, qui interrompt), attendre, **C** (CONT), patienter environ une minute
+  (labyrinthe) ; vue 3D, **7** avancer, **5** et **8** tourner.
+- Galaxians : **6** gauche, **7** droite, **0** tir. Vaisseau vu déplacé.
+- Mazogs : attendre le titre, une lettre, **1** (essai), attendre le plan, **L** ou **R**.
+- Son : `81_sound` vaut `none` par défaut. Vitesse (Galaxians) : médiane 1,03 ms, p95 1,77. États acceptés.
+
+Point pour l'agent de développement : emu-rust ne règle un périphérique de port que par le mode de manette
+(`crates/emu-ui/src/pad_mode.rs:44-52`, même identifiant sur les deux ports, numérique ou DualShock). Rien ne
+permet de mettre 259 sur le seul port 2 ; le ZX81 sans clavier n'est pas jouable au clavier.
+
+### NEC PC-88 (quasi88) : BASIC jouable, Zeliard bloqué faute de ROM d'un modèle plus récent
+
+ROM de `pc8801.zip` en copie dans `system/quasi88/`. La source du core confirme deux autres noms acceptés :
+`n80.rom` = `n88n.rom`, `kanji1.rom` = `n88knj1.rom` (et `disk.rom`, `n88_0.rom` tels quels).
+
+| Mode (`q88_basic_mode`) | Sans contenu | Zeliard disque 1 |
+|---|---|---|
+| `N` | N-BASIC 1.2, `print 5` répond 5 | écran noir, « SET V2 MODE ! » non affiché |
+| `N88 V1S`, `N88 V1H` | N-88 BASIC 1.0 (1981), clavier répond | « SET V2 MODE ! » |
+| `N88 V2` (défaut) | écran noir | écran noir (deux versions du disque 1) |
+
+- Cause : les ROM fournies sont celles du premier PC-8801 (BASIC 1.0 de 1981). Zeliard exige le mode V2,
+  c'est-à-dire un PC-8801mkII SR ou plus récent. Ni la copie ni l'option du core ne sont en cause à ce stade.
+- **Il manque** : un jeu de ROM SR ou ultérieur (`n88.rom`, `n88_0.rom`, `n88_1.rom`, `n88_2.rom`, `n88_3.rom`,
+  avec `disk.rom` et `n88n.rom`) ; le `.info` ne publie pas d'empreintes. Et la **disquette 4** du jeu.
+- Le mode par défaut du core (V2) donne un écran noir avec ce jeu de ROM : pour le BASIC, choisir V1S ou V1H.
+- Disquettes inchangées. Non prouvé : tout jeu, la souris, les états, la vitesse, l'écriture sur disquette
+  (`q88_save_to_disk_image` désactivée par défaut). Images `captures86/quasi88-*.png`.
+
+Étiquette : non justifiée pour des jeux ; justifiée au mieux pour « BASIC en V1 ».
+
+### Sharp X1 (x1) : la machine démarre, la cassette est impossible
+
+`iplrom.x1` et `iplrom.x1t` du pack, empreintes identiques au `.info`, dans `system/xmil/IPLROM.X1` et
+`IPLROM.X1T`. Jeu fourni : `Super Mario Bros. Special.tap` (copie, `52237be69110`, inchangée).
+
+- L'écran de démarrage s'affiche ; le clavier répond (**F** donne « Drive No? »). **C** (CMT) reste sans effet,
+  même après 24 000 images.
+- **Cause : le core n'émule pas la cassette.** Dans la source `libretro/xmil-libretro`, `io/cmt.c` a
+  `cmt_read` qui rend toujours 0, les appels sont en commentaire dans `io/ppi.c`, et `libretro.c:365` n'annonce
+  pas `.tap`. Le `.info` annonce `tap` à tort. Ni la copie, ni la conversion « auto converted », ni un réglage.
+- Sans contenu : refusé (`supports_no_game=false`).
+- Non prouvé : disquette, jeu, son, manette. Étiquette : non justifiée. Il faudrait un jeu en `.2d` ou `.d88`.
+
+### FM Towns (geartowns) : 4D Sports Boxing : jouable
+
+`fmtowns.zip` de l'utilisateur tel quel dans `system/geartowns/` (quatre MD5 identiques au `.info`). Disque en
+copie (`.bin` `caa63b1b86f9`, `.cue` `463d3e214277`), inchangé après essai.
+
+- **Il faut la VFS libretro.** Sans elle le core répond « No FM Towns firmware found » même avec les bons
+  fichiers. Dans emu-rust, la définition du core doit porter `vfs = true` (`CorePreferences::provides_vfs`).
+- Sans contenu : écran « FM TOWNS », « insérer le système ». Avec le `.cue` : démarre seul, aucun réglage.
+- **Le `.zip` du disque est refusé** par le core (« zipped CD-ROM images are not supported »). Il annonce
+  `zip` et `block_extract`, donc emu-rust le lui passerait tel quel (`emu-runtime/src/content.rs:92`) : à
+  extraire à la main ou à convertir en CHD.
+- Le `.cue` nomme `.BIN` pour un fichier `.bin` : sans effet ici ; la source du core cherche aussi sans tenir
+  compte de la casse (`FindPathIgnoringCase`). Non essayé sous Linux ni côté bibliothèque d'emu-rust.
+- Souris : nécessaire. Au lancement, « CREATE USER DISK? » : **NO!**, puis « SELECT DRIVE » : l'icône **Q**
+  (le CD). Titre, menu (EXHIBITION, THE GYM, DEMO...), combat affiché.
+- Manette : Start agit sur la boîte de dialogue. Clavier : aucune réaction prouvée.
+- **Musique du CD prouvée** : son avec `geartowns_cdda_volume` à 100, presque rien à 0.
+- Vitesse : libre médiane 2,34 ms, p95 3,52, rien au-delà ; cadencé médiane 2,88, p95 6,95, 41 images sur 3600
+  au-delà (machine chargée). États acceptés (2,9 Mo). Écriture : `save/model1_2.geartowns.cmos`.
+- Images `captures86/geartowns-*.png`.
+
+Étiquette : justifiée (CD en `.cue`, souris), sous réserve de `vfs = true`. Non prouvé : disquette, disquette et
+CD ensemble, clavier, un combat joué.
+
+### PC-88, suite : Hydlide (1984) : jouable avec les mêmes ROM
+
+Copie de `Hydlide (1984)(T&E Soft).d88` (`67cfeb40d547`), inchangée. Cinq variantes non essayées (inutile).
+
+1. Régler d'avance `q88_basic_mode` sur **N88 V1S** (ou V1H). Le défaut V2 n'est pas à garder avec ces ROM.
+2. Le jeu démarre seul (quelques secondes d'écran noir), puis histoire, puis aide des touches.
+3. **Entrée** deux fois (ou à la manette Start puis A).
+4. Bouger : pavé numérique **8 4 6 2** ou la croix de la manette, les deux vus. **Espace** : attaque.
+
+Son émis. États acceptés. Vitesse : médiane 0,64 ms, p95 1,98, p99 5,27, 3 images sur 3600 au-delà. Un
+`save/<nom>.srm` est écrit, la disquette n'est pas modifiée. Sans action, le personnage resté dehors finit par
+revenir à l'écran d'histoire (vu avec et sans reprise d'état).
+
+Étiquette : justifiée pour les jeux V1 en `.d88`, avec le réglage `N88 V1S` à poser d'avance ; non justifiée pour
+les jeux V2 (Zeliard). Ceci remplace le « non justifiée pour des jeux » ci-dessus.
+
+### BBC Micro (b2) : Elite : jouable en Master 128
+
+Copies des deux `.ssd` (`268da840da7c` = h4, `92a86bca8906` = h5). Le core contient ses ROM : rien à ajouter.
+
+- **h5 avec `b2_model` = `Master 128 (MOS 3.20)`** : démarre seul (`b2_autoboot` vrai, pas de SHIFT+BREAK).
+  En modèle B, h5 répond « Master 128 hardware not present ».
+- h4 : écran noir en modèle B, « Disc fault 0C » en Master : copie inutilisable ici.
+- « Load New Commander (Y/N)? » : **N**, puis **F10** (le f0 du BBC, lancement). Vol : **S** piquer, virgule
+  roulis, Espace accélérer, **A** tirer. Image en deux modes bien affichée.
+- Le clavier passe par le rappel clavier libretro. Manette : interrogée, non prouvée. Son émis.
+- `savestate = false` au `.info` ; vitesse non mesurée. Sauvegarde du commandant sur disquette non prouvée.
+- Ajout dans emu-rust : pas de champ `database` au `.info` et absent de `libretro_ids.toml` ; que l'ajout le
+  propose n'a pas été vérifié dans le code.
+
+Étiquette : justifiée en Master 128 ; réserve sur l'ajout du core. Images `captures86/b2-elite-*.png`.
+
+### VIC-20 (vice_xvic) : Radar Rat Race : jouable
+
+Fichier de cartouche brute (chargement `$A000`, sha256 `e4bb8a28a60d`), copie. **Aucun renommage nécessaire** :
+`.crt` tel quel, `.prg` et `.a0` donnent le même démarrage. Aucune ROM ajoutée, aucune extension mémoire à régler
+(`vice_vic20_memory_expansions` : none).
+
+- Écran d'instructions, puis **F1** (clavier, rappel libretro) : la partie démarre. Croix de la manette : le rat
+  se déplace (le décor défile). Son émis.
+- États acceptés (1,1 Mo). Vitesse : médiane 0,75 ms, p95 1,84, 2 images sur 3600 au-delà. Fichier inchangé.
+- Non prouvé : démarrer la partie sans clavier.
+
+Étiquette : justifiée.
+
+### Commodore 128 (vice_x128) : Kickstart 128 : jouable, un réglage de clavier à changer
+
+Copie du `.d64` (`bde321e31f4a`), inchangée. Aucune ROM ajoutée (seules des ROM JiffyDOS facultatives).
+
+- **Mode 128 prouvé** sans contenu : « COMMODORE BASIC V7.0 122365 BYTES FREE », `print 7` répond. En 40 colonnes
+  par défaut ; en 80 colonnes avec `vice_c128_video_output` = VDC (image 856 x 288). Mode C64 : option
+  `vice_c128_go64` (non essayée).
+- Le jeu se charge seul (`vice_autostart`), image d'accueil puis menu.
+- **Réglage : `vice_keyboard_keymap` = `symbolic`.** Avec le défaut (positional), la touche F7, qui lance la
+  course, bascule l'affichage sur la sortie 80 colonnes (écran noir). En symbolic : F7, puis une lettre et Entrée.
+- Course : manette (port 2 d'office), droite accélère, haut lève la roue ; deux motos vues avancer. Son émis.
+- États acceptés (427 Ko). Vitesse : médiane 3,12 ms, p95 7,34, 26 images sur 3600 au-delà (machine chargée).
+- Non prouvé : écriture sur disquette, passage 40/80 en cours de partie.
+
+Étiquette : justifiée, avec le réglage de clavier à poser d'avance.
+
+### PC-98, complément avec la police et le BIOS du pack
+
+Fichiers de `pc-9800-series/` en copie dans `system/np2kai/`. Le texte japonais d'ADV98 s'affiche (menu, dialogue,
+menu système) et les **états sauvegardés fonctionnent** (sérialisés, relus, le jeu répond encore à Échap) ; le
+refus noté plus haut valait sans ces fichiers. Fichier fautif non isolé (BIOS ou police). Image
+`captures86/np2kai-adv98-police.png`.
+
+### MSX2, complément avec les BIOS du pack : fMSX et la disquette
+
+`MSX2.ROM`, `MSX2EXT.ROM`, `DISK.ROM` (MD5 identiques au `.info`), `fmsx_mode` = MSX2.
+
+- MSX BASIC 2.1 et Disk BASIC 1.0 ; la cartouche NOBORUNOCA tourne aussi (l'écran noir venait de C-BIOS).
+- Disquette vierge de 720 Ko faite par l'essai : `save"qa.bas"`, `files`, `load`, `run` réussissent.
+- **Piège** : avec le défaut `fmsx_flush_disk` = `Never`, rien n'est écrit dans le fichier, et la sauvegarde est
+  perdue à la fermeture (« File not found » au lancement suivant). Avec `Immediate`, le `.dsk` est modifié et
+  le fichier est relu au lancement suivant. **À poser d'avance** pour que l'utilisateur garde ses sauvegardes.
+- Non refait : disquette sous blueMSX.
