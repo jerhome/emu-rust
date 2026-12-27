@@ -1711,6 +1711,41 @@ mod tests {
         );
     }
 
+    /// Neither has a label nor starts without a game; the user tries them.
+    #[test]
+    fn the_x68000_and_the_macintosh_have_their_settings() {
+        let x68000 = builtin_machine("px68k", "Sharp - X68000");
+        assert_eq!(x68000.input, Some(AddedInput::Joystick));
+        assert_eq!(x68000.keyboard.as_deref(), Some("x68000"));
+        assert_eq!(
+            x68000.required_files,
+            ["keropi/iplrom.dat", "keropi/cgrom.dat"]
+        );
+        // The disks of the previous game are neither noted nor put back.
+        assert_eq!(
+            pairs(&x68000.options),
+            [
+                ("px68k_save_fdd_path", "disabled"),
+                ("px68k_save_hdd_path", "disabled")
+            ]
+        );
+        assert_eq!(
+            x68000.featured_options,
+            ["px68k_cpuspeed", "px68k_ramsize", "px68k_disk_drive"]
+        );
+
+        let mac = builtin_machine("minivmac", "Apple - Macintosh");
+        assert!(mac.offered && mac.vfs);
+        assert_eq!(mac.input, None, "the keyboard");
+        assert_eq!(mac.keyboard.as_deref(), Some("macintosh"));
+        assert!(mac.required_files.is_empty(), "« Lancer quand même » stays");
+        assert!(mac.options.is_empty());
+        for m in [&x68000, &mac] {
+            assert_eq!((m.pretested, m.no_game), (None, false), "{}", m.core);
+            assert!(!m.session, "{}: opened for every computer", m.core);
+        }
+    }
+
     #[test]
     fn machines_offered_without_a_game_and_their_labels() {
         let prefs = CorePreferences::builtin();
@@ -1724,7 +1759,7 @@ mod tests {
             kept.map(|m| m.core.clone()).collect()
         };
         let set = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>();
-        assert_eq!(cores(&|m| m.offered), set(&["b2", "vice_x128"]));
+        assert_eq!(cores(&|m| m.offered), set(&["b2", "minivmac", "vice_x128"]));
         // The eight machines of the « Ordinateurs » menu, without the Spectrum +3.
         let menu: BTreeSet<_> = prefs
             .machines

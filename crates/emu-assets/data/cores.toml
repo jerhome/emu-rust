@@ -385,7 +385,8 @@ computer = true
 # 8.6 (design v8.6 keyboard and mouse, §3.1 and §4): one entry per (core, machine) that the user adds. Never makes a core
 # examined. Kept at the end of the file. `options` and `copy_options` (working copy only) sit below every setting of the
 # user. Every key and value was read in the source of the core on 2026-12-27: 81 23d3c04, applewin 27fb3fb, atari800
-# 6e9be66, b2 13a9eb9, bluemsx 75de53a, fmsx 5c468ef, fuse 17dc553, quasi88 f1a4c79, theodore c9233ce, vice cd72607.
+# 6e9be66, b2 13a9eb9, bluemsx 75de53a, fmsx 5c468ef, fuse 17dc553, minivmac babdf7b, px68k d61c37b, quasi88 f1a4c79,
+# theodore c9233ce, vice cd72607.
 # pretested: "automatic" = tried with success in docs/essais-ordinateurs-8.6.md, "manual" = tried by the user.
 # Tapes start alone and fast by default with fuse (fuse_auto_load, fuse_fast_load) and atari800 (atari800_cassboot = auto,
 # atari800_sioaccel = enabled): nothing to set.
@@ -528,11 +529,26 @@ core = "same_cdi"
 database = "Philips - CD-i"
 pretested = "automatic"
 
+# By default the core notes the disks of a game in system/keropi/config, to put them back at the next start.
+# px68k_disk_drive: the drive whose disk the « Disquettes » menu changes, the second one by default.
 [[added_machines]]
 core = "px68k"
 database = "Sharp - X68000"
-pretested = "automatic"
+options = { px68k_save_fdd_path = "disabled", px68k_save_hdd_path = "disabled" }
+featured_options = ["px68k_cpuspeed", "px68k_ramsize", "px68k_disk_drive"]
+input = "joystick"
+keyboard = "x68000"
 required_files = ["keropi/iplrom.dat", "keropi/cgrom.dat"]
+
+# The .info names no machine. `vfs` also confines the core to its working copy: it opens its disk twice and lists the home
+# folder. No `required_files`: without MacII.ROM the screen stays black, nothing crashes. minivmac_kbdtype stays at its
+# default, Callback: with Poll the keyboard does nothing.
+[[added_machines]]
+core = "minivmac"
+database = "Apple - Macintosh"
+offered = true
+keyboard = "macintosh"
+vfs = true
 
 [[added_machines]]
 core = "handy"

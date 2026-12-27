@@ -153,6 +153,7 @@ fn the_machines_of_8_6_are_in_the_table() {
     for (database, id) in [
         ("Acorn - BBC Micro", "bbcmicro"),
         ("Commodore - 128", "c128"),
+        ("Apple - Macintosh", "macintosh"),
     ] {
         assert_eq!(known_id(database), Some(id));
         assert_eq!(known_tier(database), Some(MachineTier::Computer));
