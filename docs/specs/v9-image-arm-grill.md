@@ -24,7 +24,7 @@ bureau et OpenGL ES, mode console, image et mises à jour. Suite : to-spec, puis
 | T2 | Sauvegardes entre appareils | À la main, par la carte SD ou la page. Pas de synchronisation automatique |
 | T2 | Bouton du menu en jeu | Start + Select, partout. Home ne sert pas |
 | T3 | Étapes | 9.0 Pi 4, mode console et carte SD ; 9.1 GPi Case ; 9.2 page Wi-Fi ; 9.3 Compute Module 5 |
-| T3 | Écran d'une machine | Une icône déjà faite pour emu-rust si elle convient, sinon les jaquettes de ses propres jeux. Pas de logo de marque |
+| T3 | Écran d'une machine | Une mosaïque des jaquettes de ses propres jeux. L'icône d'emu-rust (`packaging/icon/`) sert de logo au démarrage : c'est la seule icône existante, il n'y en a pas par machine. Pas de logo de marque |
 | T3 | Liste des jeux | Au choix : liste et jaquette sur le GPi Case, grille sur une télé, modifiable |
 | T3 | Essais réels | Un jeu Mega Drive, un Super Nintendo, un Game Boy Advance, et GTA (PlayStation) pour voir la limite du Zero 2 W |
 
