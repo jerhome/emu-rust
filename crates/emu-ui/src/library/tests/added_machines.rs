@@ -216,6 +216,24 @@ fn a_try_has_the_settings_of_the_launch() {
     }
 }
 
+/// The VFS of a try is not limited to the copy: the core could open the other disks of the player.
+#[test]
+fn a_computer_that_needs_the_vfs_is_not_tried() {
+    if !in_child("a_computer_that_needs_the_vfs_is_not_tried") {
+        return;
+    }
+    let mut t = with_a_disk(AddedMachine {
+        vfs: true,
+        ..entry()
+    });
+    t.h.ui.config.custom_systems.works_for_me.clear();
+    assert!(t.play().is_none(), "the question first");
+    let Some(Dialog::Custom(CustomDialog::Untested { tried, .. })) = &t.h.ui.dialog else {
+        panic!("the warning");
+    };
+    assert_eq!(*tried, Err(super::text::NOT_TRIED_FAILED));
+}
+
 #[test]
 fn the_start_mode_is_the_one_of_the_machine_until_the_player_chooses() {
     if !in_child("the_start_mode_is_the_one_of_the_machine_until_the_player_chooses") {

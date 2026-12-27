@@ -551,6 +551,64 @@ fn a_copy_without_a_source_is_reset_only_once_it_was_named() {
     }
 }
 
+/// Another window plays `Game`.
+fn played_elsewhere(folder: &Path) -> std::fs::File {
+    let lock = std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(folder.with_file_name(".Game.disks.lock"))
+        .unwrap();
+    lock.lock_shared().unwrap();
+    lock
+}
+
+/// It then removes a disk from its list, keeps the copy, and closes: the question answered here did not name it.
+#[test]
+fn a_copy_that_appears_while_the_deletion_waits_is_kept() {
+    let test = "a_copy_that_appears_while_the_deletion_waits_is_kept";
+    if !in_child(test, "dsk", &[]) {
+        return;
+    }
+    let mut t = table(&["dsk"], true, INFO);
+    let [folder, _] = played(&mut t);
+    let copy = folder.join("Extra.dsk");
+    // From the game.
+    select(&mut t, "Game");
+    let restart = t.session().reset_restart().unwrap();
+    let other = played_elsewhere(&folder);
+    let shown = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            let why = restart.reset_and_report("Game", Clone::clone);
+            why.map(|m| m.shown(Lang::Fr).to_string())
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!waiting.is_finished());
+        std::fs::write(&copy, b"extra").unwrap();
+        drop(other);
+        waiting.join().unwrap().expect("refused")
+    });
+    assert!(shown.contains(GONE), "{shown}");
+    assert!(copy.is_file());
+    std::fs::remove_file(&copy).unwrap();
+    // From the library.
+    infos(&mut t);
+    let button = delete_button(&mut t).expect("a button");
+    t.h.focus(&button, &BACKWARD);
+    t.h.key(Key::Enter);
+    t.h.read();
+    let other = played_elsewhere(&folder);
+    t.h.focus(DELETE, &FORWARD);
+    t.h.key(Key::Enter);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(t.h.read().contains("Suppression…"));
+    std::fs::write(&copy, b"extra").unwrap();
+    drop(other);
+    let after = wait(&mut t);
+    assert!(after.contains(GONE), "{after}");
+    assert!(copy.is_file());
+}
+
 /// A disk that the game no longer has, still in the folder.
 #[test]
 fn a_reset_protects_every_copy_of_the_folder() {

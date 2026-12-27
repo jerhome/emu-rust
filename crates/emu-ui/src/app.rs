@@ -220,7 +220,7 @@ impl Restart {
         clean: impl Fn(&Message) -> Message,
     ) -> Option<Message> {
         let reset = matches!(self, Self::ResetDisks { .. });
-        // Asked again here, the last moment before anything is deleted.
+        // The runtime looks at the copies again, once no other window uses them.
         if self.may_lose_the_last_copy() {
             let message = clean(&text::reset_failed(title, &text::ORIGINAL_MISSING.into()));
             tracing::warn!("{}", message.log());
@@ -274,20 +274,19 @@ impl Restart {
                 saves_core_dir,
                 work_dir,
                 core_files,
+                told,
                 ..
             } => {
                 // First: a refusal (another window) must leave everything in place.
-                let copies = match work_dir {
-                    Some(dir) => {
-                        emu_runtime::reset_work_dir(saves_core_dir, dir).map_err(|error| {
-                            ResetFailed {
+                let copies =
+                    match work_dir {
+                        Some(dir) => emu_runtime::reset_work_dir(saves_core_dir, dir, told)
+                            .map_err(|error| ResetFailed {
                                 disks_reset: false,
                                 error,
-                            }
-                        })?
-                    }
-                    None => false,
-                };
+                            })?,
+                        None => false,
+                    };
                 let files = match core_files {
                     Some(f) => {
                         emu_runtime::reset_core_game_files(&f.dir, &f.content_name, &f.patterns)
@@ -3646,6 +3645,7 @@ mod tests {
         for d in [&own, &other] {
             std::fs::create_dir_all(d).unwrap();
             std::fs::write(d.join("a.st"), b"x").unwrap();
+            std::fs::write(d.join(".emu-rust-disks"), b"emu-rust working copies 1\n").unwrap();
         }
         std::fs::write(core.join("disk1.save0.adf"), b"s").unwrap();
         std::fs::write(core.join("other.save0.adf"), b"s").unwrap();
@@ -3659,7 +3659,7 @@ mod tests {
                 adopt_marker: None,
             }),
             originals: Vec::new(),
-            told: Vec::new(),
+            told: vec!["a.st".to_owned()],
         };
         assert!(restart.apply().unwrap());
         assert!(!own.exists());

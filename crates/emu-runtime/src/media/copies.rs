@@ -1122,11 +1122,18 @@ pub(crate) fn lock_folder(
 /// running it, nor a [`crate::PreparedLaunch`] of it be alive). Refused unless `work_dir` is a `*.disks` entry directly
 /// inside `saves_core_dir`. Returns `false` when there was nothing to delete.
 ///
+/// [`RuntimeError::LastCopy`] when a copy may be the only one left ([`work_folder_sources`]) and is not in `told`, the
+/// names the player gave up; nothing is touched then.
+///
 /// [`RuntimeError::WorkingCopiesInUse`] when another window still uses the copies after 2 s; nothing is touched then,
 /// nor when the folder cannot be renamed (a file of it open in another program, on Windows).
-pub fn reset_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, RuntimeError> {
+pub fn reset_work_dir(
+    saves_core_dir: &Path,
+    work_dir: &Path,
+    told: &[String],
+) -> Result<bool, RuntimeError> {
     check_work_dir(saves_core_dir, work_dir)?;
-    reset(saves_core_dir, work_dir, NoLock::GoOn)
+    reset(saves_core_dir, work_dir, told, NoLock::GoOn)
 }
 
 /// A `*.disks` entry directly inside `saves_core_dir`: nothing else is ever deleted.
@@ -1146,16 +1153,24 @@ pub(crate) fn check_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<(
 
 /// [`reset_work_dir`] from the library, where no session of the game has just been closed: refused with
 /// [`RuntimeError::GameMayBeOpen`] when locks do not work there, instead of trusting that nobody plays.
-pub fn delete_work_folder(saves_core_dir: &Path, work_dir: &Path) -> Result<bool, RuntimeError> {
+pub fn delete_work_folder(
+    saves_core_dir: &Path,
+    work_dir: &Path,
+    told: &[String],
+) -> Result<bool, RuntimeError> {
     check_work_dir(saves_core_dir, work_dir)?;
-    reset(saves_core_dir, work_dir, NoLock::Refuse)
+    reset(saves_core_dir, work_dir, told, NoLock::Refuse)
 }
 
-/// Where the copies of a folder come from. `None`: cannot be told (manifest unreadable or missing); empty: no folder
-/// there. A copy that is gone has nothing left to lose: left out. Reads only.
+/// Where the copies of a folder come from. `None`: cannot be told (manifest unreadable or missing, or a copy that
+/// [`FolderSources::unknown`] cannot name); empty: no folder there. A copy that is gone has nothing left to lose: left
+/// out. Reads only.
 pub fn work_folder_sources(work_dir: &Path) -> Option<FolderSources> {
     match workcopy::inspect(work_dir, is_disk_file_name) {
         Ok(DirState::Manifest(manifest)) => {
+            if added::has_unnamed_copy(work_dir, &manifest.entries).unwrap_or(true) {
+                return None;
+            }
             let mut found = FolderSources::default();
             for entry in manifest.entries {
                 let copy = work_dir.join(&entry.copy);
@@ -1186,7 +1201,12 @@ enum NoLock {
     Refuse,
 }
 
-fn reset(saves_core_dir: &Path, dir: &Path, no_lock: NoLock) -> Result<bool, RuntimeError> {
+fn reset(
+    saves_core_dir: &Path,
+    dir: &Path,
+    told: &[String],
+    no_lock: NoLock,
+) -> Result<bool, RuntimeError> {
     let gate = Mutex::new(());
     let means = Means::direct(saves_core_dir, &gate);
     let deadline = Instant::now() + crash::patience(means.copies_wait);
@@ -1205,6 +1225,7 @@ fn reset(saves_core_dir: &Path, dir: &Path, no_lock: NoLock) -> Result<bool, Run
             Attempt::Held(_locks) => {
                 // The folder of the lock, not another one made meanwhile.
                 if owner_of(dir)? == owner {
+                    check_told(dir, told)?;
                     return start_over(saves_core_dir, dir, &folder);
                 }
             }
@@ -1215,6 +1236,7 @@ fn reset(saves_core_dir: &Path, dir: &Path, no_lock: NoLock) -> Result<bool, Run
             }
             Attempt::Impossible(e) => {
                 let Some(game) = owner else {
+                    check_told(dir, told)?;
                     tracing::warn!("working copies deleted without a lock: {}", e.kind());
                     return start_over(saves_core_dir, dir, &folder);
                 };
@@ -1227,6 +1249,21 @@ fn reset(saves_core_dir: &Path, dir: &Path, no_lock: NoLock) -> Result<bool, Run
         {
             return Err(in_use(stem));
         }
+    }
+}
+
+/// Every copy of the folder can be made again, or the player gave it up. Under the lock: another window may have changed
+/// the folder since he was asked.
+fn check_told(dir: &Path, told: &[String]) -> Result<(), RuntimeError> {
+    let may_go = work_folder_sources(dir).is_some_and(|found| {
+        let there = |path: &PathBuf| path.metadata().is_ok();
+        found.game.iter().chain(&found.added).all(there)
+            && found.unknown.iter().all(|name| told.contains(name))
+    });
+    if may_go {
+        Ok(())
+    } else {
+        Err(RuntimeError::LastCopy)
     }
 }
 

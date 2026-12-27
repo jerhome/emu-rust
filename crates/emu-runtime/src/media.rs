@@ -3284,8 +3284,8 @@ mod tests {
             .unwrap();
         f.prepare(&set("H", vec![other]), MediaPolicy::WorkingCopy)
             .unwrap();
-        assert!(reset_work_dir(&f.saves(), &f.saves().join("G.disks")).unwrap());
-        assert!(!reset_work_dir(&f.saves(), &f.saves().join("G.disks")).unwrap());
+        assert!(reset_work_dir(&f.saves(), &f.saves().join("G.disks"), &[]).unwrap());
+        assert!(!reset_work_dir(&f.saves(), &f.saves().join("G.disks"), &[]).unwrap());
         assert_eq!(
             f.written(),
             [
@@ -3298,7 +3298,7 @@ mod tests {
         f.prepare(&set("A/B", vec![d]), MediaPolicy::WorkingCopy)
             .unwrap();
         assert!(f.saves().join("A_B.disks").is_dir());
-        assert!(reset_work_dir(&f.saves(), &f.saves().join("A_B.disks")).unwrap());
+        assert!(reset_work_dir(&f.saves(), &f.saves().join("A_B.disks"), &[]).unwrap());
     }
 
     #[cfg(unix)]
@@ -3309,7 +3309,13 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("keep.st"), b"k").unwrap();
         std::os::unix::fs::symlink(&target, f.saves().join("G.disks")).unwrap();
-        assert!(reset_work_dir(&f.saves(), &f.saves().join("G.disks")).unwrap());
+        let link = f.saves().join("G.disks");
+        let refused = reset_work_dir(&f.saves(), &link, &["keep.st".to_owned()]);
+        assert!(
+            matches!(refused, Err(RuntimeError::LastCopy)),
+            "{refused:?}"
+        );
+        assert!(link.is_symlink());
         assert!(target.join("keep.st").exists());
     }
 
@@ -3493,7 +3499,7 @@ mod tests {
             assert_eq!(fs::read(&p.content).unwrap(), progress);
         }
         // Resetting the first folder does not hand the second game's copies to the first one.
-        assert!(reset_work_dir(&f.saves(), first.work_dir.as_ref().unwrap()).unwrap());
+        assert!(reset_work_dir(&f.saves(), first.work_dir.as_ref().unwrap(), &[]).unwrap());
         let again = f
             .prepare(&set("disk1", vec![one]), MediaPolicy::WorkingCopy)
             .unwrap();
@@ -3713,7 +3719,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    reset_work_dir(&f.saves(), &bad),
+                    reset_work_dir(&f.saves(), &bad, &[]),
                     Err(RuntimeError::RemovalRefused { .. })
                 ),
                 "{}",
@@ -3721,7 +3727,7 @@ mod tests {
             );
         }
         assert!(elsewhere.exists());
-        assert!(!reset_work_dir(&f.saves(), &f.saves().join("G (2).disks")).unwrap());
+        assert!(!reset_work_dir(&f.saves(), &f.saves().join("G (2).disks"), &[]).unwrap());
     }
 
     #[test]

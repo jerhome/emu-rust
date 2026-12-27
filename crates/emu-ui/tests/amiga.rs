@@ -711,7 +711,7 @@ fn reset_removes_the_save_disks_of_the_core_only() {
             assert!(k.exists(), "{core}: {} was deleted", k.display());
         }
         assert!(
-            emu_runtime::reset_work_dir(&saves_core, &work).unwrap(),
+            emu_runtime::reset_work_dir(&saves_core, &work, &[]).unwrap(),
             "{core}"
         );
         assert!(!work.exists());

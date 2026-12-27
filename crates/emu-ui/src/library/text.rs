@@ -1740,10 +1740,6 @@ pub const NOT_TRIED_NO_GAME: Tr = Tr::new(
     "la machine démarre sans jeu",
     "the machine starts without a game",
 );
-pub const NOT_TRIED_VFS: Tr = Tr::new(
-    "l'essai ne sait pas lire les jeux de ce core",
-    "the test cannot read the games of this core",
-);
 pub const NOT_TRIED_TOO_BIG: Tr = Tr::new(
     "le jeu est trop gros pour être copié",
     "the game is too big to be copied",

@@ -1512,6 +1512,7 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message>
                 sanitize_core_line(game)
             )
         }),
+        E::LastCopy => ORIGINAL_MISSING.into(),
         E::GameMayBeOpen => Message::new(|l| {
             tr!(
                 l,

@@ -610,9 +610,10 @@ impl LibraryUi {
             // Off the window thread: it waits for another window that holds the copy, and it may be large.
             Asked::Delete(copy) if !self.capture => {
                 let job = Job::spawn("delete-copy", notify(ctx), move |_, _| {
-                    // Asked again here, the last moment before the deletion.
-                    copy.may_be_deleted()
-                        .then(|| emu_runtime::delete_work_folder(&copy.saves_core_dir, &copy.dir))
+                    // The runtime looks at the copies again, once no other window uses them.
+                    copy.may_be_deleted().then(|| {
+                        emu_runtime::delete_work_folder(&copy.saves_core_dir, &copy.dir, &copy.told)
+                    })
                 });
                 Some(Step::Deleting(job))
             }
@@ -637,7 +638,7 @@ impl LibraryUi {
                 return;
             }
             None => transfer_text::INTERRUPTED.into(),
-            Some(None) => ORIGINAL_MISSING.into(),
+            Some(None | Some(Err(RuntimeError::LastCopy))) => ORIGINAL_MISSING.into(),
             Some(Some(Err(error))) => {
                 let note = self.for_user(&not_deleted(&error));
                 tracing::warn!("{}", note.log());

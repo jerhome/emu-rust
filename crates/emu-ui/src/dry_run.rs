@@ -129,6 +129,8 @@ struct RequestFile {
     copy_dir: Option<PathBuf>,
     #[serde(default)]
     options: Vec<OptionFile>,
+    #[serde(default)]
+    provide_vfs: bool,
     frames: u32,
     #[serde(default = "default_watchdog")]
     watchdog_secs: u64,
@@ -154,6 +156,7 @@ impl RequestFile {
                     value: value.clone(),
                 })
                 .collect(),
+            provide_vfs: request.provide_vfs,
             frames: request.frames,
             watchdog_secs: WATCHDOG_SECS,
         }
@@ -171,6 +174,7 @@ impl RequestFile {
                 .iter()
                 .map(|o| (o.key.clone(), o.value.clone()))
                 .collect(),
+            provide_vfs: self.provide_vfs,
             frames: self.frames.min(MAX_FRAMES),
         }
     }
@@ -744,6 +748,7 @@ mod tests {
             scratch_dir: PathBuf::from("scratch"),
             copy_dir: None,
             options: vec![("a".into(), "b \"c\"\n".into())],
+            provide_vfs: true,
             frames: 300,
         };
         let text = toml::to_string(&RequestFile::from_request(&request)).unwrap();
@@ -912,6 +917,7 @@ mod tests {
             scratch_dir: d.path().join("scratch"),
             copy_dir: None,
             options: Vec::new(),
+            provide_vfs: false,
             frames: 1,
         };
         assert!(matches!(

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use egui::{Key, ProgressBar, RichText, ScrollArea};
-use emu_assets::cores::{CoreId, CoreInfo};
+use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::{Catalog, CustomSystemDraft, SystemInfo, TidyOptions, open_switch, write_custom};
 use emu_runtime::{
@@ -166,6 +166,15 @@ fn is_cartridge_machine(system: &SystemInfo) -> bool {
     !system.disc && !system.is_arcade() && !system.is_added_computer()
 }
 
+fn needs_vfs(prefs: &CorePreferences, core: &CoreId, system: &SystemInfo) -> bool {
+    machine_of(prefs, core, Some(system)).is_some_and(|m| m.vfs)
+}
+
+/// The machines of [`try_in_place`].
+fn is_tried_in_place(system: &SystemInfo) -> bool {
+    system.is_arcade() || is_added_disc_machine(system)
+}
+
 /// The folder of one try, removed with the value.
 fn try_folder(cache: &Path) -> Option<DryRunDir> {
     DryRunDir::create(cache)
@@ -201,6 +210,7 @@ pub(super) fn try_game(
         scratch_dir: dir.path().to_owned(),
         copy_dir: Some(dir.copy_dir()),
         options: game.options,
+        provide_vfs: false,
         frames: DRY_RUN_FRAMES,
     };
     Tried::Verdict(run_dry_run_until(
@@ -215,6 +225,8 @@ pub(super) fn try_game(
 pub(super) struct TryFile {
     pub file: PathBuf,
     pub options: Vec<(String, String)>,
+    /// For a game read where it is ([`AddedMachine::vfs`]).
+    pub provide_vfs: bool,
 }
 
 /// The dry run of a game read where it is: a copy of the sheet of a CD would leave its tracks behind, one of an arcade
@@ -238,6 +250,7 @@ fn try_in_place(
         scratch_dir: dir.path().to_owned(),
         copy_dir: None,
         options: game.options,
+        provide_vfs: game.provide_vfs,
         frames: DRY_RUN_FRAMES,
     };
     Tried::Verdict(run_dry_run_until(
@@ -345,6 +358,7 @@ fn try_disks(
         scratch_dir: dir.path().to_owned(),
         copy_dir: Some(dir.copy_dir()),
         options: game.options.clone(),
+        provide_vfs: false,
         frames: DRY_RUN_FRAMES,
     };
     Tried::Verdict(run_dry_run_until(
@@ -445,13 +459,12 @@ impl LibraryUi {
         let custom = &self.config.custom_systems;
         let engine =
             is_cartridge_machine(system) && info.as_ref().is_some_and(CoreInfo::is_game_engine);
-        let vfs = machine_of(&prefs, &request.core, Some(system)).is_some_and(|m| m.vfs);
         let tried = if engine {
             // A copy of its file alone would not start.
             Err(crate::ui::text::ENGINE_IN_PLACE)
-        } else if vfs {
-            // The dry run gives the core no file access of emu-rust: the game would fail there only.
-            Err(text::NOT_TRIED_VFS)
+        } else if needs_vfs(&prefs, &request.core, system) && !is_tried_in_place(system) {
+            // The VFS of a dry run is not limited to the copy: the core could write on the other disks of the player.
+            Err(text::NOT_TRIED_FAILED)
         } else {
             try_key(&request, system)
         };
@@ -551,6 +564,7 @@ impl LibraryUi {
         let game = TryFile {
             file: game,
             options: self.options_to_try(&request, &copied, true),
+            provide_vfs: false,
         };
         let computer = request.system.as_deref().and_then(custom_system);
         let computer = computer.is_some_and(SystemInfo::is_added_computer);
@@ -643,8 +657,7 @@ impl LibraryUi {
     /// What to try for a game of the arcade machine or of one with CDs added by the user; `None` for the others, tried on
     /// a copy.
     fn try_where_it_is(&self, request: &LaunchRequest) -> Option<TryFile> {
-        custom_system(request.system.as_deref()?)
-            .filter(|s| s.is_arcade() || is_added_disc_machine(s))?;
+        let system = custom_system(request.system.as_deref()?).filter(|s| is_tried_in_place(s))?;
         let prefs = cores_ui::preferences(&self.config.cores);
         let spec = request
             .spec
@@ -659,6 +672,8 @@ impl LibraryUi {
         Some(TryFile {
             file: file.to_owned(),
             options: self.options_to_try(request, &spec, false),
+            provide_vfs: prefs.provides_vfs(&request.core)
+                || needs_vfs(&prefs, &request.core, system),
         })
     }
 
@@ -1426,6 +1441,7 @@ mod tests {
             TryFile {
                 file: game.to_owned(),
                 options: Vec::new(),
+                provide_vfs: false,
             }
         }
 

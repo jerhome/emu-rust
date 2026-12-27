@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::content::io_error;
+use crate::disc_copy::is_system_file;
 use crate::emulator::Emulator;
 use crate::error::{RuntimeError, file_name};
 use crate::media::{
@@ -412,6 +413,34 @@ pub fn orphan_copies(
     scan(saves_core_dir, work_dir, true)
 }
 
+/// Whether [`scan`] leaves out a file that may hold the only copy of a disk: its name is not UTF-8, or differs from one
+/// of the manifest by the case alone without being that file.
+pub(crate) fn has_unnamed_copy(dir: &Path, entries: &[ManifestEntry]) -> io::Result<bool> {
+    let mut names = HashSet::new();
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        if !item.file_type()?.is_file() {
+            continue;
+        }
+        let Ok(name) = item.file_name().into_string() else {
+            return Ok(true);
+        };
+        names.insert(name);
+    }
+    let known = entries.iter().map(|e| e.copy.as_str());
+    for known in known.chain([MANIFEST_NAME]) {
+        let lower = known.to_lowercase();
+        let other_case = names
+            .iter()
+            .any(|n| n != known && n.to_lowercase() == lower);
+        // A file system that ignores the case may give the file back under the other name.
+        if other_case && (names.contains(known) || fs::symlink_metadata(dir.join(known)).is_err()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) fn scan(
     saves_core_dir: &Path,
     work_dir: &Path,
@@ -438,7 +467,7 @@ pub(crate) fn scan(
             continue;
         };
         let meta = fs::symlink_metadata(&path).map_err(|e| io_error(&path, e))?;
-        if !meta.is_file() || referenced.contains(&name, &meta) {
+        if !meta.is_file() || is_system_file(&name) || referenced.contains(&name, &meta) {
             continue;
         }
         let modified = meta.modified().ok();

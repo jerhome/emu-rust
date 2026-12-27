@@ -42,6 +42,7 @@ pub(crate) fn probe_core(
         scratch_dir: dir.path().to_owned(),
         copy_dir: Some(dir.copy_dir()),
         options: Vec::new(),
+        provide_vfs: false,
         frames: DRY_RUN_FRAMES,
     };
     run_dry_run_until(command, &request, DRY_RUN_TIMEOUT, cancelled)

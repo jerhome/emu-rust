@@ -475,7 +475,7 @@ fn a_killed_session_is_taken_up_again() {
     drop(emu);
     assert_eq!(fs::read(&copy).unwrap(), written(ROM, 1), "kept as it was");
     // The other way round: killed before anything was written, compared at the end of the next session.
-    assert!(reset_work_dir(&bench.saves(), &bench.game_dir()).unwrap());
+    assert!(reset_work_dir(&bench.saves(), &bench.game_dir(), &[]).unwrap());
     Window::open(&bench).kill();
     assert!(copy.is_file());
     drop(bench.load(&rom).unwrap());
@@ -658,7 +658,7 @@ fn states_follow_the_cartridge_and_not_its_copy() {
     let refused = computer(&rom).load_state(2);
     assert!(matches!(refused, Err(RuntimeError::StateOfOtherWorkDir)));
 
-    assert!(reset_work_dir(&bench.saves(), &dir).unwrap());
+    assert!(reset_work_dir(&bench.saves(), &dir, &[]).unwrap());
     let mut emu = bench.load(&rom).unwrap();
     assert!(!emu.has_kept_copy());
     assert_eq!(fs::read(bench.game_dir().join("Game.bin")).unwrap(), ROM);
@@ -759,7 +759,7 @@ fn a_hard_disk_and_the_absolute_disks_of_a_playlist_are_copied() {
     let copy = bench.game_dir().join("System.img");
     assert_eq!(fs::read(copy).unwrap(), written(&[7; 300_000], 1));
 
-    assert!(reset_work_dir(&bench.saves(), &bench.game_dir()).unwrap());
+    assert!(reset_work_dir(&bench.saves(), &bench.game_dir(), &[]).unwrap());
     let other = bench.put("Other.img", b"second disk");
     let list = format!("{}\n{}\n", hard.display(), other.display());
     let list = bench.put("Game.m3u", list.as_bytes());

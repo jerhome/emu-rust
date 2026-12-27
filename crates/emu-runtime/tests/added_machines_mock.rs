@@ -170,6 +170,9 @@ fn keyboard_by_both_ways(lib: &Path) {
     }
 
     emu.set_port_device(2, KEYBOARD).unwrap();
+    let calls = env.device_calls();
+    assert_eq!(calls.last().unwrap(), &format!("port=2 device={KEYBOARD}"));
+    assert_eq!(calls.len(), 3);
 }
 
 /// ZX81: the keyboard goes to port 2 while port 1 stays a joypad.

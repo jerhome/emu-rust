@@ -28,6 +28,8 @@ pub struct DryRunRequest {
     /// scratch_dir")` before anything is loaded; `None`: a content run copies under `scratch_dir/cache`.
     pub copy_dir: Option<PathBuf>,
     pub options: Vec<(String, String)>,
+    /// As [`EmulatorOptions::provide_vfs`]. The access is not limited to a copy of the content.
+    pub provide_vfs: bool,
     pub frames: u32,
 }
 
@@ -151,7 +153,7 @@ fn probe(request: &DryRunRequest, copy_dir: Option<PathBuf>) -> DryRunReport {
         save_dir: request.scratch_dir.join("saves"),
         assets_dir: request.system_dir.clone(),
         variables: request.options.clone(),
-        provide_vfs: false,
+        provide_vfs: request.provide_vfs,
         copy_dir,
         fastforward_override: false,
         variable_state_size: false,
@@ -171,7 +173,7 @@ fn run(request: &DryRunRequest, content: &Path, copy_dir: Option<PathBuf>) -> Dr
         system_dir: request.system_dir.clone(),
         save_dir: scratch.join("saves"),
         cache_dir: scratch.join("cache"),
-        provide_vfs: false,
+        provide_vfs: request.provide_vfs,
         state_dir: scratch.join("states"),
         assets_dir: request.system_dir.clone(),
         core_variables: request.options.clone(),

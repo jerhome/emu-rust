@@ -89,6 +89,7 @@ fn request(lib: &Path, root: &Path, content: Option<PathBuf>, frames: u32) -> Dr
         scratch_dir: root.join("scratch"),
         copy_dir: Some(root.join("scratch").join("core-copies")),
         options: Vec::new(),
+        provide_vfs: false,
         frames,
     }
 }

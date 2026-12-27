@@ -152,6 +152,7 @@ fn real_handy_names_survive_a_dry_run_before_the_launch() {
         scratch_dir: data.join("scratch"),
         copy_dir: Some(data.join("scratch").join("core-copies")),
         options: Vec::new(),
+        provide_vfs: false,
         frames: 30,
     });
     assert_eq!(report.outcome, DryRunOutcome::Ran, "{report:?}");

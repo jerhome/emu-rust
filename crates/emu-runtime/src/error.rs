@@ -125,6 +125,10 @@ pub enum RuntimeError {
     /// running; nothing was done.
     #[error("cannot check that the game is closed: locks do not work in the saves folder")]
     GameMayBeOpen,
+    /// [`crate::reset_work_dir`], [`crate::delete_work_folder`]: the file a copy was made from is gone or not known, and
+    /// this copy is not among those the player gave up; nothing was deleted.
+    #[error("a copy of the folder may be the only one left")]
+    LastCopy,
     /// The `.cue` of a CD in an archive cannot be used; nothing was kept.
     #[error("{archive}: {reason}")]
     DiscSheet {
