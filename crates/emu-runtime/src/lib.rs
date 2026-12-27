@@ -20,6 +20,7 @@ mod error;
 mod eviction;
 mod exit;
 mod frame;
+mod free_space;
 mod fsname;
 mod gl;
 mod identity;

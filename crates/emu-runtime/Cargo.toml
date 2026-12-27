@@ -32,12 +32,15 @@ zip = { workspace = true }
 # `exit_immediately` uses `_exit` (Unix) and `TerminateProcess` (Windows); libc 0.2 is already in Cargo.lock.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# `free_space`: `statvfs` without `unsafe`. Already in Cargo.lock through tempfile.
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
+rustix = { version = "1.1.6", features = ["fs"] }
 
-# ADR 0023 §3: `MessageBoxW` (`dialog::fatal_dialog`) and `GetErrorMode` / `SetErrorMode`
-# (`dry_run::suppress_crash_dialogs`) are the only Windows calls. 0.61.2 is already in Cargo.lock
-# (no other version may be added). MIT OR Apache-2.0.
+# ADR 0023 §3: `MessageBoxW` (`dialog::fatal_dialog`), `GetErrorMode` / `SetErrorMode`
+# (`dry_run::suppress_crash_dialogs`) and `GetDiskFreeSpaceExW` (`free_space`) are the only Windows calls.
+# 0.61.2 is already in Cargo.lock (no other version may be added). MIT OR Apache-2.0.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # Encoders, for the archives built by tests/support/sevenz.rs.

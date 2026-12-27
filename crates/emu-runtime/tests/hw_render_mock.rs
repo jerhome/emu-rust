@@ -203,6 +203,28 @@ fn dry_run_probe_loads_the_core_only() {
     });
 }
 
+/// A callback, or a keyboard among the devices of a port, plain (3) or a variant (259).
+#[test]
+fn dry_run_says_whether_the_core_announces_a_keyboard() {
+    let cases = [
+        ("MOCK_DESCRIPTORS", "1", false),
+        ("MOCK_CONTROLLERS", "1,517", false),
+        ("MOCK_CONTROLLERS", "1,3", true),
+        ("MOCK_CONTROLLERS", "1,259", true),
+        ("MOCK_KEYBOARD", "cb", true),
+    ];
+    for (name, value, keyboard) in cases {
+        with_env(&[(name, value)], |lib| {
+            let tmp = tempfile::tempdir().unwrap();
+            let probe = dry_run(&request(lib, tmp.path(), None, 0));
+            assert_eq!(probe.keyboard, keyboard, "{name}={value}, probe");
+            let run = dry_run(&request(lib, tmp.path(), Some(rom(tmp.path())), 5));
+            assert_eq!(run.outcome, DryRunOutcome::Ran);
+            assert_eq!(run.keyboard, keyboard, "{name}={value}");
+        });
+    }
+}
+
 #[test]
 fn dry_run_runs_300_frames_and_writes_only_under_scratch() {
     with_env(&[("MOCK_DESCRIPTORS", "1")], |lib| {

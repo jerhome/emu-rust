@@ -116,6 +116,8 @@
  *                   at most 255 characters kept).
  *   MOCK_WRITE_CONTENT set -> retro_load_game appends "mock-wrote\n" to the content file (game->path, when given):
  *                   a frontend that must not change the game (dry run on a copy) is caught by a changed file.
+ *   MOCK_WRITE_ENTRIES set -> same in every file listed by the content, when it is a .m3u ('#' lines skipped; relative
+ *                   to its folder unless absolute), and in every image of the disk interface at the first retro_run.
  *
  * v8.5 protocol (arcade, vertical screens; all OFF unless set, default behaviour and image unchanged). Read with
  * getenv() at every retro_load_game (MOCK_ROTATION_RESET at retro_reset), so two games of one loaded core may differ:
@@ -1151,7 +1153,7 @@ struct hw_render_cb {
 struct input_desc { unsigned port, device, index, id; const char *description; };
 
 static bool path_only_on, handy_descriptors_on;
-static bool hw_on, hw_required_on, hw_frame_on, no_frame_on, flood_on, descriptors_on, write_content_on;
+static bool hw_on, hw_required_on, hw_frame_on, no_frame_on, flood_on, descriptors_on, write_content_on, write_entries_on;
 static unsigned hw_ctx, hw_major, hw_minor;
 static long crash_at = -1, hang_at = -1;
 
@@ -1182,6 +1184,7 @@ static void read_v8_env(void) {
     path_only_on = env_flag("MOCK_PATH_ONLY");
     handy_descriptors_on = env_flag("MOCK_HANDY_DESCRIPTORS");
     write_content_on = env_flag("MOCK_WRITE_CONTENT");
+    write_entries_on = env_flag("MOCK_WRITE_ENTRIES");
     crash_at = env_long("MOCK_CRASH_AT_FRAME");
     hang_at = env_long("MOCK_HANG_AT_FRAME");
 }
@@ -1248,11 +1251,44 @@ static void send_handy_descriptors(void) {
     env_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)descs);
 }
 
-static void write_content(const struct retro_game_info *game) {
-    FILE *f;
-    if (!write_content_on || !game || !game->path) return;
-    f = fopen(game->path, "ab");
+static void write_mark(const char *path) {
+    FILE *f = fopen(path, "ab");
     if (f) { fputs("mock-wrote\n", f); fclose(f); }
+}
+
+static void write_content(const struct retro_game_info *game) {
+    if (write_content_on && game && game->path) write_mark(game->path);
+}
+
+static bool write_images_pending;
+
+static void write_entries(const struct retro_game_info *game) {
+    char line[2048], path[4096];
+    const char *ext, *slash;
+    FILE *f;
+    write_images_pending = write_entries_on;
+    if (!write_entries_on || !game || !game->path) return;
+    ext = strrchr(game->path, '.');
+    if (!ext || strcmp(ext, ".m3u")) return;
+    f = fopen(game->path, "rb");
+    if (!f) return;
+    slash = strrchr(game->path, '/');
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n|")] = 0;
+        if (!line[0] || line[0] == '#') continue;
+        if (line[0] == '/' || !slash) snprintf(path, sizeof path, "%s", line);
+        else snprintf(path, sizeof path, "%.*s/%s", (int)(slash - game->path), game->path, line);
+        write_mark(path);
+    }
+    fclose(f);
+}
+
+/* The frontend adds the images after retro_load_game. The first one of a .m3u was written by write_entries. */
+static void write_images(void) {
+    unsigned i;
+    if (!write_images_pending) return;
+    write_images_pending = false;
+    for (i = 0; i < disk_num; i++) if (disk_path[i][0]) write_mark(disk_path[i]);
 }
 
 static void flood(unsigned lines) {
@@ -1264,6 +1300,7 @@ static void flood(unsigned lines) {
 }
 
 static void v8_run_hooks(void) {
+    write_images();
     if (crash_at >= 0 && (long)counter >= crash_at) abort();
     if (hang_at >= 0 && (long)counter >= hang_at) {
         for (;;) {
@@ -1584,6 +1621,7 @@ MOCK_API bool retro_load_game(const struct retro_game_info *game) {
     send_descriptors();
     send_handy_descriptors();
     write_content(game);
+    write_entries(game);
     if (flood_on) flood(5000);
     return true;
 }

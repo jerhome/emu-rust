@@ -153,6 +153,7 @@ impl Bench {
             limits: Limits::DEFAULT,
             known: &[],
             means: &self.means(),
+            check_space: false,
         })
     }
 

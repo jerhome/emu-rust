@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use emu_libretro::{Core, CoreConfig, HwRenderRequest, InputDescriptor, SystemInfo};
+use emu_libretro::{ControllerType, Core, CoreConfig, HwRenderRequest, InputDescriptor};
 
 use crate::audio::NullSink;
 use crate::content::Limits;
@@ -54,24 +54,17 @@ pub struct DryRunReport {
     pub hw_render: Option<HwRenderRequest>,
     pub descriptors: Vec<InputDescriptor>,
     /// The core registered a keyboard callback or lists a keyboard among the devices of a port (design v8.6 §4).
-    /// Always `false` until lot 2 fills it.
     pub keyboard: bool,
 }
 
 impl DryRunReport {
     fn empty(outcome: DryRunOutcome) -> Self {
-        Self::new(outcome, 0, None, false, None, Vec::new())
+        Self::new(outcome, 0, None)
     }
 
     /// The one place a report is built (probe and run alike).
-    fn new(
-        outcome: DryRunOutcome,
-        frames_run: u32,
-        info: Option<&SystemInfo>,
-        supports_no_game: bool,
-        hw_render: Option<HwRenderRequest>,
-        descriptors: Vec<InputDescriptor>,
-    ) -> Self {
+    fn new(outcome: DryRunOutcome, frames_run: u32, core: Option<&Core>) -> Self {
+        let info = core.map(Core::system_info);
         Self {
             outcome,
             frames_run,
@@ -79,12 +72,24 @@ impl DryRunReport {
             library_version: info.map(|i| i.library_version.clone()).unwrap_or_default(),
             extensions: info.map(|i| i.valid_extensions.clone()).unwrap_or_default(),
             need_fullpath: info.is_some_and(|i| i.need_fullpath),
-            supports_no_game,
-            hw_render,
-            descriptors,
-            keyboard: false,
+            supports_no_game: core.is_some_and(Core::supports_no_game),
+            hw_render: core.and_then(|c| c.hw_render_request().cloned()),
+            descriptors: core.map_or_else(Vec::new, |c| c.input_descriptors().to_vec()),
+            keyboard: core.is_some_and(announces_keyboard),
         }
     }
+}
+
+/// The low byte of a device id is its class; the rest tells its variants apart.
+const DEVICE_CLASS: u32 = 0xFF;
+const KEYBOARD: u32 = 3;
+/// More than any core declares.
+const PORTS: u32 = 8;
+
+fn announces_keyboard(core: &Core) -> bool {
+    let is_keyboard = |t: &ControllerType| t.id & DEVICE_CLASS == KEYBOARD;
+    core.has_keyboard_callback()
+        || (0..PORTS).any(|port| core.controller_types(port).iter().any(is_keyboard))
 }
 
 /// The report of a `copy_dir` that is not under `scratch_dir`.
@@ -155,14 +160,7 @@ fn probe(request: &DryRunRequest, copy_dir: Option<PathBuf>) -> DryRunReport {
         return DryRunReport::empty(DryRunOutcome::LoadFailed(e.to_string()));
     }
     match Core::load(&request.core, config) {
-        Ok(core) => DryRunReport::new(
-            DryRunOutcome::Probed,
-            0,
-            Some(core.system_info()),
-            core.supports_no_game(),
-            core.hw_render_request().cloned(),
-            core.input_descriptors().to_vec(),
-        ),
+        Ok(core) => DryRunReport::new(DryRunOutcome::Probed, 0, Some(&core)),
         Err(e) => DryRunReport::empty(DryRunOutcome::LoadFailed(e.to_string())),
     }
 }
@@ -222,14 +220,7 @@ fn run(request: &DryRunRequest, content: &Path, copy_dir: Option<PathBuf>) -> Dr
             }
         }
     }
-    DryRunReport::new(
-        outcome,
-        frames_run,
-        Some(emulator.system_info()),
-        emulator.supports_no_game(),
-        emulator.hw_render_request().cloned(),
-        emulator.input_descriptors().to_vec(),
-    )
+    DryRunReport::new(outcome, frames_run, Some(&emulator.core))
 }
 
 /// Windows: `SetErrorMode` (no system crash dialog in the child); no-op elsewhere.

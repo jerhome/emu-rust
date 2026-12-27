@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,12 +19,15 @@ use crate::eviction::Room;
 use crate::frame::{FrameRgba, convert_frame, upright_geometry};
 use std::collections::VecDeque;
 
-use crate::content_dir::ContentDir;
+use crate::content_dir::{ContentDir, system_temp_dir};
 use crate::disc_copy::ExtractedDisc;
 use crate::identity::{GameIdentity, SaveScope, identity_request_for, resolve_game_identity};
 use crate::input::{AnalogStick, InputBackend, InputFrame, KeyboardState, MouseState};
-use crate::media::{ContentSpec, Disks, MediaRules, MultiDisc, PreparedMedia};
-use crate::prepare::{self, PreparedLaunch, Ready};
+use crate::media::{
+    ContentSpec, Disks, MediaRules, MultiDisc, PreparedMedia, PrivateCopy, PrivateTarget,
+    WorkDirNotice,
+};
+use crate::prepare::{self, Means, PreparedLaunch, Ready, UnprotectedCopy};
 use crate::saves::{
     FileMode, STATE_SLOTS, StateFileError, StateHeader, StateOrigin, core_id_from_path,
     decode_state, encode_state, read_bounded, read_state_header, write_atomic,
@@ -190,11 +194,15 @@ pub struct Emulator {
     /// Holds the file extracted from an archive. Never read: its drop removes the folder. Declared after `core`, so
     /// dropped after it, once the library is closed (Windows cannot delete a file the core still holds open).
     _content_dir: Option<ContentDir>,
-    /// `ContentSpec::Media` sessions; holds the private temp directory of a `Direct` set (dropped after
-    /// `core`, as `_content_dir`).
+    /// `ContentSpec::Media` and `private_content` sessions; holds the private temp directory of a `Direct` set (dropped
+    /// after `core`, as `_content_dir`).
     pub(crate) prepared: Option<PreparedMedia>,
     /// On the working copies the core uses; released after `core` too.
     pub(crate) copy_locks: GameLocks,
+    /// Deleted, if untouched, once the core is unloaded and `copy_locks` released: declared after them.
+    private: Option<PrivateCopy>,
+    /// `EmulatorOptions::private_content`, for a content it is about.
+    pub(crate) private_content: bool,
     /// Lock of the copy a DOS core reads in place of a `.7z`.
     _zip_lock: GameLocks,
     /// The CD of a `ContentSpec::ArchivedDisc` session: no window deletes it before the core is unloaded.
@@ -417,6 +425,7 @@ impl Emulator {
             options,
             Limits::DEFAULT,
             None,
+            UnprotectedCopy::Refuse,
         )
     }
 
@@ -429,6 +438,7 @@ impl Emulator {
         identity: GameIdentity,
         options: EmulatorOptions,
     ) -> Result<Self, RuntimeError> {
+        let unprotected = prepared.unprotected();
         Self::load_as(
             core_path,
             prepared.into_ready(),
@@ -436,6 +446,7 @@ impl Emulator {
             options,
             Limits::DEFAULT,
             None,
+            unprotected,
         )
     }
 
@@ -464,6 +475,7 @@ impl Emulator {
             options,
             limits,
             copy_dir,
+            UnprotectedCopy::Refuse,
         )
     }
 
@@ -474,6 +486,7 @@ impl Emulator {
         options: EmulatorOptions,
         limits: Limits,
         copy_dir: Option<PathBuf>,
+        unprotected: UnprotectedCopy,
     ) -> Result<Self, RuntimeError> {
         let core_id = core_id_from_path(core_path);
         let game_name = identity.save_name.clone();
@@ -496,6 +509,8 @@ impl Emulator {
             variable_state_size: options.variable_state_size,
         };
         // Declared before `core`: on any error below, the core goes first, then the files it may hold open.
+        // `private` before `copy_locks` too: see the fields.
+        let mut private = None;
         let mut content_dir = None;
         let mut prepared = None;
         let mut copy_locks = GameLocks::default();
@@ -504,7 +519,13 @@ impl Emulator {
         let mut core = Core::load(core_path, config)?;
         let mut media_rules = None;
         let mut folder_content_name = None;
-        let (ready, cache_over_limit) = match ready {
+        let room = Room {
+            save_dir: &options.save_dir,
+            cache_dir: &options.cache_dir,
+            state_dir: &options.state_dir,
+            bytes: options.archive_cache_bytes,
+        };
+        let (ready, mut cache_over_limit) = match ready {
             // Not prepared by the caller: done here, without progress nor cancellation.
             Ready::Spec(spec) => prepare::prepare_unprepared(
                 spec,
@@ -513,19 +534,47 @@ impl Emulator {
                 &saves_core_dir,
                 prepare::Cache {
                     core_dir: &options.cache_dir.join(&core_id),
-                    room: Room {
-                        save_dir: &options.save_dir,
-                        cache_dir: &options.cache_dir,
-                        state_dir: &options.state_dir,
-                        bytes: options.archive_cache_bytes,
-                    },
+                    room,
                 },
                 limits,
                 &options.decode_gate,
             )?,
             prepared => (prepared, None),
         };
+        let ready = if options.private_content {
+            ready.into_private()
+        } else {
+            ready
+        };
+        let private_content = matches!(ready, Ready::Private(_));
         let source = match ready {
+            Ready::Private(file) => {
+                // Only the `.info` was known when it was prepared.
+                if let Some(extracted) = &file.extracted
+                    && !content::accepts(&core.system_info().valid_extensions, &extracted.name)
+                {
+                    return Err(RuntimeError::PreparedFileRefused {
+                        name: extracted.name.clone(),
+                    });
+                }
+                let over_limit = Cell::new(None);
+                let (media, locks, copy) = file.copy(&PrivateTarget {
+                    info: core.system_info(),
+                    save_name: &game_name,
+                    saves_core_dir: &saves_core_dir,
+                    limits,
+                    means: &Means {
+                        room: Some(room),
+                        over_limit: Some(&over_limit),
+                        unprotected,
+                        ..Means::direct(&system_temp_dir(), &options.decode_gate)
+                    },
+                })?;
+                private = copy;
+                copy_locks = locks;
+                cache_over_limit = over_limit.get().or(cache_over_limit);
+                Some(GameSource::Path(prepared.insert(media).content.clone()))
+            }
             Ready::Extracted(extracted) => {
                 // Only the `.info` was known when it was prepared.
                 if !content::accepts(&core.system_info().valid_extensions, &extracted.name) {
@@ -654,6 +703,7 @@ impl Emulator {
         // The lock is held: nobody starts over meanwhile.
         let work_note = prepared
             .as_ref()
+            .filter(|_| !private_content)
             .and_then(|p| p.work_dir.as_deref())
             .map_or_else(WorkNote::none, WorkNote::of);
         let av_info = upright_av_info(av_info, core.rotation());
@@ -676,6 +726,8 @@ impl Emulator {
             _content_dir: content_dir,
             prepared,
             copy_locks,
+            private,
+            private_content,
             _zip_lock: zip_lock,
             _archived_disc: archived_disc,
             added_disks_not_restored: false,
@@ -723,8 +775,12 @@ impl Emulator {
     }
 
     /// The session plays on a copy that is kept, or was found at launch: there is something to reset (design v8.6 §5.5).
+    /// `false` for the private copy of a cartridge made at this launch.
     pub fn has_kept_copy(&self) -> bool {
-        todo!("8.6, lot 2")
+        match &self.private {
+            Some(copy) => copy.found,
+            None => self.prepared.as_ref().is_some_and(|p| p.work_dir.is_some()),
+        }
     }
 
     /// Folder to give to [`crate::reset_work_dir`] once the emulator is dropped. Never deduce it from the name of the
@@ -747,9 +803,15 @@ impl Emulator {
         Ok(())
     }
 
-    /// Images prepared at load time (`ContentSpec::Media`), for the disk menu and « réinitialiser ».
+    /// Images prepared at load time (`ContentSpec::Media`), for the disk menu and « réinitialiser ». `None` for a
+    /// cartridge, on a private copy or not.
     pub fn prepared_media(&self) -> Option<&PreparedMedia> {
-        self.prepared.as_ref()
+        self.prepared.as_ref().filter(|_| !self.private_content)
+    }
+
+    /// Why this session started new copies beside older ones, for a cartridge as for a computer.
+    pub fn work_dir_notice(&self) -> Option<&WorkDirNotice> {
+        self.prepared.as_ref()?.notice.as_ref()
     }
 
     /// The core registered a keyboard callback or polled `RETRO_DEVICE_KEYBOARD` at least once.
@@ -783,16 +845,6 @@ impl Emulator {
         if let Some(sent) = self.core.av_info() {
             self.av_info = upright_av_info(*sent, self.shown_rotation());
         }
-    }
-
-    /// The core accepts `retro_load_game(NULL)` (`Core::supports_no_game`).
-    pub(crate) fn supports_no_game(&self) -> bool {
-        self.core.supports_no_game()
-    }
-
-    /// The hardware render request the core made, if any.
-    pub(crate) fn hw_render_request(&self) -> Option<&emu_libretro::HwRenderRequest> {
-        self.core.hw_render_request()
     }
 
     /// Input descriptors of the running core (design 8.0 §2.4; `Core::input_descriptors`).
@@ -998,7 +1050,12 @@ impl Emulator {
         };
         // A session that got its first copy from the disk menu: a state from before it knows no copy.
         let had_none = self.prepared.as_ref().is_none_or(|p| p.work_dir.is_none());
-        if saved == self.work_note.as_str() || (had_none && saved == WorkNote::none().as_str()) {
+        // A cartridge says « none » whatever it is played on, but may have been played as a computer.
+        let as_computer = self.private.as_ref().map(|copy| copy.note.as_str());
+        if saved == self.work_note.as_str()
+            || (had_none && saved == WorkNote::none().as_str())
+            || as_computer == Some(saved)
+        {
             StateWorkDir::Same
         } else {
             StateWorkDir::Changed

@@ -15,15 +15,17 @@ use std::time::{Duration, Instant};
 
 use super::{
     MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, PreparedMedia, Shape, Stage, WorkDirNotice,
-    copy_name, exists, file_size, is_disk_file_name, list_full, remove_link, work_dir_candidate,
-    work_dir_for,
+    check_chosen, copy_name, exists, file_size, is_disk_file_name, is_playlist, list_full,
+    parse_playlist, remove_link, work_dir_candidate, work_dir_for,
 };
 use crate::content::{Limits, io_error};
 use crate::content_dir::ContentDir;
 use crate::crash;
 use crate::error::{RuntimeError, file_name};
+use crate::eviction::size_of;
+use crate::free_space;
 use crate::prepare::{Means, UnprotectedCopy, extraction_error};
-use crate::saves::sync_dir;
+use crate::saves::{game_name_from_str, sync_dir};
 use crate::work_lock::{self, Attempt, GameLocks, Mode};
 use crate::work_note::ResetMark;
 use crate::workcopy::{
@@ -44,12 +46,40 @@ pub struct WorkFolder {
 }
 
 /// The folders of `save_name` whose manifest names one of `sources`. Reads only: no lock, no change.
+/// A disk added from the menu does not count: its folder is the one of another game. A `.m3u` stands for its disks.
 pub fn work_folders(
-    _saves_core_dir: &Path,
-    _save_name: &str,
-    _sources: &[PathBuf],
+    saves_core_dir: &Path,
+    save_name: &str,
+    sources: &[PathBuf],
 ) -> Result<Vec<WorkFolder>, RuntimeError> {
-    todo!("8.6, lot 2")
+    let mut keys = Vec::new();
+    for source in sources {
+        let listed = match is_playlist(source) {
+            true => parse_playlist(source).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        keys.extend(
+            listed
+                .iter()
+                .chain([source])
+                .map(|p| workcopy::source_key(p)),
+        );
+    }
+    let game = game_name_from_str(save_name);
+    let mut folders = Vec::new();
+    for n in 1..=MAX_WORK_DIRS {
+        let dir = work_dir_candidate(saves_core_dir, &game, n);
+        let DirState::Manifest(manifest) = workcopy::inspect(&dir, is_disk_file_name)? else {
+            continue;
+        };
+        let ours =
+            |e: &ManifestEntry| e.origin == Origin::Set && keys.iter().any(|k| k == e.source_key());
+        if manifest.entries.iter().any(ours) {
+            let bytes = size_of(dir.clone());
+            folders.push(WorkFolder { dir, bytes });
+        }
+    }
+    Ok(folders)
 }
 
 /// A set whose sources are copied.
@@ -63,6 +93,25 @@ pub(super) struct Wanted<'a> {
     pub saves_core_dir: &'a Path,
     pub limits: Limits,
     pub means: &'a Means<'a>,
+    /// The room on the disk is looked at before anything is copied (machines added by the user).
+    pub check_space: bool,
+}
+
+/// Copies ready for the core, and what protects them.
+pub(super) struct Prepared {
+    pub media: PreparedMedia,
+    /// Empty: no lock is possible.
+    pub locks: GameLocks,
+    /// Those of `locks`.
+    pub games: Vec<String>,
+    /// The folder was made by this preparation.
+    pub made: bool,
+}
+
+/// What [`Wanted::update`] did.
+struct Update {
+    made: bool,
+    notice: Option<WorkDirNotice>,
 }
 
 /// Folder holding the copies of a set.
@@ -128,8 +177,17 @@ impl Wanted<'_> {
             self.limits,
             MAX_MEDIA_IMAGES,
             self.rules.max_copy_bytes,
+            self.rules.added.as_ref(),
             self.means,
         )?;
+        let direct = self.sources.len() - copied.len();
+        check_chosen(self.shape.one, plan.items.len() + direct)?;
+        let ready = self.prepare_plan(&mut plan)?;
+        Ok((ready.media, ready.locks))
+    }
+
+    /// `plan`: of the sources that are copied, at least one.
+    pub fn prepare_plan(&self, plan: &mut Plan<'_>) -> Result<Prepared, RuntimeError> {
         fs::create_dir_all(self.saves_core_dir).map_err(|e| io_error(self.saves_core_dir, e))?;
         if plan.has_unopened() {
             for n in 1..=MAX_WORK_DIRS {
@@ -142,11 +200,15 @@ impl Wanted<'_> {
         let deadline = Instant::now() + self.means.copies_wait;
         let mut games = vec![self.game.to_owned()];
         let mut notice = None;
+        let mut made = false;
         loop {
             let locked = match self.lock(&games, Mode::Exclusive) {
                 Attempt::Held(locks) => {
-                    match self.update(&mut plan, &games)? {
-                        Step::Done(new) => notice = new.or(notice),
+                    match self.update(plan, &games)? {
+                        Step::Done(update) => {
+                            made |= update.made;
+                            notice = update.notice.or(notice);
+                        }
                         Step::NeedsLock(game) => {
                             games.push(game);
                             continue;
@@ -161,8 +223,15 @@ impl Wanted<'_> {
             };
             match locked {
                 // Looked at again: another process may have come between the two locks.
-                Attempt::Held(locks) => match self.ready(&mut plan, &games)? {
-                    Step::Done(media) => return Ok((PreparedMedia { notice, ..media }, locks)),
+                Attempt::Held(locks) => match self.ready(plan, &games)? {
+                    Step::Done(media) => {
+                        return Ok(Prepared {
+                            media: PreparedMedia { notice, ..media },
+                            locks,
+                            games,
+                            made,
+                        });
+                    }
                     Step::NeedsLock(game) => {
                         games.push(game);
                         continue;
@@ -171,15 +240,20 @@ impl Wanted<'_> {
                 },
                 Attempt::Busy => {}
                 Attempt::Impossible(e) => {
-                    let media = self.prepare_without_lock(&mut plan, &games, &e)?;
+                    let (media, new) = self.prepare_without_lock(plan, &games, &e)?;
                     let notice = media.notice.clone().or(notice);
-                    return Ok((PreparedMedia { notice, ..media }, GameLocks::default()));
+                    return Ok(Prepared {
+                        media: PreparedMedia { notice, ..media },
+                        locks: GameLocks::default(),
+                        games,
+                        made: made || new,
+                    });
                 }
             }
             if !self
                 .means
                 .pause(Some(deadline))
-                .map_err(|e| extraction_error(&copied[0], e))?
+                .map_err(|e| extraction_error(&plan.sources[0].path, e))?
             {
                 return Err(in_use(self.game));
             }
@@ -191,11 +265,7 @@ impl Wanted<'_> {
     }
 
     /// Under the exclusive lock: makes the folder, or what it lacks.
-    fn update(
-        &self,
-        plan: &mut Plan<'_>,
-        games: &[String],
-    ) -> Result<Step<Option<WorkDirNotice>>, RuntimeError> {
+    fn update(&self, plan: &mut Plan<'_>, games: &[String]) -> Result<Step<Update>, RuntimeError> {
         sweep(self.saves_core_dir, |name| {
             work_lock::is_new_dir_of(name, self.game)
         });
@@ -205,9 +275,15 @@ impl Wanted<'_> {
                     return Ok(Step::NeedsLock(game));
                 }
                 self.complete(plan, &folder)?;
-                Ok(Step::Done(None))
+                Ok(Step::Done(Update {
+                    made: false,
+                    notice: None,
+                }))
             }
-            Choice::New { changed } => self.create(plan, changed).map(Step::Done),
+            Choice::New { changed } => {
+                let notice = self.create(plan, changed)?;
+                Ok(Step::Done(Update { made: true, notice }))
+            }
         }
     }
 
@@ -352,7 +428,16 @@ impl Wanted<'_> {
             Ok(())
         })?;
         // Not for the temporary folder of an unprotected session.
-        if stage.work_dir.parent() == Some(self.saves_core_dir) {
+        let kept = stage.work_dir.parent() == Some(self.saves_core_dir);
+        if self.check_space {
+            let place = if kept {
+                self.saves_core_dir
+            } else {
+                &stage.work_dir
+            };
+            free_space::check(place, stage.reserved)?;
+        }
+        if kept {
             stage.make_room(&plan.archives)?;
         }
         let extracted = stage.run(&mut plan.archives)?;
@@ -378,11 +463,13 @@ impl Wanted<'_> {
             });
         }
         // Disks added from the menu stay available to later sessions (the newest within the manifest's bound, which
-        // the core's 32-image list keeps out of reach).
+        // the core's 32-image list keeps out of reach); so do the other copies of a set only one file of which is played.
         let kept: Vec<&ManifestEntry> = entries
             .iter()
             .enumerate()
-            .filter(|&(j, e)| !consumed[j] && present[j] && e.origin == Origin::Added)
+            .filter(|&(j, e)| {
+                !consumed[j] && present[j] && (plan.one_of_set || e.origin == Origin::Added)
+            })
             .map(|(_, e)| e)
             .collect();
         let room = workcopy::MAX_MANIFEST_ENTRIES.saturating_sub(recorded.len());
@@ -459,7 +546,7 @@ impl Wanted<'_> {
         plan: &mut Plan<'_>,
         games: &[String],
         why: &io::Error,
-    ) -> Result<PreparedMedia, RuntimeError> {
+    ) -> Result<(PreparedMedia, bool), RuntimeError> {
         let choice = choose(self.saves_core_dir, self.game, plan)?;
         let refusal = match &choice {
             Choice::Existing(folder) => folder
@@ -473,25 +560,25 @@ impl Wanted<'_> {
             tracing::warn!("working copies not protected: {}", why.kind());
             return match self.means.unprotected {
                 UnprotectedCopy::Refuse => Err(refusal),
-                UnprotectedCopy::UseTemporary => self.temporary(plan),
+                UnprotectedCopy::UseTemporary => self.temporary(plan).map(|media| (media, true)),
             };
         }
         tracing::warn!("working copies used without a lock: {}", why.kind());
-        let notice = match choice {
+        let (made, notice) = match choice {
             Choice::Existing(folder) => {
                 self.complete(plan, &folder)?;
-                None
+                (false, None)
             }
-            Choice::New { changed } => self.create(plan, changed)?,
+            Choice::New { changed } => (true, self.create(plan, changed)?),
         };
         match self.ready(plan, games)? {
-            Step::Done(media) => Ok(PreparedMedia { notice, ..media }),
+            Step::Done(media) => Ok((PreparedMedia { notice, ..media }, made)),
             Step::NeedsLock(_) | Step::Incomplete => Err(in_use(self.game)),
         }
     }
 
     /// Copies in a private folder, lost at the end of the session: never the files of the user themselves.
-    fn temporary(&self, plan: &mut Plan<'_>) -> Result<PreparedMedia, RuntimeError> {
+    pub fn temporary(&self, plan: &mut Plan<'_>) -> Result<PreparedMedia, RuntimeError> {
         let parent = self.means.temp_root;
         let temp = ContentDir::new_in(parent).map_err(|e| io_error(parent, e))?;
         let mut stage = self.stage(temp.path());
@@ -732,6 +819,8 @@ pub(super) struct Added<'a> {
     /// Images already handed to the core this session.
     pub known: &'a [PathBuf],
     pub means: &'a Means<'a>,
+    /// As [`Wanted::check_space`].
+    pub check_space: bool,
 }
 
 impl Added<'_> {
@@ -742,6 +831,7 @@ impl Added<'_> {
             self.limits,
             1,
             self.rules.max_copy_bytes,
+            self.rules.added.as_ref(),
             self.means,
         )
     }
@@ -769,6 +859,9 @@ impl Added<'_> {
         stage.used.extend(reserved.iter().map(|n| n.to_lowercase()));
         let entry = plan.items[0].entry.clone();
         let (copy, _) = stage.allocate(0, self.image, entry.as_ref())?;
+        if self.check_space {
+            free_space::check(dir.parent().unwrap_or(dir), stage.reserved)?;
+        }
         stage.make_room(&plan.archives)?;
         stage.run(&mut plan.archives)?;
         let entry = ManifestEntry::new(

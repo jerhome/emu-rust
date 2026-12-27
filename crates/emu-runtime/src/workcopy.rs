@@ -16,12 +16,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::archive::ArchiveError;
-use crate::content::{ArchiveEntry, Limits, io_error};
+use crate::content::{self, ArchiveEntry, Limits, accepts, io_error};
 use crate::error::{RuntimeError, file_name};
 use crate::media::{
-    MAX_MEDIA_IMAGES, OpenArchive, accepts_ext, archive_images, archive_kind, has_ext, too_many,
+    AddedRules, MAX_MEDIA_IMAGES, OpenArchive, accepts_ext, archive_images, archive_kind, has_ext,
+    is_playlist, too_many,
 };
-use crate::prepare::{Means, extraction_error, must_stop};
+use crate::prepare::{Extracted, Means, extraction_error, must_stop};
 use crate::saves::{FileMode, game_name_from_str, read_bounded, write_atomic_with};
 use crate::sevenz::is_cancelled;
 
@@ -227,12 +228,9 @@ impl<'c> Source<'c> {
         max_read: u64,
         cancel: &'c AtomicBool,
     ) -> Self {
-        let canonical = fs::canonicalize(path)
-            .or_else(|_| std::path::absolute(path))
-            .unwrap_or_else(|_| path.to_path_buf());
         Self {
             path: path.to_path_buf(),
-            key: path_key(&canonical),
+            key: source_key(path),
             size: meta.len(),
             mtime: meta
                 .modified()
@@ -278,7 +276,7 @@ impl<'c> Source<'c> {
     }
 
     /// Same content as the source recorded in `entry` (see the module docs for when the file is read).
-    fn matches(&mut self, entry: &ManifestEntry) -> Result<bool, RuntimeError> {
+    pub fn matches(&mut self, entry: &ManifestEntry) -> Result<bool, RuntimeError> {
         // An adopted orphan has no source: never reused for one, whatever its CRC field says.
         if entry.size != self.size || entry.path.is_empty() {
             return Ok(false);
@@ -288,6 +286,14 @@ impl<'c> Source<'c> {
         }
         Ok(self.crc()? == entry.crc)
     }
+}
+
+/// [`path_key`] of a source, as its copies record it.
+pub(crate) fn source_key(path: &Path) -> Vec<u8> {
+    let canonical = fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf());
+    path_key(&canonical)
 }
 
 /// Bytes of a (canonical) path as recorded in manifests: exact on Unix, UTF-8 (lossy) elsewhere.
@@ -327,6 +333,9 @@ pub(crate) struct Plan<'c> {
     /// Why each source, an archive, could not be opened and is copied whole.
     unopened: Vec<Option<RuntimeError>>,
     pub items: Vec<PlanItem>,
+    /// One file out of an archive that may hold a set: a folder with the copies of the whole set fits too, when it has
+    /// this one, and keeps the others.
+    pub one_of_set: bool,
 }
 
 /// An archive entry worth extracting: an image the core accepts, never a playlist nor another archive.
@@ -346,13 +355,14 @@ impl<'c> Plan<'c> {
     /// Same rules as `Stage::add_source` (design v3.0 §3.5.1, direct sources excluded by the caller): an archive
     /// holding images the core accepts gives up to `max_per_archive` of them (more than [`MAX_MEDIA_IMAGES`] in a set
     /// is an error); an archive without any is copied whole when the core reads its format, refused otherwise; any
-    /// other file is copied whole, at most `max_copy` bytes.
+    /// other file is copied whole, at most `max_copy` bytes. `added`: archive rules of an added computer.
     pub fn new(
         paths: &[PathBuf],
         exts: &[String],
         limits: Limits,
         max_per_archive: usize,
         max_copy: u64,
+        added: Option<&AddedRules>,
         means: &Means<'c>,
     ) -> Result<Self, RuntimeError> {
         let mut plan = Self {
@@ -360,6 +370,7 @@ impl<'c> Plan<'c> {
             archives: Vec::new(),
             unopened: Vec::new(),
             items: Vec::new(),
+            one_of_set: false,
         };
         for path in paths {
             let mut unopened = None;
@@ -368,7 +379,7 @@ impl<'c> Plan<'c> {
                 let room = MAX_MEDIA_IMAGES
                     .saturating_sub(plan.items.len())
                     .min(max_per_archive);
-                match archive_images(path, exts, limits, room, means) {
+                match archive_images(path, exts, limits, room, added, means) {
                     Ok(Some((archive, entries))) => {
                         if entries.len() > room && max_per_archive == MAX_MEDIA_IMAGES {
                             return Err(too_many());
@@ -379,7 +390,9 @@ impl<'c> Plan<'c> {
                                 let file = archive.file().map_err(|e| io_error(path, e))?;
                                 Source::opened(path, file, max, means.cancel)?
                             }
-                            OpenArchive::Zip(_) => Source::open(path, max, means.cancel)?,
+                            OpenArchive::Zip(_) | OpenArchive::Extracted(_) => {
+                                Source::open(path, max, means.cancel)?
+                            }
                         });
                         plan.archives.push(Some(archive));
                         plan.unopened.push(None);
@@ -408,20 +421,86 @@ impl<'c> Plan<'c> {
             if plan.items.len() >= MAX_MEDIA_IMAGES {
                 return Err(too_many());
             }
-            let source = Source::open(path, max_copy, means.cancel)?;
-            if source.size > max_copy {
-                return Err(RuntimeError::InvalidMediaSet(format!(
-                    "{} is too large to be copied ({} bytes, at most {max_copy})",
-                    file_name(path),
-                    source.size
-                )));
-            }
-            plan.sources.push(source);
+            plan.sources.push(whole(path, max_copy, means.cancel)?);
             plan.archives.push(None);
             plan.unopened.push(unopened);
             plan.items.push(PlanItem { src, entry: None });
         }
         Ok(plan)
+    }
+
+    /// The one file a console core gets: `path` whole, or the first entry of a `.zip` the core does not read
+    /// (`opened`), in the order of the archive as in `content.rs`; playlists excepted, useless without their files.
+    pub fn one_file(
+        path: &Path,
+        exts: &[String],
+        opened: bool,
+        limits: Limits,
+        max_copy: u64,
+        means: &Means<'c>,
+    ) -> Result<Self, RuntimeError> {
+        if !opened {
+            let source = whole(path, max_copy, means.cancel)?;
+            return Ok(Self::single(source, None, None));
+        }
+        let mut archive = content::open_archive(path, limits)?;
+        let accept = |name: &str| accepts(exts, name) && !is_playlist(Path::new(name));
+        let entry = content::accepted_entries(&mut archive, path, accept, 1)?
+            .pop()
+            .ok_or_else(|| RuntimeError::NoContentInArchive(path.to_path_buf()))?;
+        let source = Source::open(path, limits.max_archive_size, means.cancel)?;
+        Ok(Self::single(
+            source,
+            Some(OpenArchive::Zip(archive)),
+            Some(entry),
+        ))
+    }
+
+    /// Same for a file already taken out of a `.7z`.
+    pub fn extracted(
+        extracted: &Extracted,
+        limits: Limits,
+        means: &Means<'c>,
+    ) -> Result<Self, RuntimeError> {
+        if is_playlist(Path::new(&extracted.name)) {
+            return Err(RuntimeError::NoContentInArchive(extracted.archive.clone()));
+        }
+        let file = extracted.dir.path().join(&extracted.name);
+        let declared = fs::metadata(&file).map_err(|e| io_error(&file, e))?.len();
+        let handle = extracted
+            .handle
+            .try_clone()
+            .map_err(|e| io_error(&extracted.archive, e))?;
+        let source = Source::opened(
+            &extracted.archive,
+            handle,
+            limits.max_archive_size,
+            means.cancel,
+        )?;
+        let entry = ArchiveEntry {
+            index: 0,
+            name: extracted.name.clone(),
+            declared,
+        };
+        Ok(Self::single(
+            source,
+            Some(OpenArchive::Extracted(file)),
+            Some(entry),
+        ))
+    }
+
+    fn single(
+        source: Source<'c>,
+        archive: Option<OpenArchive<'c>>,
+        entry: Option<ArchiveEntry>,
+    ) -> Self {
+        Self {
+            sources: vec![source],
+            archives: vec![archive],
+            unopened: vec![None],
+            one_of_set: entry.is_some(),
+            items: vec![PlanItem { src: 0, entry }],
+        }
     }
 
     pub fn has_unopened(&self) -> bool {
@@ -447,10 +526,11 @@ impl<'c> Plan<'c> {
     /// Every image comes out of a `.7z`: a new folder for them is a v2 one.
     pub fn only_seven_zip(&self) -> bool {
         !self.items.is_empty()
-            && self
-                .items
-                .iter()
-                .all(|i| matches!(self.archives[i.src], Some(OpenArchive::SevenZ(_))))
+            && self.items.iter().all(|i| {
+                self.archives[i.src]
+                    .as_ref()
+                    .is_some_and(OpenArchive::is_7z)
+            })
     }
 
     /// The set entry of the folder that recorded the copy of item `i`, now missing: the new copy takes its name.
@@ -536,11 +616,16 @@ pub(crate) fn assign(
             }
         }
     }
-    let orphan = entries
-        .iter()
-        .enumerate()
-        .any(|(j, e)| e.origin == Origin::Set && present[j] && !taken[j]);
-    Ok((!orphan).then_some(out))
+    let found = out.iter().all(Option::is_some);
+    for (j, entry) in entries.iter().enumerate() {
+        if entry.origin != Origin::Set || !present[j] || taken[j] {
+            continue;
+        }
+        if !(plan.one_of_set && found && plan.sources[0].matches(entry)?) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(out))
 }
 
 /// A previously added disk (`Origin::Added`, copy present, not `excluded`) made from the same source as item 0.
@@ -563,6 +648,22 @@ pub(crate) fn find_added(
         }
     }
     Ok(fallback)
+}
+
+fn whole<'c>(
+    path: &Path,
+    max_copy: u64,
+    cancel: &'c AtomicBool,
+) -> Result<Source<'c>, RuntimeError> {
+    let source = Source::open(path, max_copy, cancel)?;
+    if source.size > max_copy {
+        return Err(RuntimeError::InvalidMediaSet(format!(
+            "{} is too large to be copied ({} bytes, at most {max_copy})",
+            file_name(path),
+            source.size
+        )));
+    }
+    Ok(source)
 }
 
 /// What is at a working-copy folder candidate.

@@ -17,7 +17,14 @@ const DISK_EXTENSIONS: &[&str] = &[
 /// order, so the first disk started here must be the one it expects. The "one computer system" check of the
 /// library is not reproduced; the extension list is the same.
 pub(crate) fn sort_zip_disks(entries: &mut [ArchiveEntry]) {
-    if entries.len() < 2 || !entries.iter().all(|e| is_disk(&e.name)) {
+    if entries.iter().all(|e| is_disk(&e.name)) {
+        sort_disks(entries);
+    }
+}
+
+/// Same order for entries known to be disks.
+pub(crate) fn sort_disks(entries: &mut [ArchiveEntry]) {
+    if entries.len() < 2 {
         return;
     }
     let marked: Option<Vec<(String, String, u32)>> = entries
