@@ -23,7 +23,8 @@ Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh
 - **Labels** « Pré-testé manuellement » et « Pré-testé automatiquement » dans la liste d'ajout et la fiche du core.
 - **BBC Micro et Commodore 128** ajoutables. Le FM Towns devient une machine à CD.
 - **Sharp X68000** : refus de lancer sans `keropi/iplrom.dat` et `keropi/cgrom.dat` (import vérifié), deux disquettes
-  dans les deux lecteurs, clavier virtuel, démarrage en joystick ; F12 et L2 ne sont pas transmis au core.
+  dans les deux lecteurs, clavier virtuel, démarrage en joystick ; F12 n'est pas transmise au core, dont le menu et le
+  clavier internes ne sont pas proposés.
 - **Macintosh** (Mini vMac) : souris, clavier virtuel (⌘, sans Option), disque choisi avant de lancer ; le core
   n'écrit que dans la copie de travail ; F10, Select et L ne sont pas transmis.
 - **Copie de travail** : un jeu d'un ordinateur ajouté écrit sur une copie, reprise à la partie suivante.
@@ -75,8 +76,8 @@ Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh
 - FM Towns : seulement les jeux sur CD, pas de disquettes.
 - Macintosh : pas de changement de disquette pendant la partie, pas d'essai avant le lancement, pas d'états
   sauvegardés, pas de touche Option ; SimCity 1.5 plante.
-- X68000 : le menu « Disquettes » change le second lecteur (le premier après réglage d'une option du core) ; disque
-  dur pas essayé.
+- X68000 : le menu « Disquettes » change le second lecteur (le premier après réglage d'une option du core) ; le core
+  ne voit que les dix premières disquettes ; disque dur pas essayé.
 - Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.
 - Les images copiées d'un jeu, disque dur compris, ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans
   une archive).

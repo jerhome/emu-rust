@@ -311,6 +311,8 @@ pub struct ComputerView {
 pub struct DisksView {
     pub slots: Vec<DiskSlot>,
     pub current: Option<u32>,
+    /// The disk of the drive that this menu does not change (a core with two): it cannot be chosen.
+    pub other_drive: Option<u32>,
     /// Images of the game's folder not in the list yet.
     pub addable: Vec<PathBuf>,
     /// Working copies exist and the game can be restarted (library).

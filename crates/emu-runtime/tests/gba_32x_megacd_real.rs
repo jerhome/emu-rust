@@ -475,6 +475,7 @@ fn direct_rules() -> MediaRules {
         multi_disc: MultiDisc::Playlist,
         added: None,
         one_name: None,
+        second_drive: None,
     }
 }
 

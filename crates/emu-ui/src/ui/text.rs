@@ -667,6 +667,8 @@ pub const DISKS_NONE: Tr = Tr::new(
 );
 pub const DISKS_EMPTY_DRIVE: Tr = Tr::new("Lecteur vide", "Empty drive");
 pub const DISKS_CURRENT: Tr = Tr::new("dans le lecteur", "in the drive");
+pub const DISKS_OTHER_DRIVE: Tr =
+    Tr::new("déjà dans l'autre lecteur", "already in the other drive");
 pub const DISKS_EJECT: Tr = Tr::new("Éjecter", "Eject");
 pub const DISKS_ADD: Tr = Tr::new(
     "Ajouter une image du même dossier :",
@@ -759,8 +761,8 @@ pub(crate) fn last_copies_lost(l: Lang, names: &[String]) -> String {
 
 pub const GAME_RESTARTS: Tr = Tr::new("Le jeu redémarre.", "The game restarts.");
 pub const ORIGINAL_MISSING: Tr = Tr::new(
-    "Le fichier d'origine est introuvable : cette copie est peut-être la dernière.",
-    "The original file cannot be found: this copy may be the last one.",
+    "L'original est introuvable ou ne peut pas être vérifié : cette copie est peut-être la dernière.",
+    "The original cannot be found or checked: this copy may be the last one.",
 );
 pub const DISKS_HINT: Tr = Tr::new(
     "Entrée sur une disquette : l'insérer. Raccourci : touche hôte + D (suivante).",

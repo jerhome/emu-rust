@@ -15,6 +15,7 @@ use crate::computer::amiga::{
     KickstartPlan, amiga_media_kind, plan_kickstart, resolve_amiga_model,
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
+use crate::computer::withheld::Withheld;
 use crate::custom::{machine_of, machine_options, machines_added_for};
 use crate::game_options::{GameOptions, effective_core_options_with};
 use crate::lang::Message;
@@ -639,6 +640,7 @@ pub(crate) fn launch_variables(
         &imposed,
         &game.core_options,
     );
+    let options = Withheld::of(core_id).at_launch(options);
     LaunchVariables {
         table_system,
         system,
@@ -754,6 +756,55 @@ mod tests {
         for system in [amiga, &pce, &cartridges] {
             assert_eq!(imposed("puae", Some(system)), nothing, "{system:?}");
         }
+    }
+
+    /// Its menu writes on the disks of the player, its keyboard leaves the pad dead.
+    #[test]
+    fn px68k_never_gets_its_menu_nor_its_keyboard_even_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let variables = |of_core: &[(&str, &str)], of_game: &[(&str, &str)]| {
+            let mut config = Config::default();
+            config.core_options.insert("px68k".into(), opts(of_core));
+            let mut game = GameOptions {
+                core_options: opts(of_game),
+                ..GameOptions::default()
+            };
+            let facts = GameFacts {
+                database: None,
+                region: None,
+                on_copy: true,
+                guessed: false,
+            };
+            let dirs = DataDirs::under(root.path());
+            let prefs = CorePreferences::builtin();
+            launch_variables("px68k", None, facts, &dirs, &config, &prefs, &mut game).options
+        };
+        let expected = |changed: &[(&str, &str)]| -> Vec<(String, String)> {
+            let mut all = opts(&[
+                ("px68k_j2k_p1_l2", "none"),
+                ("px68k_j2k_p1_r2", "none"),
+                ("px68k_j2k_p2_l2", "none"),
+            ]);
+            all.extend(opts(changed));
+            all.into_iter().collect()
+        };
+        assert_eq!(variables(&[], &[]), expected(&[]));
+        let saved = variables(
+            &[("px68k_j2k_p1_a", "menu"), ("px68k_j2k_p1_l2", "f1")],
+            &[
+                ("px68k_j2k_p2_b", "osd_keyboard"),
+                ("px68k_j2k_p2_l2", "menu"),
+            ],
+        );
+        let kept = [
+            ("px68k_j2k_p1_a", "none"),
+            ("px68k_j2k_p1_l2", "f1"),
+            ("px68k_j2k_p2_b", "none"),
+        ];
+        assert_eq!(saved, expected(&kept));
+        // Another option may well have such a value.
+        let other = [("px68k_other", "menu")];
+        assert_eq!(variables(&other, &[]), expected(&other));
     }
 
     #[test]

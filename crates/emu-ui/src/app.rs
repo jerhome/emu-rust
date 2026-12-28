@@ -21,6 +21,7 @@ use winit::monitor::MonitorHandle;
 use winit::window::{CursorGrabMode, Fullscreen, WindowAttributes, WindowId};
 
 use crate::computer::dos;
+use crate::computer::drives::second_drive;
 use crate::computer::eightbit::{
     TapeAction, initial_keyboard_mode, joyport_forced_by_name, tape_key, toggle_joyport,
     validate_launch,
@@ -941,6 +942,8 @@ impl App {
             Some(game) => Emulator::load_prepared(&options.core, game, identity, emulator_options)?,
             None => Emulator::load_content_as(&options.core, spec, identity, emulator_options)?,
         };
+        let withheld = Withheld::of(&core_id);
+        withheld.apply(&mut emulator);
         // Arcade free play (design v8.5 §12), before the first image and anything done to the game.
         let free_play = typed_id.as_ref().map_or_else(BTreeMap::new, |id| {
             let of_core = options.config.core_options.get(&core_id);
@@ -1057,7 +1060,6 @@ impl App {
         }
         let now = Instant::now();
         let mut overlay = Overlay::default();
-        let withheld = Withheld::of(&core_id);
         let shared_options = typed_id
             .as_ref()
             .map(|id| crate::custom::shared_options(&prefs, id))
@@ -1201,7 +1203,9 @@ impl App {
                 now,
             );
         }
-        if let Some(disk) = game_options.options.media.last_disk.filter(|d| *d > 0)
+        // A core with two drives has already filled them.
+        if second_drive(&core_id).is_none()
+            && let Some(disk) = game_options.options.media.last_disk.filter(|d| *d > 0)
             && let Some(mut disks) = emulator.disks()
             && let Err(e) = disks.insert(disk)
         {
@@ -1587,6 +1591,7 @@ impl App {
         let mut content = self.content_files.clone();
         self.disks_view = self.emulator.disks().map(|mut d| {
             let current = d.current();
+            let other_drive = d.other_drive();
             let added: Vec<AddedDiskView> = d
                 .added()
                 .into_iter()
@@ -1602,7 +1607,8 @@ impl App {
                         modified: a.modified,
                         size: a.size,
                         source_missing: a.source.is_some() && !a.source_present,
-                        inserted: a.index.is_some() && a.index == current,
+                        inserted: a.index.is_some()
+                            && (a.index == current || a.index == other_drive),
                         copy: a.copy,
                     }
                 })
@@ -1610,6 +1616,7 @@ impl App {
             DisksView {
                 slots: d.slots(),
                 current,
+                other_drive,
                 addable: addable_images(&content, &extensions),
                 can_reset,
                 added,
@@ -1722,7 +1729,7 @@ impl App {
         })
     }
 
-    fn insert_disk(&mut self, index: Option<u32>) {
+    pub(crate) fn insert_disk(&mut self, index: Option<u32>) {
         let now = Instant::now();
         let Some(mut disks) = self.emulator.disks() else {
             self.overlay.osd.push(
@@ -2101,7 +2108,7 @@ impl App {
     }
 
     fn refresh_options(&mut self) {
-        self.core_options = self.emulator.options();
+        self.core_options = self.withheld.shown(self.emulator.options());
         self.categories = self.emulator.option_categories();
     }
 
@@ -2356,6 +2363,7 @@ impl App {
                     .find(|o| o.key == key)
                     .map(|o| o.default.clone())
             })
+            .map(|value| self.withheld.allowed(key, &value).to_owned())
     }
 
     /// Keys of the options the core told of.
@@ -2437,6 +2445,20 @@ impl App {
         self.refresh_options();
     }
 
+    /// The disks as the screen shows them.
+    #[cfg(all(test, unix))]
+    pub(crate) fn shown_disks(&mut self) -> &crate::ui::DisksView {
+        self.refresh_disks();
+        self.disks_view.as_ref().expect("a drive")
+    }
+
+    /// The options as the screen shows them.
+    #[cfg(all(test, unix))]
+    pub(crate) fn shown_options(&mut self) -> &[CoreOption] {
+        self.refresh_options();
+        &self.core_options
+    }
+
     /// The options of this game, as they will be saved.
     // For the tests with the mock core, which only builds on Unix.
     #[cfg(all(test, unix))]
@@ -2445,6 +2467,7 @@ impl App {
     }
 
     pub(crate) fn set_option(&mut self, key: &str, value: &str) {
+        let value = self.withheld.allowed(key, value);
         if let Err(e) = self.emulator.set_option(key, value) {
             let shown = self.for_user(&Message::new(|l| text::option_failed(l, &e)));
             self.overlay.osd.error(shown, Instant::now());

@@ -118,9 +118,16 @@ struct SystemEntry {
     cores: Vec<String>,
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CoreEntry {
+    /// `false`: a core that the user adds; the entry does not make it examined.
+    #[serde(default = "yes")]
+    examined: bool,
     #[serde(default)]
     media: Option<CoreMediaPolicy>,
     #[serde(default)]
@@ -371,12 +378,17 @@ impl CorePreferences {
             systems.insert(system, cores);
         }
         let mut cores = BTreeMap::new();
+        let mut added = BTreeSet::new();
         for (core, entry) in file.cores {
             let id = CoreId::new(&core).ok_or_else(|| format!("invalid id: {core}"))?;
             if let Some(key) = entry.options.keys().find(|k| !is_option_key(k)) {
                 return Err(format!("invalid option for {core}: {key}"));
             }
+            let examined = entry.examined;
             let props = core_props(&core, entry)?;
+            if !examined {
+                added.insert(id.clone());
+            }
             cores.insert(id, props);
         }
         let mut pairs = BTreeSet::new();
@@ -390,7 +402,7 @@ impl CorePreferences {
         let examined = systems
             .values()
             .flatten()
-            .chain(cores.keys())
+            .chain(cores.keys().filter(|core| !added.contains(core)))
             .cloned()
             .collect();
         Ok(Self {
@@ -1591,8 +1603,12 @@ mod tests {
         let atari = builtin_machine("atari800", "Atari - 8-bit Family");
         assert_eq!(atari.input, Some(AddedInput::Joystick));
         assert_eq!(atari.keyboard.as_deref(), Some("atari800"));
-        assert_eq!(atari.featured_options, ["atari800_system"]);
-        assert!(atari.options.is_empty(), "the model is never forced");
+        assert_eq!(
+            atari.featured_options,
+            ["atari800_system", "atari800_sioaccel"]
+        );
+        // Neither the model nor the slow tapes and disks are forced.
+        assert!(atari.options.is_empty());
 
         let thomson = builtin_machine("theodore", "Thomson - MOTO");
         assert_eq!(pairs(&thomson.options), [("theodore_autorun", "enabled")]);
@@ -1628,6 +1644,7 @@ mod tests {
         let zx81 = builtin_machine("81", "Sinclair - ZX 81");
         assert_eq!(zx81.ports, port(1, 259));
         assert_eq!(pairs(&zx81.options), [("81_sound", "auto")]);
+        assert_eq!(zx81.pretested, Some(Pretested::Automatic));
         let pc88 = builtin_machine("quasi88", "NEC - PC-88");
         assert_eq!(pairs(&pc88.options), [("q88_basic_mode", "N88 V1S")]);
         assert_eq!(
@@ -1760,8 +1777,6 @@ mod tests {
         );
         let pce_cd = builtin_machine("mednafen_pce_fast", "NEC - PC Engine CD - TurboGrafx-CD");
         assert_eq!(pce_cd.pretested, Some(Pretested::Manual));
-        // The keyboard of the ZX81 on port 2 waits for the test with the real core.
-        assert_eq!(builtin_machine("81", "Sinclair - ZX 81").pretested, None);
         for core in ["fbneo", "mame2003_plus"] {
             assert!(prefs.added_machine(&id(core), None).is_some(), "{core}");
         }
@@ -1773,7 +1788,10 @@ mod tests {
     fn save_keys_snapshot() {
         let prefs = CorePreferences::builtin();
         let mut lines = Vec::new();
-        for core in &prefs.examined {
+        // Not examined, but with a place of its own for its saves.
+        let core = id("bluemsx");
+        assert!(!prefs.is_examined(&core));
+        for core in prefs.examined.iter().chain([&core]) {
             let media = match prefs.media_policy(core) {
                 CoreMediaPolicy::Direct => "direct",
                 CoreMediaPolicy::WorkingCopy => "working_copy",
@@ -1816,7 +1834,8 @@ snes9x|direct|core||\n\
 swanstation|direct|core|psx-memcard|{game}.srm\n\
 vbam|direct|core||\n\
 vice_x64|working_copy|core||{game}.save*.d64\n\
-vice_x64sc|working_copy|core||{game}.save*.d64";
+vice_x64sc|working_copy|core||{game}.save*.d64\n\
+bluemsx|direct|game||*.sav";
 
     #[test]
     fn builtin_parses_with_expected_recommendations() {

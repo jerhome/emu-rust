@@ -405,6 +405,7 @@ pub(crate) fn plan_launch(input: &PlanInput<'_>) -> LaunchPlan {
 fn plan_copies(input: &PlanInput<'_>, files: &[PathBuf], added: Option<&SystemInfo>) -> LaunchPlan {
     let mut rules = MediaRules::new(MediaPolicy::WorkingCopy);
     rules.m3u_launch = m3u_launch(input.prefs, input.core);
+    rules.second_drive = crate::computer::drives::second_drive(input.core.as_str());
     let playlist = files.len() == 1 && is_m3u(&files[0]);
     if let Some(system) = added {
         rules.added = Some(added_rules(system));
@@ -928,6 +929,31 @@ mod tests {
             content_spec("hatarib", &files(&["/g/Nova.st"]), &prefs),
             ContentSpec::File(PathBuf::from("/g/Nova.st"))
         );
+    }
+
+    /// Else the core saves the same disk from its two drives.
+    #[test]
+    fn a_core_with_two_drives_says_which_one_its_menu_changes() {
+        let prefs = CorePreferences::builtin();
+        for (core, option) in [("px68k", Some("px68k_disk_drive")), ("acme", None)] {
+            let plan = plan_launch(&PlanInput {
+                core: &CoreId::new(core).unwrap(),
+                system: None,
+                info: None,
+                content: &files(&["/g/Game.m3u"]),
+                disks: &[],
+                prefs: &prefs,
+                first_disk: None,
+            });
+            let LaunchPlan::Ready { spec, .. } = plan else {
+                panic!("{core}");
+            };
+            let ContentSpec::Media { rules, .. } = *spec else {
+                panic!("{core}");
+            };
+            let said = rules.second_drive.map(|d| d.option);
+            assert_eq!(said.as_deref(), option);
+        }
     }
 
     /// The lines of the table of design v8.6 section 5.1 that no machine added by the user is about.

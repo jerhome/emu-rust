@@ -494,9 +494,14 @@ fn atari_cassette() -> Vec<u8> {
     tape
 }
 
-fn atari_tape_starts(options: &[(&str, &str)]) {
+/// `rom`: the player's own `ATARIXL.ROM`; without it, the core uses its built-in AltirraOS.
+fn atari_tape_starts(options: &[(&str, &str)], rom: Option<&Path>) {
     let _lock = lock();
     let dir = TestDir::new();
+    if let Some(rom) = rom {
+        fs::create_dir_all(dir.path().join("system")).unwrap();
+        fs::copy(rom, dir.path().join("system/ATARIXL.ROM")).unwrap();
+    }
     let tape = dir.path().join("boot.cas");
     fs::write(&tape, atari_cassette()).unwrap();
     let setup = Setup {
@@ -511,18 +516,22 @@ fn atari_tape_starts(options: &[(&str, &str)]) {
     );
 }
 
+/// Known limit: with the built-in AltirraOS, no cassette starts while `atari800_sioaccel` keeps its default (enabled).
 #[test]
 #[ignore = "real core"]
-fn an_atari_cassette_starts_without_typing_without_the_fast_serial_port() {
-    atari_tape_starts(&[("atari800_sioaccel", "disabled")]);
+fn an_atari_cassette_starts_without_a_system_rom_when_sioaccel_is_disabled() {
+    atari_tape_starts(&[("atari800_sioaccel", "disabled")], None);
 }
 
-/// The settings of the data, on a machine without any system ROM. Fails on 2026-12-27: the fast serial port of the
-/// core (`atari800_sioaccel`, enabled by default) does not work with its built-in AltirraOS.
+/// Not run without `EMU_ATARIXL_ROM`, the path of the player's own ROM: never copy it to another machine.
 #[test]
-#[ignore = "real core"]
+#[ignore = "real core and ROM of the player"]
 fn an_atari_cassette_starts_without_typing_with_the_settings_of_the_data() {
-    atari_tape_starts(&[]);
+    let Some(rom) = std::env::var_os("EMU_ATARIXL_ROM").map(PathBuf::from) else {
+        eprintln!("not run: EMU_ATARIXL_ROM is not set");
+        return;
+    };
+    atari_tape_starts(&[], Some(&rom));
 }
 
 /// The user interface sends the right Shift for both Shift keys, because the core ignores the left one.
@@ -686,8 +695,8 @@ fn an_apple_ii_save_is_kept_and_the_original_is_untouched() {
     assert_eq!(fs::read(&disk).unwrap(), apple_disk());
 }
 
-/// « Supprimer la copie de travail » removes the save. Fails on 2026-12-27: `applewin` writes to a second copy that
-/// it makes itself in the save folder of the core, outside the folder of the working copies.
+/// « Supprimer la copie de travail » removes the save, although `applewin` writes to a second copy that it makes itself
+/// in the save folder of the core, outside the folder of the working copies.
 #[test]
 #[ignore = "real core"]
 fn deleting_the_working_copy_removes_the_apple_ii_save() {

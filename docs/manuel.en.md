@@ -231,7 +231,8 @@ L'Aigle d'or, hold the key down for a moment.
 
 **Starting and tapes.** The game starts by itself when the core allows it. On the ZX Spectrum, tapes load by
 themselves, at high speed. On the Thomson, if a tape does not start, press Start on the controller; it loads at normal
-speed. On the Atari 800, the automatic start of a tape has not been checked yet.
+speed. For an MO5 cassette, first choose the MO5 model in **Core options**. On the Atari 800, a cassette starting on
+its own has only been checked with your `ATARIXL.ROM`.
 
 **Saving on Thomson and Apple II.** Write protection is removed on the working copy only. You have nothing to set.
 
@@ -320,12 +321,13 @@ message names the missing files.
 
 **Floppy disks.** The first two disks of a game are already in the two drives. The **Disks…** menu changes the one in
 the second drive. To change the one in the first drive, first set the core option **Swap Disks on Drive** to `FDD0`.
+If a game has more than ten disks, the core sees only the first ten.
 
 **Hard disk.** An `.hdf` image is copied like floppy disks: the game writes to the copy. It has not been tried yet.
 
-**Keyboard and controller.** The game starts in joystick mode. The virtual keyboard is that of the X68000. F12 and the
-L2 button of the controller are not sent: they open the menu of the core, which would put your original files in the
-drives.
+**Keyboard and controller.** The game starts in joystick mode. The virtual keyboard is that of the X68000. Only the
+F12 key is not sent to the core. The L2 and R2 buttons of the controller do nothing by default and can be set in
+**Core options**. The internal menu and keyboard of the core are not offered.
 
 **Settings.** The processor speed, the memory and the drive changed by the menu come first in **Core options**.
 
@@ -339,8 +341,9 @@ There is no start without a game, and no "pre-tested" label yet.
 **The ROM.** You need your `MacII.ROM` file (**Import a BIOS…**). Without it, emu-rust warns you before the launch,
 with **Launch anyway**; the screen then stays black.
 
-**Disks.** Choose the image, or a list (`.m3u`), before you start the game. Disks cannot be changed during the game:
-the menu of the core loads nothing. A program that asks for a second disk along the way therefore cannot go on.
+**Disks.** Choose the image, or a list (`.m3u`), before you start the game. For a game on several disks or a list,
+emu-rust asks which disk to start and gives only that one to the core. It cannot be changed during the game: the menu
+of the core loads nothing. A program that asks for a second disk along the way therefore cannot go on.
 
 **Your files.** Your image is never modified: the Mac writes to the working copy, and the core can only read and write
 there. There is no test before the launch: emu-rust says "the test could not be prepared". There are no save states:

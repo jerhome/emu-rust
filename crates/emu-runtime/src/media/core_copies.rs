@@ -1,0 +1,435 @@
+//! applewin never writes on the floppy it is given, but on its own copy in the save folder, made once and used again as
+//! long as the path stays the same: `<stem>-<hash of the whole path>.<extension>` (`uniqueCopyName`, source 27fb3fb).
+//! Left there, that save would outlive the working copy it belongs to. It takes the place of that copy as soon as no
+//! core uses it. The hash covers the path of the working copy: such a file cannot be the one of another game.
+//!
+//! bluemsx keeps only what changed, in `<save folder>/<name of the copy>.sav` (`buildOverlayPath`, source 75de53a), with
+//! one save folder for each game (`save_scope` of `cores.toml`). Only the core can read that file: it is deleted with the
+//! copy, and no new copy takes a name that has one.
+
+use std::fs::{self, File};
+use std::io::{self, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use super::copies::{folders_of, possible_games};
+use super::{exists, is_disk_file_name};
+use crate::content::io_error;
+use crate::error::{RuntimeError, file_name};
+use crate::identity::game_of_folder;
+use crate::saves::sync_dir;
+use crate::work_lock::game_of_new_dir;
+use crate::workcopy::{self, DirState, ManifestEntry, Source, is_regular_file};
+
+/// The name given by the core to its copy of `path`. On Windows it takes a path without `/` as a whole: the copy is then
+/// beside the file.
+fn name_of_copy(path: &str) -> String {
+    let hash = path.bytes().fold(1_469_598_103_934_665_603_u64, |hash, b| {
+        (hash ^ u64::from(b)).wrapping_mul(1_099_511_628_211)
+    });
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let (stem, ext) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    format!("{stem}-{:08x}{ext}", hash >> 32)
+}
+
+/// A folder of working copies.
+struct Folder {
+    saves_core_dir: PathBuf,
+    /// The game is one of them.
+    games: Vec<String>,
+    entries: Vec<ManifestEntry>,
+    /// Of its files, and of the lost copies.
+    names: Vec<String>,
+}
+
+fn look(dir: &Path) -> Result<Option<Folder>, RuntimeError> {
+    let Some(saves_core_dir) = dir.parent() else {
+        return Ok(None);
+    };
+    if !is_folder(dir)? {
+        return Ok(None);
+    }
+    let folder = file_name(dir);
+    let mut games = possible_games(folder.strip_suffix(".disks").unwrap_or(&folder));
+    let mut entries = Vec::new();
+    if let DirState::Manifest(manifest) = workcopy::inspect(dir, is_disk_file_name)? {
+        if let Some(seven_zip) = manifest.seven_zip {
+            games = vec![seven_zip.game];
+        }
+        entries = manifest.entries;
+    }
+    let mut names: Vec<String> = entries.iter().map(|e| e.copy.clone()).collect();
+    for item in fs::read_dir(dir).map_err(|e| io_error(dir, e))? {
+        let name = item.map_err(|e| io_error(dir, e))?.file_name();
+        names.extend(name.into_string().ok());
+    }
+    names.sort();
+    names.dedup();
+    Ok(Some(Folder {
+        saves_core_dir: saves_core_dir.to_path_buf(),
+        games,
+        entries,
+        names,
+    }))
+}
+
+/// (copy of the core, working copy) for the files of `dir`, a folder of working copies.
+fn found(dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, RuntimeError> {
+    let Some(Folder {
+        saves_core_dir,
+        games,
+        names,
+        ..
+    }) = look(dir)?
+    else {
+        return Ok(Vec::new());
+    };
+    // The save folder of the core is the one of the game when two games have the same name.
+    let mut places = vec![saves_core_dir.clone()];
+    places.extend(games.iter().map(|game| saves_core_dir.join(game)));
+    let mut spellings = vec![dir.to_path_buf()];
+    for other in [std::path::absolute(dir), fs::canonicalize(dir)] {
+        spellings.extend(other.ok().filter(|p| *p != dir));
+    }
+    let mut found = Vec::new();
+    for name in names {
+        let work = dir.join(&name);
+        for path in spellings.iter().map(|d| d.join(&name)) {
+            let Some(copy) = path.to_str().map(name_of_copy) else {
+                continue;
+            };
+            for own in places.iter().map(|place| place.join(&copy)) {
+                let new = !found.iter().any(|(o, _)| *o == own);
+                if new && is_regular_file(&own)? {
+                    found.push((own, work.clone()));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn is_folder(dir: &Path) -> Result<bool, RuntimeError> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io_error(dir, e)),
+    }
+}
+
+/// Whether a core left saves of this folder elsewhere. Whatever cannot be read says yes.
+pub(crate) fn has_saves_elsewhere(dir: &Path) -> bool {
+    let changes = || -> Result<bool, RuntimeError> {
+        let Some(folder) = look(dir)? else {
+            return Ok(false);
+        };
+        folder.has_changes()
+    };
+    found(dir).map_or(true, |found| !found.is_empty()) || changes().unwrap_or(true)
+}
+
+/// Where the core keeps what changed in the copy `name` of `game`.
+fn changes_file(saves_core_dir: &Path, game: &str, name: &str) -> PathBuf {
+    saves_core_dir.join(game).join(format!("{name}.sav"))
+}
+
+impl Folder {
+    fn has_changes(&self) -> Result<bool, RuntimeError> {
+        for game in &self.games {
+            for name in &self.names {
+                if is_regular_file(&changes_file(&self.saves_core_dir, game, name))? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Whether a core would apply older changes to a new copy `name` of `dir`, a folder of working copies or one being made.
+pub(super) fn has_older_changes(dir: &Path, name: &str) -> Result<bool, RuntimeError> {
+    let Some(saves_core_dir) = dir.parent() else {
+        return Ok(false);
+    };
+    let folder = file_name(dir);
+    let games = match (game_of_new_dir(&folder), folder.strip_suffix(".disks")) {
+        (Some(game), _) => vec![game.to_owned()],
+        (None, Some(stem)) => possible_games(stem),
+        (None, None) => return Ok(false),
+    };
+    for game in games {
+        if exists(&changes_file(saves_core_dir, &game, name))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The changes kept by the core for the copies `wanted` of `dir`, to be deleted with them. Left out, as they may be the
+/// save of another copy: those of a folder whose game is not known for sure, and those shared with another folder of
+/// the game when this one no longer matches its originals.
+pub(crate) fn changes_of(
+    dir: &Path,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<PathBuf>, RuntimeError> {
+    let Some(mut folder) = look(dir)? else {
+        return Ok(Vec::new());
+    };
+    folder.names.retain(|name| wanted(name));
+    if !folder.has_changes()? {
+        return Ok(Vec::new());
+    }
+    let saves_core_dir = &folder.saves_core_dir;
+    let Some(game) = game_of_folder(saves_core_dir, &folder.games, &folder.entries) else {
+        tracing::warn!("saves of the core kept: which game has this folder is not known");
+        return Ok(Vec::new());
+    };
+    let mut shared = Vec::new();
+    for other in folders_of(saves_core_dir, &game).filter(|other| other != dir) {
+        shared.extend(look(&other)?.into_iter().flat_map(|f| f.names));
+    }
+    let mut changes = Vec::new();
+    for name in &folder.names {
+        let path = changes_file(saves_core_dir, &game, name);
+        if !is_regular_file(&path)? {
+            continue;
+        }
+        if shared.iter().any(|s| s.eq_ignore_ascii_case(name)) && !folder.is_current(name) {
+            tracing::warn!("save of the core kept, other copies use it: {name}");
+            continue;
+        }
+        changes.push(path);
+    }
+    Ok(changes)
+}
+
+impl Folder {
+    /// Whether the next launch would use this copy: its original did not change.
+    fn is_current(&self, name: &str) -> bool {
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        self.entries.iter().filter(|e| e.copy == name).any(|entry| {
+            entry.source_path().is_some_and(|source| {
+                Source::open(&source, u64::MAX, &NEVER)
+                    .and_then(|mut source| source.matches(entry))
+                    .unwrap_or(false)
+            })
+        })
+    }
+}
+
+/// Once the copies are gone. What cannot be deleted is never applied to a new copy ([`has_older_changes`]).
+pub(crate) fn remove_changes(changes: &[PathBuf]) {
+    for path in changes {
+        match fs::remove_file(path) {
+            Ok(()) => tracing::info!("save of the core deleted: {}", file_name(path)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("save of the core not deleted: {}", e.kind()),
+        }
+    }
+}
+
+/// Each copy of the core replaces the working copy it was made from. No core may be using them: under the exclusive
+/// lock, or where no lock is possible.
+pub(crate) fn take_back(dir: &Path) -> Result<(), RuntimeError> {
+    take_back_some(dir, |_| true)
+}
+
+/// Same for the working copies of these names.
+pub(crate) fn take_back_some(
+    dir: &Path,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<(), RuntimeError> {
+    let mut done = false;
+    for (own, work) in found(dir)? {
+        if !wanted(&file_name(&work)) {
+            continue;
+        }
+        // Never through a link, nor in place of a folder.
+        if exists(&work)? && !is_regular_file(&work)? {
+            continue;
+        }
+        let failed = |e| io_error(&own, e);
+        if is_start_of(&own, &work).map_err(failed)? {
+            // Nothing written, or a core stopped while it was making it.
+            fs::remove_file(&own).map_err(failed)?;
+            continue;
+        }
+        File::open(&own)
+            .and_then(|file| file.sync_all())
+            .map_err(failed)?;
+        fs::rename(&own, &work).map_err(failed)?;
+        tracing::info!(
+            "save of the core moved to the working copy {}",
+            file_name(&work)
+        );
+        done = true;
+    }
+    if done {
+        sync_dir(dir);
+    }
+    Ok(())
+}
+
+/// Whether `a` holds nothing that `b` does not.
+fn is_start_of(a: &Path, b: &Path) -> io::Result<bool> {
+    let b = match File::open(b) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let mut b = BufReader::new(b).bytes();
+    for byte in BufReader::new(File::open(a)?).bytes() {
+        if b.next().transpose()? != Some(byte?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workcopy::{Manifest, Origin};
+
+    #[test]
+    fn the_name_is_the_one_of_the_core() {
+        // FNV-1a, 64 bits with the offset basis of the core, first half.
+        assert_eq!(name_of_copy(""), "-14650fb0");
+        let name = name_of_copy("/saves/Game.disks/Foo.v1.dsk");
+        assert!(
+            name.starts_with("Foo.v1-") && name.ends_with(".dsk"),
+            "{name}"
+        );
+        assert_eq!(name.len(), "Foo.v1-12345678.dsk".len());
+        assert_ne!(name, name_of_copy("/saves/Game (2).disks/Foo.v1.dsk"));
+    }
+
+    struct Bench {
+        _tmp: tempfile::TempDir,
+        saves: PathBuf,
+        dir: PathBuf,
+    }
+
+    impl Bench {
+        fn new(folder: &str) -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let saves = tmp.path().join("applewin");
+            let dir = saves.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("Foo.dsk"), b"original").unwrap();
+            Self {
+                _tmp: tmp,
+                saves,
+                dir,
+            }
+        }
+
+        fn own(&self, place: &Path) -> PathBuf {
+            place.join(name_of_copy(self.dir.join("Foo.dsk").to_str().unwrap()))
+        }
+
+        fn copy(&self) -> Vec<u8> {
+            fs::read(self.dir.join("Foo.dsk")).unwrap()
+        }
+    }
+
+    #[test]
+    fn the_save_of_the_core_replaces_the_copy() {
+        for (folder, place) in [
+            ("Foo.disks", ""),
+            ("Foo (2).disks", "Foo (2)"),
+            ("Foo (2).disks", "Foo"),
+        ] {
+            let bench = Bench::new(folder);
+            let place = bench.saves.join(place);
+            fs::create_dir_all(&place).unwrap();
+            let own = bench.own(&place);
+            fs::write(&own, b"Sriginal").unwrap();
+            assert!(has_saves_elsewhere(&bench.dir));
+            take_back(&bench.dir).unwrap();
+            assert_eq!(bench.copy(), b"Sriginal");
+            assert!(!own.exists());
+            assert!(!has_saves_elsewhere(&bench.dir));
+        }
+    }
+
+    #[test]
+    fn a_file_the_core_did_not_finish_never_replaces_the_copy() {
+        let bench = Bench::new("Foo.disks");
+        for start in [&b""[..], b"orig", b"original"] {
+            let own = bench.own(&bench.saves);
+            fs::write(&own, start).unwrap();
+            take_back(&bench.dir).unwrap();
+            assert_eq!(bench.copy(), b"original");
+            assert!(!own.exists());
+        }
+    }
+
+    #[test]
+    fn the_files_of_the_other_games_stay() {
+        let bench = Bench::new("Foo.disks");
+        let other = bench.saves.join("Bar.disks/Foo.dsk");
+        let others = [
+            bench.saves.join(name_of_copy(other.to_str().unwrap())),
+            bench.saves.join("Foo-0123abcd.dsk"),
+            bench.saves.join("Foo.dsk"),
+        ];
+        for other in &others {
+            fs::write(other, b"other").unwrap();
+        }
+        assert!(!has_saves_elsewhere(&bench.dir));
+        take_back(&bench.dir).unwrap();
+        assert_eq!(bench.copy(), b"original");
+        for other in &others {
+            assert_eq!(fs::read(other).unwrap(), b"other");
+        }
+    }
+
+    #[test]
+    fn changes_shared_by_two_folders_go_with_the_one_in_use() {
+        let bench = Bench::new("Foo.disks");
+        let newer = bench.saves.join("Foo (2).disks");
+        fs::create_dir(&newer).unwrap();
+        let rom = bench.saves.join("rom.dsk");
+        for (dir, content) in [(&bench.dir, &b"old"[..]), (&newer, b"newer")] {
+            fs::write(&rom, content).unwrap();
+            let never = AtomicBool::new(false);
+            let mut source = Source::open(&rom, u64::MAX, &never).unwrap();
+            let entry = ManifestEntry::new(Origin::Set, "Foo.dsk".into(), None, &mut source);
+            let manifest = Manifest {
+                entries: vec![entry.unwrap()],
+                seven_zip: None,
+            };
+            workcopy::write(dir, &manifest).unwrap();
+        }
+        let changes = changes_file(&bench.saves, "Foo", "Foo.dsk");
+        fs::create_dir(bench.saves.join("Foo")).unwrap();
+        fs::write(&changes, b"changes").unwrap();
+        assert!(changes_of(&bench.dir, |_| true).unwrap().is_empty());
+        // `Foo (2)` may be a game of its own: without the registry, nobody knows.
+        assert!(changes_of(&newer, |_| true).unwrap().is_empty());
+        fs::write(&rom, b"old").unwrap();
+        assert_eq!(changes_of(&bench.dir, |_| true).unwrap(), [changes]);
+        assert!(changes_of(&bench.dir, |_| false).unwrap().is_empty());
+        for dir in [&bench.dir, &newer] {
+            assert!(has_saves_elsewhere(dir));
+            assert!(has_older_changes(dir, "Foo.dsk").unwrap());
+            assert!(!has_older_changes(dir, "Bar.dsk").unwrap());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_left_alone() {
+        let bench = Bench::new("Foo.disks");
+        let target = bench.saves.join("target");
+        fs::write(&target, b"target").unwrap();
+        std::os::unix::fs::symlink(&target, bench.own(&bench.saves)).unwrap();
+        take_back(&bench.dir).unwrap();
+        assert_eq!(bench.copy(), b"original");
+        assert_eq!(fs::read(&target).unwrap(), b"target");
+    }
+}

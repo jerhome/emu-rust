@@ -1,28 +1,116 @@
-//! Buttons and keys that a core never gets: they open a menu or a keyboard of its own, or cut the mouse of the player
-//! (design v8.6, keyboard and mouse, §8.2).
+//! What a core never gets: the buttons, keys and option values that open a menu or a keyboard of its own, or cut the
+//! mouse of the player (design v8.6, keyboard and mouse, §8.2).
 
-use emu_runtime::{InputBackend, InputFrame, JoypadButton, RetroKey};
+use std::collections::BTreeMap;
+
+use emu_runtime::{CoreOption, Emulator, InputBackend, InputFrame, JoypadButton, RetroKey};
+
+/// Values of the options whose key starts with `options`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Values {
+    options: &'static str,
+    withheld: &'static [&'static str],
+    /// What the core gets in their place.
+    instead: &'static str,
+    /// The options that have a withheld value as their default.
+    by_default: &'static [&'static str],
+}
 
 /// What one core never gets, from any device.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Withheld {
     buttons: &'static [JoypadButton],
     keys: Vec<RetroKey>,
+    values: Option<Values>,
 }
+
+/// The pad of px68k types keys. Two of them are its menu, which puts the disks of the player themselves in its drives,
+/// and its keyboard, which leaves the pad dead.
+const PX68K_PAD: Values = Values {
+    options: "px68k_j2k_",
+    withheld: &["menu", "osd_keyboard"],
+    instead: "none",
+    by_default: &["px68k_j2k_p1_l2", "px68k_j2k_p1_r2", "px68k_j2k_p2_l2"],
+};
 
 impl Withheld {
     pub fn of(core_id: &str) -> Self {
         let (buttons, keys): (&'static [JoypadButton], &[&str]) = match core_id {
             // Select cuts the mouse, L opens the keyboard of the core, F10 its menu, which lists the folders of the player.
             "minivmac" => (&[JoypadButton::Select, JoypadButton::L], &["f10"]),
-            // Both open the menu of the core, which puts the disks of the player themselves in its drives.
-            "px68k" => (&[JoypadButton::L2], &["f12"]),
+            // Its menu, see [`PX68K_PAD`].
+            "px68k" => (&[], &["f12"]),
             _ => (&[], &[]),
+        };
+        let values = match core_id {
+            "px68k" => Some(PX68K_PAD),
+            #[cfg(test)]
+            tests::MOCK => Some(tests::MOCK_VALUES),
+            _ => None,
         };
         Self {
             buttons,
             keys: keys.iter().filter_map(|k| RetroKey::from_name(k)).collect(),
+            values,
         }
+    }
+
+    /// The options of a launch, the withheld values replaced.
+    pub fn at_launch(&self, options: Vec<(String, String)>) -> Vec<(String, String)> {
+        let Some(values) = &self.values else {
+            return options;
+        };
+        let mut all: BTreeMap<String, String> = values
+            .by_default
+            .iter()
+            .map(|key| ((*key).to_owned(), values.instead.to_owned()))
+            .collect();
+        all.extend(options.into_iter().map(|(key, value)| {
+            let value = self.allowed(&key, &value).to_owned();
+            (key, value)
+        }));
+        all.into_iter().collect()
+    }
+
+    /// Replaces the withheld values that a core has on its own once loaded, before its first image.
+    pub fn apply(&self, emulator: &mut Emulator) {
+        if self.values.is_none() {
+            return;
+        }
+        for option in emulator.options() {
+            let value = self.allowed(&option.key, &option.current);
+            if value != option.current
+                && let Err(e) = emulator.set_option(&option.key, value)
+            {
+                tracing::warn!("{} is still {}: {e}", option.key, option.current);
+            }
+        }
+    }
+
+    /// `value`, or what the core gets in its place.
+    pub fn allowed<'a>(&self, key: &str, value: &'a str) -> &'a str {
+        match &self.values {
+            Some(v) if key.starts_with(v.options) && v.withheld.contains(&value) => v.instead,
+            _ => value,
+        }
+    }
+
+    /// The options as the player sees them.
+    pub fn shown(&self, mut options: Vec<CoreOption>) -> Vec<CoreOption> {
+        for option in &mut options {
+            let CoreOption {
+                key,
+                values,
+                default,
+                current,
+                ..
+            } = option;
+            values.retain(|v| self.allowed(key, &v.value) == v.value);
+            for value in [default, current] {
+                *value = self.allowed(key, value).to_owned();
+            }
+        }
+        options
     }
 }
 
@@ -50,11 +138,20 @@ impl InputBackend for WithheldInputs<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use emu_runtime::KeyEvent;
 
     use super::*;
     use crate::computer::vkbd::KeyboardLayout;
+
+    /// The mock core under this name.
+    pub(crate) const MOCK: &str = "mock_withheld";
+    pub(super) const MOCK_VALUES: Values = Values {
+        options: "mock_col",
+        withheld: &["red", "blue"],
+        instead: "green",
+        by_default: &[],
+    };
 
     /// Every button and every key, held and pressed.
     struct Everything;
@@ -111,7 +208,7 @@ mod tests {
                 vec![key("f10")]
             )
         );
-        assert_eq!(missing("px68k"), (vec![JoypadButton::L2], vec![key("f12")]));
+        assert_eq!(missing("px68k"), (vec![], vec![key("f12")]));
         assert_eq!(missing("hatari"), (vec![], vec![]));
     }
 

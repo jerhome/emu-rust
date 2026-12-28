@@ -22,7 +22,9 @@ use crate::saves::{
 };
 use crate::snapshot::{SnapshotLimits, folder_fingerprint};
 use crate::work_lock::{Attempt, GameLocks, Mode, is_hidden_work_name};
-use crate::workcopy::{self, DirState, Origin, escape, path_from_key, path_key, unescape};
+use crate::workcopy::{
+    self, DirState, ManifestEntry, Origin, escape, path_from_key, path_key, source_key, unescape,
+};
 
 /// Who this game is for saves: resolved before loading (the UI needs it for per-game options), then handed to
 /// [`crate::Emulator::load_content_as`].
@@ -975,6 +977,44 @@ pub(crate) fn is_registered(saves_core_dir: &Path, save_name: &str) -> bool {
         read_registry(&saves_core_dir.join(REGISTRY_NAME)),
         Ok(Registry::Entries(entries)) if entries.iter().any(|e| same_name(&e.save_name, save_name))
     )
+}
+
+/// The one of `games` (names that `<game>.disks` or `<game> (n).disks` may stand for) whose working copies `copies` are;
+/// `None`: not sure.
+pub(crate) fn game_of_folder(
+    saves_core_dir: &Path,
+    games: &[String],
+    copies: &[ManifestEntry],
+) -> Option<String> {
+    if let [only] = games {
+        return Some(only.clone());
+    }
+    let Ok(Registry::Entries(entries)) = read_registry(&saves_core_dir.join(REGISTRY_NAME)) else {
+        return None;
+    };
+    let known: Vec<(&String, &Entry)> = games
+        .iter()
+        .filter_map(|g| Some((g, entries.iter().find(|e| same_name(&e.save_name, g))?)))
+        .collect();
+    if let [(only, _)] = known[..] {
+        return Some(only.clone());
+    }
+    let made_from = |entry: &Entry| {
+        let path = path_from_key(&entry.path);
+        let mut keys = vec![registry_key(&entry.path)];
+        if is_playlist(&path) {
+            let listed = parse_playlist(&path).unwrap_or_default();
+            keys.extend(listed.iter().map(|p| registry_key(&source_key(p))));
+        }
+        copies
+            .iter()
+            .any(|c| c.origin == Origin::Set && keys.contains(&registry_key(c.source_key())))
+    };
+    let mut owners = known.iter().filter(|(_, entry)| made_from(entry));
+    match (owners.next(), owners.next()) {
+        (Some((game, _)), None) => Some((*game).clone()),
+        _ => None,
+    }
 }
 
 /// `.emu-rust-games.corrupt-<unix>` next to the registry (never a link, never twice for the same size).

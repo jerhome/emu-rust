@@ -238,7 +238,8 @@ Dans L'Aigle d'or, maintenez la touche un instant.
 
 **Démarrage et cassettes.** Le jeu démarre seul quand le core le permet. Sur le ZX Spectrum, les cassettes se chargent
 seules et en accéléré. Sur le Thomson, si une cassette ne démarre pas, appuyez sur Start à la manette ; elle se charge
-à vitesse normale. Sur l'Atari 800, le démarrage seul d'une cassette n'est pas encore vérifié.
+à vitesse normale. Pour une cassette MO5, choisissez d'abord le modèle MO5 dans les **Options du core**. Sur l'Atari
+800, le démarrage seul d'une cassette n'est vérifié qu'avec votre ROM `ATARIXL.ROM`.
 
 **Sauvegarder sur Thomson et Apple II.** La protection en écriture est levée sur la copie de travail seulement. Vous
 n'avez rien à régler.
@@ -328,13 +329,14 @@ nomme les fichiers qui manquent.
 
 **Disquettes.** Les deux premières disquettes d'un jeu sont déjà dans les deux lecteurs. Le menu **Disquettes…**
 change celle du second lecteur. Pour changer celle du premier, réglez d'abord l'option **Swap Disks on Drive** du core
-sur `FDD0`.
+sur `FDD0`. Si un jeu a plus de dix disquettes, le core ne voit que les dix premières.
 
 **Disque dur.** Une image `.hdf` est copiée comme les disquettes : le jeu écrit sur la copie. Elle n'a pas encore été
 essayée.
 
-**Clavier et manette.** Le jeu démarre en joystick. Le clavier virtuel est celui du X68000. F12 et le bouton L2 de la
-manette ne sont pas transmis : ils ouvrent le menu du core, qui mettrait vos fichiers d'origine dans les lecteurs.
+**Clavier et manette.** Le jeu démarre en joystick. Le clavier virtuel est celui du X68000. Seule la touche F12 n'est
+pas transmise au core. Les boutons L2 et R2 de la manette ne font rien par défaut et se règlent dans les
+**Options du core**. Le menu et le clavier internes du core ne sont pas proposés.
 
 **Réglages.** La vitesse du processeur, la mémoire et le lecteur changé par le menu sont en tête des
 **Options du core**.
@@ -349,8 +351,9 @@ Il n'y a pas de démarrage sans jeu, et pas encore de label « pré-testé ».
 **La ROM.** Il faut votre fichier `MacII.ROM` (**Importer un BIOS…**). Sans lui, emu-rust prévient avant le lancement,
 avec **Lancer quand même** ; l'écran reste alors noir.
 
-**Disques.** Choisissez l'image, ou une liste (`.m3u`), avant de lancer le jeu. On ne change pas de disquette pendant
-la partie : le menu du core ne charge rien. Un programme qui réclame une deuxième disquette en cours de route ne peut
+**Disques.** Choisissez l'image, ou une liste (`.m3u`), avant de lancer le jeu. Pour un jeu en plusieurs disquettes ou
+une liste, emu-rust demande quelle disquette lancer et ne donne que celle-là au core. On n'en change pas pendant la
+partie : le menu du core ne charge rien. Un programme qui réclame une deuxième disquette en cours de route ne peut
 donc pas continuer.
 
 **Vos fichiers.** Votre image n'est jamais modifiée : le Mac écrit sur la copie de travail, et le core ne peut lire et

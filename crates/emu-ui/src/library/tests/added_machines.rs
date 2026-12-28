@@ -13,6 +13,7 @@ use super::*;
 use crate::NavKey;
 use crate::app::App;
 use crate::computer::input::KeyboardMode;
+use crate::computer::withheld::tests::MOCK;
 use crate::cores_ui::test_machines;
 use crate::{GamePreparation, LaunchOptions};
 
@@ -236,6 +237,99 @@ fn the_macintosh_core_never_sees_the_key_of_its_menu() {
     let ports = noted(&t, "mock-ports.txt");
     assert!(ports.contains("keys=113"), "{ports}");
     assert!(!ports.contains("291"), "{ports}");
+}
+
+/// The options to start `request` with a copy of its core under another name, that of a core with rules of its own.
+fn under_the_name(t: &Table, request: &LaunchRequest, id: &str) -> LaunchOptions {
+    let name = format!("{id}_libretro{}", std::env::consts::DLL_SUFFIX);
+    let core = t.dirs.cores.join(name);
+    let info = |id: &str| t.dirs.cores.join(format!("info/{id}_libretro.info"));
+    if core != request.core_path {
+        std::fs::copy(&request.core_path, &core).unwrap();
+        std::fs::copy(info(CORE), info(id)).unwrap();
+    }
+    LaunchOptions {
+        core,
+        ..t.options(request)
+    }
+}
+
+/// As the menu of px68k among the keys of its pad.
+#[test]
+fn a_withheld_value_is_neither_shown_nor_sent() {
+    if !in_child("a_withheld_value_is_neither_shown_nor_sent") {
+        return;
+    }
+    let mut t = with_a_disk(entry());
+    let (request, _) = t.play().expect("launched");
+    let launch = |saved: &[(&str, &str)]| {
+        let mut options = under_the_name(&t, &request, MOCK);
+        let of_core = &mut options.config.core_options;
+        of_core.insert(MOCK.into(), pairs(saved));
+        build(options, None)
+    };
+    // The default of the core, then what the player saved before.
+    assert_eq!(value(&mut launch(&[]), COLOR), "green");
+    let mut app = launch(&[(COLOR, "blue"), (SPEED, "2")]);
+    assert_eq!(value(&mut app, COLOR), "green");
+    assert_eq!(value(&mut app, SPEED), "2");
+    let color = app.shown_options().iter().find(|o| o.key == COLOR).unwrap();
+    let values: Vec<&str> = color.values.iter().map(|v| v.value.as_str()).collect();
+    assert_eq!(values, ["green"]);
+    assert_eq!((&*color.current, &*color.default), ("green", "green"));
+    let speed = app.shown_options().iter().find(|o| o.key == SPEED).unwrap();
+    assert_eq!((speed.values.len(), &*speed.default), (3, "1"));
+
+    for game in [true, false] {
+        app.set_game_scope(game);
+        app.set_option(COLOR, "red");
+        assert_eq!(value(&mut app, COLOR), "green");
+        app.default_game_options();
+        app.restore_default_options();
+        assert_eq!(value(&mut app, COLOR), "green");
+    }
+    assert!(app.own_options().is_empty());
+    assert!(app.detach().config.core_options.is_empty());
+}
+
+/// px68k starts with the first two disks in its two drives: the last one used would take the place of the second.
+#[test]
+fn a_core_that_fills_its_drives_does_not_get_the_last_disk_again() {
+    let envs = [("MOCK_EXTENSIONS", "dsk|m3u"), ("MOCK_DISK", "ext")];
+    let test = "a_core_that_fills_its_drives_does_not_get_the_last_disk_again";
+    if !super::in_child(module_path!(), test, &envs) {
+        return;
+    }
+    test_machines::set(vec![entry()]);
+    let mut t = table(&["dsk"], true, "supported_extensions = \"dsk|m3u\"");
+    for n in 1..=3 {
+        t.put(&format!("Game (Disk {n}).dsk"), b"disk");
+    }
+    t.scan();
+    let (request, _) = t.play().expect("launched");
+    for (id, again) in [(CORE, true), (MOCK, false)] {
+        let start = || build(under_the_name(&t, &request, id), None);
+        let mut app = start();
+        app.insert_disk(Some(2));
+        app.detach();
+        drop(app);
+        let mut app = start();
+        let current = app.emulator().disks().expect("a drive").current();
+        assert_eq!(current == Some(2), again, "{id}: {current:?}");
+        // The menu knows both drives, and does not put a disk in the two of them.
+        let disks = app.shown_disks();
+        let expected = if again {
+            (Some(2), None)
+        } else {
+            (Some(1), Some(0))
+        };
+        assert_eq!((disks.current, disks.other_drive), expected, "{id}");
+        if !again {
+            app.insert_disk(Some(0));
+            let disks = app.shown_disks();
+            assert_eq!((disks.current, disks.other_drive), expected);
+        }
+    }
 }
 
 /// The settings of the core are shared by all its machines, whose defaults differ.

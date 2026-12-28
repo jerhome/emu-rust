@@ -497,7 +497,8 @@ mod tests {
                     "OPT.1 = Alt, OPT.2 = Alt Gr, HELP = F11, BREAK = Pause, UNDO = Fin, ROLL UP = Page suiv.",
                     "KIGOU = Impr. écran, TOUROKU = Arrêt défil",
                     "change celle du second lecteur",
-                    "avant de lancer le jeu",
+                    "que les dix premières",
+                    "demande quelle disquette",
                 ],
             ),
             (
@@ -511,7 +512,8 @@ mod tests {
                     "OPT.1 = Alt, OPT.2 = Alt Gr, HELP = F11, BREAK = Pause, UNDO = End, ROLL UP = Page Down",
                     "KIGOU = Print Screen, TOUROKU = Scroll Lock",
                     "changes the one in the second drive",
-                    "before you start the game",
+                    "only the first ten",
+                    "asks which disk to start",
                 ],
             ),
         ] {

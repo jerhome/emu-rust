@@ -35,6 +35,7 @@ fn puae_rules() -> MediaRules {
         multi_disc: emu_runtime::MultiDisc::Playlist,
         added: None,
         one_name: None,
+        second_drive: None,
     }
 }
 

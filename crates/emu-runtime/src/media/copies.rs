@@ -15,9 +15,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::{
     MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, PreparedMedia, Shape, Stage, WorkDirNotice,
-    check_chosen, copy_name, exists, file_size, is_disk_file_name, is_playlist, list_full,
-    parse_playlist, remove_link, work_dir_candidate, work_dir_for,
+    check_chosen, copy_name, exists, file_size, is_disk_file_name, is_path_list, is_playlist,
+    list_full, parse_playlist, remove_link, work_dir_candidate, work_dir_for,
 };
+use super::{changes_of, remove_changes, take_back};
 use crate::added::{self, OrphanKind};
 use crate::content::{Limits, io_error};
 use crate::content_dir::ContentDir;
@@ -98,6 +99,11 @@ pub fn work_folders(
         }
     }
     Ok(folders)
+}
+
+/// Every folder that may be one of `game`, there or not.
+pub(super) fn folders_of(saves_core_dir: &Path, game: &str) -> impl Iterator<Item = PathBuf> {
+    (1..=MAX_WORK_DIRS).map(move |n| work_dir_candidate(saves_core_dir, game, n))
 }
 
 fn last_write(folder: &Path) -> Option<SystemTime> {
@@ -277,8 +283,11 @@ impl Wanted<'_> {
             };
             match locked {
                 // Looked at again: another process may have come between the two locks.
-                Attempt::Held(locks) => match self.ready(plan, &games)? {
+                Attempt::Held(mut locks) => match self.ready(plan, &games)? {
                     Step::Done(media) => {
+                        if let Some(dir) = &media.work_dir {
+                            locks.play(dir);
+                        }
                         return Ok(Prepared {
                             media: PreparedMedia { notice, ..media },
                             locks,
@@ -679,10 +688,11 @@ fn choose(saves_core_dir: &Path, game: &str, plan: &mut Plan<'_>) -> Result<Choi
             }
             DirState::Manifest(manifest) => {
                 let mut present = workcopy::present(&dir, &manifest.entries)?;
-                // A copy named like a file we generate in the folder is ignored, never handed to the core.
+                // A copy named like a file we generate in the folder is ignored, never handed to the core; so is one
+                // that names other disks, which earlier versions took out of an archive with them.
                 let playlist = format!("{game}.m3u").to_lowercase();
                 for (p, e) in present.iter_mut().zip(&manifest.entries) {
-                    *p &= e.copy.to_lowercase() != playlist;
+                    *p &= e.copy.to_lowercase() != playlist && !is_path_list(&e.copy);
                 }
                 if plan.quick_match(&manifest.entries, &present) {
                     if let Some(folder) = try_folder(dir, manifest, present, plan)? {
@@ -1052,6 +1062,7 @@ impl Added<'_> {
             let copy = self.copy_to(&dir)?;
             if !new {
                 *locks = held;
+                locks.play(&dir);
                 return Ok(copy);
             }
             drop(held);
@@ -1063,6 +1074,7 @@ impl Added<'_> {
                 self.means,
                 deadline,
             )?;
+            locks.play(&dir);
             return if exists(&copy)? {
                 Ok(copy)
             } else {
@@ -1270,11 +1282,15 @@ fn check_told(dir: &Path, told: &[String]) -> Result<(), RuntimeError> {
 /// The mark goes first: a folder deleted without it would be made again at the same path, and the states of before
 /// would pass for those of the new copies. Killed in between, the copies are kept but these states are refused.
 fn start_over(saves_core_dir: &Path, dir: &Path, folder: &str) -> Result<bool, RuntimeError> {
+    // With its copy, not after it: the core would find the old save again in the next copy made at this path.
+    take_back(dir)?;
+    let changes = changes_of(dir, |_| true)?;
     let mark = ResetMark::renew(saves_core_dir, folder)?;
     crash::step();
     let removed = remove_folder(saves_core_dir, dir, folder);
-    if removed.is_err() {
-        mark.put_back();
+    match removed {
+        Ok(_) => remove_changes(&changes),
+        Err(_) => mark.put_back(),
     }
     removed
 }

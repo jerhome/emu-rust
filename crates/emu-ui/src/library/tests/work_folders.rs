@@ -13,7 +13,7 @@ const ADDED_TOO: &str =
     "Ce que le jeu y a écrit sera perdu, y compris sur les disquettes ajoutées.";
 const WERE_COMPUTER: &str = "Les états sauvegardés quand cette machine était un ordinateur, s'il y en a, ne se \
                              chargeront plus.";
-const GONE: &str = "Le fichier d'origine est introuvable : cette copie est peut-être la dernière.";
+const GONE: &str = "L'original est introuvable ou ne peut pas être vérifié : cette copie est peut-être la dernière.";
 const STATES: &str = "Les états sauvegardés faits avec cette copie ne se chargeront plus.";
 const DELETE: &str = "Supprimer";
 /// A pad has no Tab: from « Fermer », left reaches the buttons of the window; then right, in the question.

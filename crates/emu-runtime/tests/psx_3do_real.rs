@@ -554,6 +554,7 @@ fn ps1_grouped_discs_generated_playlist_loads_both_discs() {
                 multi_disc: MultiDisc::Playlist,
                 added: None,
                 one_name: None,
+                second_drive: None,
             },
         };
         let mut emu = load_spec(core, spec, &dir.join(format!("data-{core}")), &[])

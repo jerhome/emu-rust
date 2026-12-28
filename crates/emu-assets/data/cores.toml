@@ -376,14 +376,22 @@ europe = "panafz10.bin"
   { file = "CM32L_PCM.ROM", benefit = { fr = "musique Roland CM-32L (avec CM32L_CONTROL.ROM) ; choisir aussi le périphérique MIDI dans les options de dosbox_pure (dosbox_pure_midi) ; nom en MAJUSCULES sous Linux", en = "Roland CM-32L music (with CM32L_CONTROL.ROM); also choose the MIDI device in the dosbox_pure options (dosbox_pure_midi); file name in UPPERCASE on Linux" }, outside_info = true },
 ]
 
+# 8.6: a core that the user adds. `examined = false` keeps the warning and the working copies of such a core.
+# What is written to a disk goes to <save folder>/<image>.sav (Disk.c, buildOverlayPath, 75de53a): with one folder for
+# all, two games whose images have the same name would share it (seen with the real core on 2026-12-28).
+[cores.bluemsx]
+examined = false
+save_scope = "game"
+game_saves = ["*.sav"]
+
 # 8.6 (design v8.6 keyboard and mouse, §3.1 and §4): one entry per (core, machine) that the user adds. Never makes a core
 # examined. Kept at the end of the file. `options` and `copy_options` (working copy only) sit below every setting of the
 # user. Every key and value was read in the source of the core on 2026-12-27: 81 23d3c04, applewin 27fb3fb, atari800
 # 6e9be66, b2 13a9eb9, bluemsx 75de53a, fmsx 5c468ef, fuse 17dc553, minivmac babdf7b, px68k d61c37b, quasi88 f1a4c79,
 # theodore c9233ce, vice cd72607.
 # pretested: "automatic" = tried with success in docs/essais-ordinateurs-8.6.md, "manual" = tried by the user.
-# Tapes start alone and fast by default with fuse (fuse_auto_load, fuse_fast_load) and atari800 (atari800_cassboot = auto,
-# atari800_sioaccel = enabled): nothing to set.
+# Tapes start alone and fast by default with fuse (fuse_auto_load, fuse_fast_load): nothing to set. With atari800 they
+# start alone (atari800_cassboot = auto), but see atari800_sioaccel below.
 
 [[added_machines]]
 core = "fuse"
@@ -405,11 +413,14 @@ input = "joystick"
 keyboard = "zx_spectrum"
 
 # The model is not forced: "400/800 (OS B)", needed by Star Raiders, takes memory away from the XL games.
+# Known limit: without ATARIXL.ROM, a tape only starts with atari800_sioaccel = disabled. Not set here: it slows down
+# every disk and tape (measured on 2026-12-28: disk of 12.5 KiB 8 s instead of 1 s, tape of 5 KiB 2 min instead of 2 s
+# with ATARIXL.ROM).
 [[added_machines]]
 core = "atari800"
 database = "Atari - 8-bit Family"
 pretested = "automatic"
-featured_options = ["atari800_system"]
+featured_options = ["atari800_system", "atari800_sioaccel"]
 input = "joystick"
 keyboard = "atari800"
 no_game = true
@@ -433,10 +444,11 @@ featured_options = ["applewin_machine"]
 keyboard = "apple2"
 no_game = true
 
-# No label until the test with the real core shows the keyboard working through port 1 (device 259: Sinclair Keyboard).
+# The keyboard only works through port 1 (device 259: Sinclair Keyboard), shown with the real core on 2026-12-27.
 [[added_machines]]
 core = "81"
 database = "Sinclair - ZX 81"
+pretested = "automatic"
 options = { 81_sound = "auto" }
 ports = [{ port = 1, device = 259 }]
 

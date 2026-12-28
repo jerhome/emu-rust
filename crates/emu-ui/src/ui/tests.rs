@@ -801,6 +801,7 @@ fn computer_fixture() -> Fixture {
             },
         ],
         current: Some(0),
+        other_drive: None,
         addable: vec![PathBuf::from("/jeux/extra.st")],
         can_reset: true,
         added: Vec::new(),
@@ -945,6 +946,36 @@ fn disks_screen_inserts_adds_and_confirms_reset() {
         f.keys(&mut o, 0, &[Key::Tab, Key::Enter]),
         vec![UiAction::ResetDisks]
     );
+}
+
+/// The first row is the first drive: the focus goes to the next one, and never stops on it.
+#[test]
+fn the_disk_of_the_other_drive_is_named_and_cannot_be_chosen() {
+    let mut f = computer_fixture();
+    let disks = f.disks.as_mut().unwrap();
+    (disks.current, disks.other_drive) = (Some(1), Some(0));
+    for (lang, expected) in [
+        (Lang::Fr, "1. Disque A  (déjà dans l'autre lecteur)"),
+        (Lang::En, "1. Disque A  (already in the other drive)"),
+    ] {
+        f.config.ui.language = Some(lang);
+        let mut o = opened(Screen::Disks, &f);
+        let texts: Vec<_> = f.painted(&mut o).into_iter().map(|p| p.text).collect();
+        assert!(texts.iter().any(|t| t == expected), "{texts:?}");
+    }
+    let mut o = opened(Screen::Disks, &f);
+    let chosen = f.keys(&mut o, 0, &[Key::Enter]);
+    assert_eq!(chosen, vec![UiAction::InsertDisk(1)]);
+    // Back from the last row to the first: it is not on the way.
+    let mut back = opened(Screen::Disks, &f);
+    let first = f.keys(&mut back, 0, &[Key::ArrowUp, Key::ArrowUp, Key::Enter]);
+    assert!(!first.contains(&UiAction::InsertDisk(0)), "{first:?}");
+    // Alone in the first drive: the focus is still somewhere.
+    let disks = f.disks.as_mut().unwrap();
+    disks.slots.truncate(1);
+    (disks.current, disks.addable) = (None, Vec::new());
+    let mut o = opened(Screen::Disks, &f);
+    assert_eq!(f.keys(&mut o, 0, &[Key::Enter]), vec![UiAction::Back]);
 }
 
 /// Without a disk menu, the copy of the game is reset from the menu; « Non » has the focus.

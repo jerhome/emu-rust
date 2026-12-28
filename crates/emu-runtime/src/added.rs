@@ -13,7 +13,8 @@ use crate::disc_copy::is_system_file;
 use crate::emulator::Emulator;
 use crate::error::{RuntimeError, file_name};
 use crate::media::{
-    Disks, MediaPolicy, check_work_dir, has_ext, is_disk_file_name, list_full, lock_folder,
+    Disks, MediaPolicy, changes_of, check_work_dir, has_ext, is_disk_file_name, list_full,
+    lock_folder, remove_changes, take_back_some,
 };
 use crate::prepare::Means;
 use crate::saves::{game_name_from_str, read_bounded};
@@ -98,6 +99,7 @@ fn hold_folder(emu: &mut Emulator, dir: &Path) -> Result<(), RuntimeError> {
     let saves_core_dir = emu.save_root.join(&emu.core_id);
     let game = game_name_from_str(&emu.game_name);
     emu.copy_locks = lock_folder(&saves_core_dir, &game, dir, Mode::Shared, &means, deadline)?;
+    emu.copy_locks.play(dir);
     Ok(())
 }
 
@@ -244,16 +246,28 @@ impl Disks<'_> {
             return Err(RuntimeError::DiskInserted);
         }
         if let Some(index) = index {
-            if self.current() == Some(index) {
+            if self.current() == Some(index) || self.holds(copy) {
                 return Err(RuntimeError::DiskInserted);
             }
-            self.remove_image(index)?;
-            if let Some(prepared) = self.emulator.prepared.as_mut()
+            // A core with two drives cannot remove an image: this one stays in its list until the end of the session.
+            let removed = !self.has_two_drives();
+            if removed {
+                self.remove_image(index)?;
+            } else if delete_copy {
+                self.note_deleted(copy);
+            }
+            if removed
+                && let Some(prepared) = self.emulator.prepared.as_mut()
                 && prepared.images.get(index as usize).map(PathBuf::as_path) == Some(copy)
             {
                 prepared.images.remove(index as usize);
             }
         }
+        let changes = if delete_copy {
+            changes_of(&dir, |n| n == name)?
+        } else {
+            Vec::new()
+        };
         let entry = manifest.entries.remove(pos);
         workcopy::write(&dir, &manifest)?;
         self.emulator.forgotten.retain(|e| !e.is_named(name));
@@ -261,11 +275,13 @@ impl Disks<'_> {
             self.emulator.forgotten.push(entry);
         }
         if delete_copy {
+            take_back_some(&dir, |n| n == name)?;
             match fs::remove_file(copy) {
                 Ok(()) => tracing::info!("added disk {} deleted", file_name(copy)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(io_error(copy, e)),
             }
+            remove_changes(&changes);
         }
         tracing::info!("added disk {} forgotten", file_name(copy));
         Ok(())
@@ -589,12 +605,16 @@ pub fn remove_orphan_copies(
             .ok_or_else(|| refused(&path, "not an unreferenced copy"))?;
         selected.push((path, orphan.size));
     }
+    let is_selected = |name: &str| names.iter().any(|n| n == name);
+    take_back_some(work_dir, is_selected)?;
+    let changes = changes_of(work_dir, is_selected)?;
     let mut freed = 0;
     for (path, size) in selected {
         fs::remove_file(&path).map_err(|e| io_error(&path, e))?;
         tracing::info!("orphan copy {} deleted", file_name(&path));
         freed += size;
     }
+    remove_changes(&changes);
     Ok(freed)
 }
 

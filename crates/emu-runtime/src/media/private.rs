@@ -12,8 +12,8 @@ use emu_libretro::SystemInfo;
 use super::copies::{Prepared, Wanted, remove_folder};
 use super::{
     M3uLaunch, MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, PreparedMedia, Shape, archive_kind,
-    copy_name, disk_full, exists, is_disk_file_name, is_playlist, read_playlist_for,
-    work_dir_candidate,
+    check_no_path_list_in, copy_name, disk_full, exists, has_saves_elsewhere, is_disk_file_name,
+    is_playlist, read_playlist_for, work_dir_candidate,
 };
 use crate::content::{self, Limits, io_error};
 use crate::crash;
@@ -74,6 +74,7 @@ impl OneFile {
             Some(layout) => layout.entries(),
             None => vec![path.clone()],
         };
+        check_no_path_list_in(&sources)?;
         if sources.is_empty() {
             return Err(RuntimeError::InvalidMediaSet("no disk image".into()));
         }
@@ -200,6 +201,9 @@ impl PrivateCopy {
     /// Whether the folder holds copies identical to their sources and nothing else. Under the exclusive lock: nothing
     /// read before counts.
     fn is_untouched(&self) -> Result<bool, RuntimeError> {
+        if has_saves_elsewhere(&self.dir) {
+            return Ok(false);
+        }
         let DirState::Manifest(manifest) = workcopy::inspect(&self.dir, is_disk_file_name)? else {
             return Ok(false);
         };
