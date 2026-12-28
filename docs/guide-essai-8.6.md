@@ -2,7 +2,10 @@
 
 Version à essayer : **8.6.0-rc.2**, sur le Mac puis sur le PC Windows.
 
-Empreintes SHA-256 des archives : ajoutées ici après la publication.
+Empreintes SHA-256 des archives (commit `cac6834`) :
+
+- Mac Intel : `fc8a4034fa7b4d4bf25f162fcb0c34737ac6b888b0e4b061c52c614f8b8103ca`
+- Windows : `744e407e54b9cc2711f65736f0f9a16cf0e45669bc57173ced811920b16389f1`
 
 Les étapes 1 à 9 ont été faites sur le Mac avec la rc.1 : **ne pas les refaire**. Avec la rc.2, il reste les étapes
 11 et 12 sur le Mac, et l'étape 10 sur le PC.

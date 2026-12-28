@@ -4,7 +4,22 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-28 02:36 — 8.6.0-rc.1 publiée, à essayer
+## État au 2026-12-28 19:52 — 8.6.0-rc.2 publiée, à essayer
+
+- **Essai de la rc.1 sur le Mac** : étapes 1 à 9 OK (L'Aigle d'or au 2e essai, avec le modèle `TO7/70`). Étape 10
+  (PC Windows) pas faite. Son « un peu crad » sur SimCity 2000, sans gêne.
+- **Publiée** : étiquette `v8.6.0-rc.2` sur `cac6834`, depuis `wip-8.6`, sans fusion dans `main`. CI verte (Linux,
+  macOS, Windows) ; vérification complète : 3523 tests réussis, 0 échec, `window` comprise ; empreintes contrôlées.
+- **Contenu** : « Installer le core » dans la fenêtre d'ajout quand le core d'une machine ajoutée a été supprimé ;
+  icône macOS nette en petite taille (`scripts/make-icns.py`) ; guide complété.
+- **Prochaine étape** : essai de la rc.2, guide `docs/guide-essai-8.6.md`, étapes 11 et 12 (Mac), puis 10 (PC).
+  Fiche (lecture seule) : <https://claude.ai/artifact/Uym8C51eTJjwBxE7JhvZbp>.
+- **Publication Mac** : GitHub peut manquer de machines macOS Intel (« not acquired by Runner », job annulé après
+  15 minutes). Relancer avec `gh run rerun <id> --failed` : les autres archives sont gardées.
+- **Notés, non corrigés** : ligne sans raison dans la fenêtre d'ajout si une définition modifiée à la main cite un core
+  inconnu ; `make-icns.py --check` contrôle les types d'entrées, pas leur contenu.
+
+## État au 2026-12-28 02:36 — 8.6.0-rc.1 publiée
 
 - **Publiée** : étiquette `v8.6.0-rc.1` sur `e332bc0`, CI verte (Linux, macOS, Windows), 3516 tests réussis.
   Fiche d'essai : <https://claude.ai/artifact/Xw64sRrkhHip9fv6CT7dSk> (lecture seule).
