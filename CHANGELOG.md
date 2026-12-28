@@ -2,7 +2,7 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.6.0] - non publiée
+## [8.6.0] - 2026-12-28
 
 Le contenu des versions d'essai rc.1 et rc.2, avec une correction.
 
@@ -14,8 +14,8 @@ Le contenu des versions d'essai rc.1 et rc.2, avec une correction.
 
 ### Modifié
 
-- **Macintosh, Sharp X68000 et Thomson** portent le label « Pré-testé manuellement », après les essais sur Mac et sous
-  Windows.
+- **Macintosh, Sharp X68000, Thomson et Apple II** portent le label « Pré-testé manuellement », après les essais sur Mac
+  et sous Windows.
 
 ### À savoir en venant de la 8.6.0-rc.2
 

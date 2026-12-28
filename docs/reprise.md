@@ -10,16 +10,17 @@ d'agents-home, ajoutée après la divergence du 2026-11-25).
 jouer l'essai Linux (PC, WSL) et Docker (Mac, conteneur `emu-essai` déjà prêt, port 6080), quatre étapes courtes : <https://claude.ai/artifact/JS8mWem4McAmdmEvjzGWHr>.
 Une fois rempli, retirer ce rappel.
 
-## État au 2026-12-28 20:55 — 8.6.0 en préparation, pas de rc.3
+## État au 2026-12-28 21:39 — 8.6.0 validée, publication en cours
 
-- **Essai de la rc.2** : Mac OK ; PC OK (Macintosh, X68000, Thomson), sauf l'**Apple II à trois disquettes sous Windows**.
-- **Cause** : `applewin` ne coupe les chemins que sur « / ». Correction dans `emu-runtime` (`media/core_path.rs`,
-  `media/core_copies.rs`), à confirmer par la CI Windows puis par l'utilisateur.
-- **Décision de l'utilisateur** : pas de rc.3. Branche `wip-8.6` poussée, fabrication à blanc (`release.yml`,
-  `dry_run=true`), il refait la seule étape Apple II, puis nouvel accord pour `main` et `v8.6.0`.
-- **À retirer avant `main`** : l'étape `[applewin]` de `ci.yml` (elle ne tourne que si le message du commit le dit).
-- **Reste avant la publication** : dépôt public ou privé et licence (à discuter), README, ligne v8.6 de la feuille de
-  route.
+- **Essais de l'utilisateur** : Mac et PC OK (Macintosh, X68000, Thomson) ; Apple II à trois disquettes OK sous Windows avec
+  la 8.6.0 fabriquée à blanc. Pas de rc.3. Accord donné pour `main`, `v8.6.0` et la fermeture de #27, #36 à #39.
+- **Correction Apple II sous Windows** : `applewin` ne coupe les chemins que sur « / » (`media/core_path.rs`,
+  `media/core_copies.rs`). Une étape de CI a lancé le vrai core sous Windows, puis a été retirée.
+- **Après la publication** : point de reprise à compléter, fiche Linux et Docker à lire quand elle sera remplie.
+- **Oric** : un core libretro existe depuis octobre 2026 (<https://github.com/WizzardSK/oricutron-libretro>), hors du site
+  officiel. Décision de l'utilisateur : rien à essayer avant qu'il y soit.
+- **Limites notées, non corrigées** : sur un disque sans verrous, deux fenêtres sur le même jeu Apple II peuvent perdre
+  une sauvegarde ; accents dans les chemins sous Windows, pas vérifiés avec `applewin`.
 
 ## État au 2026-12-28 19:52 — 8.6.0-rc.2 publiée
 

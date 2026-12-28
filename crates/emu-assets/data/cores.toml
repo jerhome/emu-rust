@@ -438,7 +438,7 @@ no_game = true
 [[added_machines]]
 core = "applewin"
 database = "Apple - II"
-pretested = "automatic"
+pretested = "manual"
 copy_options = { applewin_floppy_write_protect = "disabled" }
 featured_options = ["applewin_machine"]
 keyboard = "apple2"

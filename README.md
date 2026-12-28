@@ -63,7 +63,7 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 | Macintosh 68k | à ajouter, pré-testé manuellement | créé à l'ajout | minivmac | **à fournir** |
 | Thomson TO7/MO5/TO8 | à ajouter, pré-testé manuellement | créé à l'ajout | theodore | aucun |
 | ZX Spectrum | à ajouter, pré-testé automatiquement | créé à l'ajout | fuse | aucun |
-| Apple II | à ajouter, pré-testé automatiquement | créé à l'ajout | applewin | aucun |
+| Apple II | à ajouter, pré-testé manuellement | créé à l'ajout | applewin | aucun |
 | Atari 800 | à ajouter, pré-testé automatiquement | créé à l'ajout | atari800 | aucun |
 | ZX81 | à ajouter, pré-testé automatiquement | créé à l'ajout | 81 | aucun |
 | MSX, MSX2 | à ajouter, MSX2 pré-testé automatiquement | créé à l'ajout | fmsx ou bluemsx | facultatif, conseillé |
@@ -109,7 +109,7 @@ l'application s'en souvient.
 | 8.3 | Confort au quotidien : écrans moins denses (onglets, volet repliable), jaquettes mieux trouvées, fiche « Infos » d'un jeu | livrée |
 | 8.4 | Machines à CD. Essayées : PC Engine CD, Amiga CD32, Neo Geo CD | livrée |
 | 8.5 | Arcade, avec FinalBurn Neo et MAME 2003-Plus. Essayés : Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | livrée |
-| 8.6 | Ordinateurs, clavier et souris. Quinze machines (tableau des systèmes). Essayées : Macintosh, Sharp X68000, Thomson | livrée |
+| 8.6 | Ordinateurs, clavier et souris. Quinze machines (tableau des systèmes). Essayées : Macintosh, Sharp X68000, Thomson, Apple II | livrée |
 | 9.0 | Image disque prête à démarrer pour Raspberry Pi (Linux ARM) ([ticket #40](../../issues/40)) | prévue |
 | 10.0 | Édition web (WASM) et mobile, limitée aux machines 8 et 16 bits | à l'étude |
 | 11.0 | Rendu matériel (cores 3D) | prévue |

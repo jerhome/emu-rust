@@ -1633,10 +1633,12 @@ mod tests {
         for m in [&thomson, &apple] {
             assert_eq!(m.input, None, "{}: the keyboard", m.core);
         }
-        for m in [&spectrum, &atari, &apple] {
+        for m in [&spectrum, &atari] {
             assert_eq!(m.pretested, Some(Pretested::Automatic), "{}", m.core);
         }
-        assert_eq!(thomson.pretested, Some(Pretested::Manual));
+        for m in [&thomson, &apple] {
+            assert_eq!(m.pretested, Some(Pretested::Manual), "{}", m.core);
+        }
     }
 
     #[test]
@@ -1769,6 +1771,7 @@ mod tests {
         assert_eq!(
             cores(&|m| m.pretested == Some(Pretested::Manual)),
             set(&[
+                "applewin",
                 "fbneo",
                 "handy",
                 "mame2003_plus",

@@ -64,7 +64,7 @@ belongs to the game: shortcuts go through **Right Ctrl**.
 | Macintosh 68k | to be added, manually pre-tested | created when added | minivmac | **you provide it** |
 | Thomson TO7/MO5/TO8 | to be added, manually pre-tested | created when added | theodore | none |
 | ZX Spectrum | to be added, automatically pre-tested | created when added | fuse | none |
-| Apple II | to be added, automatically pre-tested | created when added | applewin | none |
+| Apple II | to be added, manually pre-tested | created when added | applewin | none |
 | Atari 800 | to be added, automatically pre-tested | created when added | atari800 | none |
 | ZX81 | to be added, automatically pre-tested | created when added | 81 | none |
 | MSX, MSX2 | to be added, MSX2 automatically pre-tested | created when added | fmsx or bluemsx | optional, advised |
@@ -110,7 +110,7 @@ The keyboard works everywhere. A controller that is not recognized properly is s
 | 8.3 | Everyday comfort: less dense screens (tabs, collapsible panel), better cover matching, an "Info" sheet for each game | released |
 | 8.4 | CD machines. Tested: PC Engine CD, Amiga CD32, Neo Geo CD | released |
 | 8.5 | Arcade, with FinalBurn Neo and MAME 2003-Plus. Tested: Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | released |
-| 8.6 | Computers, keyboard and mouse. Fifteen machines (see the systems table). Tested: Macintosh, Sharp X68000, Thomson | released |
+| 8.6 | Computers, keyboard and mouse. Fifteen machines (see the systems table). Tested: Macintosh, Sharp X68000, Thomson, Apple II | released |
 | 9.0 | Ready-to-boot disk image for Raspberry Pi (Linux ARM) ([issue #40](../../issues/40)) | planned |
 | 10.0 | Web (WASM) and mobile edition, limited to 8- and 16-bit machines | under study |
 | 11.0 | Hardware rendering (3D cores) | planned |
