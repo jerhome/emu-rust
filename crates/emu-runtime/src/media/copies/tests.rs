@@ -1493,3 +1493,75 @@ fn without_a_lock_only_a_reset_deletes_the_copies() {
     assert!(delete_work_folder(&bench.saves(), &work, &[]).unwrap());
     assert!(!work.exists());
 }
+
+/// The save of a core that was killed, beside the copy: where 8.6.0-rc.2 made applewin leave it on Windows.
+fn left_by_a_core(copy: &Path, data: &[u8]) -> PathBuf {
+    let name = crate::media::core_copies::name_of_copy(copy.to_str().unwrap());
+    let own = copy.parent().unwrap().join(name);
+    fs::write(&own, data).unwrap();
+    own
+}
+
+#[test]
+fn a_save_left_by_a_killed_core_is_there_at_the_next_launch() {
+    for (locks, copy_lost) in [(true, false), (true, true), (false, false), (false, true)] {
+        let bench = Bench::new();
+        let game = bench.archive(Kind::Zip, "game", GAME);
+        let media = bench.launch(&game).unwrap();
+        if !locks {
+            without_lock(&bench);
+        }
+        let own = left_by_a_core(&media.images[0], b"SAVED!");
+        if copy_lost {
+            fs::remove_file(&media.images[0]).unwrap();
+        }
+        let again = bench.launch(&game).unwrap();
+        assert_eq!(again.images, media.images);
+        assert_eq!(contents(&again), [b"SAVED!", b"disk b"]);
+        assert!(!own.exists());
+    }
+}
+
+#[test]
+fn a_save_that_cannot_come_back_stops_the_launch_and_stays() {
+    for locks in [true, false] {
+        let bench = Bench::new();
+        let game = bench.archive(Kind::Zip, "game", GAME);
+        let media = bench.launch(&game).unwrap();
+        if !locks {
+            without_lock(&bench);
+        }
+        let own = left_by_a_core(&media.images[0], b"SAVED!");
+        let writable = fs::metadata(&own).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&own, read_only).unwrap();
+        if fs::OpenOptions::new().write(true).open(&own).is_ok() {
+            return; // root
+        }
+        assert!(matches!(bench.launch(&game), Err(RuntimeError::Io { .. })));
+        assert_eq!(fs::read(&own).unwrap(), b"SAVED!");
+        assert_eq!(contents(&media), [b"disk a", b"disk b"]);
+        fs::set_permissions(&own, writable).unwrap();
+        assert_eq!(
+            contents(&bench.launch(&game).unwrap()),
+            [b"SAVED!", b"disk b"]
+        );
+    }
+}
+
+#[test]
+fn a_save_comes_back_before_a_disk_is_added_unless_another_window_plays() {
+    let bench = Bench::new();
+    let game = bench.archive(Kind::Zip, "game", GAME);
+    let media = bench.launch(&game).unwrap();
+    let own = left_by_a_core(&media.images[0], b"SAVED!");
+    let recover = || recover_alone(&bench.saves(), "Game", &bench.folder("Game.disks")).unwrap();
+    let playing = bench.hold("Game", Mode::Shared);
+    recover();
+    assert!(own.exists());
+    drop(playing);
+    recover();
+    assert!(!own.exists());
+    assert_eq!(contents(&media), [b"SAVED!", b"disk b"]);
+}

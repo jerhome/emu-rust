@@ -11,8 +11,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
 
 use super::copies::{folders_of, possible_games};
+use super::core_path::{for_core, with_slashes};
 use super::{exists, is_disk_file_name};
 use crate::content::io_error;
 use crate::error::{RuntimeError, file_name};
@@ -21,9 +23,9 @@ use crate::saves::sync_dir;
 use crate::work_lock::game_of_new_dir;
 use crate::workcopy::{self, DirState, ManifestEntry, Source, is_regular_file};
 
-/// The name given by the core to its copy of `path`. On Windows it takes a path without `/` as a whole: the copy is then
-/// beside the file.
-fn name_of_copy(path: &str) -> String {
+/// The name given by the core to its copy of `path`. It takes a Windows path without `/`, as it was given before
+/// 8.6.0-rc.3, as a whole: the copy is then beside the file.
+pub(super) fn name_of_copy(path: &str) -> String {
     let hash = path.bytes().fold(1_469_598_103_934_665_603_u64, |hash, b| {
         (hash ^ u64::from(b)).wrapping_mul(1_099_511_628_211)
     });
@@ -33,6 +35,21 @@ fn name_of_copy(path: &str) -> String {
         _ => (name, ""),
     };
     format!("{stem}-{:08x}{ext}", hash >> 32)
+}
+
+/// Same for the file `name` of `dir` (`native` as a whole), however its path was given: as it is, or by
+/// [`super::for_core`]. The core makes the path of a disk of a playlist itself, from that of the folder.
+fn names_of_copies(native: &str, dir: &str, name: &str, windows: bool) -> Vec<String> {
+    let mut names = vec![name_of_copy(native)];
+    if windows {
+        let listed = with_slashes(dir).map(|dir| format!("{}/{name}", dir.trim_end_matches('/')));
+        for given in with_slashes(native).into_iter().chain(listed) {
+            names.push(name_of_copy(&given));
+        }
+        names.sort();
+        names.dedup();
+    }
+    names
 }
 
 /// A folder of working copies.
@@ -87,8 +104,8 @@ fn found(dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, RuntimeError> {
     else {
         return Ok(Vec::new());
     };
-    // The save folder of the core is the one of the game when two games have the same name. On Windows, the copy is
-    // beside the file ([`name_of_copy`]).
+    // The save folder of the core is the one of the game when two games have the same name. On Windows, the copy
+    // may be beside the file ([`name_of_copy`]).
     let mut places = vec![saves_core_dir.clone(), dir.to_path_buf()];
     places.extend(games.iter().map(|game| saves_core_dir.join(game)));
     let mut spellings = vec![dir.to_path_buf()];
@@ -98,14 +115,17 @@ fn found(dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, RuntimeError> {
     let mut found = Vec::new();
     for name in names {
         let work = dir.join(&name);
-        for path in spellings.iter().map(|d| d.join(&name)) {
-            let Some(copy) = path.to_str().map(name_of_copy) else {
+        for spelling in &spellings {
+            let path = spelling.join(&name);
+            let (Some(path), Some(folder)) = (path.to_str(), spelling.to_str()) else {
                 continue;
             };
-            for own in places.iter().map(|place| place.join(&copy)) {
-                let new = !found.iter().any(|(o, _)| *o == own);
-                if new && is_regular_file(&own)? {
-                    found.push((own, work.clone()));
+            for copy in names_of_copies(path, folder, &name, cfg!(windows)) {
+                for own in places.iter().map(|place| place.join(&copy)) {
+                    let new = !found.iter().any(|(o, _)| *o == own);
+                    if new && is_regular_file(&own)? {
+                        found.push((own, work.clone()));
+                    }
                 }
             }
         }
@@ -249,6 +269,31 @@ pub(crate) fn remove_changes(changes: &[PathBuf]) {
     }
 }
 
+/// Before a core uses the copies of `dir`: what a session that was killed, or had no lock, left elsewhere comes back,
+/// for the core may now give its own copy another name. Same conditions as [`take_back`]. Returns whether there was
+/// something: the folder is then to be looked at again. Writes nothing otherwise.
+///
+/// An error when a save that this core would not find again could not come back: it must not start. One that it takes
+/// again under the same name can wait for the end of the session.
+pub(crate) fn recover(dir: &Path) -> Result<bool, RuntimeError> {
+    if found(dir)?.is_empty() {
+        return Ok(false);
+    }
+    let Err(e) = take_back(dir) else {
+        return Ok(true);
+    };
+    let core_id = file_name(dir.parent().unwrap_or(dir));
+    for (own, work) in found(dir)? {
+        let given = for_core(&core_id, &work);
+        let taken_again = given.to_str().map(name_of_copy).as_deref() == Some(&*file_name(&own));
+        if !taken_again || is_in(&own, dir) {
+            return Err(e);
+        }
+    }
+    tracing::warn!("save of the core not moved yet: {}", e.without_path());
+    Ok(true)
+}
+
 /// Each copy of the core replaces the working copy it was made from. No core may be using them: under the exclusive
 /// lock, or where no lock is possible.
 pub(crate) fn take_back(dir: &Path) -> Result<(), RuntimeError> {
@@ -260,7 +305,7 @@ pub(crate) fn take_back_some(
     dir: &Path,
     wanted: impl Fn(&str) -> bool,
 ) -> Result<(), RuntimeError> {
-    let mut done = false;
+    let mut written = Vec::new();
     for (own, work) in found(dir)? {
         if !wanted(&file_name(&work)) {
             continue;
@@ -275,6 +320,14 @@ pub(crate) fn take_back_some(
             fs::remove_file(&own).map_err(failed)?;
             continue;
         }
+        let modified = fs::metadata(&own).and_then(|meta| meta.modified());
+        written.push((modified.unwrap_or(SystemTime::UNIX_EPOCH), own, work));
+    }
+    // Two copies of one disk, its path given in two ways: the last one written stays.
+    written.sort();
+    let done = !written.is_empty();
+    for (_, own, work) in written {
+        let failed = |e| io_error(&own, e);
         // Windows refuses to flush a file open for reading only.
         OpenOptions::new()
             .write(true)
@@ -286,7 +339,6 @@ pub(crate) fn take_back_some(
             "save of the core moved to the working copy {}",
             file_name(&work)
         );
-        done = true;
     }
     if done {
         sync_dir(dir);
@@ -330,6 +382,33 @@ mod tests {
         // Beside the file.
         let name = name_of_copy(r"C:\saves\Game.disks\Foo.dsk");
         assert!(name.starts_with(r"C:\saves\Game.disks\Foo-"), "{name}");
+    }
+
+    #[test]
+    fn a_windows_copy_is_found_however_its_path_was_given() {
+        let (dir, name) = (r"C:\saves\Game.disks", "Foo.dsk");
+        let native = r"C:\saves\Game.disks\Foo.dsk";
+        let names = names_of_copies(native, dir, name, true);
+        // Up to 8.6.0-rc.2, then as the core joins the names of a playlist.
+        let old = name_of_copy(native);
+        let new = name_of_copy("C:/saves/Game.disks/Foo.dsk");
+        assert!(old.starts_with(r"C:\saves\Game.disks\Foo-"), "{old}");
+        assert!(new.starts_with("Foo-") && new.len() == "Foo-12345678.dsk".len());
+        assert_eq!(names.len(), 2);
+        assert!(names.contains(&old) && names.contains(&new), "{names:?}");
+        // Verbatim: given as it is, or in its ordinary form.
+        let verbatim = names_of_copies(
+            &format!(r"\\?\{native}"),
+            &format!(r"\\?\{dir}"),
+            name,
+            true,
+        );
+        assert!(
+            verbatim.contains(&new) && verbatim.len() == 2,
+            "{verbatim:?}"
+        );
+        // Elsewhere, "\" is part of a name.
+        assert_eq!(names_of_copies(native, dir, name, false), [old]);
     }
 
     struct Bench {
@@ -392,6 +471,53 @@ mod tests {
             assert_eq!(bench.copy(), b"Sriginal");
             assert!(!own.exists());
             assert!(!has_saves_elsewhere(&bench.dir));
+        }
+    }
+
+    #[test]
+    fn the_last_of_two_saves_stays_and_an_untouched_copy_never_wins() {
+        let bench = Bench::new("Foo.disks");
+        let (first, second) = (bench.own(&bench.saves), bench.own(&bench.dir));
+        let at = |secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let save = |path: &Path, data: &[u8], secs| {
+            fs::write(path, data).unwrap();
+            let file = OpenOptions::new().write(true).open(path).unwrap();
+            file.set_modified(at(secs)).unwrap();
+        };
+        for (a, b, kept) in [
+            (&b"Sriginal"[..], &b"original"[..], &b"Sriginal"[..]),
+            (b"1riginal", b"2riginal", b"2riginal"),
+        ] {
+            for (older, newer) in [(&first, &second), (&second, &first)] {
+                fs::write(bench.dir.join("Foo.dsk"), b"original").unwrap();
+                save(older, a, 1_000_000);
+                save(newer, b, 2_000_000);
+                take_back(&bench.dir).unwrap();
+                assert_eq!(bench.copy(), kept);
+                assert!(!first.exists() && !second.exists());
+            }
+        }
+    }
+
+    /// The save of 8.6.0-rc.2, beside the disk, and the one of a path given with "/".
+    #[cfg(windows)]
+    #[test]
+    fn both_forms_of_the_path_come_back_on_windows() {
+        for old in [true, false] {
+            let bench = Bench::new("Foo.disks");
+            let work = bench.dir.join("Foo.dsk");
+            let given = super::super::for_core("applewin", &work).into_owned();
+            let path = if old { &work } else { &given };
+            let own = bench.saves.join(name_of_copy(path.to_str().unwrap()));
+            assert_eq!(
+                own.parent(),
+                Some(if old { &*bench.dir } else { &*bench.saves })
+            );
+            fs::write(&own, b"Sriginal").unwrap();
+            assert!(has_saves_elsewhere(&bench.dir));
+            take_back(&bench.dir).unwrap();
+            assert_eq!(bench.copy(), b"Sriginal");
+            assert!(!own.exists() && !has_saves_elsewhere(&bench.dir));
         }
     }
 

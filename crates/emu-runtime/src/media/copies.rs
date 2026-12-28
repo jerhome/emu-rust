@@ -18,7 +18,7 @@ use super::{
     check_chosen, copy_name, exists, file_size, is_disk_file_name, is_path_list, is_playlist,
     list_full, parse_playlist, remove_link, work_dir_candidate, work_dir_for,
 };
-use super::{changes_of, remove_changes, take_back};
+use super::{changes_of, recover, remove_changes, take_back};
 use crate::added::{self, OrphanKind};
 use crate::content::{Limits, io_error};
 use crate::content_dir::ContentDir;
@@ -332,7 +332,14 @@ impl Wanted<'_> {
         sweep(self.saves_core_dir, |name| {
             work_lock::is_new_dir_of(name, self.game)
         });
-        match choose(self.saves_core_dir, self.game, plan)? {
+        let mut choice = choose(self.saves_core_dir, self.game, plan)?;
+        if let Choice::Existing(folder) = &choice
+            && folder.missing_lock(games).is_none()
+            && recover(&folder.dir)?
+        {
+            choice = choose(self.saves_core_dir, self.game, plan)?;
+        }
+        match choice {
             Choice::Existing(folder) => {
                 if let Some(game) = folder.missing_lock(games) {
                     return Ok(Step::NeedsLock(game));
@@ -627,6 +634,12 @@ impl Wanted<'_> {
             };
         }
         tracing::warn!("working copies used without a lock: {}", why.kind());
+        let choice = match choice {
+            Choice::Existing(folder) if recover(&folder.dir)? => {
+                choose(self.saves_core_dir, self.game, plan)?
+            }
+            choice => choice,
+        };
         let (made, notice) = match choice {
             Choice::Existing(folder) => {
                 self.complete(plan, &folder)?;
@@ -1081,6 +1094,24 @@ impl Added<'_> {
                 Err(in_use(game))
             };
         }
+    }
+}
+
+/// [`recover`] for a session that did not prepare `<game>.disks`, before its core knows any copy of it. Nothing while
+/// another window plays on them.
+pub(crate) fn recover_alone(
+    saves_core_dir: &Path,
+    game: &str,
+    dir: &Path,
+) -> Result<(), RuntimeError> {
+    if !exists(dir)? {
+        return Ok(());
+    }
+    let mut games = vec![game.to_owned()];
+    games.extend(owner_of(dir)?.filter(|owner| owner != game));
+    match GameLocks::try_acquire(saves_core_dir, &games, Mode::Exclusive) {
+        Attempt::Busy => Ok(()),
+        Attempt::Held(_) | Attempt::Impossible(_) => recover(dir).map(|_| ()),
     }
 }
 

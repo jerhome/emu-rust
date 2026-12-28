@@ -4,7 +4,24 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-28 19:52 — 8.6.0-rc.2 publiée, à essayer
+## Rappel d'ouverture : essai Linux et Docker
+
+**À rappeler à l'utilisateur au début de chaque session emu-rust** (demandé le 2026-12-28), tant qu'il ne l'a pas fait :
+jouer l'essai Linux (PC, WSL) et Docker (Mac, conteneur `emu-essai` déjà prêt, port 6080), quatre étapes courtes : <https://claude.ai/artifact/JS8mWem4McAmdmEvjzGWHr>.
+Une fois rempli, retirer ce rappel.
+
+## État au 2026-12-28 20:55 — 8.6.0 en préparation, pas de rc.3
+
+- **Essai de la rc.2** : Mac OK ; PC OK (Macintosh, X68000, Thomson), sauf l'**Apple II à trois disquettes sous Windows**.
+- **Cause** : `applewin` ne coupe les chemins que sur « / ». Correction dans `emu-runtime` (`media/core_path.rs`,
+  `media/core_copies.rs`), à confirmer par la CI Windows puis par l'utilisateur.
+- **Décision de l'utilisateur** : pas de rc.3. Branche `wip-8.6` poussée, fabrication à blanc (`release.yml`,
+  `dry_run=true`), il refait la seule étape Apple II, puis nouvel accord pour `main` et `v8.6.0`.
+- **À retirer avant `main`** : l'étape `[applewin]` de `ci.yml` (elle ne tourne que si le message du commit le dit).
+- **Reste avant la publication** : dépôt public ou privé et licence (à discuter), README, ligne v8.6 de la feuille de
+  route.
+
+## État au 2026-12-28 19:52 — 8.6.0-rc.2 publiée
 
 - **Essai de la rc.1 sur le Mac** : étapes 1 à 9 OK (L'Aigle d'or au 2e essai, avec le modèle `TO7/70`). Étape 10
   (PC Windows) pas faite. Son « un peu crad » sur SimCity 2000, sans gêne.

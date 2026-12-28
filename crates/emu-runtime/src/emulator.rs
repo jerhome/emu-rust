@@ -25,7 +25,7 @@ use crate::identity::{GameIdentity, SaveScope, identity_request_for, resolve_gam
 use crate::input::{AnalogStick, InputBackend, InputFrame, KeyboardState, MouseState};
 use crate::media::{
     ContentSpec, Disks, MediaRules, MultiDisc, PreparedMedia, PrivateCopy, PrivateTarget,
-    WorkDirNotice,
+    WorkDirNotice, for_core,
 };
 use crate::prepare::{self, Means, PreparedLaunch, Ready, UnprotectedCopy};
 use crate::saves::{
@@ -321,7 +321,11 @@ fn key_event(key: RetroKey, down: bool) -> KeyEvent {
 /// which counts as already flushed. A read error other than "not found" fails the load: carrying on would
 /// overwrite the user's save with a blank one at the next flush.
 /// `MultiDisc::DiskControl`: images 1.. go in after `retro_load_game` (image 0 is the content), tray untouched.
-fn append_launch_disks(core: &mut Core, images: &[PathBuf]) -> Result<(), RuntimeError> {
+fn append_launch_disks(
+    core: &mut Core,
+    core_id: &str,
+    images: &[PathBuf],
+) -> Result<(), RuntimeError> {
     if images.len() < 2 {
         return Ok(());
     }
@@ -336,7 +340,7 @@ fn append_launch_disks(core: &mut Core, images: &[PathBuf]) -> Result<(), Runtim
         // Read the count before each add, so the slot filled is the one just appended.
         let num = disks.num_images();
         disks.add_image()?;
-        if let Err(e) = disks.replace_image(num, Some(path)) {
+        if let Err(e) = disks.replace_image(num, Some(&for_core(core_id, path))) {
             if let Err(e2) = disks.replace_image(num, None) {
                 tracing::warn!("cannot remove disk slot {num}: {e2}");
             }
@@ -673,6 +677,9 @@ impl Emulator {
                 .map_err(io_err(work_dir))?;
         }
         let loaded = match source {
+            Some(GameSource::Path(path)) => {
+                core.load_game_from(GameSource::Path(for_core(&core_id, &path).into_owned()))
+            }
             Some(source) => core.load_game_from(source),
             None => core.load_no_game(),
         }
@@ -687,7 +694,7 @@ impl Emulator {
                 .as_ref()
                 .filter(|m| disk_control_launch && m.images.first() == Some(&m.content))
             {
-                append_launch_disks(&mut core, &media.images)?;
+                append_launch_disks(&mut core, &core_id, &media.images)?;
             }
             Ok((av_info, restore_sram(&mut core, &sram_path)?))
         });

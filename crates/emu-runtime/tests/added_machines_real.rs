@@ -5,15 +5,16 @@
 //! (quasi88, fmsx, bluemsx, np2kai, geartowns, same_cdi, px68k) are only checked for their options; see
 //! `docs/essais-ordinateurs-8.6.md` for what was tried by hand.
 //!
-//! `#[ignore]`: put the Linux cores of the libretro buildbot in `tests/cores/`, then
+//! `#[ignore]`: put the Linux or Windows cores of the libretro buildbot in `tests/cores/`, then
 //! `cargo test -p emu-runtime --test added_machines_real -- --ignored --test-threads=1`. The `applewin` core of the
 //! buildbot needs GLIBCXX 3.4.32: on an older system, run the test binary with a newer loader.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 
 #[path = "../../../tests/support/test_dir.rs"]
 mod test_dir;
 
 use std::fs;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -34,8 +35,13 @@ fn lock() -> MutexGuard<'static, ()> {
 }
 
 fn core_path(name: &str) -> PathBuf {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/cores/{name}_libretro.so"));
+    let suffix = std::env::consts::DLL_SUFFIX;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("tests")
+        .join("cores")
+        .join(format!("{name}_libretro{suffix}"));
     assert!(path.is_file(), "missing core: {}", path.display());
     path
 }
@@ -690,6 +696,15 @@ fn apple_disk() -> Vec<u8> {
     disk
 }
 
+/// The root of a test, as the application names its folders: under Windows, never the canonical `\\?\C:\...`.
+fn app_root(dir: &TestDir) -> &Path {
+    if cfg!(windows) {
+        dir.uncanonical_path()
+    } else {
+        dir.path()
+    }
+}
+
 fn apple_play(disk: &Path, root: &Path) {
     let setup = Setup {
         options: &[("applewin_floppy_write_protect", "disabled")],
@@ -713,13 +728,14 @@ fn apple_saves(saves: &Path) -> Vec<PathBuf> {
 fn an_apple_ii_save_is_kept_and_the_original_is_untouched() {
     let _lock = lock();
     let dir = TestDir::new();
-    let disk = dir.path().join("qa.dsk");
+    let root = app_root(&dir);
+    let disk = root.join("qa.dsk");
     fs::write(&disk, apple_disk()).unwrap();
-    apple_play(&disk, dir.path());
-    let first = apple_saves(&dir.path().join("saves"));
+    apple_play(&disk, root);
+    let first = apple_saves(&root.join("saves"));
     assert_eq!(first.len(), 1, "{first:?}");
-    apple_play(&disk, dir.path());
-    assert_eq!(apple_saves(&dir.path().join("saves")), first);
+    apple_play(&disk, root);
+    assert_eq!(apple_saves(&root.join("saves")), first);
     assert_eq!(fs::read(&disk).unwrap(), apple_disk());
 }
 
@@ -730,10 +746,11 @@ fn an_apple_ii_save_is_kept_and_the_original_is_untouched() {
 fn deleting_the_working_copy_removes_the_apple_ii_save() {
     let _lock = lock();
     let dir = TestDir::new();
-    let disk = dir.path().join("qa.dsk");
+    let root = app_root(&dir);
+    let disk = root.join("qa.dsk");
     fs::write(&disk, apple_disk()).unwrap();
-    apple_play(&disk, dir.path());
-    let saves = dir.path().join("saves");
+    apple_play(&disk, root);
+    let saves = root.join("saves");
     let work = files(&saves, "dsk")
         .into_iter()
         .filter_map(|p| p.parent().map(Path::to_path_buf))
@@ -743,6 +760,130 @@ fn deleting_the_working_copy_removes_the_apple_ii_save() {
     assert!(delete_work_folder(core_saves, &work, &["qa.dsk".to_owned()]).unwrap());
     let left = apple_saves(&saves);
     assert!(left.is_empty(), "the save is still there: {left:?}");
+}
+
+/// Where each disk of [`apple_three`] holds its number, far from the boot and from what the game writes.
+const APPLE_MARK: usize = 0x1000;
+
+fn apple_name(number: u8) -> String {
+    format!("Game (1989)(Disk {number} of 3)[cr X].dsk")
+}
+
+fn apple_three(number: u8) -> Vec<u8> {
+    let mut disk = apple_disk();
+    disk[APPLE_MARK] = number;
+    disk
+}
+
+fn apple_zip() -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for number in 1..=3 {
+        writer
+            .start_file(apple_name(number), zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(&apple_three(number)).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+/// The game in three floppies out of one `.zip`, as the application loads it: a generated list of working copies.
+#[test]
+#[ignore = "real core"]
+fn apple_ii_reads_three_floppies_of_a_zip_and_keeps_the_save() {
+    let _lock = lock();
+    let dir = TestDir::new();
+    let root = app_root(&dir).join("my games");
+    fs::create_dir_all(&root).unwrap();
+    let name = "Game (1989)[cr X]";
+    let zip = root.join(format!("{name}.zip"));
+    fs::write(&zip, apple_zip()).unwrap();
+    let setup = Setup {
+        options: &[("applewin_floppy_write_protect", "disabled")],
+        ports: &[],
+        ..Setup::default()
+    };
+    let play = || {
+        let extensions = vec!["dsk".to_owned()];
+        let rules = MediaRules {
+            added: Some(AddedRules {
+                extensions: extensions.clone(),
+                disk_images: extensions,
+            }),
+            ..MediaRules::new(MediaPolicy::WorkingCopy)
+        };
+        let set = MediaSet {
+            name: name.to_owned(),
+            images: vec![zip.clone()],
+            playlist: None,
+            launch: None,
+        };
+        Machine::start("applewin", ContentSpec::Media { set, rules }, &setup, &root)
+    };
+    let saves = root.join("saves");
+    // Folder of the working copies, and the one of the core around it.
+    let folders = || {
+        let work = files(&saves, "dsk")
+            .into_iter()
+            .filter_map(|p| p.parent().map(Path::to_path_buf))
+            .find(|p| p.extension().is_some_and(|e| e == "disks"))
+            .unwrap();
+        (work.parent().unwrap().to_path_buf(), work)
+    };
+    // (number, written by the game) of the copies the core made, in its save folder.
+    let own = || {
+        let (core_saves, _) = folders();
+        let mut found: Vec<(u8, bool)> = fs::read_dir(core_saves)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "dsk"))
+            .map(|p| apple_content(&p))
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    let copies = || {
+        let (_, work) = folders();
+        [1, 2, 3].map(|n| apple_content(&work.join(apple_name(n))))
+    };
+
+    let mut machine = play();
+    let slots = machine.emu.disks().expect("disk control").slots().len();
+    assert_eq!(slots, 3);
+    machine.run(900);
+    machine
+        .emu
+        .set_option("applewin_disk_control_drive", "Drive 2")
+        .unwrap();
+    let mut disks = machine.emu.disks().unwrap();
+    disks.insert(2).unwrap();
+    assert_eq!(disks.current(), Some(2));
+    machine.run(60);
+    assert_eq!(own(), [(1, true), (3, false)]);
+    drop(machine);
+    let saved = [(1, true), (2, false), (3, false)];
+    assert_eq!(copies(), saved);
+
+    // Started again: the core is given what was saved, before the game writes anything.
+    let machine = play();
+    assert_eq!(own(), [(1, true)]);
+    drop(machine);
+    assert_eq!(copies(), saved);
+    assert_eq!(fs::read(&zip).unwrap(), apple_zip());
+
+    let (core_saves, work) = folders();
+    assert!(delete_work_folder(&core_saves, &work, &[]).unwrap());
+    let left = apple_saves(&saves);
+    assert!(left.is_empty(), "the save is still there: {left:?}");
+    let machine = play();
+    assert_eq!(own(), [(1, false)]);
+    drop(machine);
+}
+
+/// (number of the disk, whether the game wrote on it).
+fn apple_content(path: &Path) -> (u8, bool) {
+    let disk = fs::read(path).unwrap();
+    let written = disk[APPLE_SECTOR..APPLE_SECTOR + 256] == [0; 256];
+    (disk[APPLE_MARK], written)
 }
 
 /// A Z80 program in place of the MSX BIOS: it writes 512 bytes `Q` to sector 2 of the disk through the WD2793.

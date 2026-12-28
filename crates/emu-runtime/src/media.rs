@@ -36,6 +36,7 @@ use drives::Drives;
 
 mod copies;
 mod core_copies;
+mod core_path;
 mod drives;
 mod private;
 
@@ -45,11 +46,14 @@ pub use copies::{
     FolderSources, WorkFolder, delete_work_folder, reset_work_dir, work_folder_sources,
     work_folders,
 };
-pub(crate) use copies::{check_work_dir, lock_folder, possible_games, remove_folder, sweep};
+pub(crate) use copies::{
+    check_work_dir, lock_folder, possible_games, recover_alone, remove_folder, sweep,
+};
 pub(crate) use core_copies::{
-    changes_of, copies_of_the_core_in, has_saves_elsewhere, remove_changes, take_back,
+    changes_of, copies_of_the_core_in, has_saves_elsewhere, recover, remove_changes, take_back,
     take_back_some,
 };
+pub(crate) use core_path::for_core;
 pub use drives::SecondDrive;
 
 /// Most images accepted in one set (generated playlist, zip with several disks, disk menu additions).
@@ -2160,6 +2164,7 @@ impl Disks<'_> {
     /// Appends `path` to the core's list (`add_image` + `replace_image`, tray state kept, not inserted) and to the
     /// prepared list; returns its index. Shared by [`Self::add`] and the restoration of added disks.
     pub(crate) fn append(&mut self, path: &Path) -> Result<u32, RuntimeError> {
+        let given = for_core(&self.emulator.core_id, path).into_owned();
         // Looked at before the list changes. Such a core adds an image without moving the disks.
         let two_drives = self.drives().is_some();
         let mut control = self.control()?;
@@ -2175,7 +2180,7 @@ impl Disks<'_> {
             .add_image()
             .map_err(RuntimeError::from)
             .and_then(|()| {
-                control.replace_image(num, Some(path)).map_err(|e| {
+                control.replace_image(num, Some(&given)).map_err(|e| {
                     // Drop the empty slot left by `add_image`.
                     let _ = control.replace_image(num, None);
                     RuntimeError::from(e)
@@ -2279,7 +2284,16 @@ impl Emulator {
             return match prepared_dir {
                 // The session holds the lock.
                 Some(dir) => added.copy_to(&dir),
-                None => added.copy_alone(&saves_core_dir, &game, &mut self.copy_locks),
+                None => {
+                    if self.work_note.is_none() {
+                        recover_alone(
+                            &saves_core_dir,
+                            &game,
+                            &work_dir_for(&saves_core_dir, &game),
+                        )?;
+                    }
+                    added.copy_alone(&saves_core_dir, &game, &mut self.copy_locks)
+                }
             };
         }
         let policy = if copied {

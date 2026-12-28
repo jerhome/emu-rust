@@ -2,6 +2,25 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.6.0] - non publiée
+
+Le contenu des versions d'essai rc.1 et rc.2, avec une correction.
+
+### Corrigé
+
+- **Apple II sous Windows, jeu en plusieurs disquettes** : le jeu ne se lançait pas (« Le core n'a pas pu charger le
+  jeu »). Le core ne comprend que les chemins écrits avec des « / » ; il les reçoit maintenant ainsi. Une sauvegarde
+  faite sur la disquette avec une version d'essai est reprise au lancement.
+
+### À savoir en venant de la 8.6.0-rc.2
+
+- Apple II sous Windows : un état sauvegardé avec une version d'essai est refusé. Les sauvegardes faites par le jeu
+  sur sa disquette sont gardées.
+
+### Limites connues
+
+- Apple II sous Windows : pas vérifié avec un accent dans le nom du jeu ou du dossier.
+
 ## [8.6.0-rc.2] - 2026-12-28
 
 Deux corrections après l'essai de la 8.6.0-rc.1 sur Mac (neuf étapes OK ; Windows pas encore essayé). Le reste ne change

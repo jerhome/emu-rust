@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::content::io_error;
 use crate::error::RuntimeError;
+use crate::media::for_core;
 use crate::saves::{FileMode, fnv1a64, read_bounded, write_atomic};
 use crate::work_lock::reset_mark_name;
 
@@ -54,13 +55,27 @@ impl WorkNote {
 
 /// Whether `note`, read in a state, is about the copies in `dir`, before or after the player started over.
 pub(crate) fn designates(note: &str, dir: &Path) -> bool {
-    note.split('+').next() == Some(path_print(dir).as_str())
+    let saved = note.split('+').next();
+    // Up to 8.6.0-rc.2, the path was given to every core as it is.
+    saved == Some(path_print(dir).as_str()) || saved == Some(print_of(&absolute(dir)).as_str())
 }
 
-/// Links are not resolved: the core keeps the path it was given.
+/// Links are not resolved: the core keeps the path it was given, written as [`for_core`] does. applewin finds in a state
+/// the name of its own copy, which depends on it: one made with the other form would start without its disk.
 fn path_print(dir: &Path) -> String {
-    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-    format!("{:016x}", fnv1a64(&exact_bytes(&dir)))
+    let dir = absolute(dir);
+    // `<saves>/<core_id>/<game>.disks`
+    let core_id = dir.parent().and_then(Path::file_name);
+    let core_id = core_id.unwrap_or_default().to_string_lossy();
+    print_of(&for_core(&core_id, &dir))
+}
+
+fn absolute(dir: &Path) -> PathBuf {
+    std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+fn print_of(dir: &Path) -> String {
+    format!("{:016x}", fnv1a64(&exact_bytes(dir)))
 }
 
 #[cfg(unix)]
@@ -134,6 +149,25 @@ impl ResetMark {
         };
         if let Err(e) = done {
             tracing::warn!("mark of the working copies not put back: {}", e.kind());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A state made while the path was given otherwise is refused, but still keeps the copies from being evicted.
+    #[test]
+    fn a_state_of_the_other_form_of_the_path_is_told_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        for core in ["applewin", "puae"] {
+            let dir = tmp.path().join(core).join("Foo.disks");
+            let before = print_of(&absolute(&dir));
+            let now = WorkNote::of(&dir);
+            assert!(designates(&before, &dir) && designates(now.as_str(), &dir));
+            let told_apart = cfg!(windows) && core == "applewin";
+            assert_eq!(now.as_str() != before, told_apart, "{core}");
         }
     }
 }

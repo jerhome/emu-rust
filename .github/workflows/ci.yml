@@ -273,6 +273,25 @@ jobs:
           HALF: ${{ matrix.part == 'tests-ui' && 'ui' || 'rest' }}
         run: scripts/ci-test.sh "$HALF" --target x86_64-pc-windows-msvc
 
+      # Temporary, on request: the Apple II tests with the real core, only when the pushed commit message says
+      # [applewin]. The core is an unpinned nightly of the libretro buildbot; the job token is read-only.
+      - name: Apple II with the real applewin core
+        if: ${{ matrix.part == 'tests-rest' && env.SKIP != 'true' && contains(github.event.head_commit.message, '[applewin]') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p tests/cores
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 120 --max-filesize 20000000 --retry 3 -o "$RUNNER_TEMP/applewin.zip" \
+            https://buildbot.libretro.com/nightly/windows/x86_64/latest/applewin_libretro.dll.zip
+          unzip -o -j "$RUNNER_TEMP/applewin.zip" applewin_libretro.dll -d tests/cores
+          sha256sum tests/cores/applewin_libretro.dll
+          log="$RUNNER_TEMP/applewin-tests.log"
+          cargo test --locked -p emu-runtime --test added_machines_real --target x86_64-pc-windows-msvc -- \
+            --ignored apple_ii --test-threads=1 --nocapture 2>&1 | tee "$log"
+          # A filter or a `cfg` that leaves no test must not pass.
+          grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" || { echo "::error::no applewin test was run"; exit 1; }
+
       - name: Compile the tests to fill the cache
         if: ${{ matrix.part == 'tests-ui' && env.SKIP == 'true' && steps.cache.outputs.cache-hit != 'true' }}
         shell: bash

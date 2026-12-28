@@ -14,7 +14,7 @@ use crate::emulator::Emulator;
 use crate::error::{RuntimeError, file_name};
 use crate::media::{
     Disks, MediaPolicy, changes_of, check_work_dir, copies_of_the_core_in, has_ext,
-    is_disk_file_name, list_full, lock_folder, remove_changes, take_back_some,
+    is_disk_file_name, list_full, lock_folder, recover_alone, remove_changes, take_back_some,
 };
 use crate::prepare::Means;
 use crate::saves::{game_name_from_str, read_bounded};
@@ -98,6 +98,10 @@ fn hold_folder(emu: &mut Emulator, dir: &Path) -> Result<(), RuntimeError> {
     let deadline = Instant::now() + means.copies_wait;
     let saves_core_dir = emu.save_root.join(&emu.core_id);
     let game = game_name_from_str(&emu.game_name);
+    // The core knows no copy of this folder yet.
+    if emu.work_note.is_none() {
+        recover_alone(&saves_core_dir, &game, dir)?;
+    }
     emu.copy_locks = lock_folder(&saves_core_dir, &game, dir, Mode::Shared, &means, deadline)?;
     emu.copy_locks.play(dir);
     Ok(())
