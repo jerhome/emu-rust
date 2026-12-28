@@ -780,3 +780,60 @@ est lancé avec le chargeur de `/snap/core24`.
 
 - `bluemsx` (les deux machines), disquette sous `np2kai`, clavier et pointeur de la FM Towns, capture de la souris à
   l'écran (interface), son entendu, états du CD-i, clavier virtuel à l'écran.
+
+## Essais du #38 (X68000) et du #39 (Macintosh), fini le 28 décembre à 01:52
+
+Commit essayé : `c41b676` (la branche est depuis à `36bb4fb`, non réessayé). Sur le Mac de 2015 : cores `px68k` et
+`minivmac` du buildbot (macOS x86_64), compilation `release`, sans fenêtre, avec les fichiers de l'utilisateur en
+copie. Les originaux ont la même empreinte avant et après. Sur OVH (`ovh-other`) : tests automatiques seulement, sans
+fichier de l'utilisateur. Les empreintes MD5 de `iplrom.dat`, `cgrom.dat` et `MacII.ROM` sont celles attendues.
+
+Tests à vrais cores sur OVH : `added_machines_real` 18 réussis (défauts 1 et 2 du #37 compris, corrigés), `minivmac_real`
+2 réussis, `two_drives` 15 réussis, 114 tests d'interface choisis réussis. Aucun nouveau défaut.
+
+### X68000 (`px68k`)
+
+| Essai | Résultat |
+|---|---|
+| Final Fight : les deux disquettes dans les deux lecteurs au démarrage | OK |
+| Final Fight : image, son, manette (titre, choix du joueur, début du niveau) | OK ; titre après environ 2 min de machine |
+| Touche tapée reçue (disquette fabriquée) | OK |
+| Disquette suivante dans le second lecteur ; celle de l'autre lecteur refusée | OK (trois disquettes fabriquées) |
+| Écriture sur les deux copies, relue et augmentée au lancement suivant ; originaux intacts | OK |
+| Un autre jeu lancé ensuite ne reprend pas les disquettes du premier | OK |
+| Disque dur `.hdf` (fabriqué) : démarre, écrit sur la copie, gardé au lancement suivant, original intact | OK |
+| État sauvegardé | pris en charge |
+| Vitesse : médiane par image 0,5 à 1,1 ms, 95e centile 1,3 ms (budget d'environ 16 à 18 ms) | OK |
+
+Les disquettes et le disque dur fabriqués ont un secteur d'amorçage écrit pour l'essai : il appelle l'IOCS de la
+machine (lecture, écriture, clavier, manette).
+
+### Macintosh (`minivmac`)
+
+| Essai | Résultat |
+|---|---|
+| Un seul disque sur le bureau (Prince of Persia 6.0.8 et SimCity 2000 Mac OS 7.5) | OK |
+| Souris : mouvement, clic, double-clic, glisser, menu tenu ouvert | OK |
+| Touche tapée (nom d'un dossier) et ⌘ (⌘O, ⌘N, ⌘S) | OK |
+| Dossier créé, retrouvé au lancement suivant | OK |
+| SimCity 2000 : ville neuve sauvegardée, retrouvée dans son dossier au lancement suivant | OK (non rouverte) |
+| Prince of Persia : démarre, images et son | OK (partie non jouée) |
+| Image d'origine jamais modifiée | OK |
+| Aucun accès au dossier personnel avec les limites (`strace`, ROM fabriquée, Linux) | OK |
+| État sauvegardé refusé (« core does not support save states ») | OK |
+| Vitesse : médiane par image 1,6 à 2,2 ms, 95e centile 2,6 ms | OK |
+
+Pour le dossier personnel : avec les limites, le core n'ouvre que le disque donné, lu pour faire la copie ; sans les
+limites, il liste le dossier. La mesure n'est pas refaite sous macOS (`dtrace` impossible sans droits).
+
+### blueMSX : la sauvegarde `.sav`
+
+Sans aucun fichier fourni : un programme Z80 écrit pour l'essai tient lieu de BIOS et écrit un secteur de la disquette.
+Le `.sav` est créé, repris au lancement suivant, l'original et la copie de travail restent intacts, et « Supprimer la
+copie de travail… » (`delete_work_folder`) l'efface. Test : `deleting_the_working_copy_removes_the_bluemsx_save`.
+
+### À voir dans la vraie fenêtre (guide de l'utilisateur)
+
+Capture de la souris au premier clic et sa libération ; ⌘ du vrai clavier (macOS peut garder ⌘Q, ⌘H, ⌘W) ; claviers
+virtuels ; F12, F10, Select et L non transmis ; fiche d'ajout et import des ROM ; refus sans `iplrom.dat` ou
+`cgrom.dat` ; avertissement sans `MacII.ROM` ; « États non pris en charge » ; son entendu et fluidité réelle.

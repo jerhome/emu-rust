@@ -20,7 +20,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use emu_libretro::{Core, CoreConfig};
 use emu_runtime::{
     AddedRules, AudioSink, ContentSpec, Emulator, EmulatorOptions, MediaPolicy, MediaRules,
-    MediaSet, MultiDisc, RetroKey, ScriptedInput, delete_work_folder,
+    MediaSet, MultiDisc, RetroKey, SaveScope, ScriptedInput, delete_work_folder,
 };
 use test_dir::TestDir;
 
@@ -59,6 +59,8 @@ struct Machine {
 struct Setup<'a> {
     options: &'a [(&'a str, &'a str)],
     ports: &'a [(u32, u32)],
+    /// One save folder for each game (`save_scope = "game"`).
+    game_saves: bool,
 }
 
 impl Machine {
@@ -76,6 +78,11 @@ impl Machine {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
             port_devices: setup.ports.to_vec(),
+            core_save_scope: if setup.game_saves {
+                SaveScope::Game
+            } else {
+                SaveScope::Core
+            },
             ..EmulatorOptions::default()
         };
         let emu = Emulator::load_content(&core_path(core), content, options).unwrap();
@@ -144,7 +151,11 @@ const BBC: NoGame = (
 
 /// Screen after `chords`, typed once the machine has started.
 fn screen_after((core, options, ports): NoGame, chords: &str, root: &Path) -> Vec<u8> {
-    let setup = Setup { options, ports };
+    let setup = Setup {
+        options,
+        ports,
+        ..Setup::default()
+    };
     let mut machine = Machine::start(core, ContentSpec::NoGame, &setup, root);
     machine.run(300);
     machine.type_keys(chords);
@@ -200,7 +211,11 @@ fn a_key_reaches_the_bbc_micro() {
 fn state_is_written_and_read((core, options, ports): NoGame) {
     let _lock = lock();
     let dir = TestDir::new();
-    let setup = Setup { options, ports };
+    let setup = Setup {
+        options,
+        ports,
+        ..Setup::default()
+    };
     let mut machine = Machine::start(core, ContentSpec::NoGame, &setup, dir.path());
     machine.run(300);
     let state = machine.emu.serialize_state().unwrap();
@@ -258,6 +273,9 @@ fn every_option_of_the_added_machines_is_announced_by_its_core() {
     let dir = TestDir::new();
     let named = named_options();
     assert!(named.len() > 10, "cores.toml was not read: {named:?}");
+    // px68k, unloaded without a game, writes its `sram.dat` in the current folder.
+    let sram = Path::new(env!("CARGO_MANIFEST_DIR")).join("sram.dat");
+    let had_sram = sram.exists();
     let mut missing = Vec::new();
     let mut loaded: Option<(String, Core)> = None;
     for (name, key, value) in named {
@@ -286,6 +304,10 @@ fn every_option_of_the_added_machines_is_announced_by_its_core() {
         if !announced {
             missing.push(format!("{name}: {key} = {value:?}"));
         }
+    }
+    drop(loaded);
+    if !had_sram {
+        let _ = fs::remove_file(&sram);
     }
     assert!(missing.is_empty(), "{missing:#?}");
 }
@@ -351,6 +373,7 @@ fn zx81_screen(ports: &[(u32, u32)], chords: &str, root: &Path) -> Vec<u8> {
     let setup = Setup {
         options: &[("81_sound", "auto")],
         ports,
+        ..Setup::default()
     };
     let mut machine = Machine::start("81", ContentSpec::File(file), &setup, root);
     machine.run(300);
@@ -405,6 +428,7 @@ fn zx81_tone(option: &str, quicksilva: bool, root: &Path) -> u64 {
     let setup = Setup {
         options: &options,
         ports: &[],
+        ..Setup::default()
     };
     let mut machine = Machine::start("81", ContentSpec::File(file), &setup, root);
     machine.run(300);
@@ -456,6 +480,7 @@ fn a_spectrum_tape_starts_without_typing() {
     let setup = Setup {
         options: FUSE.1,
         ports: FUSE.2,
+        ..Setup::default()
     };
     let mut machine = Machine::start("fuse", ContentSpec::File(tape), &setup, dir.path());
     machine.run(900);
@@ -507,6 +532,7 @@ fn atari_tape_starts(options: &[(&str, &str)], rom: Option<&Path>) {
     let setup = Setup {
         options,
         ports: &[],
+        ..Setup::default()
     };
     let mut machine = Machine::start("atari800", ContentSpec::File(tape), &setup, dir.path());
     machine.run(5200);
@@ -589,6 +615,7 @@ fn thomson_save_and_load(disk: &Path, options: &[(&str, &str)], root: &Path) -> 
     let setup = Setup {
         options,
         ports: &[],
+        ..Setup::default()
     };
     let mut machine = Machine::start("theodore", working_copy(disk), &setup, root);
     machine.run(900);
@@ -667,6 +694,7 @@ fn apple_play(disk: &Path, root: &Path) {
     let setup = Setup {
         options: &[("applewin_floppy_write_protect", "disabled")],
         ports: &[],
+        ..Setup::default()
     };
     let mut machine = Machine::start("applewin", working_copy(disk), &setup, root);
     machine.run(900);
@@ -714,5 +742,98 @@ fn deleting_the_working_copy_removes_the_apple_ii_save() {
     let core_saves = work.parent().unwrap();
     assert!(delete_work_folder(core_saves, &work, &["qa.dsk".to_owned()]).unwrap());
     let left = apple_saves(&saves);
+    assert!(left.is_empty(), "the save is still there: {left:?}");
+}
+
+/// A Z80 program in place of the MSX BIOS: it writes 512 bytes `Q` to sector 2 of the disk through the WD2793.
+fn msx_rom_that_writes() -> Vec<u8> {
+    let code: &[u8] = &[
+        0xF3, // di
+        0x3E, 0x82, 0xD3, 0xAB, // the slot register is an output
+        0x3E, 0x08, 0xD3, 0xA8, // page 1 = slot 2, the disk controller
+        0x3E, 0x80, 0x32, 0xFD, 0x7F, // motor on, drive A
+        0xAF, 0x32, 0xFC, 0x7F, // side 0
+        0x32, 0xF9, 0x7F, // track 0
+        0x3E, 0x02, 0x32, 0xFA, 0x7F, // sector 2
+        0x3E, 0xA0, 0x32, 0xF8, 0x7F, // write sector
+        0x01, 0x00, 0x02, // ld bc,512
+        0x3A, 0xFF, 0x7F, // wait: ld a,(irq and data request)
+        0xE6, 0x80, // and $80: 0 when a byte is asked
+        0x20, 0xF9, // jr nz,wait
+        0x3E, 0x51, 0x32, 0xFB, 0x7F, // one byte
+        0x0B, 0x78, 0xB1, // dec bc; ld a,b; or c
+        0x20, 0xEF, // jr nz,wait
+        0x18, 0xFE, // done
+    ];
+    let mut rom = vec![0; 16 * 1024];
+    rom[..code.len()].copy_from_slice(code);
+    rom
+}
+
+/// An MSX2 with that program as BIOS a disk controller in slot 2 and 64 KiB of RAM in slot 3, under the name the core picks by itself for a disk.
+fn write_msx_machine(system: &Path) {
+    let machine = system.join("Machines/MSX2+");
+    fs::create_dir_all(&machine).unwrap();
+    fs::write(
+        machine.join("config.ini"),
+        "[Video]\nversion=V9938\nvram size=128kB\n\n[CMOS]\nEnable CMOS=1\nBattery Backed=1\n\n\
+         [Subslotted Slots]\nslot 0=0\nslot 1=0\nslot 2=0\nslot 3=0\n\n\
+         [External Slots]\nslot A=1 0\nslot B=1 0\n\n[FDC]\nCount=2\n[CPU]\nZ80 Frequency=3579545Hz\n\
+         [Board]\ntype=MSX\n[Slots]\n\
+         0 0 0 2 20 \"Machines/MSX2+/main.rom\" \"\"\n\
+         2 0 2 2 65 \"Machines/MSX2+/disk.rom\" \"\"\n\
+         3 0 0 8 22 \"\" \"\"\n",
+    )
+    .unwrap();
+    fs::write(machine.join("main.rom"), msx_rom_that_writes()).unwrap();
+    fs::write(machine.join("disk.rom"), vec![0; 16 * 1024]).unwrap();
+}
+
+/// « Supprimer la copie de travail » also removes the `.sav` where bluemsx keeps what was written.
+#[test]
+#[ignore = "real core"]
+fn deleting_the_working_copy_removes_the_bluemsx_save() {
+    let _lock = lock();
+    let dir = TestDir::new();
+    let disk = dir.path().join("qa.dsk");
+    // A 720 KiB disk with the BIOS parameter block of MSX-DOS.
+    let mut blank = vec![0; 737_280];
+    blank[..22]
+        .copy_from_slice(b"\xEB\xFE\x90QATEST  \x00\x02\x02\x01\x00\x02\x70\x00\xA0\x05\xF9");
+    blank[22] = 3;
+    blank[24] = 9;
+    blank[26] = 2;
+    fs::write(&disk, &blank).unwrap();
+    write_msx_machine(&dir.path().join("system"));
+    let setup = Setup {
+        game_saves: true,
+        ..Setup::default()
+    };
+    let saves = dir.path().join("saves");
+    let play = || {
+        let mut machine = Machine::start("bluemsx", working_copy(&disk), &setup, dir.path());
+        machine.run(300);
+    };
+    play();
+    let kept = files(&saves, "sav");
+    assert_eq!(kept.len(), 1, "nothing was written: {kept:?}");
+    let save = fs::read(&kept[0]).unwrap();
+    assert!(
+        save.windows(512).any(|w| w == [b'Q'; 512]),
+        "{}",
+        save.len()
+    );
+    play();
+    assert_eq!(files(&saves, "sav"), kept);
+    assert_eq!(fs::read(&disk).unwrap(), blank);
+    let work = files(&saves, "dsk")
+        .into_iter()
+        .filter_map(|p| p.parent().map(Path::to_path_buf))
+        .find(|p| p.extension().is_some_and(|e| e == "disks"))
+        .unwrap();
+    assert_eq!(fs::read(work.join("qa.dsk")).unwrap(), blank);
+    let core_saves = work.parent().unwrap();
+    assert!(delete_work_folder(core_saves, &work, &["qa.dsk".to_owned()]).unwrap());
+    let left = files(&saves, "sav");
     assert!(left.is_empty(), "the save is still there: {left:?}");
 }
