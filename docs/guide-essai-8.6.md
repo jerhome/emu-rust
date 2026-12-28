@@ -2,7 +2,10 @@
 
 Version à essayer : **8.6.0-rc.1**, sur le Mac puis sur le PC Windows.
 
-Empreinte SHA-256 du fichier téléchargé (Mac Intel) : à remplir après la publication.
+Empreintes SHA-256 des archives (commit `e332bc0`) :
+
+- Mac Intel : `9667eff2d08fa578f45f3163761517a45bce8ed02199837992ede8e9f19b2f03`
+- Windows : `d7b03b289d367b4f8e27bf5654f9af189f82fff6f9758785a119929796fac855`
 
 **Vérifier le build** : le bas de la fenêtre affiche `emu-rust 8.6.0-rc.1+<commit>`. Sur le Mac, avant le premier
 lancement, dans un terminal ouvert dans le dossier décompressé : `xattr -dr com.apple.quarantine emu-rust.app`.

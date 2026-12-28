@@ -4,15 +4,16 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-28 01:56 — 8.6.0-rc.1 à essayer
+## État au 2026-12-28 02:36 — 8.6.0-rc.1 publiée, à essayer
 
+- **Publiée** : étiquette `v8.6.0-rc.1` sur `e332bc0`, CI verte (Linux, macOS, Windows), 3516 tests réussis.
+  Fiche d'essai : <https://claude.ai/artifact/Xw64sRrkhHip9fv6CT7dSk> (lecture seule).
 - **#36 à #39 codés** sur `wip-8.6` ; version `8.6.0-rc.1`. L'utilisateur a autorisé la version d'essai : étiquette
   posée depuis `wip-8.6`, **sans fusion dans `main`**.
-- **Prochaine étape** : publier la rc.1, noter son empreinte dans `docs/guide-essai-8.6.md`, puis l'essai de
-  l'utilisateur (Mac, puis PC ; Macintosh et X68000 d'abord). PC-98, MSX2, CD-i et Atari 800 : pas à essayer, à sa
+- **Prochaine étape** : l'essai de l'utilisateur (guide : `docs/guide-essai-8.6.md` ; Mac, puis PC ; Macintosh et X68000 d'abord). PC-98, MSX2, CD-i et Atari 800 : pas à essayer, à sa
   demande.
 - **Essais avec les vrais cores** (`docs/essais-ordinateurs-8.6.md`) : X68000 et Macintosh sans nouveau défaut sur
-  `c41b676` ; la correction Windows d'applewin (`36bb4fb`) n'est pas exécutée sous Windows.
+  `c41b676` ; la correction Windows d'applewin (`36bb4fb`) passe les tests de la CI Windows, pas encore essayée en vrai.
 - **Limites connues** : voir `CHANGELOG.md`. À la livraison : README (voir ci-dessous) et « Closes » des tickets à la
   fusion.
 
