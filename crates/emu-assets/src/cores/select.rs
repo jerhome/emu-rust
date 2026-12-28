@@ -1633,9 +1633,10 @@ mod tests {
         for m in [&thomson, &apple] {
             assert_eq!(m.input, None, "{}: the keyboard", m.core);
         }
-        for m in [&spectrum, &atari, &thomson, &apple] {
+        for m in [&spectrum, &atari, &apple] {
             assert_eq!(m.pretested, Some(Pretested::Automatic), "{}", m.core);
         }
+        assert_eq!(thomson.pretested, Some(Pretested::Manual));
     }
 
     #[test]
@@ -1689,7 +1690,7 @@ mod tests {
         );
     }
 
-    /// Neither has a label nor starts without a game; the user tries them.
+    /// Tried by the user; neither starts without a game.
     #[test]
     fn the_x68000_and_the_macintosh_have_their_settings() {
         let x68000 = builtin_machine("px68k", "Sharp - X68000");
@@ -1719,7 +1720,8 @@ mod tests {
         assert!(mac.required_files.is_empty(), "« Lancer quand même » stays");
         assert!(mac.options.is_empty());
         for m in [&x68000, &mac] {
-            assert_eq!((m.pretested, m.no_game), (None, false), "{}", m.core);
+            let expected = (Some(Pretested::Manual), false);
+            assert_eq!((m.pretested, m.no_game), expected, "{}", m.core);
             assert!(!m.session, "{}: opened for every computer", m.core);
         }
     }
@@ -1771,8 +1773,11 @@ mod tests {
                 "handy",
                 "mame2003_plus",
                 "mednafen_pce_fast",
+                "minivmac",
                 "neocd",
-                "puae"
+                "puae",
+                "px68k",
+                "theodore"
             ])
         );
         let pce_cd = builtin_machine("mednafen_pce_fast", "NEC - PC Engine CD - TurboGrafx-CD");

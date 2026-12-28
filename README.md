@@ -7,7 +7,7 @@ jaquettes et lance chacun avec le bon émulateur. L'émulation est faite par des
 [libretro](https://www.libretro.com/) existants, que l'application installe pour vous. Projet à usage personnel,
 interface en français et en anglais.
 
-**Version stable : 8.5.0** ([télécharger](../../releases/latest) · [nouveautés](CHANGELOG.md) · [manuel](docs/manuel.md))
+**Version stable : 8.6.0** ([télécharger](../../releases/latest) · [nouveautés](CHANGELOG.md) · [manuel](docs/manuel.md))
 
 L'application ne télécharge **jamais** de jeu ni de BIOS commercial : fournissez vos propres fichiers.
 
@@ -53,36 +53,38 @@ le clavier sert au jeu : les raccourcis passent par **Ctrl droit**.
 | PC MS-DOS | oui | `dos` | dosbox_pure | aucun |
 | Amstrad CPC | oui | `cpc` | cap32 | aucun |
 | Commodore 64 | oui | `c64` | vice_x64 | aucun |
-| PC Engine CD | à ajouter, non testé | créé à l'ajout | à choisir | **à fournir** |
-| Amiga CD32 | à ajouter, non testé | créé à l'ajout | puae | **à fournir** (Kickstart du CD32) |
-| Neo Geo CD | à ajouter, non testé | créé à l'ajout | neocd | **à fournir** |
-| Arcade : Neo Geo | à ajouter, non testé | `arcade` | FinalBurn Neo | **à fournir** |
-| Arcade : CPS2 | à ajouter, non testé | `arcade` | FinalBurn Neo | aucun |
-| Arcade : autres bornes | à ajouter, non testé | `arcade` | FinalBurn Neo ou MAME 2003-Plus | selon le jeu |
-| Sharp X68000 | prévu en 8.6 | — | px68k | **à fournir** |
-| Macintosh 68k | prévu en 8.6 | — | minivmac | **à fournir** |
-| Thomson TO7/MO5/TO8 | prévu en 8.6 | — | theodore | aucun |
-| ZX Spectrum | prévu en 8.6 | — | fuse | aucun |
-| Apple II | prévu en 8.6 | — | applewin | aucun |
-| Atari 800 | prévu en 8.6 | — | atari800 | aucun |
-| ZX81 | prévu en 8.6 | — | 81 | aucun |
-| MSX, MSX2 | prévu en 8.6 | — | bluemsx | facultatif, conseillé |
-| NEC PC-88 | prévu en 8.6 | — | quasi88 | **à fournir** |
-| NEC PC-98 | prévu en 8.6 | — | np2kai | facultatif, conseillé |
-| FM Towns | prévu en 8.6 | — | geartowns | **à fournir** |
-| Philips CD-i | prévu en 8.6 | — | same_cdi | **à fournir** |
-| VIC-20 | prévu en 8.6 | — | vice_xvic | aucun |
-| Commodore 128 | prévu en 8.6 | — | vice_x128 | aucun |
-| BBC Micro | prévu en 8.6 | — | b2 | aucun |
+| PC Engine CD | à ajouter, pré-testé manuellement | créé à l'ajout | à choisir | **à fournir** |
+| Amiga CD32 | à ajouter, pré-testé manuellement | créé à l'ajout | puae | **à fournir** (Kickstart du CD32) |
+| Neo Geo CD | à ajouter, pré-testé manuellement | créé à l'ajout | neocd | **à fournir** |
+| Arcade : Neo Geo | à ajouter, pré-testé manuellement | `arcade` | FinalBurn Neo | **à fournir** |
+| Arcade : CPS2 | à ajouter, pré-testé manuellement | `arcade` | FinalBurn Neo | aucun |
+| Arcade : autres bornes | à ajouter, pré-testé manuellement | `arcade` | FinalBurn Neo ou MAME 2003-Plus | selon le jeu |
+| Sharp X68000 | à ajouter, pré-testé manuellement | créé à l'ajout | px68k | **à fournir** |
+| Macintosh 68k | à ajouter, pré-testé manuellement | créé à l'ajout | minivmac | **à fournir** |
+| Thomson TO7/MO5/TO8 | à ajouter, pré-testé manuellement | créé à l'ajout | theodore | aucun |
+| ZX Spectrum | à ajouter, pré-testé automatiquement | créé à l'ajout | fuse | aucun |
+| Apple II | à ajouter, pré-testé automatiquement | créé à l'ajout | applewin | aucun |
+| Atari 800 | à ajouter, pré-testé automatiquement | créé à l'ajout | atari800 | aucun |
+| ZX81 | à ajouter, pré-testé automatiquement | créé à l'ajout | 81 | aucun |
+| MSX, MSX2 | à ajouter, MSX2 pré-testé automatiquement | créé à l'ajout | fmsx ou bluemsx | facultatif, conseillé |
+| NEC PC-88 | à ajouter, pré-testé automatiquement | créé à l'ajout | quasi88 | **à fournir** |
+| NEC PC-98 | à ajouter, pré-testé automatiquement | créé à l'ajout | np2kai | facultatif, conseillé |
+| FM Towns | à ajouter, pré-testé automatiquement | créé à l'ajout | geartowns | **à fournir** |
+| Philips CD-i | à ajouter, pré-testé automatiquement | créé à l'ajout | same_cdi | **à fournir** |
+| VIC-20 | à ajouter, pré-testé automatiquement | créé à l'ajout | vice_xvic | aucun |
+| Commodore 128 | à ajouter, pré-testé automatiquement | créé à l'ajout | vice_x128 | aucun |
+| BBC Micro | à ajouter, pré-testé automatiquement | créé à l'ajout | b2 | aucun |
 | Nintendo 64 | prévu en 11.2 | — | mupen64plus_next | aucun |
 | Dreamcast | prévu en 11.1 | — | flycast | facultatif, à vérifier |
 | PSP | prévu en 11.3 | — | ppsspp | aucun, à vérifier |
 | Saturn | prévu en 11.3 | — | à choisir | à préciser |
 
-Pour les systèmes prévus, le core et les fichiers à fournir peuvent encore changer.
+Les systèmes « à ajouter » s'ajoutent depuis l'écran **Cores**. « Pré-testé manuellement » : essayé en vrai avec un
+jeu ou plus. « Pré-testé automatiquement » : vérifié par des tests, pas en jouant. Pour les systèmes prévus, le core et les
+fichiers à fournir peuvent encore changer.
 
-**Autres machines** : l'écran **Cores** permet d'ajouter des systèmes libretro à cartouches, comme l'Atari Lynx, ou à CD,
-comme les trois machines « à ajouter » du tableau. Ils sont marqués « non testé », sans garantie.
+**Autres machines** : l'écran **Cores** permet aussi d'ajouter d'autres systèmes libretro, à cartouches (comme l'Atari Lynx,
+pré-testée manuellement), à CD ou ordinateurs. Sans label, ils sont marqués « non testé », sans garantie.
 
 **Archives** : un jeu peut rester dans son `.zip` ou son `.7z`. Un CD Mega CD, PlayStation ou 3DO est extrait au premier
 lancement : un seul CD par archive, 2 Gio au plus. Limites et détails : [manuel](docs/manuel.md#cd-dans-une-archive).
@@ -107,7 +109,7 @@ l'application s'en souvient.
 | 8.3 | Confort au quotidien : écrans moins denses (onglets, volet repliable), jaquettes mieux trouvées, fiche « Infos » d'un jeu | livrée |
 | 8.4 | Machines à CD. Essayées : PC Engine CD, Amiga CD32, Neo Geo CD | livrée |
 | 8.5 | Arcade, avec FinalBurn Neo et MAME 2003-Plus. Essayés : Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | livrée |
-| 8.6 | Ordinateurs, clavier et souris. Quinze machines prévues (tableau des systèmes), dont Macintosh, ZX Spectrum, Apple II, MSX2 et PC-98 | en cours |
+| 8.6 | Ordinateurs, clavier et souris. Quinze machines (tableau des systèmes). Essayées : Macintosh, Sharp X68000, Thomson | livrée |
 | 9.0 | Image disque prête à démarrer pour Raspberry Pi (Linux ARM) ([ticket #40](../../issues/40)) | prévue |
 | 10.0 | Édition web (WASM) et mobile, limitée aux machines 8 et 16 bits | à l'étude |
 | 11.0 | Rendu matériel (cores 3D) | prévue |

@@ -342,7 +342,7 @@ pas transmise au core. Les boutons L2 et R2 de la manette ne font rien par défa
 **Réglages.** La vitesse du processeur, la mémoire et le lecteur changé par le menu sont en tête des
 **Options du core**.
 
-Il n'y a pas de démarrage sans jeu, et pas encore de label « pré-testé ».
+Il n'y a pas de démarrage sans jeu.
 
 <!-- section: custom-macintosh -->
 ### Macintosh
@@ -365,8 +365,7 @@ pas d'états sauvegardés : sauvegardez dans le jeu.
 un clavier virtuel de Macintosh. ⌘ est sur la touche Alt. La touche Option n'existe pas dans ce core. F10, Select et L
 ne sont pas transmis : ils couperaient la souris ou ouvriraient le menu et le clavier du core.
 
-**Limites.** SimCity 1.5 plante (il demande un coprocesseur). Il n'y a pas de démarrage sans jeu, et pas encore de
-label « pré-testé ».
+**Limites.** SimCity 1.5 plante (il demande un coprocesseur). Il n'y a pas de démarrage sans jeu.
 
 <!-- section: custom-transfer -->
 ### Exporter et importer une machine

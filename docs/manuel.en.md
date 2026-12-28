@@ -332,7 +332,7 @@ F12 key is not sent to the core. The L2 and R2 buttons of the controller do noth
 
 **Settings.** The processor speed, the memory and the drive changed by the menu come first in **Core options**.
 
-There is no start without a game, and no "pre-tested" label yet.
+There is no start without a game.
 
 <!-- section: custom-macintosh -->
 ### Macintosh
@@ -354,8 +354,7 @@ save in the game.
 with a Macintosh virtual keyboard. ⌘ is on the Alt key. This core has no Option key. F10, Select and L are not sent:
 they would cut the mouse or open the menu and the keyboard of the core.
 
-**Limits.** SimCity 1.5 crashes (it needs a coprocessor). There is no start without a game, and no "pre-tested" label
-yet.
+**Limits.** SimCity 1.5 crashes (it needs a coprocessor). There is no start without a game.
 
 <!-- section: custom-transfer -->
 ### Export and import a machine

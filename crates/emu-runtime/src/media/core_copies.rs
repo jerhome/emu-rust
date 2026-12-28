@@ -24,7 +24,7 @@ use crate::work_lock::game_of_new_dir;
 use crate::workcopy::{self, DirState, ManifestEntry, Source, is_regular_file};
 
 /// The name given by the core to its copy of `path`. It takes a Windows path without `/`, as it was given before
-/// 8.6.0-rc.3, as a whole: the copy is then beside the file.
+/// 8.6.0, as a whole: the copy is then beside the file.
 pub(super) fn name_of_copy(path: &str) -> String {
     let hash = path.bytes().fold(1_469_598_103_934_665_603_u64, |hash, b| {
         (hash ^ u64::from(b)).wrapping_mul(1_099_511_628_211)
@@ -432,7 +432,15 @@ mod tests {
         }
 
         fn own(&self, place: &Path) -> PathBuf {
-            place.join(name_of_copy(self.dir.join("Foo.dsk").to_str().unwrap()))
+            let work = self.dir.join("Foo.dsk");
+            let given = for_core("applewin", &work);
+            place.join(name_of_copy(given.to_str().unwrap()))
+        }
+
+        /// Beside the copy: up to 8.6.0-rc.2 on Windows, where the name is then a whole path.
+        fn own_beside(&self) -> PathBuf {
+            let work = self.dir.join("Foo.dsk");
+            self.dir.join(name_of_copy(work.to_str().unwrap()))
         }
 
         /// Records `Foo.dsk` as the copy of a file that holds `source`.
@@ -477,7 +485,9 @@ mod tests {
     #[test]
     fn the_last_of_two_saves_stays_and_an_untouched_copy_never_wins() {
         let bench = Bench::new("Foo.disks");
-        let (first, second) = (bench.own(&bench.saves), bench.own(&bench.dir));
+        let (first, second) = (bench.own(&bench.saves), bench.own_beside());
+        assert_ne!(first, second);
+        assert_eq!(second.parent(), Some(&*bench.dir));
         let at = |secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
         let save = |path: &Path, data: &[u8], secs| {
             fs::write(path, data).unwrap();
@@ -521,12 +531,12 @@ mod tests {
         }
     }
 
-    /// Where the core puts it on Windows.
+    /// Where the core put it on Windows.
     #[test]
     fn a_save_beside_the_copy_is_no_disk_left_behind() {
         let bench = Bench::new("Foo.disks");
         bench.record(&bench.dir, b"original");
-        let own = bench.own(&bench.dir);
+        let own = bench.own_beside();
         fs::write(&own, b"Sriginal").unwrap();
         fs::write(bench.dir.join("Left.dsk"), b"left").unwrap();
         let orphans = orphan_copies(&bench.saves, &bench.dir).unwrap();

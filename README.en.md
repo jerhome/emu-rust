@@ -7,7 +7,7 @@ covers and launches each one with the right emulator. Emulation is done by exist
 [libretro](https://www.libretro.com/) cores, which the application installs for you. A personal project, with an
 interface in English and French.
 
-**Stable version: 8.5.0** ([download](../../releases/latest) · [what's new](CHANGELOG.md) (in French) ·
+**Stable version: 8.6.0** ([download](../../releases/latest) · [what's new](CHANGELOG.md) (in French) ·
 [manual](docs/manuel.en.md))
 
 The application **never** downloads a commercial game or BIOS: provide your own files.
@@ -54,36 +54,38 @@ belongs to the game: shortcuts go through **Right Ctrl**.
 | PC MS-DOS | yes | `dos` | dosbox_pure | none |
 | Amstrad CPC | yes | `cpc` | cap32 | none |
 | Commodore 64 | yes | `c64` | vice_x64 | none |
-| PC Engine CD | to be added, untested | created when added | to be chosen | **you provide it** |
-| Amiga CD32 | to be added, untested | created when added | puae | **you provide it** (CD32 Kickstart) |
-| Neo Geo CD | to be added, untested | created when added | neocd | **you provide it** |
-| Arcade: Neo Geo | to be added, untested | `arcade` | FinalBurn Neo | **you provide it** |
-| Arcade: CPS2 | to be added, untested | `arcade` | FinalBurn Neo | none |
-| Arcade: other boards | to be added, untested | `arcade` | FinalBurn Neo or MAME 2003-Plus | depends on the game |
-| Sharp X68000 | planned for 8.6 | — | px68k | **you provide it** |
-| Macintosh 68k | planned for 8.6 | — | minivmac | **you provide it** |
-| Thomson TO7/MO5/TO8 | planned for 8.6 | — | theodore | none |
-| ZX Spectrum | planned for 8.6 | — | fuse | none |
-| Apple II | planned for 8.6 | — | applewin | none |
-| Atari 800 | planned for 8.6 | — | atari800 | none |
-| ZX81 | planned for 8.6 | — | 81 | none |
-| MSX, MSX2 | planned for 8.6 | — | bluemsx | optional, advised |
-| NEC PC-88 | planned for 8.6 | — | quasi88 | **you provide it** |
-| NEC PC-98 | planned for 8.6 | — | np2kai | optional, advised |
-| FM Towns | planned for 8.6 | — | geartowns | **you provide it** |
-| Philips CD-i | planned for 8.6 | — | same_cdi | **you provide it** |
-| VIC-20 | planned for 8.6 | — | vice_xvic | none |
-| Commodore 128 | planned for 8.6 | — | vice_x128 | none |
-| BBC Micro | planned for 8.6 | — | b2 | none |
+| PC Engine CD | to be added, manually pre-tested | created when added | to be chosen | **you provide it** |
+| Amiga CD32 | to be added, manually pre-tested | created when added | puae | **you provide it** (CD32 Kickstart) |
+| Neo Geo CD | to be added, manually pre-tested | created when added | neocd | **you provide it** |
+| Arcade: Neo Geo | to be added, manually pre-tested | `arcade` | FinalBurn Neo | **you provide it** |
+| Arcade: CPS2 | to be added, manually pre-tested | `arcade` | FinalBurn Neo | none |
+| Arcade: other boards | to be added, manually pre-tested | `arcade` | FinalBurn Neo or MAME 2003-Plus | depends on the game |
+| Sharp X68000 | to be added, manually pre-tested | created when added | px68k | **you provide it** |
+| Macintosh 68k | to be added, manually pre-tested | created when added | minivmac | **you provide it** |
+| Thomson TO7/MO5/TO8 | to be added, manually pre-tested | created when added | theodore | none |
+| ZX Spectrum | to be added, automatically pre-tested | created when added | fuse | none |
+| Apple II | to be added, automatically pre-tested | created when added | applewin | none |
+| Atari 800 | to be added, automatically pre-tested | created when added | atari800 | none |
+| ZX81 | to be added, automatically pre-tested | created when added | 81 | none |
+| MSX, MSX2 | to be added, MSX2 automatically pre-tested | created when added | fmsx or bluemsx | optional, advised |
+| NEC PC-88 | to be added, automatically pre-tested | created when added | quasi88 | **you provide it** |
+| NEC PC-98 | to be added, automatically pre-tested | created when added | np2kai | optional, advised |
+| FM Towns | to be added, automatically pre-tested | created when added | geartowns | **you provide it** |
+| Philips CD-i | to be added, automatically pre-tested | created when added | same_cdi | **you provide it** |
+| VIC-20 | to be added, automatically pre-tested | created when added | vice_xvic | none |
+| Commodore 128 | to be added, automatically pre-tested | created when added | vice_x128 | none |
+| BBC Micro | to be added, automatically pre-tested | created when added | b2 | none |
 | Nintendo 64 | planned for 11.2 | — | mupen64plus_next | none |
 | Dreamcast | planned for 11.1 | — | flycast | optional, to be checked |
 | PSP | planned for 11.3 | — | ppsspp | none, to be checked |
 | Saturn | planned for 11.3 | — | to be chosen | to be specified |
 
-For planned systems, the core and the files to provide may still change.
+The "to be added" systems are added from the **Cores** screen. "Manually pre-tested": tried for real with one
+game or more. "Automatically pre-tested": checked by tests, not by playing. For planned systems, the core and the files to
+provide may still change.
 
-**Other machines**: the **Cores** screen lets you add libretro systems with cartridges, such as the Atari Lynx, or with
-CDs, such as the three "to be added" machines in the table. They are custom systems: untested, with no guarantee.
+**Other machines**: the **Cores** screen also lets you add other libretro systems, with cartridges (such as the Atari Lynx,
+manually pre-tested), with CDs, or computers. Without a label, they are marked "untested", with no guarantee.
 
 **Archives**: a game can stay in its `.zip` or `.7z`. A Mega CD, PlayStation or 3DO CD is extracted on first launch:
 a single CD per archive, 2 GiB at most. Limits and details: [manual](docs/manuel.en.md).
@@ -108,7 +110,7 @@ The keyboard works everywhere. A controller that is not recognized properly is s
 | 8.3 | Everyday comfort: less dense screens (tabs, collapsible panel), better cover matching, an "Info" sheet for each game | released |
 | 8.4 | CD machines. Tested: PC Engine CD, Amiga CD32, Neo Geo CD | released |
 | 8.5 | Arcade, with FinalBurn Neo and MAME 2003-Plus. Tested: Metal Slug 3, Street Fighter Alpha 2, OutRun, 1942 | released |
-| 8.6 | Computers, keyboard and mouse. Fifteen machines planned (see the systems table), including Macintosh, ZX Spectrum, Apple II, MSX2 and PC-98 | in progress |
+| 8.6 | Computers, keyboard and mouse. Fifteen machines (see the systems table). Tested: Macintosh, Sharp X68000, Thomson | released |
 | 9.0 | Ready-to-boot disk image for Raspberry Pi (Linux ARM) ([issue #40](../../issues/40)) | planned |
 | 10.0 | Web (WASM) and mobile edition, limited to 8- and 16-bit machines | under study |
 | 11.0 | Hardware rendering (3D cores) | planned |

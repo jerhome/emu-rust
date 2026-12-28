@@ -428,7 +428,7 @@ no_game = true
 [[added_machines]]
 core = "theodore"
 database = "Thomson - MOTO"
-pretested = "automatic"
+pretested = "manual"
 options = { theodore_autorun = "enabled" }
 copy_options = { theodore_floppy_write_protect = "disabled", theodore_tape_write_protect = "disabled" }
 featured_options = ["theodore_rom"]
@@ -540,6 +540,7 @@ pretested = "automatic"
 [[added_machines]]
 core = "px68k"
 database = "Sharp - X68000"
+pretested = "manual"
 options = { px68k_save_fdd_path = "disabled", px68k_save_hdd_path = "disabled" }
 featured_options = ["px68k_cpuspeed", "px68k_ramsize", "px68k_disk_drive"]
 input = "joystick"
@@ -553,6 +554,7 @@ required_files = ["keropi/iplrom.dat", "keropi/cgrom.dat"]
 core = "minivmac"
 database = "Apple - Macintosh"
 offered = true
+pretested = "manual"
 keyboard = "macintosh"
 vfs = true
 

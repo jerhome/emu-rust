@@ -12,6 +12,11 @@ Le contenu des versions d'essai rc.1 et rc.2, avec une correction.
   jeu »). Le core ne comprend que les chemins écrits avec des « / » ; il les reçoit maintenant ainsi. Une sauvegarde
   faite sur la disquette avec une version d'essai est reprise au lancement.
 
+### Modifié
+
+- **Macintosh, Sharp X68000 et Thomson** portent le label « Pré-testé manuellement », après les essais sur Mac et sous
+  Windows.
+
 ### À savoir en venant de la 8.6.0-rc.2
 
 - Apple II sous Windows : un état sauvegardé avec une version d'essai est refusé. Les sauvegardes faites par le jeu
