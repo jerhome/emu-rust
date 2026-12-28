@@ -231,8 +231,9 @@ L'Aigle d'or, hold the key down for a moment.
 
 **Starting and tapes.** The game starts by itself when the core allows it. On the ZX Spectrum, tapes load by
 themselves, at high speed. On the Thomson, if a tape does not start, press Start on the controller; it loads at normal
-speed. For an MO5 cassette, first choose the MO5 model in **Core options**. On the Atari 800, a cassette starting on
-its own has only been checked with your `ATARIXL.ROM`.
+speed. For an MO5 cassette, first choose the MO5 model in **Core options**. On the Atari 800, without your
+`ATARIXL.ROM`, a tape only starts if you set "SIO Acceleration" to `disabled` in **Core options**; it then loads at
+the real speed.
 
 **Saving on Thomson and Apple II.** Write protection is removed on the working copy only. You have nothing to set.
 
@@ -301,9 +302,9 @@ asks for one more confirmation before deleting it, during the game as well as in
 - BBC Micro: no save states.
 - BBC Micro and Commodore 128: covers may be missing.
 - FM Towns: CD games only, no floppy disks.
-- An added computer does not accept `.cmd`, `.vfl`, `.yaml` and `.rvvm` files. These are text files that name other
-  disks: the core would open them where they are and could change your originals, bypassing the working copy. Start
-  the image, or a `.m3u` list.
+- No machine, official or added, accepts `.cmd`, `.vfl`, `.yaml` and `.rvvm` files, started alone or named in a list.
+  These are text files that name other disks: the core would open them where they are and could change your originals.
+  Start the image, or a `.m3u` list of images.
 - The images copied from one game cannot exceed 2 GiB in total (512 MiB per image in an archive).
 - An added cartridge larger than 2 GiB is refused.
 - In an archive with no floppy or hard disk image, only the first game is used.

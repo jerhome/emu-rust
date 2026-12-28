@@ -2,10 +2,11 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.6.0] - en préparation
+## [8.6.0-rc.1] - 2026-12-28
 
 Ordinateurs ajoutés (#36, premier lot de la 8.6) : parmi les systèmes non testés, une machine peut être un ordinateur.
-Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh (#39). Pas encore essayée en vrai.
+Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh (#39). Pas encore essayée en vrai
+(guide d'essai : `docs/guide-essai-8.6.md`).
 
 ### Ajouté
 
@@ -13,7 +14,8 @@ Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh
   les Réglages. Quand emu-rust ne sait pas, il demande « Est-ce un ordinateur ou une console ? ». Le clavier sert au
   jeu, avec la touche hôte pour les raccourcis.
 - **Clavier et souris** des ordinateurs ajoutés : toutes les touches vont à la machine, souris capturée au premier
-  clic si le core s'en sert, mode de départ (joystick pour le ZX Spectrum et l'Atari 800, clavier pour les autres).
+  clic si le core s'en sert, mode de départ (joystick pour le ZX Spectrum, l'Atari 800 et le X68000, clavier pour les
+  autres).
 - **Claviers virtuels** du ZX Spectrum, de l'Atari 800, du Thomson et de l'Apple II ; leurs touches spéciales sont
   nommées dans l'aide.
 - **Machines préréglées** : réglages posés sous les vôtres, choix du modèle en tête des options, protection en
@@ -32,6 +34,11 @@ Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh
   choix au lancement (« Quel disque lancer ? ») si le core ne sait pas changer.
 - **Réinitialiser ou supprimer la copie de travail** : « Réinitialiser les disquettes… » ou « Repartir du fichier
   d'origine… » en jeu, « Supprimer la copie de travail… » dans la fenêtre **Infos** du jeu.
+- **Sauvegardes de l'Apple II et de blueMSX** : ces cores notent ce que le jeu écrit dans un fichier à eux. Celui de
+  l'Apple II est repris dans la copie de travail, celui de blueMSX reste à part ; réinitialiser ou supprimer la copie
+  de travail les efface aussi.
+- **Disques Macintosh protégés** : le core ne lit et n'écrit que dans la copie de travail, ne parcourt plus votre
+  dossier personnel, et les liens, les fichiers déjà ouverts et les chemins sont contrôlés.
 - **Place libre contrôlée** avant de copier un jeu d'une machine ajoutée : s'il n'y en a pas assez, rien n'est écrit.
 
 ### Modifié
@@ -42,8 +49,9 @@ Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh
 - Il en va de même pour un core non examiné choisi pour une machine officielle, et pour la ligne de commande.
 - La définition d'un ordinateur a un format à part : une 8.5 la refuse et ne perd rien. Les autres machines gardent
   leur format.
-- Un ordinateur ajouté n'accepte pas les fichiers `.cmd`, `.vfl`, `.yaml` et `.rvvm` : ils nomment d'autres disques,
-  que le core modifierait à leur place d'origine.
+- **Toutes les machines**, officielles comprises, refusent désormais les fichiers `.cmd`, `.vfl`, `.yaml` et `.rvvm`,
+  lancés seuls ou nommés dans une liste : ils désignent d'autres disques, que le core modifierait à leur place
+  d'origine.
 - Export et import d'un ordinateur. Une 8.5 dit que le fichier vient d'une version plus récente.
 - Sur les ordinateurs officiels aussi, « Réinitialiser les disquettes… » est refusé si l'original d'une disquette
   ajoutée est introuvable (clé USB débranchée, par exemple).
@@ -78,6 +86,13 @@ Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh
   sauvegardés, pas de touche Option ; SimCity 1.5 plante.
 - X68000 : le menu « Disquettes » change le second lecteur (le premier après réglage d'une option du core) ; le core
   ne voit que les dix premières disquettes ; disque dur pas essayé.
+- Apple II sous Windows, jeu en plusieurs disquettes : ce qui est écrit pourrait ne pas être retrouvé (lu dans le code
+  du core, pas essayé).
+- Atari 800 sans `ATARIXL.ROM` : une cassette ne démarre que si l'option « SIO Acceleration » est sur `disabled` ;
+  elle se charge alors à la vitesse réelle.
+- X68000 : Final Fight n'affiche son titre qu'après environ 2 minutes.
+- Pas vérifié : MSX2 et Spectravideo avec blueMSX (hors sauvegarde), disquettes du PC-98, clavier et souris du FM
+  Towns (détail : `docs/essais-ordinateurs-8.6.md`).
 - Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.
 - Les images copiées d'un jeu, disque dur compris, ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans
   une archive).

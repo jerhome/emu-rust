@@ -239,7 +239,8 @@ Dans L'Aigle d'or, maintenez la touche un instant.
 **Démarrage et cassettes.** Le jeu démarre seul quand le core le permet. Sur le ZX Spectrum, les cassettes se chargent
 seules et en accéléré. Sur le Thomson, si une cassette ne démarre pas, appuyez sur Start à la manette ; elle se charge
 à vitesse normale. Pour une cassette MO5, choisissez d'abord le modèle MO5 dans les **Options du core**. Sur l'Atari
-800, le démarrage seul d'une cassette n'est vérifié qu'avec votre ROM `ATARIXL.ROM`.
+800, sans votre ROM `ATARIXL.ROM`, une cassette ne démarre que si vous réglez « SIO Acceleration » sur `disabled` dans
+les **Options du core** ; elle se charge alors à la vitesse réelle.
 
 **Sauvegarder sur Thomson et Apple II.** La protection en écriture est levée sur la copie de travail seulement. Vous
 n'avez rien à régler.
@@ -309,9 +310,9 @@ demande une confirmation de plus avant de la supprimer, en jeu comme dans la fen
 - BBC Micro : pas d'états sauvegardés.
 - BBC Micro et Commodore 128 : les jaquettes peuvent manquer.
 - FM Towns : seulement les jeux sur CD, pas de disquettes.
-- Un ordinateur ajouté n'accepte pas les fichiers `.cmd`, `.vfl`, `.yaml` et `.rvvm`. Ce sont des textes qui nomment
-  d'autres disques : le core les ouvrirait où ils sont et pourrait modifier vos originaux, sans passer par la copie de
-  travail. Lancez l'image, ou une liste `.m3u`.
+- Aucune machine, officielle ou ajoutée, n'accepte les fichiers `.cmd`, `.vfl`, `.yaml` et `.rvvm`, lancés seuls ou
+  nommés dans une liste. Ce sont des textes qui nomment d'autres disques : le core les ouvrirait où ils sont et
+  pourrait modifier vos originaux. Lancez l'image, ou une liste `.m3u` d'images.
 - Les images copiées d'un jeu ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans une archive).
 - Une cartouche ajoutée de plus de 2 Gio est refusée.
 - Dans une archive sans image de disquette ni de disque dur, seul le premier jeu est pris.
