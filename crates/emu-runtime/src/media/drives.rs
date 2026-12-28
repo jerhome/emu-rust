@@ -1,6 +1,7 @@
 //! Cores with two floppy drives of which the disk control serves only one ([`SecondDrive`]). They write a whole image back
 //! when it leaves a drive: the same disk in both would lose what was saved on it.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{Disks, MAX_MEDIA_IMAGES, copy_name, is_playlist};
@@ -102,8 +103,12 @@ impl Disks<'_> {
 
     /// One of the two drives holds `copy`.
     pub(crate) fn holds(&mut self, copy: &Path) -> bool {
+        // The core may spell the path otherwise.
+        let real = fs::canonicalize(copy).ok();
+        let is_copy =
+            |disk: &Path| disk == copy || real.is_some() && fs::canonicalize(disk).ok() == real;
         self.drives()
-            .is_some_and(|d| d.active() == Some(copy) || d.other() == Some(copy))
+            .is_some_and(|d| d.active().is_some_and(is_copy) || d.other().is_some_and(is_copy))
     }
 
     /// The core cannot take an image out of its list: a deleted one is left out of ours.

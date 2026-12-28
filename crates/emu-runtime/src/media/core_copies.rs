@@ -7,7 +7,7 @@
 //! one save folder for each game (`save_scope` of `cores.toml`). Only the core can read that file: it is deleted with the
 //! copy, and no new copy takes a name that has one.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -87,8 +87,9 @@ fn found(dir: &Path) -> Result<Vec<(PathBuf, PathBuf)>, RuntimeError> {
     else {
         return Ok(Vec::new());
     };
-    // The save folder of the core is the one of the game when two games have the same name.
-    let mut places = vec![saves_core_dir.clone()];
+    // The save folder of the core is the one of the game when two games have the same name. On Windows, the copy is
+    // beside the file ([`name_of_copy`]).
+    let mut places = vec![saves_core_dir.clone(), dir.to_path_buf()];
     places.extend(games.iter().map(|game| saves_core_dir.join(game)));
     let mut spellings = vec![dir.to_path_buf()];
     for other in [std::path::absolute(dir), fs::canonicalize(dir)] {
@@ -118,6 +119,23 @@ fn is_folder(dir: &Path) -> Result<bool, RuntimeError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(io_error(dir, e)),
     }
+}
+
+/// The files of `dir` that are the copies made by a core from others: the saves of these, not disks left behind.
+pub(crate) fn copies_of_the_core_in(dir: &Path) -> Result<Vec<String>, RuntimeError> {
+    let inside = found(dir)?.into_iter().map(|(own, _)| own);
+    Ok(inside
+        .filter(|own| is_in(own, dir))
+        .map(|own| file_name(&own).into_owned())
+        .collect())
+}
+
+/// `own` may be spelled otherwise ([`found`]).
+fn is_in(own: &Path, dir: &Path) -> bool {
+    own.parent().is_some_and(|parent| {
+        parent == dir
+            || matches!((fs::canonicalize(parent), fs::canonicalize(dir)), (Ok(a), Ok(b)) if a == b)
+    })
 }
 
 /// Whether a core left saves of this folder elsewhere. Whatever cannot be read says yes.
@@ -257,7 +275,10 @@ pub(crate) fn take_back_some(
             fs::remove_file(&own).map_err(failed)?;
             continue;
         }
-        File::open(&own)
+        // Windows refuses to flush a file open for reading only.
+        OpenOptions::new()
+            .write(true)
+            .open(&own)
             .and_then(|file| file.sync_all())
             .map_err(failed)?;
         fs::rename(&own, &work).map_err(failed)?;
@@ -292,6 +313,7 @@ fn is_start_of(a: &Path, b: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::added::{orphan_copies, remove_orphan_copies};
     use crate::workcopy::{Manifest, Origin};
 
     #[test]
@@ -305,6 +327,9 @@ mod tests {
         );
         assert_eq!(name.len(), "Foo.v1-12345678.dsk".len());
         assert_ne!(name, name_of_copy("/saves/Game (2).disks/Foo.v1.dsk"));
+        // Beside the file.
+        let name = name_of_copy(r"C:\saves\Game.disks\Foo.dsk");
+        assert!(name.starts_with(r"C:\saves\Game.disks\Foo-"), "{name}");
     }
 
     struct Bench {
@@ -331,6 +356,20 @@ mod tests {
             place.join(name_of_copy(self.dir.join("Foo.dsk").to_str().unwrap()))
         }
 
+        /// Records `Foo.dsk` as the copy of a file that holds `source`.
+        fn record(&self, dir: &Path, source: &[u8]) {
+            let rom = self.saves.join("rom.dsk");
+            fs::write(&rom, source).unwrap();
+            let never = AtomicBool::new(false);
+            let mut source = Source::open(&rom, u64::MAX, &never).unwrap();
+            let entry = ManifestEntry::new(Origin::Set, "Foo.dsk".into(), None, &mut source);
+            let manifest = Manifest {
+                entries: vec![entry.unwrap()],
+                seven_zip: None,
+            };
+            workcopy::write(dir, &manifest).unwrap();
+        }
+
         fn copy(&self) -> Vec<u8> {
             fs::read(self.dir.join("Foo.dsk")).unwrap()
         }
@@ -354,6 +393,28 @@ mod tests {
             assert!(!own.exists());
             assert!(!has_saves_elsewhere(&bench.dir));
         }
+    }
+
+    /// Where the core puts it on Windows.
+    #[test]
+    fn a_save_beside_the_copy_is_no_disk_left_behind() {
+        let bench = Bench::new("Foo.disks");
+        bench.record(&bench.dir, b"original");
+        let own = bench.own(&bench.dir);
+        fs::write(&own, b"Sriginal").unwrap();
+        fs::write(bench.dir.join("Left.dsk"), b"left").unwrap();
+        let orphans = orphan_copies(&bench.saves, &bench.dir).unwrap();
+        let names: Vec<&str> = orphans.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["Left.dsk"]);
+        assert!(
+            remove_orphan_copies(&bench.saves, &bench.dir, &[file_name(&own).into_owned()])
+                .is_err()
+        );
+        assert_eq!(fs::read(&own).unwrap(), b"Sriginal");
+        assert!(has_saves_elsewhere(&bench.dir));
+        take_back(&bench.dir).unwrap();
+        assert_eq!(bench.copy(), b"Sriginal");
+        assert!(!own.exists());
     }
 
     #[test]
@@ -395,15 +456,7 @@ mod tests {
         fs::create_dir(&newer).unwrap();
         let rom = bench.saves.join("rom.dsk");
         for (dir, content) in [(&bench.dir, &b"old"[..]), (&newer, b"newer")] {
-            fs::write(&rom, content).unwrap();
-            let never = AtomicBool::new(false);
-            let mut source = Source::open(&rom, u64::MAX, &never).unwrap();
-            let entry = ManifestEntry::new(Origin::Set, "Foo.dsk".into(), None, &mut source);
-            let manifest = Manifest {
-                entries: vec![entry.unwrap()],
-                seven_zip: None,
-            };
-            workcopy::write(dir, &manifest).unwrap();
+            bench.record(dir, content);
         }
         let changes = changes_file(&bench.saves, "Foo", "Foo.dsk");
         fs::create_dir(bench.saves.join("Foo")).unwrap();

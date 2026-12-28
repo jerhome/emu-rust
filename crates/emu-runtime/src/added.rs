@@ -13,8 +13,8 @@ use crate::disc_copy::is_system_file;
 use crate::emulator::Emulator;
 use crate::error::{RuntimeError, file_name};
 use crate::media::{
-    Disks, MediaPolicy, changes_of, check_work_dir, has_ext, is_disk_file_name, list_full,
-    lock_folder, remove_changes, take_back_some,
+    Disks, MediaPolicy, changes_of, check_work_dir, copies_of_the_core_in, has_ext,
+    is_disk_file_name, list_full, lock_folder, remove_changes, take_back_some,
 };
 use crate::prepare::Means;
 use crate::saves::{game_name_from_str, read_bounded};
@@ -511,6 +511,8 @@ pub(crate) fn scan(
             modified,
         });
     }
+    let saves = copies_of_the_core_in(work_dir)?;
+    out.retain(|o| !saves.contains(&o.name));
     if let Some(current) = current_playlist(work_dir, &entries, &out) {
         out.retain(|o| o.name != current);
     }

@@ -47,7 +47,8 @@ pub use copies::{
 };
 pub(crate) use copies::{check_work_dir, lock_folder, possible_games, remove_folder, sweep};
 pub(crate) use core_copies::{
-    changes_of, has_saves_elsewhere, remove_changes, take_back, take_back_some,
+    changes_of, copies_of_the_core_in, has_saves_elsewhere, remove_changes, take_back,
+    take_back_some,
 };
 pub use drives::SecondDrive;
 
