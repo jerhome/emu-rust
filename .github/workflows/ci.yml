@@ -284,7 +284,7 @@ jobs:
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --max-time 120 --max-filesize 20000000 --retry 3 -o "$RUNNER_TEMP/applewin.zip" \
             https://buildbot.libretro.com/nightly/windows/x86_64/latest/applewin_libretro.dll.zip
-          unzip -o -j "$RUNNER_TEMP/applewin.zip" applewin_libretro.dll -d tests/cores
+          7z e -y -otests/cores "$RUNNER_TEMP/applewin.zip" applewin_libretro.dll
           sha256sum tests/cores/applewin_libretro.dll
           log="$RUNNER_TEMP/applewin-tests.log"
           cargo test --locked -p emu-runtime --test added_machines_real --target x86_64-pc-windows-msvc -- \
