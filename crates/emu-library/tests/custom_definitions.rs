@@ -17,7 +17,8 @@ use std::sync::OnceLock;
 
 use emu_library::{
     Catalog, CustomSystemDraft, DatSource, DefinitionError, DefinitionOrigin, LibraryError,
-    SwitchKind, custom_text, parse_bounded_toml, parse_custom, validate_custom, write_custom,
+    SwitchKind, SystemKind, custom_text, parse_bounded_toml, parse_custom, validate_custom,
+    write_custom,
 };
 use serde_json::Value;
 
@@ -143,7 +144,7 @@ fn a_newer_format_keeps_the_file_intact_and_a_pcengine_with_another_database_is_
     let dir = root.join("definitions").join("e-newer-format");
     let before = fs::read(dir.join("fmt3.toml")).unwrap();
     let loaded = Catalog::load(&dir);
-    assert_eq!(loaded.problems[0].error, DefinitionError::NewerFormat(4));
+    assert_eq!(loaded.problems[0].error, DefinitionError::NewerFormat(5));
     assert_eq!(fs::read(dir.join("fmt3.toml")).unwrap(), before);
 
     // A table id that no official system uses is reserved to its own database.
@@ -323,6 +324,27 @@ created_by = "8.4.0"
 created_unix = 1764028800
 "#;
 
+/// What a machine of format 4 is for good: 8.6 writes it, every later version reads it.
+const COMPUTER: &str = r#"format = 4
+render = "software"
+
+[system]
+id = "zzmicro"
+name = "Demo Computer"
+database = "Demo - Fictional - Computer"
+extensions = ["tap", "dsk", "img", "bin"]
+dat = ["tosec"]
+
+[cores]
+list = ["demo_core"]
+ignored_firmware = []
+
+[origin]
+core = "demo_core"
+created_by = "8.6.0"
+created_unix = 1764028800
+"#;
+
 fn owned(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
@@ -338,6 +360,7 @@ fn cartridges() -> CustomSystemDraft {
         igdb: Some(9002),
         cores: owned(&["demo_core"]),
         ignored_firmware: owned(&["demo/bios.bin"]),
+        computer: false,
         origin: DefinitionOrigin {
             core: "demo_core".into(),
             info_name: Some("Demo (Fictional Core)".into()),
@@ -358,6 +381,7 @@ fn cds() -> CustomSystemDraft {
         igdb: None,
         cores: owned(&["demo_core", "other_core"]),
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: "demo_core".into(),
             info_name: None,
@@ -367,9 +391,50 @@ fn cds() -> CustomSystemDraft {
     }
 }
 
+fn computer() -> CustomSystemDraft {
+    CustomSystemDraft {
+        id: "zzmicro".into(),
+        name: "Demo Computer".into(),
+        database: Some("Demo - Fictional - Computer".into()),
+        extensions: owned(&["tap", "dsk", "img", "bin"]),
+        dats: vec![DatSource::Tosec],
+        screenscraper: None,
+        igdb: None,
+        cores: owned(&["demo_core"]),
+        ignored_firmware: Vec::new(),
+        computer: true,
+        origin: DefinitionOrigin {
+            core: "demo_core".into(),
+            info_name: None,
+            created_by: "8.6.0".into(),
+            created_unix: 1_764_028_800,
+        },
+    }
+}
+
+/// The playlists of a computer are known in memory, never written: an edit gives the same file.
+#[test]
+fn a_computer_takes_its_playlists_in_its_folder_without_writing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    write_custom(dir.path(), &computer(), &Catalog::official()).unwrap();
+    let catalog = Catalog::load(dir.path()).catalog;
+    let system = catalog.system("zzmicro").unwrap();
+    assert_eq!(system.kind, SystemKind::Computer);
+    assert_eq!(system.extensions, ["tap", "dsk", "img", "bin", "m3u"]);
+    assert_eq!(system.folder_extensions, system.extensions);
+    let draft = CustomSystemDraft::from_custom(&catalog, "zzmicro").unwrap();
+    assert_eq!(draft, computer());
+    let file = write_custom(dir.path(), &draft, &catalog).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), COMPUTER);
+}
+
 #[test]
 fn the_text_of_a_machine_is_the_file_written_for_it() {
-    for (draft, text) in [(cartridges(), CARTRIDGES), (cds(), CDS)] {
+    for (draft, text) in [
+        (cartridges(), CARTRIDGES),
+        (cds(), CDS),
+        (computer(), COMPUTER),
+    ] {
         assert_eq!(custom_text(&draft).unwrap(), text);
         let dir = tempfile::tempdir().unwrap();
         let file = write_custom(dir.path(), &draft, &Catalog::official()).unwrap();
@@ -379,7 +444,11 @@ fn the_text_of_a_machine_is_the_file_written_for_it() {
 
 #[test]
 fn the_text_of_a_machine_gives_the_machine_back() {
-    for (draft, text) in [(cartridges(), CARTRIDGES), (cds(), CDS)] {
+    for (draft, text) in [
+        (cartridges(), CARTRIDGES),
+        (cds(), CDS),
+        (computer(), COMPUTER),
+    ] {
         assert_eq!(parse_custom(text).unwrap(), draft);
         // As saved by an editor of Windows.
         assert_eq!(parse_custom(&text.replace('\n', "\r\n")).unwrap(), draft);
@@ -408,9 +477,33 @@ fn a_text_is_refused_like_the_file_of_a_definition() {
         assert!(CDS.contains(from), "{from}");
         CDS.replacen(from, to, 1)
     };
+    let v4 = |from: &str, to: &str| {
+        assert!(COMPUTER.contains(from), "{from}");
+        COMPUTER.replacen(from, to, 1)
+    };
+    let forbidden = |ext: &str| E::ForbiddenExtension(ext.into());
     let nine = "[\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\"]";
     let cases = [
-        ("zzdemo", v1("format = 1", "format = 4"), E::NewerFormat(4)),
+        ("zzdemo", v1("format = 1", "format = 5"), E::NewerFormat(5)),
+        (
+            "zzdisc",
+            v2("format = 2", "format = 4"),
+            E::ForbiddenExtension("cue".into()),
+        ),
+        ("zzmicro", v4("\"img\"", "\"zip\""), forbidden("zip")),
+        ("zzmicro", v4("\"img\"", "\"m3u\""), forbidden("m3u")),
+        ("zzmicro", v4("\"img\"", "\"chd\""), forbidden("chd")),
+        ("zzmicro", v4("\"img\"", "\"iso\""), forbidden("iso")),
+        // Files that list the paths of disks.
+        ("zzmicro", v4("\"img\"", "\"cmd\""), forbidden("cmd")),
+        ("zzmicro", v4("\"img\"", "\"vfl\""), forbidden("vfl")),
+        // As cartridges, `img` is an image of a CD.
+        ("zzmicro", v4("format = 4", "format = 1"), forbidden("img")),
+        (
+            "zzmicro",
+            v4("dat = [\"tosec\"]", "dat = [\"redump\"]"),
+            E::UnsupportedDat("redump".into()),
+        ),
         (
             "zzdemo",
             v1("software", "hardware"),

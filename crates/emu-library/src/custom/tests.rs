@@ -24,6 +24,7 @@ fn draft() -> CustomSystemDraft {
         igdb: Some(9002),
         cores: vec!["demo_core".into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: origin(),
     }
 }
@@ -132,6 +133,50 @@ fn table_lookups() {
     // Removed from the provisional table: no libretro name, so no entry.
     assert_eq!(known_tier("Capcom - CP System II"), None);
     assert_eq!(known_tier("Nobody - Nothing"), None);
+}
+
+/// An id is the name of a folder of the user: none of those of 8.5 may change.
+#[test]
+fn the_ids_of_8_5_never_change() {
+    let pairs: Vec<(&str, &str)> = include_str!("ids_8_5.tsv")
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .collect();
+    assert_eq!(pairs.len(), 184);
+    for (database, id) in pairs {
+        assert_eq!(known_id(database), Some(id), "{database}");
+    }
+}
+
+#[test]
+fn the_machines_of_8_6_are_in_the_table() {
+    for (database, id) in [
+        ("Acorn - BBC Micro", "bbcmicro"),
+        ("Commodore - 128", "c128"),
+        ("Apple - Macintosh", "macintosh"),
+    ] {
+        assert_eq!(known_id(database), Some(id));
+        assert_eq!(known_tier(database), Some(MachineTier::Computer));
+    }
+}
+
+#[test]
+fn fm_towns_is_a_machine_with_cds() {
+    assert_eq!(known_tier("Fujitsu - FM Towns"), Some(MachineTier::Disc));
+    // `supported_extensions` of the .info of geartowns.
+    let reported: Vec<String> =
+        "cue|chd|iso|zip|d77|d88|hdm|xdf|img|mfm|bin|m3u|hdd|h0|h1|h2|h3|h4|h5|h6"
+            .split('|')
+            .map(str::to_owned)
+            .collect();
+    let mut d = draft();
+    d.id = "fmtowns".into();
+    d.database = Some("Fujitsu - FM Towns".into());
+    d.extensions = disc_extensions(&reported);
+    d.dats = vec![DatSource::Redump];
+    assert_eq!(d.extensions, strings(&["cue", "chd", "iso"]));
+    assert!(d.is_disc());
+    assert_eq!(validate_custom(&d, &Catalog::official(), true), Ok(()));
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -208,6 +208,7 @@ fn machine(id: &'static str, database: &str, core: &'static str, extensions: &[&
         igdb: None,
         cores: vec![core.into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: core.into(),
             info_name: None,

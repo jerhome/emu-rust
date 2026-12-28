@@ -19,7 +19,7 @@ use crate::archive::ArchiveError;
 use crate::crash;
 use crate::disc_copy::{self, OldDisc, old_discs};
 use crate::identity::is_registered;
-use crate::media::{is_disk_file_name, remove_folder, sweep};
+use crate::media::{has_saves_elsewhere, is_disk_file_name, remove_folder, sweep};
 use crate::saves::{STATE_SLOTS, read_state_header};
 use crate::sevenz::{is_cancelled, open_regular, test_point};
 use crate::work_lock::{self, Attempt, GameLocks, Mode};
@@ -286,7 +286,7 @@ impl Room<'_> {
         let dir = core_dir.join(name);
         match self.may_have_state(core_dir, &folder.game, &dir) {
             Ok(false) if purpose == Purpose::Foresee => Ok(true),
-            Ok(false) => is_untouched(&dir, folder, cancel),
+            Ok(false) => Ok(!has_saves_elsewhere(&dir) && is_untouched(&dir, folder, cancel)?),
             Ok(true) => Ok(false),
             Err(what) => {
                 if purpose == Purpose::Delete {

@@ -244,7 +244,7 @@ fn disks_working_copy(lib: &Path) {
     assert_eq!(fs::read(&d2).unwrap(), b"disk two");
     assert_eq!(fs::read(&d3).unwrap(), b"disk three");
     assert_eq!(fs::read(work.join("Extra.bin")).unwrap(), b"disk three");
-    assert!(reset_work_dir(&saves_core, &work).unwrap());
+    assert!(reset_work_dir(&saves_core, &work, &[]).unwrap());
     assert!(!work.exists());
 }
 

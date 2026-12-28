@@ -29,6 +29,8 @@ pub const DRY_RUN_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DRY_RUN_FRAMES: u32 = 300;
 /// Games bigger than this are not tried (the copy would be too long and too big).
 pub const MAX_GAME_COPY_BYTES: u64 = 256 * 1024 * 1024;
+/// The same for the disks of a computer added by the user, all together: they may have to be extracted first.
+pub(crate) const MAX_DISKS_COPY_BYTES: u64 = 64 * 1024 * 1024;
 /// Delay after which the child ends by itself.
 const WATCHDOG_SECS: u64 = 35;
 /// Largest request or result file read, by the child and by the parent.
@@ -127,6 +129,8 @@ struct RequestFile {
     copy_dir: Option<PathBuf>,
     #[serde(default)]
     options: Vec<OptionFile>,
+    #[serde(default)]
+    provide_vfs: bool,
     frames: u32,
     #[serde(default = "default_watchdog")]
     watchdog_secs: u64,
@@ -152,6 +156,7 @@ impl RequestFile {
                     value: value.clone(),
                 })
                 .collect(),
+            provide_vfs: request.provide_vfs,
             frames: request.frames,
             watchdog_secs: WATCHDOG_SECS,
         }
@@ -169,6 +174,7 @@ impl RequestFile {
                 .iter()
                 .map(|o| (o.key.clone(), o.value.clone()))
                 .collect(),
+            provide_vfs: self.provide_vfs,
             frames: self.frames.min(MAX_FRAMES),
         }
     }
@@ -222,6 +228,8 @@ struct ResultFile {
     need_fullpath: bool,
     #[serde(default)]
     supports_no_game: bool,
+    #[serde(default)]
+    keyboard: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hw_render: Option<HwFile>,
     #[serde(default)]
@@ -287,6 +295,7 @@ impl ResultFile {
             extensions: report.extensions.clone(),
             need_fullpath: report.need_fullpath,
             supports_no_game: report.supports_no_game,
+            keyboard: report.keyboard,
             hw_render: report.hw_render.as_ref().map(HwFile::from_request),
             descriptors: report
                 .descriptors
@@ -343,6 +352,7 @@ impl ResultFile {
                 })
                 .take(MAX_INPUT_DESCRIPTORS)
                 .collect(),
+            keyboard: self.keyboard,
         }
     }
 }
@@ -738,6 +748,7 @@ mod tests {
             scratch_dir: PathBuf::from("scratch"),
             copy_dir: None,
             options: vec![("a".into(), "b \"c\"\n".into())],
+            provide_vfs: true,
             frames: 300,
         };
         let text = toml::to_string(&RequestFile::from_request(&request)).unwrap();
@@ -796,6 +807,7 @@ mod tests {
                 id: 4,
                 description: "Fire".into(),
             }],
+            keyboard: true,
         }
     }
 
@@ -905,6 +917,7 @@ mod tests {
             scratch_dir: d.path().join("scratch"),
             copy_dir: None,
             options: Vec::new(),
+            provide_vfs: false,
             frames: 1,
         };
         assert!(matches!(

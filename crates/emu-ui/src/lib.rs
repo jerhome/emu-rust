@@ -270,6 +270,17 @@ pub struct LaunchOptions {
     /// Content already planned by the library (`plan_disc_launch`: several discs of a `disc = true` system);
     /// `None`: built from `content`.
     pub spec: Option<emu_runtime::ContentSpec>,
+    /// The disk to start when the core changes none (computers added by the user); `None`: not chosen.
+    pub first_disk: Option<FirstDisk>,
+}
+
+/// One of the disks of a game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstDisk {
+    /// Counted from 0.
+    pub index: usize,
+    /// The name it was chosen by: another disk at this place is never started. `None`: nobody chose, any will do.
+    pub name: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]

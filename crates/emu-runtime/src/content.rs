@@ -78,13 +78,18 @@ pub(crate) fn prepare(
         source: GameSource::Path(rom.to_path_buf()),
         temp_dir: None,
     };
-    let is_zip = rom
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-    if !is_zip || info.block_extract || info.valid_extensions.iter().any(|e| e == "zip") {
+    if !is_extracted(rom, info) {
         return Ok(passthrough);
     }
     extract(rom, info, limits)
+}
+
+/// Whether `rom` is a `.zip` the core does not read itself.
+pub(crate) fn is_extracted(rom: &Path, info: &SystemInfo) -> bool {
+    let is_zip = rom
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    is_zip && !info.block_extract && !info.valid_extensions.iter().any(|e| e == "zip")
 }
 
 pub(crate) fn archive_error(path: &Path, message: impl std::fmt::Display) -> RuntimeError {
@@ -167,6 +172,16 @@ pub(crate) fn accepted_entries(
     accept: impl Fn(&str) -> bool,
     max: usize,
 ) -> Result<Vec<ArchiveEntry>, RuntimeError> {
+    accepted_entries_by(archive, path, |_, name| accept(name), max)
+}
+
+/// Same; `accept` gets the whole name too, as the archive holds it.
+pub(crate) fn accepted_entries_by(
+    archive: &mut ZipArchive<BufReader<File>>,
+    path: &Path,
+    accept: impl Fn(&[u8], &str) -> bool,
+    max: usize,
+) -> Result<Vec<ArchiveEntry>, RuntimeError> {
     let mut out = Vec::new();
     for index in 0..archive.len() {
         if out.len() >= max {
@@ -182,7 +197,7 @@ pub(crate) fn accepted_entries(
         let Some(name) = entry_file_name(entry.name_raw()) else {
             continue;
         };
-        if accept(&name) {
+        if accept(entry.name_raw(), &name) {
             out.push(ArchiveEntry {
                 index,
                 name,
@@ -191,6 +206,30 @@ pub(crate) fn accepted_entries(
         }
     }
     Ok(out)
+}
+
+/// Size and CRC32 the archive announces for its first file named `name` (a name of [`accepted_entries`]).
+pub(crate) fn announced(
+    path: &Path,
+    name: &str,
+    limits: Limits,
+) -> Result<Option<(u64, u32)>, RuntimeError> {
+    let mut archive = open_archive(path, limits)?;
+    let Some(found) = accepted_entries(&mut archive, path, |n| n == name, 1)?.pop() else {
+        return Ok(None);
+    };
+    let entry = archive
+        .by_index_data(found.index)
+        .map_err(|e| archive_error(path, e))?;
+    Ok(Some((entry.size(), entry.crc32())))
+}
+
+/// What macOS adds to an archive, never a file of the game: the `__MACOSX` folder, the `._` files and `.DS_Store`.
+/// `entry`: whole name. Must match `is_mac_junk` of emu-library (the crates cannot depend on each other).
+pub(crate) fn is_mac_junk(entry: &[u8]) -> bool {
+    let mut parts = entry.rsplit(|&b| b == b'/' || b == b'\\');
+    let file = parts.next().unwrap_or_default();
+    file.starts_with(b"._") || file == b".DS_Store" || parts.any(|folder| folder == b"__MACOSX")
 }
 
 /// Streams one entry into `out` (the file at `out_path`), refusing more than `max` bytes (declared or actually

@@ -29,6 +29,48 @@ use crate::custom::transfer::{self, Exported, Keep, LeftOut, MachineFile, Transf
 use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
 use crate::lang::{self, Message, Tr};
 
+/// What a change of nature of an added machine does, to be said before it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NatureChange {
+    /// It becomes a computer.
+    computer: bool,
+    /// It stops taking `img`, so the next scan drops those games.
+    loses_img: bool,
+}
+
+/// The change from the machine `before` to one that is a computer or not.
+fn nature_change(before: &CustomSystemDraft, computer: bool) -> Option<NatureChange> {
+    (before.computer != computer).then(|| NatureChange {
+        computer,
+        loses_img: !computer && before.extensions.iter().any(|e| e == "img"),
+    })
+}
+
+/// That of the machine `draft` replaces, if any.
+fn replaced_nature(catalog: &Catalog, draft: &CustomSystemDraft) -> Option<NatureChange> {
+    let mine = CustomSystemDraft::from_custom(catalog, &draft.id)?;
+    nature_change(&mine, draft.computer)
+}
+
+fn lists_img(extensions: &str) -> bool {
+    extensions
+        .split([',', ';', ' '])
+        .any(|e| e.trim().trim_start_matches('.').eq_ignore_ascii_case("img"))
+}
+
+/// Shown before the change of nature is written.
+fn draw_nature_warning(ui: &mut Ui, l: lang::Lang, change: NatureChange) {
+    let warning = if change.computer {
+        text::NATURE_TO_COMPUTER
+    } else {
+        text::NATURE_TO_CONSOLE
+    };
+    ui.colored_label(super::WARNING, warning.get(l));
+    if change.loses_img {
+        ui.colored_label(super::WARNING, text::NATURE_LOSES_IMG.get(l));
+    }
+}
+
 /// Files of the games found under `roms/<id>/` that the refusal lists at most.
 const GAMES_LISTED: usize = 20;
 
@@ -270,9 +312,11 @@ pub(super) fn apply_edit(
 }
 
 /// The extensions of `reported` that suit the kind of the machine.
-fn recalculated(disc: bool, reported: &[String]) -> Vec<String> {
+fn recalculated(disc: bool, computer: bool, reported: &[String]) -> Vec<String> {
     if disc {
         emu_library::disc_extensions(reported)
+    } else if computer {
+        emu_library::computer_extensions(reported)
     } else {
         emu_library::cartridge_extensions(reported)
     }
@@ -362,6 +406,12 @@ pub(super) struct Edit {
     pub(super) error: Option<Message>,
     focus: bool,
     job: Option<EditJob>,
+    /// The nature the definition on the disk has.
+    was_computer: bool,
+    /// The box « this is a computer » is shown: neither a CD, the arcade machine nor a game engine.
+    boxed: bool,
+    /// The `.info` of the first core lists `img`.
+    reads_img: bool,
 }
 
 #[derive(Default)]
@@ -1090,9 +1140,18 @@ impl LibraryUi {
             return;
         };
         let mut firmware: Vec<String> = Vec::new();
+        let mut engine = false;
+        let mut reads_img = false;
         if let Some(manager) = self.cores.manager() {
             for core in &draft.cores {
                 if let Some(info) = CoreId::new(core).and_then(|c| manager.info(&c)) {
+                    engine |= info.is_game_engine();
+                    // « Recalculer » asks the first core.
+                    reads_img |= draft.cores.first() == Some(core)
+                        && info
+                            .extensions
+                            .iter()
+                            .any(|e| e.eq_ignore_ascii_case("img"));
                     for file in &info.firmware {
                         if !firmware.contains(&file.path) {
                             firmware.push(file.path.clone());
@@ -1106,7 +1165,12 @@ impl LibraryUi {
                 firmware.push(ignored.clone());
             }
         }
+        // A computer written by hand for a game engine keeps its box, to be unticked.
+        let boxed = !draft.is_arcade() && !draft.is_disc() && (draft.computer || !engine);
         self.custom_systems.edit = Some(Edit {
+            was_computer: draft.computer,
+            boxed,
+            reads_img,
             name: draft.name.clone(),
             extensions: draft.extensions.join(", "),
             screenscraper: draft
@@ -1135,8 +1199,15 @@ impl LibraryUi {
             &edit.screenscraper,
             &edit.igdb,
         );
+        let was_computer = edit.was_computer;
         let draft = match built {
-            Ok(draft) => draft,
+            Ok(mut draft) => {
+                // Only a computer takes the images of hard disks.
+                if was_computer && !draft.computer {
+                    draft.extensions.retain(|e| e != "img");
+                }
+                draft
+            }
             Err(message) => {
                 edit.error = Some(message.into());
                 return;
@@ -1200,6 +1271,7 @@ impl LibraryUi {
         let cache = self.dirs.cache_dir();
         let system_dir = self.dirs.system.clone();
         let disc = edit.draft.is_disc();
+        let computer = edit.draft.computer;
         edit.job = Some(EditJob::Recalc(Job::spawn(
             "recalc",
             notify(ctx),
@@ -1212,7 +1284,7 @@ impl LibraryUi {
                         cancel.is_cancelled()
                     });
                 match crate::custom::probe_outcome(verdict) {
-                    Ok(report) => Ok(recalculated(disc, &report.extensions)),
+                    Ok(report) => Ok(recalculated(disc, computer, &report.extensions)),
                     Err(crate::custom::ProbeFailure::HardwareRender) => Err(Message::new(|l| {
                         cores_ui::text::hardware_render(l, core.as_str())
                     })),
@@ -1601,6 +1673,25 @@ impl LibraryUi {
                         ui.end_row();
                     }
                 });
+            if edit.boxed {
+                let label = cores_ui::text::COMPUTER_BOX.get(l);
+                // Not under a job: its answer depends on the nature of the machine.
+                ui.add_enabled(
+                    !working,
+                    egui::Checkbox::new(&mut edit.draft.computer, label),
+                );
+                // `edit.draft` holds the extensions of the disk until « Enregistrer ».
+                let before = CustomSystemDraft {
+                    computer: edit.was_computer,
+                    ..edit.draft.clone()
+                };
+                if let Some(change) = nature_change(&before, edit.draft.computer) {
+                    draw_nature_warning(ui, l, change);
+                    if change.computer && edit.reads_img && !lists_img(&edit.extensions) {
+                        ui.colored_label(super::WARNING, text::NATURE_OFFERS_IMG.get(l));
+                    }
+                }
+            }
             ui.label(text::EDIT_CORES.get(l));
             let count = edit.draft.cores.len();
             let mut swap = None;
@@ -1893,6 +1984,8 @@ pub(super) struct Import {
     /// The machine was already there.
     replace: bool,
     keep: Keep,
+    /// The machine replaced changes nature.
+    nature_change: Option<NatureChange>,
     /// One of these is enough, and one of these is installed: those of the machine already there, which have its
     /// saves, else those of the file.
     cores: Vec<String>,
@@ -2192,6 +2285,7 @@ impl LibraryUi {
             return Err(why);
         }
         let mut draft = draft.clone();
+        let computer = draft.computer;
         let refused = |e: DefinitionError| {
             Message::new(|l| transfer_text::definition_refused(l, &text::definition_error(l, &e)))
         };
@@ -2204,6 +2298,10 @@ impl LibraryUi {
             return Err(transfer_text::OTHER_KIND.into());
         }
         for extension in mine.extensions {
+            // The images of hard disks are a computer's only.
+            if mine.computer && !computer && extension == "img" {
+                continue;
+            }
             if !draft.extensions.contains(&extension) {
                 draft.extensions.push(extension);
             }
@@ -2248,7 +2346,9 @@ impl LibraryUi {
         let cores = catalog
             .custom(&file.draft.id)
             .map_or_else(|| file.draft.cores.clone(), |mine| mine.cores.clone());
+        let nature_change = replaced_nature(&catalog, &file.draft);
         let import = Import {
+            nature_change,
             unverified: cores.iter().filter(|c| !examined(c)).cloned().collect(),
             cores,
             replace: there,
@@ -2443,7 +2543,10 @@ impl LibraryUi {
 
     fn write_import(&mut self, import: &Import) -> Result<(), Message> {
         let (catalog, draft) = self.import_catalog(&import.file.draft)?;
-        if catalog.custom(&draft.id).is_some() != import.replace {
+        // The warning of a change of nature must have been shown for what is written.
+        if catalog.custom(&draft.id).is_some() != import.replace
+            || replaced_nature(&catalog, &draft) != import.nature_change
+        {
             return Err(transfer_text::MACHINE_CHANGED.into());
         }
         let mut config = self.merged_settings(&import.file, import.keep);
@@ -2663,8 +2766,11 @@ fn draw_transfer(ctx: &egui::Context, step: &mut Transfer, focus: bool) -> Optio
                         .show(ui, |ui| ui.label(transfer_text::left_out(l, left_out)));
                 }
             }
-            Transfer::AskReplace(_, name) => {
+            Transfer::AskReplace(import, name) => {
                 ui.label(transfer_text::replace_body(l, name));
+                if let Some(change) = import.nature_change {
+                    draw_nature_warning(ui, l, change);
+                }
                 answers.push((transfer_text::REPLACE, TransferPick::Yes));
             }
             Transfer::AskSettings(_, shared) => {
@@ -2943,6 +3049,7 @@ mod tests {
             igdb: None,
             cores: vec!["fic_core".into()],
             ignored_firmware: Vec::new(),
+            computer: false,
             origin: emu_library::DefinitionOrigin {
                 core: "fic_core".into(),
                 info_name: None,
@@ -2955,8 +3062,12 @@ mod tests {
     #[test]
     fn recalculating_keeps_the_extensions_of_the_kind_of_the_machine() {
         let reported: Vec<String> = ["pce", "cue", "CHD", "m3u"].map(str::to_owned).into();
-        assert_eq!(recalculated(true, &reported), ["cue", "chd"]);
-        assert_eq!(recalculated(false, &reported), ["pce"]);
+        assert_eq!(recalculated(true, false, &reported), ["cue", "chd"]);
+        assert_eq!(recalculated(false, false, &reported), ["pce"]);
+        // A computer keeps the images of hard disks.
+        let disks = ["dsk".to_owned(), "img".to_owned()];
+        assert_eq!(recalculated(false, true, &disks), ["dsk", "img"]);
+        assert_eq!(recalculated(false, false, &disks), ["dsk"]);
     }
 
     /// The extensions typed by hand never turn a machine of cartridges into one of CDs, nor the reverse.

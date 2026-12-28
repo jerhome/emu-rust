@@ -331,3 +331,176 @@ fn program_refuses_an_image_path_containing_a_colon() {
     let said = err.to_string();
     assert!(said.contains("A.dsk") && !said.contains("C:dir"), "{said}");
 }
+
+/// VICE opens the disks that a `.cmd` or a `.vfl` names by their paths: the copy of it leads to the originals.
+#[test]
+fn a_playlist_line_that_names_other_disks_is_refused() {
+    for policy in [MediaPolicy::WorkingCopy, MediaPolicy::Direct] {
+        for mode in [M3uLaunch::None, M3uLaunch::Command, M3uLaunch::Program] {
+            let f = Fixture::new();
+            f.file("a.d64", b"a");
+            for name in ["Jeu.cmd", "JEU.VFL", "sub/jeu.Yaml", "jeu.rvvm"] {
+                f.file(name, b"a.d64");
+                for text in [
+                    format!("{name}\n"),
+                    format!("#EXTM3U\r\na.d64\r\n{name}|Label\r\n"),
+                    format!("{name}:PROG\n"),
+                ] {
+                    let m3u = f.file("Game.m3u", text.as_bytes());
+                    let said = f
+                        .prepare(&set(vec![m3u], None), policy, mode)
+                        .expect_err(&text)
+                        .to_string();
+                    assert!(said.contains("names other disks"), "{text:?}: {said}");
+                    assert!(said.contains("Game.m3u"), "{said}");
+                    assert!(!f.saves().join("Game.disks").exists(), "{text:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Lists of the C64, of the Amiga and of CDs; a `#` line or a label may say anything.
+#[test]
+fn ordinary_playlists_do_not_change() {
+    let f = Fixture::new();
+    for name in ["cmd.d64", "Side.cmd.d64", "b.adf", "c.cue", "d.chd"] {
+        f.file(name, name.as_bytes());
+    }
+    let m3u = f.file(
+        "Game.m3u",
+        b"# x.cmd\ncmd.d64|jeu.cmd\nSide.cmd.d64\nb.adf\nc.cue\nd.chd\n",
+    );
+    let set = set(vec![m3u.clone()], None);
+    let copied = f
+        .prepare(&set, MediaPolicy::WorkingCopy, M3uLaunch::None)
+        .unwrap();
+    assert_eq!(
+        text(&copied.content),
+        "cmd.d64|jeu.cmd\nSide.cmd.d64\nb.adf\nc.cue\nd.chd\n"
+    );
+    let direct = f
+        .prepare(&set, MediaPolicy::Direct, M3uLaunch::None)
+        .unwrap();
+    assert_eq!((direct.content, direct.images.len()), (m3u, 5));
+}
+
+fn archive(f: &Fixture, kind: &str, names: &[&str]) -> PathBuf {
+    let path = f.file(&format!("Game.{kind}"), b"");
+    if kind == "zip" {
+        let entries: Vec<_> = names
+            .iter()
+            .map(|n| (n.as_bytes(), n.as_bytes(), None))
+            .collect();
+        fs::write(&path, crate::content::tests::build_zip(&entries)).unwrap();
+    } else {
+        use crate::prepare::tests::support::{self, Method};
+        let files: Vec<_> = names.iter().map(|n| (*n, n.as_bytes())).collect();
+        fs::write(&path, support::write(Method::Lzma2, true, &files, &[])).unwrap();
+    }
+    path
+}
+
+/// The extensions of VICE, that reads the archives too.
+fn vice(f: &Fixture, image: PathBuf, policy: MediaPolicy) -> Result<PreparedMedia, RuntimeError> {
+    let exts = ["d64", "cmd", "vfl", "m3u", "zip", "7z"].map(str::to_owned);
+    let rules = MediaRules {
+        m3u_launch: M3uLaunch::Program,
+        ..MediaRules::new(policy)
+    };
+    prepare_media(&set(vec![image], None), &rules, &exts, &f.saves())
+}
+
+#[test]
+fn a_file_of_an_archive_that_names_other_disks_never_reaches_the_core() {
+    for policy in [MediaPolicy::WorkingCopy, MediaPolicy::Direct] {
+        for kind in ["zip", "7z"] {
+            let f = Fixture::new();
+            let alone = archive(&f, kind, &["Jeu.CMD", "read.me"]);
+            for listed in [false, true] {
+                let image = match listed {
+                    true => f.file("List.m3u", format!("Game.{kind}\n").as_bytes()),
+                    false => alone.clone(),
+                };
+                let refused = vice(&f, image, policy);
+                assert!(
+                    matches!(&refused, Err(RuntimeError::InvalidMediaSet(why))
+                        if why.contains("names other disks")),
+                    "{kind} {policy:?}: {refused:?}"
+                );
+                assert!(!f.saves().join("Game.disks").exists());
+            }
+            // With disks: they are played, without it.
+            let with_disks = archive(&f, kind, &["a.vfl", "a.d64", "b.d64"]);
+            let media = vice(&f, with_disks, policy).unwrap();
+            let names: Vec<_> = media.images.iter().map(|p| file_name(p)).collect();
+            assert_eq!(names, ["a.d64", "b.d64"], "{kind} {policy:?}");
+        }
+    }
+}
+
+/// A folder of copies made when the `.vfl` was extracted with the disks.
+#[test]
+fn what_was_saved_beside_such_a_file_is_kept() {
+    use crate::workcopy::{self, DirState};
+    let f = Fixture::new();
+    let game = archive(&f, "zip", &["a.vfl", "a.d64"]);
+    let first = vice(&f, game.clone(), MediaPolicy::WorkingCopy).unwrap();
+    let dir = first.work_dir.unwrap();
+    let DirState::Manifest(mut manifest) = workcopy::inspect(&dir, is_disk_file_name).unwrap()
+    else {
+        panic!("a manifest");
+    };
+    let mut list = manifest.entries[0].clone();
+    (list.copy, list.entry) = ("a.vfl".into(), Some("a.vfl".into()));
+    fs::write(dir.join("a.vfl"), b"a.vfl").unwrap();
+    manifest.entries.insert(0, list);
+    workcopy::write(&dir, &manifest).unwrap();
+    fs::write(dir.join("a.d64"), b"progress").unwrap();
+    let again = vice(&f, game, MediaPolicy::WorkingCopy).unwrap();
+    assert_eq!(again.content, dir.join("a.d64"));
+    assert_eq!(fs::read(again.content).unwrap(), b"progress");
+}
+
+#[test]
+fn a_file_that_names_other_disks_is_refused_alone() {
+    for policy in [MediaPolicy::WorkingCopy, MediaPolicy::Direct] {
+        let f = Fixture::new();
+        for name in ["Jeu.cmd", "jeu.VFL", "jeu.yaml", "jeu.rvvm"] {
+            let images = vec![f.file(name, b"a.d64")];
+            let refused = f.prepare(&set(images, None), policy, M3uLaunch::None);
+            assert!(
+                matches!(&refused, Err(RuntimeError::InvalidMediaSet(why))
+                    if why == &format!("`{name}` names other disks instead of being one")),
+                "{refused:?}"
+            );
+            assert!(!f.saves().join("Game.disks").exists());
+        }
+    }
+}
+
+/// px68k cuts a path at 255 bytes.
+#[test]
+fn a_copy_with_a_long_path_gets_a_shorter_name() {
+    let f = Fixture::new();
+    let long = "é".repeat(90);
+    let images = vec![
+        f.file(&format!("{long} 1.d64"), b"1"),
+        f.file(&format!("{long} 2.d64"), b"2"),
+    ];
+    let saves = f.saves().join("s".repeat(60));
+    fs::create_dir_all(&saves).unwrap();
+    let prepare = || {
+        let exts = ["d64", "m3u"].map(str::to_owned);
+        let rules = MediaRules::new(MediaPolicy::WorkingCopy);
+        prepare_media(&set(images.clone(), None), &rules, &exts, &saves).unwrap()
+    };
+    let media = prepare();
+    for (image, data) in media.images.iter().zip([b"1", b"2"]) {
+        assert!(image.as_os_str().len() < 256, "{image:?}");
+        assert!(file_name(image).ends_with(".d64"), "{image:?}");
+        assert_eq!(fs::read(image).unwrap(), data);
+    }
+    assert_ne!(media.images[0], media.images[1]);
+    assert_eq!(prepare(), media, "the same copies at the next launch");
+}

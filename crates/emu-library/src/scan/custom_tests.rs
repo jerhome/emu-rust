@@ -31,6 +31,7 @@ fn draft(id: &str, database: Option<&str>, extensions: &[&str]) -> CustomSystemD
         igdb: None,
         cores: vec!["demo_core".into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: "demo_core".into(),
             info_name: None,

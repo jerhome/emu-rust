@@ -7,14 +7,16 @@ use std::path::Path;
 
 use emu_assets::LocalizedText;
 use emu_assets::cores::{
-    CoreId, CorePreferences, FirmwareCheck, FirmwareState, FirmwareVariant, KnownFirmware,
-    check_core_firmware,
+    AddedMachine, CoreId, CorePreferences, FirmwareCheck, FirmwareState, FirmwareVariant,
+    KnownFirmware, check_core_firmware,
 };
 
 use crate::computer::amiga::{
     KickstartPlan, amiga_media_kind, plan_kickstart, resolve_amiga_model,
 };
 use crate::computer::computed::{ComputedContext, computed_options, system_locale};
+use crate::computer::withheld::Withheld;
+use crate::custom::{machine_of, machine_options, machines_added_for};
 use crate::game_options::{GameOptions, effective_core_options_with};
 use crate::lang::Message;
 use crate::{Config, DataDirs, GameContent};
@@ -31,6 +33,10 @@ pub(crate) struct GameFacts<'a> {
     pub database: Option<&'a str>,
     /// `Game::region`.
     pub region: Option<emu_library::DiscRegion>,
+    /// The core plays a copy of the game, by the plan of the launch ([`crate::content::plays_a_copy`]).
+    pub on_copy: bool,
+    /// `database` comes from the file alone (command line).
+    pub guessed: bool,
 }
 
 /// Result of the pre-launch check of one game.
@@ -563,12 +569,20 @@ pub(crate) struct LaunchVariables {
     pub firmware: FirmwareSetup,
     /// [`imposed_options`]: what the game goes back to without a value of its own, whatever the settings of the core.
     pub imposed: Vec<(String, String)>,
+    /// The entry of the added machine; `None`: an official one, or nothing is known of it.
+    pub machine: Option<AddedMachine>,
+    /// `machine` was given up: the player added several for this core, and nothing says which one plays the file.
+    pub several_machines: bool,
+    /// Its settings for this launch: the default of these options, above that of the core.
+    pub machine_options: BTreeMap<String, String>,
+    /// The settings of emu-rust for the core, then those of the machine: under every setting of the player.
+    pub frontend: Vec<(String, String)>,
     /// Every layer applied, sorted by key.
     pub options: Vec<(String, String)>,
 }
 
 /// The core options `core_id` starts a game with, `game` being the options of that game (updated as by
-/// [`firmware_setup_for`], not saved). One computation for the launch (`App::build`) and for the dry run of a CD.
+/// [`firmware_setup_for`], not saved). One computation for the launch (`App::build`) and for the dry run.
 pub(crate) fn launch_variables(
     core_id: &str,
     first_file: Option<&Path>,
@@ -590,23 +604,52 @@ pub(crate) fn launch_variables(
         .as_ref()
         .map(|id| imposed_options(id, system))
         .unwrap_or_default();
+    // An official game played with the core of an added machine takes nothing from that machine.
+    let of_game = facts
+        .database
+        .and_then(|key| emu_library::systems().iter().find(|s| s.core_key() == key));
+    let machine = core
+        .as_ref()
+        .and_then(|id| machine_of(prefs, id, of_game.or(system)));
+    let several_machines = facts.guessed
+        && of_game.or(system).is_some_and(|s| s.is_custom())
+        && core
+            .as_ref()
+            .is_some_and(|id| machines_added_for(id).len() > 1);
+    if several_machines {
+        tracing::warn!(
+            "{core_id}: several added machines use this core, their settings are not applied"
+        );
+    }
+    let machine = machine.filter(|_| !several_machines).cloned();
+    let of_machine = machine
+        .as_ref()
+        .map(|m| machine_options(m, facts.on_copy))
+        .unwrap_or_default();
+    let mut frontend = core
+        .as_ref()
+        .map(|id| prefs.frontend_options(id))
+        .unwrap_or_default();
+    frontend.extend(of_machine.iter().cloned());
     let none = BTreeMap::new();
     let options = effective_core_options_with(
         &[],
-        &core
-            .as_ref()
-            .map(|id| prefs.frontend_options(id))
-            .unwrap_or_default(),
+        &frontend,
         &firmware.computed,
         config.core_options.get(core_id).unwrap_or(&none),
         &imposed,
         &game.core_options,
     );
+    let options = Withheld::of(core_id).at_launch(options);
     LaunchVariables {
         table_system,
         system,
         firmware,
         imposed,
+        machine,
+        several_machines,
+        machine_options: of_machine.into_iter().collect(),
+        frontend,
         options,
     }
 }
@@ -713,6 +756,55 @@ mod tests {
         for system in [amiga, &pce, &cartridges] {
             assert_eq!(imposed("puae", Some(system)), nothing, "{system:?}");
         }
+    }
+
+    /// Its menu writes on the disks of the player, its keyboard leaves the pad dead.
+    #[test]
+    fn px68k_never_gets_its_menu_nor_its_keyboard_even_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let variables = |of_core: &[(&str, &str)], of_game: &[(&str, &str)]| {
+            let mut config = Config::default();
+            config.core_options.insert("px68k".into(), opts(of_core));
+            let mut game = GameOptions {
+                core_options: opts(of_game),
+                ..GameOptions::default()
+            };
+            let facts = GameFacts {
+                database: None,
+                region: None,
+                on_copy: true,
+                guessed: false,
+            };
+            let dirs = DataDirs::under(root.path());
+            let prefs = CorePreferences::builtin();
+            launch_variables("px68k", None, facts, &dirs, &config, &prefs, &mut game).options
+        };
+        let expected = |changed: &[(&str, &str)]| -> Vec<(String, String)> {
+            let mut all = opts(&[
+                ("px68k_j2k_p1_l2", "none"),
+                ("px68k_j2k_p1_r2", "none"),
+                ("px68k_j2k_p2_l2", "none"),
+            ]);
+            all.extend(opts(changed));
+            all.into_iter().collect()
+        };
+        assert_eq!(variables(&[], &[]), expected(&[]));
+        let saved = variables(
+            &[("px68k_j2k_p1_a", "menu"), ("px68k_j2k_p1_l2", "f1")],
+            &[
+                ("px68k_j2k_p2_b", "osd_keyboard"),
+                ("px68k_j2k_p2_l2", "menu"),
+            ],
+        );
+        let kept = [
+            ("px68k_j2k_p1_a", "none"),
+            ("px68k_j2k_p1_l2", "f1"),
+            ("px68k_j2k_p2_b", "none"),
+        ];
+        assert_eq!(saved, expected(&kept));
+        // Another option may well have such a value.
+        let other = [("px68k_other", "menu")];
+        assert_eq!(variables(&other, &[]), expected(&other));
     }
 
     #[test]
@@ -874,7 +966,7 @@ mod tests {
     fn facts(database: &str) -> GameFacts<'_> {
         GameFacts {
             database: Some(database),
-            region: None,
+            ..GameFacts::default()
         }
     }
 
@@ -963,6 +1055,7 @@ mod tests {
             let facts = GameFacts {
                 database: Some(MEGA_CD),
                 region,
+                ..GameFacts::default()
             };
             check_launch_firmware(
                 dir.path(),
@@ -1046,6 +1139,7 @@ mod tests {
         let facts = |region| GameFacts {
             database: Some(MEGA_CD),
             region,
+            ..GameFacts::default()
         };
         let lf = |region| {
             check_launch_firmware(

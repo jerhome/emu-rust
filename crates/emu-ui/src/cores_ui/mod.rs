@@ -53,6 +53,28 @@ const ERROR: Color32 = crate::theme::ERROR;
 const GOOD: Color32 = crate::theme::OK;
 const INFO: Color32 = crate::theme::ACCENT;
 
+/// Bar, size or spinner of a running install; `progress`: `(done, total)` bytes once known.
+fn install_progress(ui: &mut Ui, progress: Option<(u64, Option<u64>)>) {
+    let l = lang::of(ui.ctx());
+    match progress {
+        Some((done, Some(t))) if t > 0 => {
+            #[allow(clippy::cast_precision_loss)] // display only
+            let f = (done as f32 / t as f32).clamp(0.0, 1.0);
+            ui.add(
+                egui::ProgressBar::new(f)
+                    .desired_width(240.0)
+                    .text(text::progress(l, done, Some(t))),
+            );
+        }
+        Some((done, total)) => {
+            ui.label(text::progress(l, done, total));
+        }
+        None => {
+            ui.spinner();
+        }
+    }
+}
+
 /// Opens the core manager for `dirs` / `config` (no network). Shared with the CLI.
 pub fn open_core_manager(dirs: &DataDirs, config: &Config) -> Result<Arc<CoreManager>, Message> {
     let platform = Platform::current().ok_or(text::NO_MANAGER_HERE)?;
@@ -100,9 +122,35 @@ pub(crate) fn preferences(config: &CoresConfig) -> CorePreferences {
         .iter()
         .map(|s| s.core_key().to_owned())
         .collect();
-    CorePreferences::builtin()
+    let prefs = CorePreferences::builtin()
         .with_overrides(&overrides)
-        .with_custom_systems(&customs, &masked)
+        .with_custom_systems(&customs, &masked);
+    #[cfg(all(test, unix))]
+    let prefs = test_machines::replace(prefs);
+    prefs
+}
+
+/// `[[added_machines]]` of a test, for its thread only.
+#[cfg(all(test, unix))]
+pub(crate) mod test_machines {
+    use std::cell::RefCell;
+
+    use emu_assets::cores::{AddedMachine, CorePreferences};
+
+    thread_local! {
+        static MACHINES: RefCell<Option<Vec<AddedMachine>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set(machines: Vec<AddedMachine>) {
+        MACHINES.with_borrow_mut(|m| *m = Some(machines));
+    }
+
+    pub(super) fn replace(prefs: CorePreferences) -> CorePreferences {
+        match MACHINES.with_borrow(Clone::clone) {
+            Some(machines) => prefs.with_added_machines(machines),
+            None => prefs,
+        }
+    }
 }
 
 /// VICE option switching the JiffyDOS ROMs on.
@@ -1244,26 +1292,7 @@ impl CoresUi {
             }
             if let Some(progress) = running {
                 ui.horizontal(|ui| {
-                    match progress {
-                        Some(Progress {
-                            done,
-                            total: Some(t),
-                        }) if t > 0 => {
-                            #[allow(clippy::cast_precision_loss)] // display only
-                            let f = (done as f32 / t as f32).clamp(0.0, 1.0);
-                            ui.add(
-                                egui::ProgressBar::new(f)
-                                    .desired_width(240.0)
-                                    .text(text::progress(l, done, Some(t))),
-                            );
-                        }
-                        Some(p) => {
-                            ui.label(text::progress(l, p.done, p.total));
-                        }
-                        None => {
-                            ui.spinner();
-                        }
-                    }
+                    install_progress(ui, progress.map(|p| (p.done, p.total)));
                     if ui.button(text::CANCEL.get(l)).clicked() {
                         actions.push(RowAction::CancelInstall(row.id.clone()));
                     }

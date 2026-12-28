@@ -1,0 +1,53 @@
+# Apple //e keyboard for the frontend's virtual keyboard (same format as atari_st.toml).
+# `key` = libretro key name as read by AppleWin (keyboard callback). Sources: audetto/AppleWin 27fb3fb (master),
+# source/frontends/libretro/game.cpp (processKeyDown: LALT = Open Apple, RALT = Solid / Closed Apple, arrows, END =
+# restart of the emulated machine, used here as Reset) and input/rkeyboard.cpp (CODES). The virtual keyboard sends no
+# character, so the core's default "ASCII" keyboard type falls back to these key codes.
+# Caps Lock is left out: the core does not handle it. Delete is "delete" (0x7F); Left arrow is the backspace.
+id = "apple2"
+name = "Apple II"
+
+[[row]]
+keys = [
+  { key = "escape", label = "Esc", width = 1.5 }, { key = "1", label = "1" }, { key = "2", label = "2" },
+  { key = "3", label = "3" }, { key = "4", label = "4" }, { key = "5", label = "5" }, { key = "6", label = "6" },
+  { key = "7", label = "7" }, { key = "8", label = "8" }, { key = "9", label = "9" }, { key = "0", label = "0" },
+  { key = "minus", label = "-" }, { key = "equals", label = "=" }, { key = "delete", label = "Delete", width = 1.5 },
+  { key = "end", label = "Reset", width = 1.5, gap = 1.0 },
+]
+
+[[row]]
+keys = [
+  { key = "tab", label = "Tab", width = 2.0 }, { key = "q", label = "Q" }, { key = "w", label = "W" },
+  { key = "e", label = "E" }, { key = "r", label = "R" }, { key = "t", label = "T" }, { key = "y", label = "Y" },
+  { key = "u", label = "U" }, { key = "i", label = "I" }, { key = "o", label = "O" }, { key = "p", label = "P" },
+  { key = "leftbracket", label = "[" }, { key = "rightbracket", label = "]" }, { key = "backslash", label = "\\" },
+]
+
+[[row]]
+keys = [
+  { key = "lctrl", label = "Control", width = 2.25, sticky = true }, { key = "a", label = "A" },
+  { key = "s", label = "S" }, { key = "d", label = "D" }, { key = "f", label = "F" }, { key = "g", label = "G" },
+  { key = "h", label = "H" }, { key = "j", label = "J" }, { key = "k", label = "K" }, { key = "l", label = "L" },
+  { key = "semicolon", label = ";" }, { key = "quote", label = "'" },
+  { key = "return", label = "Return", width = 1.75 },
+]
+
+[[row]]
+keys = [
+  { key = "lshift", label = "Shift", width = 2.75, sticky = true }, { key = "z", label = "Z" },
+  { key = "x", label = "X" }, { key = "c", label = "C" }, { key = "v", label = "V" }, { key = "b", label = "B" },
+  { key = "n", label = "N" }, { key = "m", label = "M" }, { key = "comma", label = "," },
+  { key = "period", label = "." }, { key = "slash", label = "/" },
+  { key = "rshift", label = "Shift", width = 2.25, sticky = true },
+]
+
+[[row]]
+keys = [
+  { key = "backquote", label = "`" },
+  { key = "lalt", label = { fr = "Pomme ouverte", en = "Open Apple" }, width = 2.0, sticky = true },
+  { key = "space", label = "", width = 6.0 },
+  { key = "ralt", label = { fr = "Pomme fermée", en = "Closed Apple" }, width = 2.0, sticky = true },
+  { key = "left", label = "<-" }, { key = "right", label = "->" }, { key = "down", label = "v" },
+  { key = "up", label = "^" },
+]

@@ -267,6 +267,8 @@ pub(crate) struct Fixture {
     eightbit: EightBitView,
     pad_dualshock: Option<bool>,
     pad_names: Vec<(JoypadButton, String)>,
+    kept_copy: Option<CopyKind>,
+    last_copies: Vec<String>,
 }
 
 impl Fixture {
@@ -298,6 +300,8 @@ impl Fixture {
             eightbit: EightBitView::default(),
             pad_dualshock: None,
             pad_names: Vec::new(),
+            kept_copy: None,
+            last_copies: Vec::new(),
         }
     }
 
@@ -380,6 +384,8 @@ impl Fixture {
             eightbit: &self.eightbit,
             pad_dualshock: self.pad_dualshock,
             pad_names: &self.pad_names,
+            kept_copy: self.kept_copy,
+            last_copies: &self.last_copies,
         }
     }
 
@@ -795,6 +801,7 @@ fn computer_fixture() -> Fixture {
             },
         ],
         current: Some(0),
+        other_drive: None,
         addable: vec![PathBuf::from("/jeux/extra.st")],
         can_reset: true,
         added: Vec::new(),
@@ -939,6 +946,182 @@ fn disks_screen_inserts_adds_and_confirms_reset() {
         f.keys(&mut o, 0, &[Key::Tab, Key::Enter]),
         vec![UiAction::ResetDisks]
     );
+}
+
+/// The first row is the first drive: the focus goes to the next one, and never stops on it.
+#[test]
+fn the_disk_of_the_other_drive_is_named_and_cannot_be_chosen() {
+    let mut f = computer_fixture();
+    let disks = f.disks.as_mut().unwrap();
+    (disks.current, disks.other_drive) = (Some(1), Some(0));
+    for (lang, expected) in [
+        (Lang::Fr, "1. Disque A  (déjà dans l'autre lecteur)"),
+        (Lang::En, "1. Disque A  (already in the other drive)"),
+    ] {
+        f.config.ui.language = Some(lang);
+        let mut o = opened(Screen::Disks, &f);
+        let texts: Vec<_> = f.painted(&mut o).into_iter().map(|p| p.text).collect();
+        assert!(texts.iter().any(|t| t == expected), "{texts:?}");
+    }
+    let mut o = opened(Screen::Disks, &f);
+    let chosen = f.keys(&mut o, 0, &[Key::Enter]);
+    assert_eq!(chosen, vec![UiAction::InsertDisk(1)]);
+    // Back from the last row to the first: it is not on the way.
+    let mut back = opened(Screen::Disks, &f);
+    let first = f.keys(&mut back, 0, &[Key::ArrowUp, Key::ArrowUp, Key::Enter]);
+    assert!(!first.contains(&UiAction::InsertDisk(0)), "{first:?}");
+    // Alone in the first drive: the focus is still somewhere.
+    let disks = f.disks.as_mut().unwrap();
+    disks.slots.truncate(1);
+    (disks.current, disks.addable) = (None, Vec::new());
+    let mut o = opened(Screen::Disks, &f);
+    assert_eq!(f.keys(&mut o, 0, &[Key::Enter]), vec![UiAction::Back]);
+}
+
+/// Without a disk menu, the copy of the game is reset from the menu; « Non » has the focus.
+#[test]
+fn the_menu_resets_a_copy_without_a_disk_menu() {
+    let five_tabs = [Key::Tab; 5];
+    let mut entry = five_tabs.to_vec();
+    entry.push(Key::Enter);
+    let lost = "Ce que le jeu y a écrit sera perdu";
+    let added = "y compris sur les disquettes ajoutées";
+    let were_computer = "Les états sauvegardés quand cette machine était un ordinateur, s'il y en a, ne se \
+                         chargeront plus.";
+    let states = "Les états sauvegardés faits avec cette copie ne se chargeront plus.";
+    for (kind, label, yes, confirm, states_lost) in [
+        (
+            CopyKind::Computer,
+            "Réinitialiser les disquettes…",
+            "Oui, réinitialiser",
+            lost,
+            true,
+        ),
+        (
+            CopyKind::Cartridge,
+            "Repartir du fichier d'origine…",
+            "Oui, repartir de l'original",
+            lost,
+            false,
+        ),
+        (
+            CopyKind::Official,
+            "Réinitialiser les disquettes…",
+            "Oui, réinitialiser",
+            "disquettes de sauvegarde créées par le core",
+            false,
+        ),
+    ] {
+        let mut f = Fixture::new();
+        f.hosted = true;
+        f.kept_copy = Some(kind);
+        let mut o = opened(Screen::Menu, &f);
+        assert!(
+            f.painted(&mut o).iter().any(|p| p.text == label),
+            "{kind:?}"
+        );
+        assert!(f.keys(&mut o, 0, &entry).is_empty(), "{kind:?}");
+        let texts: Vec<_> = f.painted(&mut o).into_iter().map(|p| p.text).collect();
+        let said = |what: &str| texts.iter().any(|t| t.contains(what));
+        assert!(said(confirm) && said(yes), "{kind:?}: {texts:?}");
+        assert_eq!(said(states), states_lost, "{kind:?}: {texts:?}");
+        assert_eq!(
+            said(added),
+            kind == CopyKind::Computer,
+            "{kind:?}: {texts:?}"
+        );
+        assert_eq!(
+            said(were_computer),
+            kind == CopyKind::Cartridge,
+            "{kind:?}: {texts:?}"
+        );
+        // A title, and what happens to the game.
+        assert!(
+            texts.iter().any(|t| t == label.trim_end_matches('…')),
+            "{kind:?}: {texts:?}"
+        );
+        assert!(
+            said("Le jeu redémarre") || said("le jeu redémarré"),
+            "{kind:?}: {texts:?}"
+        );
+        // « Non », the safe answer.
+        assert!(f.keys(&mut o, 0, &[Key::Enter]).is_empty(), "{kind:?}");
+        assert!(!f.painted(&mut o).iter().any(|p| p.text == yes));
+        let mut o = opened(Screen::Menu, &f);
+        f.keys(&mut o, 0, &entry);
+        assert_eq!(
+            f.keys(&mut o, 0, &[Key::Tab, Key::Enter]),
+            vec![UiAction::ResetDisks]
+        );
+        // Escape, or B of the pad, closes the question only.
+        let mut o = opened(Screen::Menu, &f);
+        f.keys(&mut o, 0, &entry);
+        o.back();
+        assert_eq!(o.screen(), Some(Screen::Menu));
+        assert!(!f.painted(&mut o).iter().any(|p| p.text == yes));
+    }
+    // A disk menu that resets has the entry; the menu does not repeat it.
+    let mut f = computer_fixture();
+    f.kept_copy = Some(CopyKind::Computer);
+    let mut o = opened(Screen::Menu, &f);
+    let label = "Réinitialiser les disquettes…";
+    assert!(!f.painted(&mut o).iter().any(|p| p.text == label));
+    // Its question is the one of the machine.
+    let mut o = opened(Screen::Disks, &f);
+    o.confirm_reset = true;
+    assert!(f.painted(&mut o).iter().any(|p| p.text.contains(states)));
+    // A disk menu that cannot reset (cartridge): the entry stays in the menu.
+    f.kept_copy = Some(CopyKind::Cartridge);
+    f.disks.as_mut().unwrap().can_reset = false;
+    let mut o = opened(Screen::Menu, &f);
+    let back_to_original = "Repartir du fichier d'origine…";
+    assert!(f.painted(&mut o).iter().any(|p| p.text == back_to_original));
+}
+
+/// A copy whose original is not known, removed from the list or taken back: every question before a reset names it, « Non » first.
+#[test]
+fn a_reset_names_the_copies_that_may_be_the_only_ones() {
+    let one = "« Extra.st » sera effacée aussi. Son fichier d'origine n'est pas connu : cette copie est peut-être la \
+               seule.";
+    let two = "« Extra.st » et « B.st » seront effacées aussi. Leurs fichiers d'origine ne sont pas connus : ces \
+               copies sont peut-être les seules.";
+    let english = text::last_copies_lost(crate::lang::Lang::En, &["Extra.st".into()]);
+    assert!(english.starts_with("“Extra.st” will be erased too."));
+    type Ask = fn(&mut Overlay);
+    let asked: [(Screen, bool, Ask); 3] = [
+        (Screen::Menu, false, |o| o.confirm_reset = true),
+        (Screen::Menu, true, |o| o.confirm_dos_reset = true),
+        (Screen::Disks, false, |o| o.confirm_reset = true),
+    ];
+    for (screen, dos, ask) in asked {
+        let mut f = computer_fixture();
+        f.hosted = true;
+        f.dos = dos;
+        f.kept_copy = (!dos).then_some(CopyKind::Computer);
+        let told = |f: &Fixture, what: &str| {
+            let mut o = opened(screen, f);
+            ask(&mut o);
+            f.painted(&mut o).iter().any(|p| p.text.contains(what))
+        };
+        assert!(!told(&f, "peut-être"), "{screen:?} {dos}: nothing to say");
+        f.last_copies = vec!["Extra\u{202E}.st".into()];
+        assert!(told(&f, "Extra\u{FFFD}.st"), "{screen:?} {dos}: cleaned");
+        f.last_copies = vec!["Extra.st".into()];
+        assert!(told(&f, one), "{screen:?} {dos}");
+        f.last_copies = vec!["Extra.st".into(), "B.st".into()];
+        assert!(told(&f, two), "{screen:?} {dos}");
+        for (keys, wanted) in [
+            (vec![Key::Enter], Vec::new()),
+            (vec![Key::Tab, Key::Enter], vec![UiAction::ResetDisks]),
+        ] {
+            let mut o = opened(screen, &f);
+            ask(&mut o);
+            o.focus_first = true;
+            f.pass(&mut o, 0, &[]);
+            f.pass(&mut o, 0, &[]);
+            assert_eq!(f.keys(&mut o, 0, &keys), wanted, "{screen:?} {dos}");
+        }
+    }
 }
 
 #[test]

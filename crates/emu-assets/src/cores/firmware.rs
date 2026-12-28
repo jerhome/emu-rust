@@ -1068,6 +1068,19 @@ mod tests {
         assert_eq!(md5("scph5501.bin"), ["490f666e1afb15b7362b406ed1cea246"]);
         assert_eq!(md5("panafz10.bin"), ["51f2f43ae2f3508a14d9f56597e2d3ce"]);
         assert!(known.md5_for("bass.dll").is_empty());
+        // 8.6: X68000. The required files of an added machine are recognised at import.
+        assert_eq!(
+            md5("keropi/iplrom.dat"),
+            ["7fd4caabac1d9169e289f0f7bbf71d8e"]
+        );
+        assert_eq!(
+            md5("keropi/cgrom.dat"),
+            ["cb0a5cfcf7247a7eab74bb2716260269"]
+        );
+        assert_eq!(known.size_for("keropi/cgrom.dat"), Some(786_432));
+        for file in prefs.required_files(&CoreId::new("px68k").unwrap()) {
+            assert!(!known.md5_for(file).is_empty(), "{file}");
+        }
     }
 
     fn fake_ps1(

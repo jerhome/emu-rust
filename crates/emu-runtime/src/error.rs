@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 #[non_exhaustive]
 pub enum RuntimeError {
     /// The core asks for hardware rendering (design 8.0 §2.4, ADR 0025 §8); the software frontend refuses it.
-    #[error("the core needs hardware rendering ({0:?}), planned for 9.0")]
+    #[error("the core needs hardware rendering ({0:?}), planned for 11.0")]
     HardwareRenderRequired(emu_libretro::HwRenderRequest),
     #[error(transparent)]
     Libretro(#[from] emu_libretro::LibretroError),
@@ -35,6 +35,20 @@ pub enum RuntimeError {
     /// A working copy could not be completed for lack of space; the partial copy has been removed.
     #[error("disk full while writing {path}")]
     DiskFull { path: PathBuf },
+    /// Checked before a copy: nothing was written. `needed` includes the margin kept free.
+    #[error("not enough space for {path}: {needed} bytes needed, {free} free")]
+    NotEnoughSpace {
+        path: PathBuf,
+        needed: u64,
+        free: u64,
+    },
+    /// The image of [`crate::MultiDisc::One`] is not the one of `MediaRules::one_name`: the core accepts other files than
+    /// its `.info` says, or an archive was replaced. Nothing was written.
+    #[error("the chosen disk is no longer at its place in the game")]
+    DiskChanged {
+        /// Of all the images, in order. Untrusted text: clean it before display.
+        names: Vec<String>,
+    },
     /// The core's disk list is full: remove an added disk first.
     #[error("at most {max} disk images: remove an added disk first")]
     DiskListFull { max: usize },
@@ -107,6 +121,14 @@ pub enum RuntimeError {
         /// `GameIdentity::save_name`; for a CD, name of the archive without its extension.
         game: String,
     },
+    /// [`crate::delete_work_folder`]: no lock can be taken there (rights, network share), so a session of the game may be
+    /// running; nothing was done.
+    #[error("cannot check that the game is closed: locks do not work in the saves folder")]
+    GameMayBeOpen,
+    /// [`crate::reset_work_dir`], [`crate::delete_work_folder`]: the file a copy was made from is gone or not known, and
+    /// this copy is not among those the player gave up; nothing was deleted.
+    #[error("a copy of the folder may be the only one left")]
+    LastCopy,
     /// The `.cue` of a CD in an archive cannot be used; nothing was kept.
     #[error("{archive}: {reason}")]
     DiscSheet {
@@ -142,6 +164,9 @@ impl RuntimeError {
             Self::NoContentInArchive(_) => "no loadable content in the archive".into(),
             Self::ContentTooLarge { size, .. } => format!("content is too large ({size} bytes)"),
             Self::DiskFull { .. } => "disk full".into(),
+            Self::NotEnoughSpace { needed, free, .. } => {
+                format!("not enough space: {needed} bytes needed, {free} free")
+            }
             Self::RemovalRefused { reason, .. } => format!("refused to delete: {reason}"),
             Self::UnrepresentableName(_) => "file name cannot be stored in a snapshot".into(),
             other => other.to_string(),
@@ -184,6 +209,11 @@ mod tests {
                 size: 1,
             },
             RuntimeError::DiskFull { path: path() },
+            RuntimeError::NotEnoughSpace {
+                path: path(),
+                needed: 2,
+                free: 1,
+            },
             RuntimeError::RemovalRefused {
                 path: path(),
                 reason: "why".into(),

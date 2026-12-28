@@ -475,6 +475,7 @@ mod tests {
                 igdb: None,
                 cores: vec!["fbneo".into(), "mame2003_plus".into()],
                 ignored_firmware: Vec::new(),
+                computer: false,
                 origin: DefinitionOrigin {
                     core: "fbneo".into(),
                     info_name: None,
@@ -520,6 +521,7 @@ mod tests {
                     game_system: None,
                     region: None,
                     spec: None,
+                    first_disk: None,
                 };
                 App::build(options, None, true).unwrap_or_else(|e| panic!("load: {e}"))
             }
@@ -749,6 +751,8 @@ mod tests {
                 eightbit: &eightbit,
                 pad_dualshock: None,
                 pad_names: &[],
+                kept_copy: None,
+                last_copies: &[],
             };
             let keys = arcade.then(|| crate::arcade_free_play::CoinKeys {
                 coin: vec![winit::keyboard::KeyCode::ShiftRight],

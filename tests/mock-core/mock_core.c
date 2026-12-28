@@ -61,6 +61,19 @@
  *                   unsupported" + one "entry=<name>|d|f" per non-hidden entry of GET_SYSTEM_DIRECTORY, "write=<n>" /
  *                   "read=<text>" / "size=<n>" (file `mock-vfs-out.bin` in the system directory), "stat=<flags>:<size>".
  *                   Contains "thread" -> the stat is repeated from another thread: "thread_stat=<flags>:<size>".
+ *   MOCK_TWO_DRIVES set -> disks and home folder as minivmac (babdf7b) handles them, through the VFS (asked as above) only:
+ *                   load_game lists getenv("HOME"); the first retro_run puts the content in a drive, the second one
+ *                   puts it in the next drive again (opened read-write, else read-only); every later run writes 'A' + i
+ *                   at offset i from each writable drive i. The files are never closed. `mock-drives.txt`:
+ *                   "home=<entries>|refused", "drives=N", "writable=N".
+ *                   MOCK_VFS_OUTSIDE=<file> -> the second run also adds one letter per access granted.
+ *                   "outside=", on that file: r(ead) w(rite) c(reate <file>.new) s(tat) k (mkdir) i (moved next to the
+ *                   content) o (another file moved over it) d(elete) x (the content moved over it);
+ *                   "inside=", next to the content: c(reate) k (mkdir) d(elete) m(ove), then on the content, open:
+ *                   M(ove) O (another file moved over it) D(elete);
+ *                   L and l: <content>.link moved then deleted, named with a final slash;
+ *                   "system=": l(ist) the system folder, r(ead) and w(rite) mock.rom in it, R and W link.rom,
+ *                   s and S mock-drives.txt in the save folder.
  *   MOCK_RESET_KEYS set -> retro_reset polls the keyboard (input_poll, then RETRO_DEVICE_KEYBOARD ids 0..341) and
  *                   rewrites `mock-reset.txt`: "resets=N", "shift=0|1" (Left or Right Shift down), "down=<csv keycodes>".
  *   MOCK_ANALOG     set -> retro_run reads RETRO_DEVICE_ANALOG on port <value> (a number, 0 if not numeric): sticks
@@ -70,6 +83,10 @@
  *                   -> at set_environment SET_CONTROLLER_INFO (35) declares those types ("Pad <id>") for ports 0 and 1
  *                   (array ended by a NULL `types` entry, like pcsx_rearmed / swanstation / mednafen_psx).
  *                   Every retro_set_controller_port_device call is APPENDED to `mock-controllers.txt`: "port=P device=D".
+ *                   With ';' the list is given per port (e.g. "1;1;1,3": three ports, at most 4) instead.
+ *   MOCK_PORT_INPUT set -> every retro_run rewrites `mock-ports.txt`, one line per port 0..2:
+ *                   "port=P device=D pad=<joypad bits> keys=<ids held>", D the last device set on the port (0: none),
+ *                   keys read with RETRO_DEVICE_KEYBOARD; " own=<ids>" read with D itself when D is a keyboard class.
  *   MOCK_FASTFORWARD comma list: "null" -> at set_environment SET_FASTFORWARDING_OVERRIDE (64) with NULL (support probe);
  *                   "load" -> same call with a struct at load_game; "run" -> struct at frame 5 (on) and frame 10 (off);
  *                   "get" -> GET_FASTFORWARDING (49 | EXPERIMENTAL) each run. `mock-ff.txt`: "null=", "load=", "run_on=",
@@ -116,6 +133,8 @@
  *                   at most 255 characters kept).
  *   MOCK_WRITE_CONTENT set -> retro_load_game appends "mock-wrote\n" to the content file (game->path, when given):
  *                   a frontend that must not change the game (dry run on a copy) is caught by a changed file.
+ *   MOCK_WRITE_ENTRIES set -> same in every file listed by the content, when it is a .m3u ('#' lines skipped; relative
+ *                   to its folder unless absolute), and in every image of the disk interface at the first retro_run.
  *
  * v8.5 protocol (arcade, vertical screens; all OFF unless set, default behaviour and image unchanged). Read with
  * getenv() at every retro_load_game (MOCK_ROTATION_RESET at retro_reset), so two games of one loaded core may differ:
@@ -233,6 +252,8 @@
 #define RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE (1u << 2)
 #define RETRO_VFS_FILE_ACCESS_READ 1u
 #define RETRO_VFS_FILE_ACCESS_WRITE 2u
+#define RETRO_VFS_FILE_ACCESS_READ_WRITE 3u
+#define RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING 4u
 
 #define RETRO_NUM_CORE_OPTION_VALUES_MAX 128
 
@@ -984,6 +1005,164 @@ static void vfs_exercise(void) {
     fclose(f);
 }
 
+/* -- two drives (minivmac) -- */
+#define MOCK_DRIVES 6u
+static struct retro_vfs_file_handle *drive_file[MOCK_DRIVES];
+static bool drive_writable[MOCK_DRIVES], two_drives_on;
+static unsigned drive_count, drive_runs;
+#define DRIVE_LETTERS 16u
+static char drive_content[1100], drive_home[32];
+static char drive_outside[DRIVE_LETTERS], drive_inside[DRIVE_LETTERS], drive_system[DRIVE_LETTERS];
+
+static void two_drives_dump(void) {
+    char path[1100];
+    unsigned i, writable = 0;
+    FILE *f;
+    if (!save_file_path("mock-drives.txt", path, sizeof path)) return;
+    f = fopen(path, "w");
+    if (!f) return;
+    for (i = 0; i < drive_count; i++) writable += drive_writable[i];
+    fprintf(f, "home=%s\ndrives=%u\nwritable=%u\n", drive_home, drive_count, writable);
+    if (getenv("MOCK_VFS_OUTSIDE")) fprintf(f, "outside=%s\ninside=%s\nsystem=%s\n", drive_outside, drive_inside, drive_system);
+    fclose(f);
+}
+
+/* filebrowser_init, called by retro_load_game */
+static void two_drives_load(const char *content) {
+    const char *home = getenv("HOME");
+    struct retro_vfs_dir_handle *d;
+    unsigned n = 0;
+    if (!two_drives_on) return;
+    drive_count = drive_runs = 0;
+    drive_outside[0] = drive_inside[0] = drive_system[0] = 0;
+    snprintf(drive_content, sizeof drive_content, "%s", content ? content : "");
+    snprintf(drive_home, sizeof drive_home, "refused");
+    d = vfs && home ? vfs->opendir(home, false) : NULL;
+    if (d) {
+        while (vfs->readdir(d)) n++;
+        vfs->closedir(d);
+        snprintf(drive_home, sizeof drive_home, "%u", n);
+    }
+    two_drives_dump();
+}
+
+/* Sony_Insert1 */
+static void drive_insert(void) {
+    bool writable = true;
+    struct retro_vfs_file_handle *h =
+        vfs->open(drive_content, RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING, 0);
+    if (!h) {
+        writable = false;
+        h = vfs->open(drive_content, RETRO_VFS_FILE_ACCESS_READ, 0);
+    }
+    if (!h) return;
+    drive_file[drive_count] = h;
+    drive_writable[drive_count++] = writable;
+}
+
+/* One letter per access granted. */
+static void grant(char *letters, bool granted, char letter) {
+    size_t n = strlen(letters);
+    if (granted && n + 1 < DRIVE_LETTERS) { letters[n] = letter; letters[n + 1] = 0; }
+}
+
+static bool can_open(const char *path, unsigned mode) {
+    struct retro_vfs_file_handle *h = vfs->open(path, mode, 0);
+    if (h) vfs->close(h);
+    return h != NULL;
+}
+
+static bool can_list(const char *path) {
+    struct retro_vfs_dir_handle *d = vfs->opendir(path, false);
+    if (d) vfs->closedir(d);
+    return d != NULL;
+}
+
+/* Moves and moves back. */
+static bool can_move(const char *from, const char *to) {
+    return vfs->rename(from, to) == 0 && (vfs->rename(to, from), true);
+}
+
+#define UPDATE (RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING)
+
+static void try_outside(const char *file) {
+    char other[1200], extra[1200];
+    char *l = drive_outside;
+    snprintf(extra, sizeof extra, "%s.extra", drive_content);
+    grant(l, can_open(file, RETRO_VFS_FILE_ACCESS_READ), 'r');
+    grant(l, can_open(file, UPDATE), 'w');
+    snprintf(other, sizeof other, "%s.new", file);
+    grant(l, can_open(other, RETRO_VFS_FILE_ACCESS_WRITE), 'c');
+    grant(l, vfs->stat(file, NULL) != 0, 's');
+    snprintf(other, sizeof other, "%s.dir", file);
+    grant(l, vfs->mkdir(other) == 0, 'k');
+    grant(l, can_move(file, extra), 'i');
+    can_open(extra, RETRO_VFS_FILE_ACCESS_WRITE);
+    grant(l, vfs->rename(extra, file) == 0, 'o');
+    vfs->remove(extra);
+    grant(l, vfs->remove(file) == 0, 'd');
+    grant(l, can_move(drive_content, file), 'x');
+}
+
+static void try_inside(void) {
+    char extra[1200], other[1200];
+    char *l = drive_inside;
+    snprintf(extra, sizeof extra, "%s.extra", drive_content);
+    snprintf(other, sizeof other, "%s.dir", drive_content);
+    grant(l, can_open(extra, RETRO_VFS_FILE_ACCESS_WRITE), 'c');
+    grant(l, vfs->mkdir(other) == 0 && vfs->mkdir(other) == -2, 'k');
+    grant(l, vfs->remove(other) == 0, 'd');
+    grant(l, can_move(extra, other), 'm');
+    grant(l, can_move(drive_content, other), 'M');
+    grant(l, vfs->rename(extra, drive_content) == 0, 'O');
+    vfs->remove(extra);
+    snprintf(extra, sizeof extra, "%s.link/", drive_content);
+    snprintf(other, sizeof other, "%s.moved/", drive_content);
+    grant(l, vfs->rename(extra, other) == 0, 'L');
+    grant(l, vfs->remove(other) == 0, 'l');
+    grant(l, vfs->remove(drive_content) == 0, 'D');
+}
+
+static void try_system(void) {
+    const char *dir = NULL;
+    char file[1200];
+    char *l = drive_system;
+    if (!env_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) || !dir) return;
+    grant(l, can_list(dir), 'l');
+    snprintf(file, sizeof file, "%s/mock.rom", dir);
+    grant(l, can_open(file, RETRO_VFS_FILE_ACCESS_READ), 'r');
+    grant(l, can_open(file, UPDATE), 'w');
+    snprintf(file, sizeof file, "%s/link.rom", dir);
+    grant(l, can_open(file, RETRO_VFS_FILE_ACCESS_READ), 'R');
+    grant(l, can_open(file, UPDATE), 'W');
+    if (save_file_path("mock-drives.txt", file, sizeof file)) {
+        grant(l, can_open(file, RETRO_VFS_FILE_ACCESS_READ), 's');
+        grant(l, can_open(file, UPDATE), 'S');
+    }
+}
+
+static void two_drives_run(void) {
+    unsigned i;
+    if (!two_drives_on || !vfs) return;
+    if (drive_runs < 2) {
+        const char *outside = getenv("MOCK_VFS_OUTSIDE");
+        drive_insert(); /* ScanCommandLine, then DSKLOAD in retro_loop */
+        if (++drive_runs == 2 && outside) {
+            try_system();
+            try_outside(outside);
+            try_inside();
+        }
+        two_drives_dump();
+        return;
+    }
+    for (i = 0; i < drive_count; i++) {
+        char mark = (char)('A' + i);
+        if (!drive_writable[i]) continue;
+        vfs->seek(drive_file[i], i, 0);
+        vfs->write(drive_file[i], &mark, 1);
+    }
+}
+
 /* -- keyboard read inside retro_reset -- */
 static void reset_poll_keys(void) {
     char path[1100];
@@ -1108,28 +1287,63 @@ struct ctl_desc { const char *desc; unsigned id; };
 struct ctl_info { const struct ctl_desc *types; unsigned num_types; };
 
 static void declare_controllers(void) {
-    static struct ctl_desc descs[8];
-    static char names[8][16];
-    static struct ctl_info info[3];
+    static struct ctl_desc descs[4][8];
+    static char names[4][8][16];
+    static struct ctl_info info[5];
     const char *v = getenv("MOCK_CONTROLLERS");
-    unsigned n = 0;
+    unsigned port, ports = 0;
     if (!v || !v[0]) return;
     if (!strcmp(v, "1")) v = "1,517";
-    while (*v && n < 8) {
-        char *end = NULL;
-        unsigned long id = strtoul(v, &end, 10);
-        if (end == v) break;
-        snprintf(names[n], sizeof names[n], "Pad %lu", id);
-        descs[n].desc = names[n];
-        descs[n].id = (unsigned)id;
-        n++;
-        v = *end == ',' ? end + 1 : end;
+    while (*v && ports < 4) {
+        unsigned n = 0;
+        while (*v && *v != ';' && n < 8) {
+            char *end = NULL;
+            unsigned long id = strtoul(v, &end, 10);
+            if (end == v) break;
+            snprintf(names[ports][n], sizeof names[ports][n], "Pad %lu", id);
+            descs[ports][n].desc = names[ports][n];
+            descs[ports][n].id = (unsigned)id;
+            n++;
+            v = *end == ',' ? end + 1 : end;
+        }
+        info[ports].types = descs[ports];
+        info[ports].num_types = n;
+        ports++;
+        if (*v != ';') break;
+        v++;
     }
-    info[0].types = info[1].types = descs;
-    info[0].num_types = info[1].num_types = n;
-    info[2].types = NULL;
-    info[2].num_types = 0;
+    if (ports == 1) info[ports++] = info[0]; /* a single list: ports 0 and 1 */
+    info[ports].types = NULL;
+    info[ports].num_types = 0;
     env_cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, info);
+}
+
+/* -- MOCK_PORT_INPUT -- */
+static unsigned port_devices[3];
+
+static void write_keys(FILE *f, const char *name, unsigned port, unsigned device) {
+    unsigned i, n = 0;
+    fprintf(f, " %s=", name);
+    for (i = 0; i < RETROK_LAST; i++)
+        if (input_cb(port, device, 0, i)) fprintf(f, n++ ? ",%u" : "%u", i);
+}
+
+static void record_port_inputs(void) {
+    char path[1100];
+    unsigned port, id;
+    FILE *f;
+    if (!env_flag("MOCK_PORT_INPUT") || !save_file_path("mock-ports.txt", path, sizeof path)) return;
+    if (!(f = fopen(path, "w"))) return;
+    for (port = 0; port < 3; port++) {
+        unsigned pad = 0;
+        for (id = 0; id < 16; id++)
+            if (input_cb(port, RETRO_DEVICE_JOYPAD, 0, id)) pad |= 1u << id;
+        fprintf(f, "port=%u device=%u pad=%u", port, port_devices[port], pad);
+        write_keys(f, "keys", port, RETRO_DEVICE_KEYBOARD);
+        if ((port_devices[port] & 0xff) == RETRO_DEVICE_KEYBOARD) write_keys(f, "own", port, port_devices[port]);
+        fprintf(f, "\n");
+    }
+    fclose(f);
 }
 
 /* ---- v8.0 protocol (see header): hardware-render request, frames, descriptors, crash / hang, flood ---- */
@@ -1151,7 +1365,7 @@ struct hw_render_cb {
 struct input_desc { unsigned port, device, index, id; const char *description; };
 
 static bool path_only_on, handy_descriptors_on;
-static bool hw_on, hw_required_on, hw_frame_on, no_frame_on, flood_on, descriptors_on, write_content_on;
+static bool hw_on, hw_required_on, hw_frame_on, no_frame_on, flood_on, descriptors_on, write_content_on, write_entries_on;
 static unsigned hw_ctx, hw_major, hw_minor;
 static long crash_at = -1, hang_at = -1;
 
@@ -1182,6 +1396,7 @@ static void read_v8_env(void) {
     path_only_on = env_flag("MOCK_PATH_ONLY");
     handy_descriptors_on = env_flag("MOCK_HANDY_DESCRIPTORS");
     write_content_on = env_flag("MOCK_WRITE_CONTENT");
+    write_entries_on = env_flag("MOCK_WRITE_ENTRIES");
     crash_at = env_long("MOCK_CRASH_AT_FRAME");
     hang_at = env_long("MOCK_HANG_AT_FRAME");
 }
@@ -1248,11 +1463,44 @@ static void send_handy_descriptors(void) {
     env_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)descs);
 }
 
-static void write_content(const struct retro_game_info *game) {
-    FILE *f;
-    if (!write_content_on || !game || !game->path) return;
-    f = fopen(game->path, "ab");
+static void write_mark(const char *path) {
+    FILE *f = fopen(path, "ab");
     if (f) { fputs("mock-wrote\n", f); fclose(f); }
+}
+
+static void write_content(const struct retro_game_info *game) {
+    if (write_content_on && game && game->path) write_mark(game->path);
+}
+
+static bool write_images_pending;
+
+static void write_entries(const struct retro_game_info *game) {
+    char line[2048], path[4096];
+    const char *ext, *slash;
+    FILE *f;
+    write_images_pending = write_entries_on;
+    if (!write_entries_on || !game || !game->path) return;
+    ext = strrchr(game->path, '.');
+    if (!ext || strcmp(ext, ".m3u")) return;
+    f = fopen(game->path, "rb");
+    if (!f) return;
+    slash = strrchr(game->path, '/');
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n|")] = 0;
+        if (!line[0] || line[0] == '#') continue;
+        if (line[0] == '/' || !slash) snprintf(path, sizeof path, "%s", line);
+        else snprintf(path, sizeof path, "%.*s/%s", (int)(slash - game->path), game->path, line);
+        write_mark(path);
+    }
+    fclose(f);
+}
+
+/* The frontend adds the images after retro_load_game. The first one of a .m3u was written by write_entries. */
+static void write_images(void) {
+    unsigned i;
+    if (!write_images_pending) return;
+    write_images_pending = false;
+    for (i = 0; i < disk_num; i++) if (disk_path[i][0]) write_mark(disk_path[i]);
 }
 
 static void flood(unsigned lines) {
@@ -1264,6 +1512,7 @@ static void flood(unsigned lines) {
 }
 
 static void v8_run_hooks(void) {
+    write_images();
     if (crash_at >= 0 && (long)counter >= crash_at) abort();
     if (hang_at >= 0 && (long)counter >= hang_at) {
         for (;;) {
@@ -1431,7 +1680,8 @@ MOCK_API void retro_set_environment(retro_environment_t cb) {
     }
     if (disk_mode) register_disk_interface();
     if (env_probe_on) probe_environment();
-    if (vfs_on) vfs_request();
+    two_drives_on = env_flag("MOCK_TWO_DRIVES");
+    if (vfs_on || two_drives_on) vfs_request();
     if (ff_null_on) ff_probe_null();
     declare_controllers();
     if (state_size_a && !env_flag("MOCK_STATE_SIZE_NOQUIRK")) {
@@ -1453,6 +1703,7 @@ MOCK_API void retro_init(void) {
         abort();
     }
     init_seen = 1;
+    memset(port_devices, 0, sizeof port_devices);
     counter = 0;
     seed = 0;
     memset(sram, 0, sizeof sram);
@@ -1495,6 +1746,7 @@ MOCK_API void retro_get_system_av_info(struct retro_system_av_info *info) {
 MOCK_API void retro_set_controller_port_device(unsigned port, unsigned device) {
     char path[1100];
     FILE *f;
+    if (port < 3) port_devices[port] = device;
     if (!env_flag("MOCK_CONTROLLERS") || !save_file_path("mock-controllers.txt", path, sizeof path)) return;
     if (!(f = fopen(path, "a"))) return;
     fprintf(f, "port=%u device=%u\n", port, device);
@@ -1581,9 +1833,11 @@ MOCK_API bool retro_load_game(const struct retro_game_info *game) {
     }
     ff_on_load();
     vfs_exercise();
+    two_drives_load(game ? game->path : NULL);
     send_descriptors();
     send_handy_descriptors();
     write_content(game);
+    write_entries(game);
     if (flood_on) flood(5000);
     return true;
 }
@@ -1631,6 +1885,8 @@ MOCK_API void retro_run(void) {
     future_run_hooks();
     v8_run_hooks();
     v85_run_hooks();
+    record_port_inputs();
+    two_drives_run();
     if (!dips_recorded) {
         dips_recorded = true;
         record_dips(false);

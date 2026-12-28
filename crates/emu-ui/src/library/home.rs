@@ -3,6 +3,10 @@
 //! favorite. Up from its first row goes to the bar, Down from its last one to the pane; both come back to the same
 //! game. `/` or Ctrl+F jumps to the search field, Escape clears the search.
 
+use std::collections::BTreeMap;
+
+use crate::cores_ui;
+use crate::custom::machine_of;
 use crate::lang::{self, Tr};
 use crate::theme;
 use crate::ui::tabs::{CoresTab, SettingsTab};
@@ -11,11 +15,12 @@ use egui::{
     Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2,
     vec2,
 };
+use emu_assets::cores::{CoreChoice, CoreId};
 use emu_library::{SortOrder, systems};
 
 use super::cd32x::{self, Cd32xMark};
 use super::grid::{self, Nav};
-use super::{Focus, LibraryEvent, LibraryUi, Page, View, text};
+use super::{AddedComputer, Focus, LibraryEvent, LibraryUi, Page, View, text};
 
 const FAVORITE_MARK: &str = "★";
 /// The whole bar holds on one line at 1280 px, in both languages.
@@ -280,12 +285,50 @@ impl LibraryUi {
         }
     }
 
-    /// The four machines without a game. egui moves the focus up and down in an open menu.
+    /// The added machines that start without a game, their core being installed, by name.
+    fn added_computers(&self) -> Vec<AddedComputer> {
+        let Some(manager) = self.cores.manager() else {
+            return Vec::new();
+        };
+        let installed: Vec<CoreId> = manager.installed().into_iter().map(|c| c.id).collect();
+        let prefs = cores_ui::preferences(&self.config.cores);
+        let infos = BTreeMap::new();
+        let mut found: Vec<AddedComputer> = emu_library::catalog()
+            .customs()
+            .filter_map(|custom| {
+                let system = emu_library::system(&custom.id)?;
+                let explicit = self.explicit_core(&custom.id);
+                let needs = cores_ui::GameNeeds {
+                    needs_32x: false,
+                    explicit: explicit.as_ref(),
+                };
+                let key = Some(system.core_key());
+                let CoreChoice::Installed(core) =
+                    cores_ui::choose_game_core(key, None, &installed, &infos, &prefs, needs)
+                else {
+                    return None;
+                };
+                let starts = machine_of(&prefs, &core, Some(system)).is_some_and(|m| m.no_game);
+                starts.then(|| AddedComputer {
+                    id: custom.id.clone(),
+                    name: system.name.clone(),
+                })
+            })
+            .collect();
+        found.sort_by_key(|c| c.name.to_lowercase());
+        found
+    }
+
+    /// The machines without a game: four official ones, then those the player added. egui moves
+    /// the focus up and down in an open menu.
     fn computers_menu(&mut self, ui: &mut Ui) -> Response {
         let l = lang::of(ui.ctx());
         let mut picked = None;
         let just_opened = !self.computers_open;
         let menu = ui.menu_button(text::COMPUTERS_TITLE.get(l), |ui| {
+            if just_opened {
+                self.computers_added = self.added_computers();
+            }
             for (i, (system, label)) in [
                 ("atarist", text::DESKTOP_BUTTON),
                 ("amiga", text::AMIGA_DESKTOP_BUTTON),
@@ -300,7 +343,13 @@ impl LibraryUi {
                     entry.request_focus();
                 }
                 if entry.clicked() {
-                    picked = Some(system);
+                    picked = Some(system.to_owned());
+                    ui.close();
+                }
+            }
+            for computer in &self.computers_added {
+                if ui.button(&computer.name).clicked() {
+                    picked = Some(computer.id.clone());
                     ui.close();
                 }
             }
@@ -316,7 +365,7 @@ impl LibraryUi {
             ui.ctx().request_repaint();
         }
         if let Some(system) = picked {
-            self.launch_desktop(system);
+            self.launch_desktop(&system);
         }
         menu.response
     }

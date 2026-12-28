@@ -245,7 +245,7 @@ fn two_windows_share_the_copies_and_neither_deletes_those_of_the_other() {
     let (saves, cache) = (root.join("saves").join(CORE), root.join("cache").join(CORE));
     let work = saves.join("Game.disks");
     let copy = zip_copy_path(&cache, "Dos");
-    let reset = || reset_work_dir(&saves, &work);
+    let reset = || reset_work_dir(&saves, &work, &[]);
     let in_use = |result: Result<bool, RuntimeError>| {
         matches!(result, Err(RuntimeError::WorkingCopiesInUse { .. }))
     };

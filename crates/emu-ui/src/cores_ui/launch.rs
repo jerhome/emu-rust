@@ -36,7 +36,7 @@ pub(crate) enum LaunchCheck {
     NoCore,
     /// The core cannot be loaded (altered file, missing…). Never in use.
     Failed(CoreError),
-    /// Custom system whose core needs hardware rendering (planned for 9.0; design 8.0 §0.2).
+    /// Custom system whose core needs hardware rendering (planned for 11.0; design 8.0 §0.2).
     HardwareRender { id: CoreId },
 }
 
@@ -97,7 +97,7 @@ impl LaunchCheck {
     }
 }
 
-/// `HardwareRender` when the `.info` of `id` announces hardware rendering (a custom system: planned for 9.0).
+/// `HardwareRender` when the `.info` of `id` announces hardware rendering (a custom system: planned for 11.0).
 pub(crate) fn hardware_check(info: Option<&CoreInfo>, id: &CoreId) -> Option<LaunchCheck> {
     matches!(info?.render, RenderNeed::Hardware(_))
         .then(|| LaunchCheck::HardwareRender { id: id.clone() })
@@ -465,7 +465,7 @@ mod steps_tests {
             min_version: None,
         }]);
         let check = hardware_check(Some(&info), &core()).unwrap();
-        assert!(check.blocking_message().unwrap().log().contains("9.0"));
+        assert!(check.blocking_message().unwrap().log().contains("11.0"));
     }
 }
 

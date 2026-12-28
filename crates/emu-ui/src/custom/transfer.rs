@@ -23,8 +23,10 @@ use crate::ui::text::is_format_char;
 /// The reader of the file must not read more.
 pub(crate) const MAX_FILE_SIZE: usize = 256 * 1024;
 const KIND: &str = "emu-rust-machine";
-/// Format of the file itself; its definition has its own.
+/// Format of the file itself (the « envelope »); its definition has its own.
 const FORMAT: u32 = 1;
+/// The envelope of a computer: an 8.5 then says « newer version » instead of « damaged file ».
+const COMPUTER_FORMAT: u32 = 2;
 /// A pad button that does nothing, in `config.toml` as here.
 const UNBOUND: &str = "none";
 /// Per core.
@@ -238,7 +240,11 @@ pub(crate) fn export(
     let definition = custom_text(&draft).map_err(TransferError::Definition)?;
     let mut raw = RawFile {
         kind: KIND.to_owned(),
-        format: FORMAT,
+        format: if draft.computer {
+            COMPUTER_FORMAT
+        } else {
+            FORMAT
+        },
         definition: bounded_table(&definition)?,
         keyboard: BTreeMap::new(),
         gamepad: BTreeMap::new(),
@@ -355,18 +361,26 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MachineFile, TransferError> {
         return Err(TransferError::NotMachineFile);
     }
     // Before the unknown keys: a newer format may have some.
-    match table.get("format").and_then(toml::Value::as_integer) {
-        Some(n) if n == i64::from(FORMAT) => {}
-        Some(n) if n > i64::from(FORMAT) => {
+    let envelope = match table.get("format").and_then(toml::Value::as_integer) {
+        Some(n) if n == i64::from(FORMAT) => FORMAT,
+        Some(n) if n == i64::from(COMPUTER_FORMAT) => COMPUTER_FORMAT,
+        Some(n) if n > i64::from(COMPUTER_FORMAT) => {
             return Err(TransferError::NewerFormat(
                 u32::try_from(n).unwrap_or(u32::MAX),
             ));
         }
         _ => return Err(TransferError::NoFormat),
-    }
+    };
     let raw: RawFile = table.try_into().map_err(|e| syntax(e.message()))?;
     let definition = toml::to_string(&raw.definition).map_err(|e| syntax(&e.to_string()))?;
-    let mut draft = parse_custom(&definition).map_err(TransferError::Definition)?;
+    let mut draft = parse_custom(&definition).map_err(|e| match e {
+        DefinitionError::NewerFormat(n) => TransferError::NewerFormat(n),
+        other => TransferError::Definition(other),
+    })?;
+    // No version writes a computer in the first envelope.
+    if draft.computer && envelope == FORMAT {
+        return Err(TransferError::NoFormat);
+    }
     // A choice made for another computer, see `export`.
     draft.ignored_firmware.clear();
 
@@ -829,8 +843,8 @@ handy_new = "on"
             ),
             (
                 "newer",
-                altered("format = 1\n\n[def", "format = 2\n\n[def"),
-                E::NewerFormat(2),
+                altered("format = 1\n\n[def", "format = 3\n\n[def"),
+                E::NewerFormat(3),
             ),
             (
                 "far newer",
@@ -847,8 +861,13 @@ handy_new = "on"
             ),
             (
                 "newer definition",
+                altered("format = 1\nrender", "format = 5\nrender"),
+                E::NewerFormat(5),
+            ),
+            (
+                "computer in the first envelope",
                 altered("format = 1\nrender", "format = 4\nrender"),
-                E::Definition(DefinitionError::NewerFormat(4)),
+                E::NoFormat,
             ),
             (
                 "keys core",

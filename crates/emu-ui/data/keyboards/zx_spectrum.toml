@@ -1,0 +1,37 @@
+# ZX Spectrum 48K keyboard (40 keys) for the frontend's virtual keyboard (same format as atari_st.toml).
+# `key` = libretro key name as read by fuse. Source: libretro/fuse-libretro 17dc553, src/libretro.c (the RETROK_* to
+# INPUT_KEY_* table, "Sinclair Keyboard" device on port 3) and fuse/keyboard.c (LSHIFT = Caps Shift, LCTRL =
+# Symbol Shift). BASIC keywords and symbols printed on the real keys are not repeated here.
+# The core's table has no punctuation key: symbols are typed with Symbol Shift.
+id = "zx_spectrum"
+name = "ZX Spectrum"
+
+[[row]]
+keys = [
+  { key = "1", label = "1" }, { key = "2", label = "2" }, { key = "3", label = "3" }, { key = "4", label = "4" },
+  { key = "5", label = "5" }, { key = "6", label = "6" }, { key = "7", label = "7" }, { key = "8", label = "8" },
+  { key = "9", label = "9" }, { key = "0", label = "0" },
+]
+
+[[row]]
+keys = [
+  { key = "q", label = "Q" }, { key = "w", label = "W" }, { key = "e", label = "E" }, { key = "r", label = "R" },
+  { key = "t", label = "T" }, { key = "y", label = "Y" }, { key = "u", label = "U" }, { key = "i", label = "I" },
+  { key = "o", label = "O" }, { key = "p", label = "P" },
+]
+
+[[row]]
+keys = [
+  { key = "a", label = "A", gap = 0.25 }, { key = "s", label = "S" }, { key = "d", label = "D" },
+  { key = "f", label = "F" }, { key = "g", label = "G" }, { key = "h", label = "H" }, { key = "j", label = "J" },
+  { key = "k", label = "K" }, { key = "l", label = "L" }, { key = "return", label = "Enter", width = 1.25 },
+]
+
+[[row]]
+keys = [
+  { key = "lshift", label = "Caps Shift", width = 1.75, sticky = true }, { key = "z", label = "Z" },
+  { key = "x", label = "X" }, { key = "c", label = "C" }, { key = "v", label = "V" }, { key = "b", label = "B" },
+  { key = "n", label = "N" }, { key = "m", label = "M" },
+  { key = "lctrl", label = "Symbol Shift", width = 1.25, sticky = true },
+  { key = "space", label = "Space", width = 1.25 },
+]

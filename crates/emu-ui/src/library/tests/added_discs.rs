@@ -61,6 +61,7 @@ fn table(info: &str) -> Table {
         igdb: None,
         cores: vec![CORE.into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: emu_library::DefinitionOrigin {
             core: CORE.into(),
             info_name: None,
@@ -225,6 +226,53 @@ fn saved(app: &mut App) -> u8 {
 /// The file the core was given.
 fn played(app: &mut App) -> String {
     app.emulator().content_name().unwrap().to_owned()
+}
+
+/// As the FM Towns: its core reads its CDs through the VFS only.
+#[test]
+fn a_core_that_needs_the_vfs_has_it_in_the_try_too() {
+    if !in_child(
+        "a_core_that_needs_the_vfs_has_it_in_the_try_too",
+        Discs::NoInterface,
+    ) {
+        return;
+    }
+    let mut t = table("supported_extensions = \"cue|chd|iso\"");
+    t.cd("Game");
+    t.scan();
+    let seen = t.dirs.root.join("request.txt");
+    // `$1`: the request of the dry run.
+    let script = r#"cp "$1" "$SEEN"; echo 'outcome = "ran"' > "$(dirname "$1")/result.toml""#;
+    for vfs in [false, true] {
+        crate::cores_ui::test_machines::set(vec![emu_assets::cores::AddedMachine {
+            core: CORE.into(),
+            database: Some(KEY.into()),
+            vfs,
+            ..Default::default()
+        }]);
+        t.h.ui.config.custom_systems.works_for_me.clear();
+        let _ = std::fs::remove_dir_all(t.dirs.cache_dir());
+        t.h.ui.custom.command = Some(crate::DryRunCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into(), "sh".into()],
+            env: vec![("SEEN".into(), seen.clone().into())],
+        });
+        assert!(t.play().is_none(), "the question first");
+        let mut events = t.h.key(Key::Enter);
+        while t.h.ui.custom_trying() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            events.extend(t.h.frame(Vec::new()));
+        }
+        events.extend(t.h.frame(Vec::new()));
+        let request = one_launch(events).expect("launched after the try");
+        assert_eq!(request.warnings, Vec::<Message>::new());
+        let request = std::fs::read_to_string(&seen).expect("tried");
+        assert!(
+            request.contains(&format!("provide_vfs = {vfs}")),
+            "{request}"
+        );
+        std::fs::remove_file(&seen).unwrap();
+    }
 }
 
 #[test]

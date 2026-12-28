@@ -12,13 +12,16 @@ use emu_runtime::DryRunReport;
 
 use super::Addability;
 use super::addability::{Support, is_emulator, machine_extensions, support, verdict, with_prefs};
+use super::machine::databases;
 
 /// What can be done with one machine (one `database` name) of a core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MachineState {
     Available,
-    /// A definition already exists.
-    AlreadyAdded,
+    /// A definition already exists; `with_core`: it lists this core, which the machine then needs installed.
+    AlreadyAdded {
+        with_core: bool,
+    },
     /// The core reads none of the CD formats emu-rust reads.
     NoDiscFormat,
     /// The arcade machine exists without this core, which can join it.
@@ -40,6 +43,8 @@ pub(crate) struct Machine {
     pub state: MachineState,
     /// What the core makes of it; `Arcade`: the one arcade machine, which every arcade core shares.
     pub support: Support,
+    /// The box « this is a computer » was ticked, or the question so answered: set just before the drafting.
+    pub computer: bool,
 }
 
 /// One core of the list.
@@ -68,7 +73,7 @@ fn arcade_line(info: &CoreInfo, catalog: &Catalog) -> Machine {
     let state = match arcade_machine(catalog).and_then(|id| catalog.custom(id)) {
         None => MachineState::Available,
         Some(machine) if machine.cores.iter().any(|c| c == info.id.as_str()) => {
-            MachineState::AlreadyAdded
+            MachineState::AlreadyAdded { with_core: true }
         }
         Some(_) => MachineState::JoinsArcade,
     };
@@ -77,6 +82,7 @@ fn arcade_line(info: &CoreInfo, catalog: &Catalog) -> Machine {
         name: ARCADE_NAME.to_owned(),
         state,
         support: Support::Arcade,
+        computer: false,
     }
 }
 
@@ -89,38 +95,55 @@ fn has_system(catalog: &Catalog, database: &str, custom: bool) -> bool {
         .any(|s| s.is_custom() == custom && s.libretro_name() == Some(database))
 }
 
-/// The machines of `info` that no official system plays, in the order of the `.info`. All its arcade databases make
-/// one line.
-fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
+/// Whether an added machine of this `database` lists `core`.
+fn uses_core(catalog: &Catalog, database: &str, core: &CoreId) -> bool {
+    catalog.customs().any(|c| {
+        c.cores.iter().any(|x| x == core.as_str())
+            && catalog
+                .system(&c.id)
+                .is_some_and(|s| s.libretro_name() == Some(database))
+    })
+}
+
+/// The machines of `info` that no official system plays, in the order of [`databases`]. All its arcade databases make one
+/// line.
+fn machines_of(info: &CoreInfo, catalog: &Catalog, prefs: &CorePreferences) -> Vec<Machine> {
     let emulator = is_emulator(info);
-    if info.databases.is_empty() {
+    let databases = databases(info, prefs);
+    if databases.is_empty() {
         let supported = support(&info.extensions, None, emulator);
         if supported == Support::Arcade {
             return vec![arcade_line(info, catalog)];
         }
         let raw = info.system_name.as_deref().unwrap_or(&info.display_name);
-        let added = catalog.customs().any(|c| {
-            c.origin.core == info.id.as_str()
-                && catalog
-                    .system(&c.id)
-                    .is_some_and(|s| s.libretro_name().is_none() && !s.is_arcade())
-        });
+        let mut added = catalog
+            .customs()
+            .filter(|c| {
+                c.origin.core == info.id.as_str()
+                    && catalog
+                        .system(&c.id)
+                        .is_some_and(|s| s.libretro_name().is_none() && !s.is_arcade())
+            })
+            .peekable();
+        let state = if added.peek().is_some() {
+            MachineState::AlreadyAdded {
+                with_core: added.any(|c| c.cores.iter().any(|x| x == info.id.as_str())),
+            }
+        } else {
+            MachineState::Available
+        };
         return vec![Machine {
             database: None,
             name: normalize_name(raw),
-            state: if added {
-                MachineState::AlreadyAdded
-            } else {
-                MachineState::Available
-            },
+            state,
             support: supported,
+            computer: false,
         }];
     }
     let mut machines: Vec<Machine> = Vec::new();
     // A machine an official system plays is not offered at all.
-    for database in info
-        .databases
-        .iter()
+    for database in databases
+        .into_iter()
         .filter(|d| !has_system(catalog, d, false))
     {
         let supported = support(&info.extensions, Some(database), emulator);
@@ -131,7 +154,9 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
             continue;
         }
         let state = if has_system(catalog, database, true) {
-            MachineState::AlreadyAdded
+            MachineState::AlreadyAdded {
+                with_core: uses_core(catalog, database, &info.id),
+            }
         } else {
             match supported {
                 Support::Cartridge | Support::Disc => MachineState::Available,
@@ -141,10 +166,11 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
             }
         };
         machines.push(Machine {
-            database: Some(database.clone()),
+            database: Some(database.to_owned()),
             name: normalize_name(database),
             state,
             support: supported,
+            computer: false,
         });
     }
     machines
@@ -152,12 +178,14 @@ fn machines_of(info: &CoreInfo, catalog: &Catalog) -> Vec<Machine> {
 
 /// The rows of the « add » view. `downloadable` tells whether the buildbot offers the core on this platform (or it
 /// is installed). Default view: emulators that are not experimental; `show_all`: every core that `addability`
-/// accepts, and for a non-emulator nothing greyed. A core with no machine left to show is left out.
+/// accepts, and for a non-emulator nothing greyed. A core an added machine lists and that is not `installed` is
+/// kept in both views: its row is where it is installed again. A core with no machine left to show is left out.
 /// Every word of `search` must be found, ignoring case and in any order, in the core, the shown machines or, when
 /// none is hidden, the system name.
 pub(crate) fn add_rows(
     infos: &BTreeMap<CoreId, CoreInfo>,
     downloadable: &dyn Fn(&CoreId) -> bool,
+    installed: &dyn Fn(&CoreId) -> bool,
     catalog: &Catalog,
     prefs: &CorePreferences,
     show_all: bool,
@@ -169,7 +197,7 @@ pub(crate) fn add_rows(
         .values()
         .filter(|info| downloadable(&info.id))
         .filter_map(|info| {
-            let machines = machines_of(info, catalog);
+            let machines = machines_of(info, catalog, prefs);
             if machines.is_empty() {
                 return None;
             }
@@ -179,7 +207,12 @@ pub(crate) fn add_rows(
             if verdict == Addability::NotProposed {
                 return None;
             }
-            let wanted = if show_all {
+            let needed = machines
+                .iter()
+                .any(|m| m.state == MachineState::AlreadyAdded { with_core: true });
+            let wanted = if needed && !installed(&info.id) {
+                true
+            } else if show_all {
                 is_emulator(info) || matches!(verdict, Addability::Ok { .. })
             } else {
                 is_emulator(info) && !info.experimental
@@ -190,7 +223,9 @@ pub(crate) fn add_rows(
             let matches = words.is_empty() || {
                 let mut texts = vec![info.display_name.as_str(), info.id.as_str()];
                 // The system name may name a hidden machine: searched only when none is.
-                let hidden = info.databases.iter().any(|d| has_system(catalog, d, false));
+                let hidden = databases(info, prefs)
+                    .iter()
+                    .any(|d| has_system(catalog, d, false));
                 if !hidden {
                     texts.extend(info.system_name.as_deref());
                 }
@@ -232,7 +267,7 @@ pub(crate) struct Drafted {
     pub left_out: Vec<String>,
 }
 
-/// One definition per chosen machine, with the extensions of its kind (cartridges or CDs); the ids come from `proposed_id` against the systems of `catalog` and the
+/// One definition per chosen machine, with the extensions of its kind (cartridges, CDs or computer); the ids come from `proposed_id` against the systems of `catalog` and the
 /// ids of the same batch. `now_unix` and `created_by` fill the origin.
 pub(crate) fn drafts_for(
     info: &CoreInfo,
@@ -252,7 +287,9 @@ pub(crate) fn drafts_for(
                 .push(arcade_draft(info, catalog, now_unix, created_by));
             continue;
         }
-        let extensions = machine_extensions(raw, machine.database.as_deref());
+        let computer =
+            machine.computer && machine.support == Support::Cartridge && !info.is_game_engine();
+        let extensions = machine_extensions(raw, machine.database.as_deref(), computer);
         if extensions.is_empty() {
             drafted.left_out.push(machine.name.clone());
             continue;
@@ -270,6 +307,7 @@ pub(crate) fn drafts_for(
             igdb: None,
             cores: vec![info.id.to_string()],
             ignored_firmware: Vec::new(),
+            computer,
             origin: DefinitionOrigin {
                 core: info.id.to_string(),
                 info_name: info.system_name.clone(),
@@ -305,6 +343,7 @@ fn arcade_draft(
         igdb: None,
         cores: arcade_cores(&[], &core),
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core,
             info_name: info.system_name.clone(),
@@ -355,6 +394,7 @@ mod tests {
             supports_no_game: false,
             hw_render: None,
             descriptors: Vec::new(),
+            keyboard: false,
         }
     }
 
@@ -363,6 +403,7 @@ mod tests {
             list.into_iter().map(|i| (i.id.clone(), i)).collect();
         add_rows(
             &infos,
+            &|_| true,
             &|_| true,
             &Catalog::official(),
             &CorePreferences::builtin(),
@@ -550,7 +591,7 @@ mod tests {
     fn row_of(info: &CoreInfo, catalog: &Catalog) -> Option<AddRow> {
         let infos = BTreeMap::from([(info.id.clone(), info.clone())]);
         let prefs = CorePreferences::builtin();
-        add_rows(&infos, &|_| true, catalog, &prefs, true, "").pop()
+        add_rows(&infos, &|_| true, &|_| true, catalog, &prefs, true, "").pop()
     }
 
     fn shown(machines: &[Machine]) -> Vec<(&str, MachineState)> {
@@ -605,8 +646,57 @@ mod tests {
         let row = row_of(&mame2003_plus(), &catalog).unwrap();
         assert_eq!(
             shown(&row.machines),
-            [("Arcade", MachineState::AlreadyAdded)]
+            [("Arcade", MachineState::AlreadyAdded { with_core: true })]
         );
+    }
+
+    #[test]
+    fn an_added_machine_tells_whether_it_lists_the_core() {
+        let official = Catalog::official();
+        let zx = info("zzone", &["tap"], &["Sinclair - ZX Spectrum"]);
+        let other = info("zztwo", &["tap"], &["Sinclair - ZX Spectrum"]);
+        let nameless = info("zznone", &["zzz"], &[]);
+        for core in [&zx, &nameless] {
+            let (_tmp, catalog) = catalog_with(&drafted(core, &official));
+            let row = row_of(core, &catalog).unwrap();
+            assert_eq!(
+                row.machines[0].state,
+                MachineState::AlreadyAdded { with_core: true }
+            );
+        }
+        let (_tmp, catalog) = catalog_with(&drafted(&zx, &official));
+        let row = row_of(&other, &catalog).unwrap();
+        assert_eq!(
+            row.machines[0].state,
+            MachineState::AlreadyAdded { with_core: false }
+        );
+    }
+
+    #[test]
+    fn the_removed_core_of_an_added_machine_is_listed_whatever_the_filter() {
+        let plain = info("zzone", &["tap"], &["Sinclair - ZX Spectrum"]);
+        let (_tmp, catalog) = catalog_with(&drafted(&plain, &Catalog::official()));
+        let mut experimental = plain.clone();
+        experimental.experimental = true;
+        let mut not_emulator = plain;
+        not_emulator.categories = vec!["Game".to_owned()];
+        for core in [experimental, not_emulator] {
+            let infos = BTreeMap::from([(core.id.clone(), core)]);
+            let prefs = CorePreferences::builtin();
+            let rows = |installed: bool| {
+                add_rows(
+                    &infos,
+                    &|_| true,
+                    &|_| installed,
+                    &catalog,
+                    &prefs,
+                    false,
+                    "",
+                )
+            };
+            assert_eq!(rows(false).len(), 1);
+            assert!(rows(true).is_empty());
+        }
     }
 
     #[test]
@@ -681,7 +771,7 @@ mod tests {
                 "NEC - PC Engine CD - TurboGrafx-CD",
             ],
         );
-        let machines = machines_of(&core, &Catalog::official());
+        let machines = machines_of(&core, &Catalog::official(), &CorePreferences::builtin());
         let drafted = drafts_for(
             &core,
             &machines,
@@ -693,6 +783,50 @@ mod tests {
         assert_eq!(drafted.drafts.len(), 1);
         assert_eq!(drafted.drafts[0].id, "pcenginecd");
         assert_eq!(drafted.left_out, ["NEC - PC Engine - TurboGrafx 16"]);
+    }
+
+    /// The `.info` of b2 names no machine, that of vice_x128 an official one.
+    #[test]
+    fn the_offered_machines_replace_those_of_the_info() {
+        use emu_assets::cores::AddedMachine;
+        let offered = |core: &str, database: &str| AddedMachine {
+            core: core.into(),
+            database: Some(database.into()),
+            offered: true,
+            ..AddedMachine::default()
+        };
+        let prefs = CorePreferences::builtin().with_added_machines(vec![
+            offered("b2", "Acorn - BBC Micro"),
+            offered("vice_x128", "Commodore - 128"),
+        ]);
+        let b2 = info("b2", &["ssd", "dsd"], &[]);
+        let mut x128 = info("vice_x128", &["d64"], &["Commodore - 64"]);
+        x128.display_name = "Commodore - C128 (VICE x128)".into();
+        let infos: BTreeMap<CoreId, CoreInfo> =
+            [b2, x128].into_iter().map(|i| (i.id.clone(), i)).collect();
+        let rows = |search: &str| {
+            let catalog = Catalog::official();
+            add_rows(
+                &infos,
+                &|_| true,
+                &|_| true,
+                &catalog,
+                &prefs,
+                false,
+                search,
+            )
+        };
+        let machines: Vec<Vec<String>> = rows("")
+            .iter()
+            .map(|r| r.machines.iter().map(|m| m.name.clone()).collect())
+            .collect();
+        assert_eq!(machines, [["Commodore - 128"], ["Acorn - BBC Micro"]]);
+        assert_eq!(rows("bbc micro")[0].core.as_str(), "b2");
+        assert!(rows("commodore - 64").is_empty());
+        for info in infos.values() {
+            let verdict = crate::custom::addability_with(info, &prefs);
+            assert!(matches!(verdict, Addability::Ok { .. }), "{verdict:?}");
+        }
     }
 
     #[test]
@@ -723,7 +857,8 @@ mod tests {
             &["old"],
             &["Acme - Fictional Console", "Acme - Fictional Console 2"],
         );
-        let machines: Vec<Machine> = machines_of(&core, &Catalog::official());
+        let machines: Vec<Machine> =
+            machines_of(&core, &Catalog::official(), &CorePreferences::builtin());
         let report = report(&["NEW", "zip", "cue"]);
         let drafts = drafts_for(
             &core,
@@ -751,6 +886,6 @@ mod tests {
         let core = info("fic_core", &["abc", "m3u"], &["Acme - Fictional Console"]);
         assert_eq!(read_extensions(&core, None), ["abc", "m3u"]);
         assert_eq!(read_extensions(&core, Some(&report(&[]))), ["abc", "m3u"]);
-        assert_eq!(machine_extensions(&core.extensions, None), ["abc"]);
+        assert_eq!(machine_extensions(&core.extensions, None, false), ["abc"]);
     }
 }

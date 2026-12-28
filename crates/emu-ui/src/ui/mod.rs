@@ -311,6 +311,8 @@ pub struct ComputerView {
 pub struct DisksView {
     pub slots: Vec<DiskSlot>,
     pub current: Option<u32>,
+    /// The disk of the drive that this menu does not change (a core with two): it cannot be chosen.
+    pub other_drive: Option<u32>,
     /// Images of the game's folder not in the list yet.
     pub addable: Vec<PathBuf>,
     /// Working copies exist and the game can be restarted (library).
@@ -367,6 +369,17 @@ pub struct StatsView {
     pub recoveries: u64,
 }
 
+/// What « reset » throws away: the session plays on a copy that is kept (design v8.6 section 5.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyKind {
+    /// The working copy of an official machine.
+    Official,
+    /// The working copy of an added computer: the states made with it go too.
+    Computer,
+    /// The private copy of a cartridge: its states stay good.
+    Cartridge,
+}
+
 /// Read-only data for one egui pass.
 pub struct UiData<'a> {
     /// « Jouer quand même »: no state can be saved or loaded.
@@ -405,6 +418,10 @@ pub struct UiData<'a> {
     pub pad_dualshock: Option<bool>,
     /// Names the core gave to the buttons of its pad (generic pad of a custom system); empty: A, B, X, Y.
     pub pad_names: &'a [(emu_runtime::JoypadButton, String)],
+    /// `None`: nothing to reset in this session.
+    pub kept_copy: Option<CopyKind>,
+    /// Copies that a reset deletes although their original is not known: its question names them.
+    pub last_copies: &'a [String],
 }
 
 /// Overlay state that lives across frames.
@@ -528,6 +545,10 @@ impl Overlay {
                 } else {
                     self.close();
                 }
+            }
+            Some(Screen::Menu) if self.confirm_reset => {
+                self.confirm_reset = false;
+                self.focus_first = true;
             }
             Some(Screen::Menu) if self.confirm_dos_reset => {
                 self.confirm_dos_reset = false;
@@ -668,6 +689,14 @@ fn screen_window(ctx: &Context, title: &str, add: impl FnOnce(&mut Ui, f32)) {
         .min_width(width)
         .max_width(width)
         .show(ctx, |ui| add(ui, max_height));
+}
+
+/// Under the question that deletes these copies.
+pub(crate) fn warn_last_copies(ui: &mut Ui, names: &[String]) {
+    if !names.is_empty() {
+        let told = text::last_copies_lost(crate::lang::of(ui.ctx()), names);
+        ui.add(egui::Label::new(egui::RichText::new(told).color(crate::theme::WARN)).wrap());
+    }
 }
 
 /// Keyboard plumbing shared by all focusable rows: initial focus and keeping the focused row visible.

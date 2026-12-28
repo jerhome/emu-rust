@@ -4,9 +4,10 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
+use emu_ui::assets::cores::Platform;
 use emu_ui::library_db::{
     Catalog, CustomSystemDraft, DatSource, DefinitionOrigin, Library, ScanOptions, system,
     write_custom,
@@ -45,6 +46,7 @@ fn draft(id: &str, database: Option<&str>, extensions: &[&str]) -> CustomSystemD
         igdb: None,
         cores: vec!["fic_core".into()],
         ignored_firmware: Vec::new(),
+        computer: false,
         origin: DefinitionOrigin {
             core: "fic_core".into(),
             info_name: None,
@@ -819,4 +821,544 @@ fn a_search_that_stops_without_a_result_says_so() {
         status.contains("« System pcenginecd » n'a pas pu être cherchée"),
         "{status}"
     );
+}
+
+// ---- the « computer » box (design v8.6 §4) -------------------------------------------------------------------
+
+const BOX: &str = "C'est un ordinateur (clavier, souris, disquettes)";
+
+/// A core installed by hand and its `.info`, no network. The dry-run folder cannot be made, so the probe is not run
+/// and the `.info` alone is used: what every system does.
+fn install_core(root: &Root, id: &str, category: &str, database: &str, extensions: &str) {
+    let platform = Platform::current().expect("a platform the buildbot serves");
+    let cores = &root.dirs.cores;
+    let library = format!("{id}_libretro.{}", platform.library_extension());
+    std::fs::write(cores.join(library), b"x").unwrap();
+    let info = cores.join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(
+        info.join(format!("{id}_libretro.info")),
+        format!(
+            "display_name = \"Core {id}\"\ncategories = \"{category}\"\ndatabase = \"{database}\"\n\
+             supported_extensions = \"{extensions}\"\nhw_render = \"false\"\n"
+        ),
+    )
+    .unwrap();
+    let cache = root.dirs.cache_dir();
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("dry-run"), b"not a folder").unwrap();
+}
+
+/// From the library to the sheet of the only core, then « Ajouter » and the content agreement.
+fn add_the_only_core(h: &mut LibraryHarness) {
+    h.click("Cores");
+    h.click("Ajouter un système non testé…");
+    h.click("Choisir");
+    h.click("Ajouter");
+    h.click("Accepter et continuer");
+}
+
+/// The definition written, once the publication that follows it went through.
+fn written(root: &Root, h: &mut LibraryHarness, id: &str) -> String {
+    let path = root.dirs.custom_systems.join(format!("{id}.toml"));
+    for _ in 0..500 {
+        h.frame();
+        if path.is_file() {
+            h.wait_publication(WAIT);
+            return std::fs::read_to_string(path).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("no definition {id}: {:#?}", h.drawn());
+}
+
+#[test]
+fn the_box_is_ticked_for_a_computer_and_writes_format_4() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(
+        &root,
+        "zzspec",
+        "Emulator",
+        "Sinclair - ZX Spectrum",
+        "tzx|tap|z80|dsk|img|zip",
+    );
+    let mut h = harness(&root);
+    add_the_only_core(&mut h);
+    h.wait_text(BOX);
+    h.click("Ajouter");
+    let text = written(&root, &mut h, "zxspectrum");
+    assert!(text.starts_with("format = 4\n"), "{text}");
+    assert!(
+        text.contains("extensions = [\"tzx\", \"tap\", \"z80\", \"dsk\", \"img\"]"),
+        "{text}"
+    );
+}
+
+/// A core nothing is known of: the question is asked, and « Ajouter » waits for the answer.
+#[test]
+fn a_core_no_source_knows_asks_and_adds_nothing_until_answered() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(&root, "zzfic", "Emulator", "Zz - Fictional", "fic|img");
+    let mut h = harness(&root);
+    add_the_only_core(&mut h);
+    h.wait_text("Est-ce un ordinateur ou une console ?");
+    h.click("Ajouter");
+    for _ in 0..5 {
+        h.frame();
+    }
+    assert!(!root.dirs.custom_systems.join("fictional.toml").exists());
+    h.click("Une console");
+    h.click("Ajouter");
+    let text = written(&root, &mut h, "fictional");
+    assert!(text.starts_with("format = 1\n"), "{text}");
+    assert!(text.contains("extensions = [\"fic\"]"), "{text}");
+}
+
+#[test]
+fn unticking_the_box_when_adding_writes_format_1_without_the_hard_disks() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(
+        &root,
+        "zzspec",
+        "Emulator",
+        "Sinclair - ZX Spectrum",
+        "tap|img",
+    );
+    let mut h = harness(&root);
+    add_the_only_core(&mut h);
+    h.click(BOX);
+    h.click("Ajouter");
+    let text = written(&root, &mut h, "zxspectrum");
+    assert!(text.starts_with("format = 1\n"), "{text}");
+    assert!(text.contains("extensions = [\"tap\"]"), "{text}");
+}
+
+/// A game engine is told before the table of the machines: no box, never a computer.
+#[test]
+fn a_game_engine_gets_no_box_when_added_nor_in_the_settings() {
+    let _guard = lock();
+    let root = root();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(
+        &root,
+        "zzspec",
+        "Game engine",
+        "Sinclair - ZX Spectrum",
+        "tap",
+    );
+    let mut h = harness(&root);
+    // Not an emulator: only the full list has it.
+    h.click("Cores");
+    h.click("Ajouter un système non testé…");
+    h.click("Tout afficher (moteurs de jeu, cores expérimentaux)");
+    h.click("Choisir");
+    h.click("Ajouter");
+    h.click("Accepter et continuer");
+    let text = written(&root, &mut h, "zxspectrum");
+    assert!(text.starts_with("format = 1\n"), "{text}");
+    h.click("OK");
+    h.open_custom_settings();
+    h.click("Modifier");
+    h.wait_text("Enregistrer");
+    assert!(!h.drawn().iter().any(|t| t == BOX), "{:#?}", h.drawn());
+}
+
+// ---- the box in the settings ---------------------------------------------------------------------------------
+
+const TO_COMPUTER: &str = "Une version 8.5 ou plus ancienne ne pourra plus lire cette machine.";
+const TO_CONSOLE: &str = "Les disquettes ne seront plus regroupées";
+
+/// The settings of the custom systems, on the edit form of the only machine.
+fn editing(root: &Root) -> LibraryHarness {
+    emu_ui::publish_catalog(&root.dirs);
+    let mut h = harness(root);
+    h.open_custom_settings();
+    h.click("Modifier");
+    h.wait_text("Enregistrer");
+    h
+}
+
+fn add(root: &Root, draft: &CustomSystemDraft) -> PathBuf {
+    let dir = &root.dirs.custom_systems;
+    write_custom(dir, draft, &Catalog::official()).unwrap()
+}
+
+fn saved(h: &mut LibraryHarness, path: &std::path::Path) -> String {
+    h.click("Enregistrer");
+    h.wait_publication(WAIT);
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn ticking_the_box_in_the_settings_warns_before_format_4_is_written() {
+    let _guard = lock();
+    let root = root();
+    let path = add(&root, &draft("zzfic", Some("Zz - Fictional"), &["fic"]));
+    let mut h = editing(&root);
+    let warned = |h: &LibraryHarness, text: &str| h.drawn().iter().any(|t| t.starts_with(text));
+    assert!(!warned(&h, TO_COMPUTER));
+    h.click(BOX);
+    assert!(warned(&h, TO_COMPUTER), "{:#?}", h.drawn());
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("format = 1\n")
+    );
+    let text = saved(&mut h, &path);
+    assert!(text.starts_with("format = 4\n"), "{text}");
+}
+
+#[test]
+fn unticking_the_box_warns_then_writes_format_1_without_img() {
+    let _guard = lock();
+    let root = root();
+    let mut computer = draft("zzfic", Some("Zz - Fictional"), &["dsk", "img"]);
+    computer.computer = true;
+    computer.dats = Vec::new();
+    let path = add(&root, &computer);
+    let mut h = editing(&root);
+    h.click(BOX);
+    assert!(
+        h.drawn().iter().any(|t| t.starts_with(TO_CONSOLE)),
+        "{:#?}",
+        h.drawn()
+    );
+    let text = saved(&mut h, &path);
+    assert!(text.starts_with("format = 1\n"), "{text}");
+    assert!(text.contains("extensions = [\"dsk\"]"), "{text}");
+}
+
+#[test]
+fn unticking_a_machine_left_without_extension_writes_nothing() {
+    let _guard = lock();
+    let root = root();
+    let mut computer = draft("zzfic", Some("Zz - Fictional"), &["img"]);
+    computer.computer = true;
+    computer.dats = Vec::new();
+    let path = add(&root, &computer);
+    let before = std::fs::read(&path).unwrap();
+    let mut h = editing(&root);
+    h.click(BOX);
+    h.click("Enregistrer");
+    h.wait_text("Définition refusée");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn saving_without_touching_the_box_rewrites_the_same_bytes() {
+    let _guard = lock();
+    let cartridge = draft("zzfic", Some("Zz - Fictional"), &["fic"]);
+    let mut disc = draft("zzfic", Some("Zz - Fictional"), &["cue"]);
+    disc.dats = Vec::new();
+    let mut arcade = draft("arcade", None, &["zip", "7z"]);
+    arcade.dats = Vec::new();
+    let mut computer = draft("zzfic", Some("Zz - Fictional"), &["dsk", "img"]);
+    computer.computer = true;
+    computer.dats = Vec::new();
+    for (format, machine) in [(1, cartridge), (2, disc), (3, arcade), (4, computer)] {
+        let root = root();
+        let path = add(&root, &machine);
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            before.starts_with(&format!("format = {format}\n")),
+            "{before}"
+        );
+        let mut h = editing(&root);
+        let boxed = h.drawn().iter().any(|t| t == BOX);
+        assert_eq!(boxed, format == 1 || format == 4, "format {format}");
+        assert_eq!(saved(&mut h, &path), before);
+    }
+}
+
+const LOSES_IMG: &str = "Les jeux en .img ne seront plus dans la bibliothèque";
+const ADDS_IMG: &str = "Ce core lit aussi les images de disque dur (.img)";
+
+fn shows(h: &LibraryHarness, start: &str) -> bool {
+    h.drawn().iter().any(|t| t.starts_with(start))
+}
+
+#[test]
+fn unticking_a_machine_with_img_says_its_games_leave_the_library_before_saving() {
+    let _guard = lock();
+    for (extensions, said) in [(&["dsk", "img"][..], true), (&["dsk"][..], false)] {
+        let root = root();
+        let mut computer = draft("zzfic", Some("Zz - Fictional"), extensions);
+        computer.computer = true;
+        computer.dats = Vec::new();
+        let path = add(&root, &computer);
+        let before = std::fs::read_to_string(&path).unwrap();
+        let mut h = editing(&root);
+        assert!(!shows(&h, LOSES_IMG));
+        h.click(BOX);
+        assert_eq!(shows(&h, LOSES_IMG), said, "{:#?}", h.drawn());
+        // Ticked again before saving: nothing is lost.
+        h.click(BOX);
+        assert!(!shows(&h, LOSES_IMG));
+        assert_eq!(saved(&mut h, &path), before);
+    }
+}
+
+#[test]
+fn ticking_a_machine_whose_core_reads_img_offers_the_recalculation() {
+    let _guard = lock();
+    for (read, offered) in [("fic|img", true), ("fic", false)] {
+        let root = root();
+        install_core(&root, "fic_core", "Emulator", "Zz - Fictional", read);
+        add(&root, &draft("zzfic", Some("Zz - Fictional"), &["fic"]));
+        let mut h = editing(&root);
+        assert!(!shows(&h, ADDS_IMG));
+        h.click(BOX);
+        assert_eq!(shows(&h, ADDS_IMG), offered, "{read}: {:#?}", h.drawn());
+    }
+}
+
+// ---- the core of an added machine, removed: installed again from the « add » view ------------------------------
+
+const MISSING: &str = "déjà ajouté, core absent";
+const INSTALL_CORE: &str = "Installer le core";
+const ZX: &str = "Sinclair - ZX Spectrum";
+
+/// A local buildbot serving `zzspec` and its `.info`.
+struct Bot {
+    rt: tokio::runtime::Runtime,
+    server: wiremock::MockServer,
+    /// Dropped: the core, kept back until then, is answered.
+    release: Option<mpsc::Sender<()>>,
+}
+
+struct Held {
+    until: Mutex<mpsc::Receiver<()>>,
+    answer: wiremock::ResponseTemplate,
+}
+
+impl wiremock::Respond for Held {
+    fn respond(&self, _: &wiremock::Request) -> wiremock::ResponseTemplate {
+        // Returns at once when the sender is gone; the limit only keeps a failed test from hanging.
+        let _ = self.until.lock().unwrap().recv_timeout(WAIT);
+        self.answer.clone()
+    }
+}
+
+fn zip_of(name: &str, data: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    writer
+        .start_file(name, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(data).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+fn zzspec_file(root: &Root) -> PathBuf {
+    let platform = Platform::current().unwrap();
+    root.dirs
+        .cores
+        .join(format!("zzspec_libretro.{}", platform.library_extension()))
+}
+
+/// The core is answered with `status`, at once unless `held`. `databases`: the machines of the `.info`.
+fn bot(status: u16, held: bool, databases: &str) -> Bot {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let platform = Platform::current().unwrap();
+    let rt = mock_runtime();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let serve = |at: String, response: ResponseTemplate| {
+        let mock = Mock::given(method("GET")).and(path(at));
+        rt.block_on(mock.respond_with(response).mount(&server));
+    };
+    let latest = format!("/nightly/{}/latest", platform.buildbot_dir());
+    let name = format!("zzspec_libretro.{}", platform.library_extension());
+    serve(
+        format!("{latest}/.index-extended"),
+        ResponseTemplate::new(200).set_body_string(format!(
+            "2026-11-20 {:08x} {name}.zip\n",
+            crc32fast::hash(b"zzspec")
+        )),
+    );
+    let (release, until) = mpsc::channel();
+    let core = Held {
+        until: Mutex::new(until),
+        answer: ResponseTemplate::new(status).set_body_bytes(zip_of(&name, b"zzspec")),
+    };
+    let mock = Mock::given(method("GET")).and(path(format!("{latest}/{name}.zip")));
+    rt.block_on(mock.respond_with(core).mount(&server));
+    let info = zip_of(
+        "zzspec_libretro.info",
+        format!(
+            "display_name = \"Core zzspec\"\ncategories = \"Emulator\"\ndatabase = \"{databases}\"\n\
+             supported_extensions = \"tap\"\nhw_render = \"false\"\n"
+        )
+        .as_bytes(),
+    );
+    serve(
+        "/assets/frontend/info.zip".into(),
+        ResponseTemplate::new(200).set_body_bytes(info),
+    );
+    Bot {
+        rt,
+        server,
+        release: held.then_some(release),
+    }
+}
+
+impl Bot {
+    fn cores_asked(&self) -> usize {
+        let requests = self.rt.block_on(self.server.received_requests()).unwrap();
+        let core = |r: &&wiremock::Request| r.url.path().contains("zzspec_libretro.");
+        requests.iter().filter(core).count()
+    }
+}
+
+/// A machine added with `zzspec`, the core put there by hand, the library on the local buildbot.
+fn added_with_zzspec(root: &Root, bot: &Bot) -> (LibraryHarness, PathBuf) {
+    let mut machine = draft("zzspecm", Some("Sinclair - ZX Spectrum"), &["tap"]);
+    machine.cores = vec!["zzspec".into()];
+    machine.origin.core = "zzspec".into();
+    write_custom(&root.dirs.custom_systems, &machine, &Catalog::official()).unwrap();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(root, "zzspec", "Emulator", "Sinclair - ZX Spectrum", "tap");
+    let mut h = harness(root);
+    h.set_buildbot(&bot.server.uri());
+    (h, root.dirs.custom_systems.join("zzspecm.toml"))
+}
+
+fn drawn_has(h: &LibraryHarness, part: &str) -> bool {
+    h.drawn().iter().any(|t| t.contains(part))
+}
+
+fn until(h: &mut LibraryHarness, what: &str, done: impl Fn(&LibraryHarness) -> bool) {
+    for _ in 0..1000 {
+        h.frame();
+        if done(h) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never {what}: {:#?}", h.drawn());
+}
+
+/// The catalog checked, then the core removed from the list of the « Cores » screen.
+fn check_and_remove(root: &Root, h: &mut LibraryHarness) {
+    h.click("Cores");
+    h.click("Vérifier les mises à jour");
+    until(h, "checked", |h| drawn_has(h, "Catalogue vérifié"));
+    h.click("Supprimer");
+    h.click("Oui, supprimer");
+    until(h, "removed", |h| {
+        !zzspec_file(root).exists() && !drawn_has(h, "Suppression")
+    });
+}
+
+/// Keyboard only: `Tab` to the button, then `Entrée`.
+fn press(h: &mut LibraryHarness, label: &str) {
+    for _ in 0..80 {
+        if h.focused().as_deref() == Some(label) {
+            h.key(egui::Key::Enter);
+            return;
+        }
+        h.key(egui::Key::Tab);
+    }
+    panic!("the keyboard never reaches {label}: {:#?}", h.drawn());
+}
+
+#[test]
+fn the_removed_core_of_an_added_machine_is_installed_again_from_the_add_view() {
+    let _guard = lock();
+    let root = root();
+    let mut bot = bot(200, true, ZX);
+    let (mut h, definition) = added_with_zzspec(&root, &bot);
+    let before = std::fs::read(&definition).unwrap();
+    // Put there by hand: nothing to install.
+    h.click("Cores");
+    h.click("Ajouter un système non testé…");
+    h.wait_text("déjà ajouté");
+    assert!(!drawn_has(&h, MISSING) && !drawn_has(&h, INSTALL_CORE));
+    h.click("Fermer");
+    h.click("Retour");
+
+    check_and_remove(&root, &mut h);
+    h.click("Ajouter un système non testé…");
+    h.wait_text(MISSING);
+    assert!(!drawn_has(&h, "Choisir"), "{:#?}", h.drawn());
+    press(&mut h, INSTALL_CORE);
+    // Running: seen, and no second install to start.
+    h.wait_text("Annuler");
+    assert!(!drawn_has(&h, INSTALL_CORE), "{:#?}", h.drawn());
+    assert_eq!(h.focused().as_deref(), Some("Annuler"));
+    h.key(egui::Key::Tab);
+    bot.release = None;
+    until(&mut h, "installed", |h| {
+        drawn_has(h, "déjà ajouté") && !drawn_has(h, MISSING) && !drawn_has(h, "Annuler")
+    });
+    assert!(!drawn_has(&h, INSTALL_CORE));
+    assert_eq!(std::fs::read(zzspec_file(&root)).unwrap(), b"zzspec");
+    assert_eq!(bot.cores_asked(), 1);
+    assert_eq!(std::fs::read(&definition).unwrap(), before);
+}
+
+#[test]
+fn a_download_that_fails_is_said_in_the_add_view_and_can_be_tried_again() {
+    let _guard = lock();
+    let root = root();
+    let bot = bot(404, false, ZX);
+    let (mut h, _) = added_with_zzspec(&root, &bot);
+    check_and_remove(&root, &mut h);
+    h.click("Ajouter un système non testé…");
+    h.click(INSTALL_CORE);
+    h.wait_text("404");
+    assert!(drawn_has(&h, MISSING) && drawn_has(&h, INSTALL_CORE));
+    h.click(INSTALL_CORE);
+    until(&mut h, "asked again", |_| bot.cores_asked() == 2);
+}
+
+#[test]
+fn without_the_list_of_cores_the_button_is_disabled_and_says_why() {
+    let _guard = lock();
+    let root = root();
+    let bot = bot(200, false, ZX);
+    let (mut h, _) = added_with_zzspec(&root, &bot);
+    // The list was never checked, and the core is gone.
+    std::fs::remove_file(zzspec_file(&root)).unwrap();
+    h.click("Cores");
+    h.click("Ajouter un système non testé…");
+    h.wait_text("La liste des cores n'est pas connue");
+    assert!(drawn_has(&h, MISSING) && !drawn_has(&h, "Choisir"));
+    h.click(INSTALL_CORE);
+    for _ in 0..10 {
+        h.frame();
+    }
+    assert_eq!(bot.cores_asked(), 0);
+    assert!(!zzspec_file(&root).exists());
+}
+
+#[test]
+fn a_row_with_a_machine_left_to_add_has_both_buttons_and_tells_a_failure_once() {
+    let _guard = lock();
+    let root = root();
+    let bot = bot(404, false, "Sinclair - ZX Spectrum|Sinclair - ZX 81");
+    let (mut h, _) = added_with_zzspec(&root, &bot);
+    check_and_remove(&root, &mut h);
+    h.click("Ajouter un système non testé…");
+    h.wait_text(MISSING);
+    assert!(drawn_has(&h, "Choisir") && drawn_has(&h, INSTALL_CORE));
+    let told = |h: &LibraryHarness| h.drawn().iter().filter(|t| t.contains("404")).count();
+    h.click("Choisir");
+    h.click("Ajouter");
+    h.click("Accepter et continuer");
+    h.wait_text("404");
+    h.frame();
+    assert_eq!(told(&h), 1, "{:#?}", h.drawn());
+    // Tried again from the row: still one message.
+    h.click(INSTALL_CORE);
+    until(&mut h, "asked again", |h| {
+        bot.cores_asked() == 2 && told(h) > 0 && drawn_has(h, INSTALL_CORE)
+    });
+    assert_eq!(told(&h), 1, "{:#?}", h.drawn());
 }

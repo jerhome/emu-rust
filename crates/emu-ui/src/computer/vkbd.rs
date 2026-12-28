@@ -22,6 +22,12 @@ const AMIGA: &str = include_str!("../../data/keyboards/amiga.toml");
 const PC: &str = include_str!("../../data/keyboards/pc.toml");
 const CPC: &str = include_str!("../../data/keyboards/cpc.toml");
 const C64: &str = include_str!("../../data/keyboards/c64.toml");
+const ZX_SPECTRUM: &str = include_str!("../../data/keyboards/zx_spectrum.toml");
+const ATARI800: &str = include_str!("../../data/keyboards/atari800.toml");
+const THOMSON: &str = include_str!("../../data/keyboards/thomson.toml");
+const APPLE2: &str = include_str!("../../data/keyboards/apple2.toml");
+const X68000: &str = include_str!("../../data/keyboards/x68000.toml");
+const MACINTOSH: &str = include_str!("../../data/keyboards/macintosh.toml");
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LayoutKey {
@@ -104,7 +110,7 @@ impl From<RawLabel> for LocalizedText {
 }
 
 impl KeyboardLayout {
-    /// Built-in layout by id (`atari_st`, `amiga`, `pc`, `cpc`, `c64`); `None` for an unknown id.
+    /// Built-in layout by id (the name of its file without `.toml`); `None` for an unknown id.
     pub fn load(id: &str) -> Option<Self> {
         let text = match id {
             "atari_st" => ATARI_ST,
@@ -112,6 +118,12 @@ impl KeyboardLayout {
             "pc" => PC,
             "cpc" => CPC,
             "c64" => C64,
+            "zx_spectrum" => ZX_SPECTRUM,
+            "atari800" => ATARI800,
+            "thomson" => THOMSON,
+            "apple2" => APPLE2,
+            "x68000" => X68000,
+            "macintosh" => MACINTOSH,
             _ => return None,
         };
         match Self::parse(text) {
@@ -214,6 +226,13 @@ impl VirtualKeyboard {
             held: Vec::new(),
             events: Vec::new(),
         }
+    }
+
+    #[cfg(all(test, unix))]
+    pub fn layout_id(&self) -> String {
+        self.layout
+            .as_ref()
+            .map_or_else(String::new, |l| l.id.clone())
     }
 
     pub fn is_open(&self) -> bool {
@@ -401,6 +420,9 @@ mod tests {
         assert_eq!(q.legend("fr", Lang::En), "A");
         assert_eq!(q.legend("us", Lang::Fr), "Q");
         assert!(KeyboardLayout::load("amiga").is_some());
+        for id in ["zx_spectrum", "atari800", "thomson", "apple2"] {
+            assert!(KeyboardLayout::load(id).is_some(), "{id}");
+        }
         assert!(KeyboardLayout::load("nope").is_none());
         assert!(
             KeyboardLayout::parse("id='x'\nname='x'\n[[row]]\nkeys=[{key='nope',label='?'}]")
@@ -440,6 +462,41 @@ mod tests {
         assert_eq!(remap.map(KeyCode::IntlBackslash), Some(key("oem_102")));
         assert_eq!(retro_key(KeyCode::IntlBackslash), Some(key("less")));
         assert_eq!(remap.map(KeyCode::KeyQ), Some(key("q")));
+    }
+
+    /// Asked to the fonts themselves: a missing glyph shows as an empty square.
+    #[test]
+    fn every_label_is_in_the_fonts() {
+        let ctx = egui::Context::default();
+        crate::ui::apply_style(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+        let font = egui::TextStyle::Button.resolve(&ctx.global_style());
+        for id in ["x68000", "macintosh"] {
+            let layout = KeyboardLayout::load(id).expect(id);
+            for key in layout.rows.iter().flatten() {
+                for c in Lang::ALL.iter().flat_map(|l| l.pick(&key.label).chars()) {
+                    assert!(ctx.fonts_mut(|f| f.has_glyph(&font, c)), "{id}: {c:?}");
+                }
+            }
+        }
+    }
+
+    /// The core reads the right Shift and Control only.
+    #[test]
+    fn both_shifts_and_controls_reach_the_atari_800() {
+        use crate::computer::keymap::KeyRemap;
+        use winit::keyboard::KeyCode as K;
+        let layout = KeyboardLayout::load("atari800").unwrap();
+        let remap = KeyRemap::for_layout(&layout, &BTreeMap::new());
+        for (code, name) in [
+            (K::ShiftLeft, "rshift"),
+            (K::ShiftRight, "rshift"),
+            (K::ControlLeft, "rctrl"),
+            (K::ControlRight, "rctrl"),
+        ] {
+            assert_eq!(remap.map(code), Some(key(name)), "{code:?}");
+        }
     }
 
     /// The words printed on some keys are translated; what a key types is not, and follows the emulated layout.

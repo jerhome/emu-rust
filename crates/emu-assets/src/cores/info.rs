@@ -43,6 +43,16 @@ pub struct CoreInfo {
     pub disk_control: Option<bool>,
 }
 
+impl CoreInfo {
+    /// The `.info` says « Game » or « Game engine » (any case): the core reads the files beside its own, so it plays in
+    /// place and is never a computer (design v8.6 §4 and §5.4).
+    pub fn is_game_engine(&self) -> bool {
+        let engine =
+            |c: &String| c.eq_ignore_ascii_case("game") || c.eq_ignore_ascii_case("game engine");
+        self.categories.iter().any(engine)
+    }
+}
+
 /// `Hardware(vec![])` when `hw_render = true` without `required_hw_api`; `Unknown` when `hw_render` is absent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -474,6 +484,23 @@ savestate = "true"
         assert_eq!(info.render, RenderNeed::Unknown);
         assert_eq!(info.supports_no_game, None);
         assert_eq!(info.savestate, None);
+    }
+
+    #[test]
+    fn a_game_engine_is_told_by_its_category() {
+        let engine = |categories: &str| {
+            let text = format!("categories = \"{categories}\"");
+            parse_info(id("x"), &text).unwrap().is_game_engine()
+        };
+        // scummvm, prboom.
+        assert!(engine("Game engine"));
+        assert!(engine("Game"));
+        assert!(engine("GAME ENGINE"));
+        // x1 and bk, minivmac.
+        assert!(!engine("Computer"));
+        assert!(!engine("Emulator"));
+        assert!(!engine("Game console"));
+        assert!(!engine(""));
     }
 
     #[test]

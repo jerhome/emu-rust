@@ -2,6 +2,142 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.6.0] - 2026-12-28
+
+Le contenu des versions d'essai rc.1 et rc.2, avec une correction.
+
+### Corrigé
+
+- **Apple II sous Windows, jeu en plusieurs disquettes** : le jeu ne se lançait pas (« Le core n'a pas pu charger le
+  jeu »). Le core ne comprend que les chemins écrits avec des « / » ; il les reçoit maintenant ainsi. Une sauvegarde
+  faite sur la disquette avec une version d'essai est reprise au lancement.
+
+### Modifié
+
+- **Macintosh, Sharp X68000, Thomson et Apple II** portent le label « Pré-testé manuellement », après les essais sur Mac
+  et sous Windows.
+
+### À savoir en venant de la 8.6.0-rc.2
+
+- Apple II sous Windows : un état sauvegardé avec une version d'essai est refusé. Les sauvegardes faites par le jeu
+  sur sa disquette sont gardées.
+
+### Limites connues
+
+- Apple II sous Windows : pas vérifié avec un accent dans le nom du jeu ou du dossier.
+
+## [8.6.0-rc.2] - 2026-12-28
+
+Deux corrections après l'essai de la 8.6.0-rc.1 sur Mac (neuf étapes OK ; Windows pas encore essayé). Le reste ne change
+pas.
+
+### Corrigé
+
+- **Core supprimé d'une machine ajoutée** : dans « Ajouter un système non testé… », « Choisir » restait grisé sans rien
+  proposer. La ligne dit maintenant « déjà ajouté, core absent », avec un bouton « Installer le core ». La machine, ses
+  jeux et ses réglages ne changent pas.
+- **Icône de l'application sur Mac** : en petite taille, le Finder affichait des pixels au hasard sur un écran non Retina.
+
+## [8.6.0-rc.1] - 2026-12-28
+
+Ordinateurs ajoutés (#36, premier lot de la 8.6) : parmi les systèmes non testés, une machine peut être un ordinateur.
+Clavier, souris et machines préréglées (#37), Sharp X68000 (#38) et Macintosh (#39). Pas encore essayée en vrai
+(guide d'essai : `docs/guide-essai-8.6.md`).
+
+### Ajouté
+
+- **Ordinateurs ajoutés** : case « C'est un ordinateur (clavier, souris, disquettes) » à l'ajout d'un système et dans
+  les Réglages. Quand emu-rust ne sait pas, il demande « Est-ce un ordinateur ou une console ? ». Le clavier sert au
+  jeu, avec la touche hôte pour les raccourcis.
+- **Clavier et souris** des ordinateurs ajoutés : toutes les touches vont à la machine, souris capturée au premier
+  clic si le core s'en sert, mode de départ (joystick pour le ZX Spectrum, l'Atari 800 et le X68000, clavier pour les
+  autres).
+- **Claviers virtuels** du ZX Spectrum, de l'Atari 800, du Thomson et de l'Apple II ; leurs touches spéciales sont
+  nommées dans l'aide.
+- **Machines préréglées** : réglages posés sous les vôtres, choix du modèle en tête des options, protection en
+  écriture levée sur la copie de travail (Thomson, Apple II).
+- **Démarrage sans jeu** depuis le menu « Ordinateurs » : ZX Spectrum, Atari 800, Thomson, Apple II, VIC-20, Commodore
+  128, BBC Micro et PC-88, s'ils sont ajoutés avec leur core installé.
+- **Labels** « Pré-testé manuellement » et « Pré-testé automatiquement » dans la liste d'ajout et la fiche du core.
+- **BBC Micro et Commodore 128** ajoutables. Le FM Towns devient une machine à CD.
+- **Sharp X68000** : refus de lancer sans `keropi/iplrom.dat` et `keropi/cgrom.dat` (import vérifié), deux disquettes
+  dans les deux lecteurs, clavier virtuel, démarrage en joystick ; F12 n'est pas transmise au core, dont le menu et le
+  clavier internes ne sont pas proposés.
+- **Macintosh** (Mini vMac) : souris, clavier virtuel (⌘, sans Option), disque choisi avant de lancer ; le core
+  n'écrit que dans la copie de travail ; F10, Select et L ne sont pas transmis.
+- **Copie de travail** : un jeu d'un ordinateur ajouté écrit sur une copie, reprise à la partie suivante.
+- **Plusieurs disquettes** : une seule vignette, `.m3u` et archives compris ; changement par le menu « Disquettes… », ou
+  choix au lancement (« Quel disque lancer ? ») si le core ne sait pas changer.
+- **Réinitialiser ou supprimer la copie de travail** : « Réinitialiser les disquettes… » ou « Repartir du fichier
+  d'origine… » en jeu, « Supprimer la copie de travail… » dans la fenêtre **Infos** du jeu.
+- **Sauvegardes de l'Apple II et de blueMSX** : ces cores notent ce que le jeu écrit dans un fichier à eux. Celui de
+  l'Apple II est repris dans la copie de travail, celui de blueMSX reste à part ; réinitialiser ou supprimer la copie
+  de travail les efface aussi.
+- **Disques Macintosh protégés** : le core ne lit et n'écrit que dans la copie de travail, ne parcourt plus votre
+  dossier personnel, et les liens, les fichiers déjà ouverts et les chemins sont contrôlés.
+- **Place libre contrôlée** avant de copier un jeu d'une machine ajoutée : s'il n'y en a pas assez, rien n'est écrit.
+
+### Modifié
+
+- **Un jeu d'une machine ajoutée ne modifie plus votre fichier.** Exceptions, lues à leur place : les CD, l'arcade et
+  les moteurs de jeu (un avertissement le dit avant de lancer un moteur de jeu). Une cartouche joue sur une copie,
+  retirée si le jeu n'y a rien écrit.
+- Il en va de même pour un core non examiné choisi pour une machine officielle, et pour la ligne de commande.
+- La définition d'un ordinateur a un format à part : une 8.5 la refuse et ne perd rien. Les autres machines gardent
+  leur format.
+- **Toutes les machines**, officielles comprises, refusent désormais les fichiers `.cmd`, `.vfl`, `.yaml` et `.rvvm`,
+  lancés seuls ou nommés dans une liste : ils désignent d'autres disques, que le core modifierait à leur place
+  d'origine.
+- Export et import d'un ordinateur. Une 8.5 dit que le fichier vient d'une version plus récente.
+- Sur les ordinateurs officiels aussi, « Réinitialiser les disquettes… » est refusé si l'original d'une disquette
+  ajoutée est introuvable (clé USB débranchée, par exemple).
+
+### Corrigé
+
+- Une machine ajoutée qui prenait la même extension qu'une machine officielle (`.dsk` par exemple) cassait le
+  regroupement des disquettes officielles.
+
+### À savoir en venant de la 8.5
+
+- Un état fait en 8.5 avec une disquette d'une machine officielle, sous un core non examiné, ne se charge plus.
+- Une cartouche ajoutée de plus de 2 Gio est refusée.
+- Une machine à moteur de jeu déjà marquée « Ça marche chez moi » n'affiche pas le nouvel avertissement.
+
+### Limites connues
+
+- Un CD, un jeu d'arcade ou un moteur de jeu ajouté est lu en place : un core qui écrirait dedans le modifierait.
+- Un jeu joué avec deux cores a deux copies, qui ne se voient pas.
+- Les CD d'un ordinateur ajouté ne sont pas pris en charge (le FM Towns, lui, est une machine à CD).
+- MSX et MSX2 : la manette n'est pas garantie, le clavier occupe sa place. Sans les fichiers système d'origine, seules
+  les cartouches peuvent marcher.
+- Thomson : le clavier virtuel est celui des TO. Avec un MO5 ou un MO6, certaines touches sont fausses.
+- Apple II : avec Prince of Persia, l'écran et les touches Espace et Entrée marchent, mais nous n'avons pas réussi à
+  déplacer le personnage.
+- PC-88 : le réglage de départ convient aux ROM du premier modèle. Avec des ROM plus récentes, changez le modèle pour
+  les jeux qui le demandent.
+- BBC Micro : pas d'états sauvegardés.
+- BBC Micro et Commodore 128 : les jaquettes peuvent manquer.
+- FM Towns : seulement les jeux sur CD, pas de disquettes.
+- Macintosh : pas de changement de disquette pendant la partie, pas d'essai avant le lancement, pas d'états
+  sauvegardés, pas de touche Option ; SimCity 1.5 plante.
+- X68000 : le menu « Disquettes » change le second lecteur (le premier après réglage d'une option du core) ; le core
+  ne voit que les dix premières disquettes ; disque dur pas essayé.
+- Apple II sous Windows, jeu en plusieurs disquettes : ce qui est écrit pourrait ne pas être retrouvé (lu dans le code
+  du core, pas essayé).
+- Atari 800 sans `ATARIXL.ROM` : une cassette ne démarre que si l'option « SIO Acceleration » est sur `disabled` ;
+  elle se charge alors à la vitesse réelle.
+- X68000 : Final Fight n'affiche son titre qu'après environ 2 minutes.
+- Pas vérifié : MSX2 et Spectravideo avec blueMSX (hors sauvegarde), disquettes du PC-98, clavier et souris du FM
+  Towns (détail : `docs/essais-ordinateurs-8.6.md`).
+- Une archive avec un disque dur et des disquettes est prise pour un jeu à plusieurs disquettes.
+- Les images copiées d'un jeu, disque dur compris, ne peuvent pas dépasser 2 Gio au total (512 Mio par image dans
+  une archive).
+- Sur un partage réseau sans verrous, « Supprimer la copie de travail… » est refusé, car emu-rust ne peut pas vérifier
+  que le jeu est fermé. « Réinitialiser les disquettes… » reste possible en jeu.
+- La première copie d'une grosse image peut figer la fenêtre un moment.
+- Un core de cartouches qui cherche un fichier à côté du jeu ne le trouve plus.
+- Un moteur de jeu dont le core n'a pas de fiche n'est pas reconnu comme tel.
+
 ## [8.5.0] - 2026-12-27
 
 Arcade (#26, #33 à #35) : une machine « Arcade » parmi les systèmes non testés, avec FinalBurn Neo et MAME 2003-Plus.

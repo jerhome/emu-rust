@@ -59,6 +59,7 @@ fn request(f: &Fixture, dry: &DryRunDir, content: Option<&Path>, frames: u32) ->
         scratch_dir: dry.path().to_path_buf(),
         copy_dir: None,
         options: Vec::new(),
+        provide_vfs: false,
         frames,
     }
 }
@@ -186,6 +187,40 @@ mod with_mock_core {
             matches!(verdict, DryRunVerdict::Crashed { .. }),
             "{verdict:?}"
         );
+    }
+
+    #[test]
+    fn a_core_that_needs_the_vfs_has_it_when_asked() {
+        let f = mock_fixture();
+        for provide_vfs in [false, true] {
+            let dry = DryRunDir::create(&f.cache).unwrap();
+            let game = dry.path().join("game.bin");
+            fs::write(&game, b"game").unwrap();
+            let request = DryRunRequest {
+                provide_vfs,
+                ..request(&f, &dry, Some(&game), 1)
+            };
+            let verdict = run_dry_run(&command(&[("MOCK_VFS", "1")]), &request, DRY_RUN_TIMEOUT);
+            assert!(matches!(verdict, DryRunVerdict::Passed(_)), "{verdict:?}");
+            let mut dirs = vec![dry.path().join("saves")];
+            let mut said = None;
+            while let Some(dir) = dirs.pop() {
+                for path in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                    if path.is_dir() {
+                        dirs.push(path);
+                    } else if path.ends_with("mock-vfs.txt") {
+                        said = Some(fs::read_to_string(path).unwrap());
+                    }
+                }
+            }
+            let version = if provide_vfs {
+                "version=3"
+            } else {
+                "version=0"
+            };
+            let said = said.expect("what the core was given");
+            assert!(said.starts_with(version), "{said}");
+        }
     }
 
     #[test]

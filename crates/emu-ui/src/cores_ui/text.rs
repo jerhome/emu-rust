@@ -618,13 +618,13 @@ pub fn no_core_for_system() -> Tr {
     )
 }
 
-/// A custom system whose core wants hardware rendering (planned for 9.0).
+/// A custom system whose core wants hardware rendering (planned for 11.0).
 pub fn hardware_render(l: Lang, core: &str) -> String {
     tr!(
         l,
-        "Le core « {} » demande un rendu matériel (OpenGL ou Vulkan), prévu en 9.0. Il ne peut pas être lancé \
+        "Le core « {} » demande un rendu matériel (OpenGL ou Vulkan), prévu en 11.0. Il ne peut pas être lancé \
          pour l'instant.",
-        "The core \"{}\" needs hardware rendering (OpenGL or Vulkan), planned for 9.0. It cannot be launched for now.",
+        "The core \"{}\" needs hardware rendering (OpenGL or Vulkan), planned for 11.0. It cannot be launched for now.",
         crate::ui::text::sanitize_core_line(core)
     )
 }
@@ -795,6 +795,9 @@ pub const ADD_SHOW_ALL: Tr = Tr::new(
     "Show all (game engines, experimental cores)",
 );
 pub const ADD_NO_MATCH: Tr = Tr::new("Aucun core ne correspond.", "No matching core.");
+pub const PRETESTED_MANUAL: Tr = Tr::new("Pré-testé manuellement", "Manually pre-tested");
+pub const PRETESTED_AUTOMATIC: Tr =
+    Tr::new("Pré-testé automatiquement", "Automatically pre-tested");
 pub const ADD_CHOOSE: Tr = Tr::new("Choisir", "Choose");
 pub const ADD_BACK: Tr = Tr::new("Retour à la liste", "Back to the list");
 pub const ADD_CLOSE: Tr = Tr::new("Fermer", "Close");
@@ -836,6 +839,15 @@ pub fn add_no_info(l: Lang) -> String {
     )
 }
 
+pub fn add_core_list_unknown(l: Lang) -> String {
+    tr!(
+        l,
+        "La liste des cores n'est pas connue : « {} » la télécharge.",
+        "The core list is not known yet: \"{}\" downloads it.",
+        REFRESH.get(l)
+    )
+}
+
 pub fn add_firmware_note(l: Lang) -> String {
     tr!(
         l,
@@ -846,14 +858,21 @@ pub fn add_firmware_note(l: Lang) -> String {
 }
 
 pub const ADD_HARDWARE: Tr = Tr::new(
-    "Rendu matériel : prévu en 9.0",
-    "Hardware rendering: planned for 9.0",
+    "Rendu matériel : prévu en 11.0",
+    "Hardware rendering: planned for 11.0",
 );
 pub const ADD_NO_DISC_FORMAT: Tr = Tr::new(
     "Formats de CD non pris en charge",
     "CD formats not supported",
 );
 pub const MACHINE_ADDED: Tr = Tr::new("déjà ajouté", "already added");
+pub const MACHINE_ADDED_NO_CORE: Tr =
+    Tr::new("déjà ajouté, core absent", "already added, core missing");
+pub const ADD_INSTALL_CORE: Tr = Tr::new("Installer le core", "Install the core");
+pub const ADD_CORE_NOT_OFFERED: Tr = Tr::new(
+    "Ce core n'est pas proposé au téléchargement pour cette plateforme.",
+    "This core is not offered for download on this platform.",
+);
 pub const MACHINE_NO_DISC_FORMAT: Tr = Tr::new(
     "formats de CD non pris en charge",
     "CD formats not supported",
@@ -866,10 +885,19 @@ pub const WARN_NO_FILE_CHECK: Tr = Tr::new(
 );
 
 pub const WARN_EXPERIMENTAL: Tr = Tr::new("Core expérimental.", "Experimental core.");
-pub const WARN_KEYBOARD: Tr = Tr::new(
-    "Ce core veut le clavier complet et la souris : prévus en 8.6, la manette seule peut ne pas suffire.",
-    "This core needs the full keyboard and the mouse: planned for 8.6, the controller alone may not be enough.",
+pub const COMPUTER_BOX: Tr = Tr::new(
+    "C'est un ordinateur (clavier, souris, disquettes)",
+    "This is a computer (keyboard, mouse, floppy disks)",
 );
+pub const NATURE_QUESTION: Tr = Tr::new(
+    "Est-ce un ordinateur ou une console ?",
+    "Is this a computer or a console?",
+);
+pub const NATURE_COMPUTER: Tr = Tr::new(
+    "Un ordinateur (clavier, souris, disquettes)",
+    "A computer (keyboard, mouse, floppy disks)",
+);
+pub const NATURE_CONSOLE: Tr = Tr::new("Une console", "A console");
 pub const WARN_NO_SAVESTATES: Tr = Tr::new(
     "Ce core ne gère pas les états sauvegardés.",
     "This core does not support save states.",

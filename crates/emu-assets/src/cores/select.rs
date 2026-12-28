@@ -13,12 +13,103 @@ use super::{CoreId, CoreInfo, Platform};
 
 const BUILTIN: &str = include_str!("../../data/cores.toml");
 
+/// What emu-rust knows of one machine played by a core that the user adds: `[[added_machines]]` of `cores.toml`
+/// (design v8.6, keyboard and mouse, §3.1). One entry per (core, machine); it never makes the core examined.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AddedMachine {
+    pub core: String,
+    /// libretro database name of the machine; `None`: the arcade machine.
+    pub database: Option<String>,
+    /// The entries of the core with this flag replace the databases of its `.info`.
+    pub offered: bool,
+    pub pretested: Option<Pretested>,
+    /// Below every setting of the user.
+    pub options: BTreeMap<String, String>,
+    /// Same, only when the core plays a working copy.
+    pub copy_options: BTreeMap<String, String>,
+    /// Option keys shown first in the options of the game.
+    pub featured_options: Vec<String>,
+    pub ports: Vec<PortDevice>,
+    /// How a game starts; `None`: the keyboard.
+    pub input: Option<AddedInput>,
+    /// Virtual keyboard (`emu-ui/data/keyboards/<id>.toml`); `None`: the PC one.
+    pub keyboard: Option<String>,
+    /// A machine with CDs that needs the keyboard and the mouse.
+    pub session: bool,
+    /// Starts without a game from the « Ordinateurs » menu.
+    pub no_game: bool,
+    /// The core needs the libretro VFS.
+    pub vfs: bool,
+    /// Paths below `system/` without which the core crashes; the launch is refused while one is missing.
+    pub required_files: Vec<String>,
+}
+
+/// Who tried the machine with its core before the release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pretested {
+    Manual,
+    Automatic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AddedInput {
+    Keyboard,
+    Joystick,
+}
+
+/// `port` starts at 0, as in libretro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortDevice {
+    pub port: u32,
+    pub device: u32,
+}
+
+/// Highest `port` of an entry.
+const MAX_PORT: u32 = 7;
+
+impl AddedMachine {
+    fn check(&self) -> Result<(), String> {
+        let core = &self.core;
+        if CoreId::new(core).is_none() {
+            return Err(format!("invalid id: {core}"));
+        }
+        let mut keys = self
+            .options
+            .keys()
+            .chain(self.copy_options.keys())
+            .chain(&self.featured_options);
+        if let Some(key) = keys.find(|k| !is_option_key(k)) {
+            return Err(format!("invalid option for {core}: {key}"));
+        }
+        if let Some(p) = self.ports.iter().find(|p| p.port > MAX_PORT) {
+            return Err(format!("invalid port for {core}: {}", p.port));
+        }
+        if let Some(path) = self
+            .required_files
+            .iter()
+            .find(|p| !is_safe_relative_path(p))
+        {
+            return Err(format!("unsafe path for {core}: {path}"));
+        }
+        if self.offered && self.database.is_none() {
+            return Err(format!("offered machine of {core} without a database"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PreferencesFile {
     systems: BTreeMap<String, SystemEntry>,
     #[serde(default)]
     cores: BTreeMap<String, CoreEntry>,
+    #[serde(default)]
+    added_machines: Vec<AddedMachine>,
 }
 
 #[derive(Deserialize)]
@@ -27,9 +118,16 @@ struct SystemEntry {
     cores: Vec<String>,
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CoreEntry {
+    /// `false`: a core that the user adds; the entry does not make it examined.
+    #[serde(default = "yes")]
+    examined: bool,
     #[serde(default)]
     media: Option<CoreMediaPolicy>,
     #[serde(default)]
@@ -177,6 +275,8 @@ pub struct CorePreferences {
     examined: BTreeSet<CoreId>,
     /// System keys of the embedded `cores.toml` (set by `parse` only: `with_overrides` adds keys to `systems`).
     official_keys: BTreeSet<String>,
+    /// `[[added_machines]]`, in file order: never in `examined`.
+    machines: Vec<AddedMachine>,
     /// Core the user chose per system key (`with_overrides`): survives `with_custom_systems`.
     user_choice: BTreeMap<String, CoreId>,
 }
@@ -212,6 +312,42 @@ impl CorePreferences {
         self
     }
 
+    /// The entry of the machine of `database` (`None`: the arcade machine) when `core` plays it.
+    pub fn added_machine(&self, core: &CoreId, database: Option<&str>) -> Option<&AddedMachine> {
+        self.machines_of(core)
+            .find(|m| m.database.as_deref() == database)
+    }
+
+    /// The machines that replace the databases of the `.info` of `core`, in file order; empty: the `.info` stands.
+    pub fn offered_machines(&self, core: &CoreId) -> Vec<&str> {
+        self.machines_of(core)
+            .filter(|m| m.offered)
+            .filter_map(|m| m.database.as_deref())
+            .collect()
+    }
+
+    /// The required files of every machine of `core`, each once.
+    pub fn required_files(&self, core: &CoreId) -> Vec<&str> {
+        let mut files: Vec<&str> = Vec::new();
+        for file in self.machines_of(core).flat_map(|m| &m.required_files) {
+            if !files.contains(&file.as_str()) {
+                files.push(file);
+            }
+        }
+        files
+    }
+
+    fn machines_of(&self, core: &CoreId) -> impl Iterator<Item = &AddedMachine> {
+        self.machines.iter().filter(|m| m.core == core.as_str())
+    }
+
+    /// These entries instead of those of `cores.toml`, unchecked: for the tests of the other crates.
+    #[doc(hidden)]
+    pub fn with_added_machines(mut self, machines: Vec<AddedMachine>) -> Self {
+        self.machines = machines;
+        self
+    }
+
     /// Whether `core` is listed in `cores.toml` (examined: no « unverified content » warning).
     pub fn is_examined(&self, core: &CoreId) -> bool {
         self.examined.contains(core)
@@ -242,19 +378,31 @@ impl CorePreferences {
             systems.insert(system, cores);
         }
         let mut cores = BTreeMap::new();
+        let mut added = BTreeSet::new();
         for (core, entry) in file.cores {
             let id = CoreId::new(&core).ok_or_else(|| format!("invalid id: {core}"))?;
             if let Some(key) = entry.options.keys().find(|k| !is_option_key(k)) {
                 return Err(format!("invalid option for {core}: {key}"));
             }
+            let examined = entry.examined;
             let props = core_props(&core, entry)?;
+            if !examined {
+                added.insert(id.clone());
+            }
             cores.insert(id, props);
+        }
+        let mut pairs = BTreeSet::new();
+        for machine in &file.added_machines {
+            machine.check()?;
+            if !pairs.insert((&machine.core, &machine.database)) {
+                return Err(format!("two entries for a machine of {}", machine.core));
+            }
         }
         let official_keys = systems.keys().cloned().collect();
         let examined = systems
             .values()
             .flatten()
-            .chain(cores.keys())
+            .chain(cores.keys().filter(|core| !added.contains(core)))
             .cloned()
             .collect();
         Ok(Self {
@@ -262,6 +410,7 @@ impl CorePreferences {
             cores,
             examined,
             official_keys,
+            machines: file.added_machines,
             user_choice: BTreeMap::new(),
         })
     }
@@ -1321,13 +1470,336 @@ mod tests {
         assert!(!prefs.is_examined(&stranger));
     }
 
+    #[test]
+    fn an_added_machine_is_found_by_core_and_database() {
+        let prefs = CorePreferences::parse(
+            r#"
+            [systems]
+            [[added_machines]]
+            core = "fuse"
+            database = "Sinclair - ZX Spectrum"
+            pretested = "automatic"
+            input = "joystick"
+            keyboard = "zx_spectrum"
+            no_game = true
+            featured_options = ["fuse_machine"]
+            ports = [{ port = 0, device = 257 }]
+            [[added_machines]]
+            core = "b2"
+            database = "Acorn - BBC Micro"
+            offered = true
+            options = { b2_model = "Master 128 (MOS 3.20)" }
+            [[added_machines]]
+            core = "px68k"
+            database = "Sharp - X68000"
+            required_files = ["keropi/iplrom.dat", "keropi/cgrom.dat"]
+            [[added_machines]]
+            core = "fbneo"
+            pretested = "manual"
+            "#,
+        )
+        .unwrap();
+        let spectrum = prefs
+            .added_machine(&id("fuse"), Some("Sinclair - ZX Spectrum"))
+            .unwrap();
+        assert_eq!(spectrum.pretested, Some(Pretested::Automatic));
+        assert_eq!(spectrum.input, Some(AddedInput::Joystick));
+        assert_eq!(
+            spectrum.ports,
+            [PortDevice {
+                port: 0,
+                device: 257
+            }]
+        );
+        assert!(spectrum.no_game && !spectrum.offered && !spectrum.vfs);
+        assert_eq!(prefs.added_machine(&id("fuse"), None), None);
+        assert!(prefs.added_machine(&id("fbneo"), None).is_some());
+        assert!(prefs.offered_machines(&id("fuse")).is_empty());
+        assert_eq!(prefs.offered_machines(&id("b2")), ["Acorn - BBC Micro"]);
+        assert_eq!(
+            prefs.required_files(&id("px68k")),
+            ["keropi/iplrom.dat", "keropi/cgrom.dat"]
+        );
+        assert!(!prefs.is_examined(&id("fuse")));
+    }
+
+    #[test]
+    fn a_wrong_added_machine_is_refused() {
+        let parse = |entry: &str| {
+            CorePreferences::parse(&format!("[systems]\n[[added_machines]]\n{entry}"))
+        };
+        assert!(parse("core = \"b2\"").is_ok());
+        for entry in [
+            "database = \"x\"",
+            "core = \"Bad Id\"",
+            "core = \"b2\"\nunknown = 1",
+            "core = \"b2\"\npretested = \"both\"",
+            "core = \"b2\"\noffered = true",
+            "core = \"b2\"\noptions = { \"bad key\" = \"1\" }",
+            "core = \"b2\"\nports = [{ port = 8, device = 1 }]",
+            "core = \"b2\"\nrequired_files = [\"../x\"]",
+            "core = \"b2\"\nrequired_files = [\"/x\"]",
+            "core = \"b2\"\n[[added_machines]]\ncore = \"b2\"",
+            "core = \"b2\"\ndatabase = \"x\"\npretested = \"manual\"\n\
+             [[added_machines]]\ncore = \"b2\"\ndatabase = \"x\"\npretested = \"automatic\"",
+        ] {
+            assert!(parse(entry).is_err(), "{entry}");
+        }
+    }
+
+    /// The entry of `cores.toml` for a machine.
+    fn builtin_machine(core: &str, database: &str) -> AddedMachine {
+        CorePreferences::builtin()
+            .added_machine(&id(core), Some(database))
+            .unwrap_or_else(|| panic!("no entry for {core} / {database}"))
+            .clone()
+    }
+
+    fn pairs(options: &BTreeMap<String, String>) -> Vec<(&str, &str)> {
+        options
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn the_machines_of_cores_toml_are_known_to_the_library() {
+        let table = include_str!("../../../emu-library/data/libretro_ids.toml");
+        let machines = CorePreferences::builtin().machines;
+        assert!(!machines.is_empty());
+        for m in &machines {
+            if let Some(database) = &m.database {
+                let line = format!("database = \"{database}\"");
+                assert!(table.lines().any(|l| l == line), "{} / {database}", m.core);
+            }
+            assert_ne!(m.keyboard.as_deref().map(str::trim), Some(""), "{}", m.core);
+        }
+    }
+
+    #[test]
+    fn the_machines_of_cores_toml_make_no_core_examined() {
+        let (before, _) = BUILTIN.split_once("[[added_machines]]").unwrap();
+        let without = CorePreferences::parse(before).unwrap();
+        assert!(without.machines.is_empty());
+        assert_eq!(CorePreferences::builtin().examined, without.examined);
+    }
+
+    #[test]
+    fn the_four_careful_machines_have_their_settings() {
+        let spectrum = builtin_machine("fuse", "Sinclair - ZX Spectrum");
+        let cursor = PortDevice {
+            port: 0,
+            device: 257,
+        };
+        assert_eq!(spectrum.ports, [cursor]);
+        assert_eq!(spectrum.input, Some(AddedInput::Joystick));
+        assert_eq!(spectrum.keyboard.as_deref(), Some("zx_spectrum"));
+        assert_eq!(spectrum.featured_options, ["fuse_machine"]);
+        assert!(spectrum.options.is_empty());
+        let plus3 = builtin_machine("fuse", "Sinclair - ZX Spectrum +3");
+        assert_eq!(pairs(&plus3.options), [("fuse_machine", "Spectrum +3")]);
+        assert_eq!((plus3.ports, plus3.pretested), (vec![cursor], None));
+
+        let atari = builtin_machine("atari800", "Atari - 8-bit Family");
+        assert_eq!(atari.input, Some(AddedInput::Joystick));
+        assert_eq!(atari.keyboard.as_deref(), Some("atari800"));
+        assert_eq!(
+            atari.featured_options,
+            ["atari800_system", "atari800_sioaccel"]
+        );
+        // Neither the model nor the slow tapes and disks are forced.
+        assert!(atari.options.is_empty());
+
+        let thomson = builtin_machine("theodore", "Thomson - MOTO");
+        assert_eq!(pairs(&thomson.options), [("theodore_autorun", "enabled")]);
+        assert_eq!(
+            pairs(&thomson.copy_options),
+            [
+                ("theodore_floppy_write_protect", "disabled"),
+                ("theodore_tape_write_protect", "disabled")
+            ]
+        );
+        assert_eq!(thomson.keyboard.as_deref(), Some("thomson"));
+        assert_eq!(thomson.featured_options, ["theodore_rom"]);
+
+        let apple = builtin_machine("applewin", "Apple - II");
+        assert!(apple.options.is_empty());
+        assert_eq!(
+            pairs(&apple.copy_options),
+            [("applewin_floppy_write_protect", "disabled")]
+        );
+        assert_eq!(apple.keyboard.as_deref(), Some("apple2"));
+        assert_eq!(apple.featured_options, ["applewin_machine"]);
+        for m in [&thomson, &apple] {
+            assert_eq!(m.input, None, "{}: the keyboard", m.core);
+        }
+        for m in [&spectrum, &atari] {
+            assert_eq!(m.pretested, Some(Pretested::Automatic), "{}", m.core);
+        }
+        for m in [&thomson, &apple] {
+            assert_eq!(m.pretested, Some(Pretested::Manual), "{}", m.core);
+        }
+    }
+
+    #[test]
+    fn the_other_machines_have_their_settings() {
+        let port = |port, device| [PortDevice { port, device }];
+        let zx81 = builtin_machine("81", "Sinclair - ZX 81");
+        assert_eq!(zx81.ports, port(1, 259));
+        assert_eq!(pairs(&zx81.options), [("81_sound", "auto")]);
+        assert_eq!(zx81.pretested, Some(Pretested::Automatic));
+        let pc88 = builtin_machine("quasi88", "NEC - PC-88");
+        assert_eq!(pairs(&pc88.options), [("q88_basic_mode", "N88 V1S")]);
+        assert_eq!(
+            pairs(&pc88.copy_options),
+            [("q88_save_to_disk_image", "enabled")]
+        );
+        assert_eq!(pc88.featured_options, ["q88_basic_mode"]);
+        let msx2 = builtin_machine("fmsx", "Microsoft - MSX2");
+        assert_eq!(pairs(&msx2.options), [("fmsx_mode", "MSX2")]);
+        assert_eq!(
+            pairs(&msx2.copy_options),
+            [("fmsx_flush_disk", "Immediate")]
+        );
+        assert_eq!(msx2.ports, port(0, 3));
+        let msx = builtin_machine("fmsx", "Microsoft - MSX");
+        assert_eq!(pairs(&msx.options), [("fmsx_mode", "MSX1")]);
+        assert_eq!(msx.copy_options, msx2.copy_options);
+        assert_eq!((msx.ports, msx.pretested), (msx2.ports, None));
+        let blue = builtin_machine("bluemsx", "Microsoft - MSX2");
+        assert_eq!(blue.featured_options, ["bluemsx_msxtype"]);
+        let svi = builtin_machine("bluemsx", "Spectravideo - SVI-318 - SVI-328");
+        assert_eq!(
+            pairs(&svi.options),
+            [("bluemsx_msxtype", "SVI - Spectravideo SVI-328")]
+        );
+        assert_eq!(svi.featured_options, ["bluemsx_msxtype"]);
+        assert_eq!(svi.pretested, None);
+        let towns = builtin_machine("geartowns", "Fujitsu - FM Towns");
+        assert!(towns.vfs && towns.session);
+        let vic = builtin_machine("vice_xvic", "Commodore - VIC-20");
+        assert_eq!(vic.keyboard.as_deref(), Some("c64"));
+        let c128 = builtin_machine("vice_x128", "Commodore - 128");
+        assert_eq!(pairs(&c128.options), [("vice_keyboard_keymap", "symbolic")]);
+        assert_eq!(c128.keyboard.as_deref(), Some("c64"));
+        let bbc = builtin_machine("b2", "Acorn - BBC Micro");
+        assert_eq!(
+            pairs(&bbc.options),
+            [
+                ("b2_autoboot", "true"),
+                ("b2_model", "Master 128 (MOS 3.20)")
+            ]
+        );
+    }
+
+    /// Tried by the user; neither starts without a game.
+    #[test]
+    fn the_x68000_and_the_macintosh_have_their_settings() {
+        let x68000 = builtin_machine("px68k", "Sharp - X68000");
+        assert_eq!(x68000.input, Some(AddedInput::Joystick));
+        assert_eq!(x68000.keyboard.as_deref(), Some("x68000"));
+        assert_eq!(
+            x68000.required_files,
+            ["keropi/iplrom.dat", "keropi/cgrom.dat"]
+        );
+        // The disks of the previous game are neither noted nor put back.
+        assert_eq!(
+            pairs(&x68000.options),
+            [
+                ("px68k_save_fdd_path", "disabled"),
+                ("px68k_save_hdd_path", "disabled")
+            ]
+        );
+        assert_eq!(
+            x68000.featured_options,
+            ["px68k_cpuspeed", "px68k_ramsize", "px68k_disk_drive"]
+        );
+
+        let mac = builtin_machine("minivmac", "Apple - Macintosh");
+        assert!(mac.offered && mac.vfs);
+        assert_eq!(mac.input, None, "the keyboard");
+        assert_eq!(mac.keyboard.as_deref(), Some("macintosh"));
+        assert!(mac.required_files.is_empty(), "« Lancer quand même » stays");
+        assert!(mac.options.is_empty());
+        for m in [&x68000, &mac] {
+            let expected = (Some(Pretested::Manual), false);
+            assert_eq!((m.pretested, m.no_game), expected, "{}", m.core);
+            assert!(!m.session, "{}: opened for every computer", m.core);
+        }
+    }
+
+    #[test]
+    fn machines_offered_without_a_game_and_their_labels() {
+        let prefs = CorePreferences::builtin();
+        assert_eq!(prefs.offered_machines(&id("b2")), ["Acorn - BBC Micro"]);
+        assert_eq!(
+            prefs.offered_machines(&id("vice_x128")),
+            ["Commodore - 128"]
+        );
+        let cores = |keep: &dyn Fn(&AddedMachine) -> bool| -> BTreeSet<String> {
+            let kept = prefs.machines.iter().filter(|m| keep(m));
+            kept.map(|m| m.core.clone()).collect()
+        };
+        let set = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>();
+        assert_eq!(cores(&|m| m.offered), set(&["b2", "minivmac", "vice_x128"]));
+        // The eight machines of the « Ordinateurs » menu, without the Spectrum +3.
+        let menu: BTreeSet<_> = prefs
+            .machines
+            .iter()
+            .filter(|m| m.no_game)
+            .map(|m| (m.core.as_str(), m.database.as_deref().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            menu,
+            BTreeSet::from([
+                ("applewin", "Apple - II"),
+                ("atari800", "Atari - 8-bit Family"),
+                ("b2", "Acorn - BBC Micro"),
+                ("fuse", "Sinclair - ZX Spectrum"),
+                ("quasi88", "NEC - PC-88"),
+                ("theodore", "Thomson - MOTO"),
+                ("vice_x128", "Commodore - 128"),
+                ("vice_xvic", "Commodore - VIC-20"),
+            ])
+        );
+        assert_eq!(cores(&|m| m.session), set(&["geartowns"]));
+        assert_eq!(cores(&|m| !m.required_files.is_empty()), set(&["px68k"]));
+        assert_eq!(
+            prefs.required_files(&id("px68k")),
+            ["keropi/iplrom.dat", "keropi/cgrom.dat"]
+        );
+        assert_eq!(
+            cores(&|m| m.pretested == Some(Pretested::Manual)),
+            set(&[
+                "applewin",
+                "fbneo",
+                "handy",
+                "mame2003_plus",
+                "mednafen_pce_fast",
+                "minivmac",
+                "neocd",
+                "puae",
+                "px68k",
+                "theodore"
+            ])
+        );
+        let pce_cd = builtin_machine("mednafen_pce_fast", "NEC - PC Engine CD - TurboGrafx-CD");
+        assert_eq!(pce_cd.pretested, Some(Pretested::Manual));
+        for core in ["fbneo", "mame2003_plus"] {
+            assert!(prefs.added_machine(&id(core), None).is_some(), "{core}");
+        }
+    }
+
     /// Snapshot of the save-path keys of every core (ADR 0025 §10): changing one of them changes where saves
     /// live and requires a save migration in the version that does it.
     #[test]
     fn save_keys_snapshot() {
         let prefs = CorePreferences::builtin();
         let mut lines = Vec::new();
-        for core in &prefs.examined {
+        // Not examined, but with a place of its own for its saves.
+        let core = id("bluemsx");
+        assert!(!prefs.is_examined(&core));
+        for core in prefs.examined.iter().chain([&core]) {
             let media = match prefs.media_policy(core) {
                 CoreMediaPolicy::Direct => "direct",
                 CoreMediaPolicy::WorkingCopy => "working_copy",
@@ -1370,7 +1842,8 @@ snes9x|direct|core||\n\
 swanstation|direct|core|psx-memcard|{game}.srm\n\
 vbam|direct|core||\n\
 vice_x64|working_copy|core||{game}.save*.d64\n\
-vice_x64sc|working_copy|core||{game}.save*.d64";
+vice_x64sc|working_copy|core||{game}.save*.d64\n\
+bluemsx|direct|game||*.sav";
 
     #[test]
     fn builtin_parses_with_expected_recommendations() {

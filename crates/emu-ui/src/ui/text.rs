@@ -4,6 +4,7 @@ use emu_runtime::{AudioStatus, DiskSlot, JoypadButton};
 
 use crate::game_identity::StateDoubts;
 use crate::keyboard::PadStyle;
+use crate::ui::CopyKind;
 use winit::keyboard::KeyCode;
 
 use crate::hotkeys::HotkeyAction;
@@ -320,6 +321,8 @@ pub fn key_label(l: Lang, key: KeyCode) -> String {
         K::PageDown => Tr::new("Page suiv.", "Page Down"),
         K::Home => Tr::new("Début", "Home"),
         K::End => Tr::new("Fin", "End"),
+        K::PrintScreen => Tr::new("Impr. écran", "Print Screen"),
+        K::ScrollLock => Tr::new("Arrêt défil", "Scroll Lock"),
         _ => {
             let name = format!("{key:?}");
             if let Some(rest) = name.strip_prefix("Numpad") {
@@ -664,6 +667,8 @@ pub const DISKS_NONE: Tr = Tr::new(
 );
 pub const DISKS_EMPTY_DRIVE: Tr = Tr::new("Lecteur vide", "Empty drive");
 pub const DISKS_CURRENT: Tr = Tr::new("dans le lecteur", "in the drive");
+pub const DISKS_OTHER_DRIVE: Tr =
+    Tr::new("déjà dans l'autre lecteur", "already in the other drive");
 pub const DISKS_EJECT: Tr = Tr::new("Éjecter", "Eject");
 pub const DISKS_ADD: Tr = Tr::new(
     "Ajouter une image du même dossier :",
@@ -679,6 +684,86 @@ pub const DISKS_RESET_CONFIRM: Tr = Tr::new(
     "The working copies (with the progress saved on the disks), added disks included, and the save disks created by the core will be erased, and the game will restart from your original files, which are never modified. You will no longer be able to load the states saved before this. Confirm?",
 );
 pub const DISKS_RESET_YES: Tr = Tr::new("Oui, réinitialiser", "Yes, reset");
+const COMPUTER_COPY_LOST: Tr = Tr::new(
+    "Ce que le jeu y a écrit sera perdu, y compris sur les disquettes ajoutées. Votre fichier d'origine n'est pas \
+     touché. Les états sauvegardés faits avec cette copie ne se chargeront plus. Les autres sauvegardes du jeu sont \
+     gardées.",
+    "What the game wrote there will be lost, on the added disks too. Your original file is not touched. The states \
+     saved with this copy will no longer load. The other saves of the game are kept.",
+);
+const CARTRIDGE_COPY_LOST: Tr = Tr::new(
+    "Ce que le jeu y a écrit sera perdu. Votre fichier d'origine n'est pas touché. Les autres sauvegardes du jeu sont \
+     gardées. Les états sauvegardés quand cette machine était un ordinateur, s'il y en a, ne se chargeront plus.",
+    "What the game wrote there will be lost. Your original file is not touched. The other saves of the game are kept. \
+     States saved while this machine was a computer, if any, will no longer load.",
+);
+const FROM_ORIGINAL: Tr = Tr::new(
+    "Repartir du fichier d'origine…",
+    "Start over from the original file…",
+);
+const FROM_ORIGINAL_YES: Tr = Tr::new("Oui, repartir de l'original", "Yes, start over");
+
+/// Entry of the menu that throws the kept copy away (design v8.6 section 5.5).
+pub(crate) fn reset_entry(kind: CopyKind) -> Tr {
+    match kind {
+        CopyKind::Official | CopyKind::Computer => DISKS_RESET,
+        CopyKind::Cartridge => FROM_ORIGINAL,
+    }
+}
+
+/// What is asked before the copy is thrown away, also when it is deleted from the library.
+pub(crate) fn reset_confirm(kind: CopyKind) -> Tr {
+    match kind {
+        CopyKind::Official => DISKS_RESET_CONFIRM,
+        CopyKind::Computer => COMPUTER_COPY_LOST,
+        CopyKind::Cartridge => CARTRIDGE_COPY_LOST,
+    }
+}
+
+pub(crate) fn reset_yes(kind: CopyKind) -> Tr {
+    match kind {
+        CopyKind::Official | CopyKind::Computer => DISKS_RESET_YES,
+        CopyKind::Cartridge => FROM_ORIGINAL_YES,
+    }
+}
+
+/// Said with the question that deletes these copies, whose original is not known. Never empty.
+pub(crate) fn last_copies_lost(l: Lang, names: &[String]) -> String {
+    let quoted: Vec<String> = names
+        .iter()
+        .map(|n| {
+            let n = sanitize_core_text(n);
+            tr!(l, "« {n} »", "“{n}”")
+        })
+        .collect();
+    match quoted.as_slice() {
+        [others @ .., last] if !others.is_empty() => {
+            let others = others.join(", ");
+            tr!(
+                l,
+                "{others} et {last} seront effacées aussi. Leurs fichiers d'origine ne sont pas connus : ces copies \
+                 sont peut-être les seules.",
+                "{others} and {last} will be erased too. Their original files are not known: these copies may be the \
+                 only ones."
+            )
+        }
+        one => {
+            let name = one.concat();
+            tr!(
+                l,
+                "{name} sera effacée aussi. Son fichier d'origine n'est pas connu : cette copie est peut-être la \
+                 seule.",
+                "{name} will be erased too. Its original file is not known: this copy may be the only one."
+            )
+        }
+    }
+}
+
+pub const GAME_RESTARTS: Tr = Tr::new("Le jeu redémarre.", "The game restarts.");
+pub const ORIGINAL_MISSING: Tr = Tr::new(
+    "L'original est introuvable ou ne peut pas être vérifié : cette copie est peut-être la dernière.",
+    "The original cannot be found or checked: this copy may be the last one.",
+);
 pub const DISKS_HINT: Tr = Tr::new(
     "Entrée sur une disquette : l'insérer. Raccourci : touche hôte + D (suivante).",
     "Enter on a disk: insert it. Shortcut: host key + D (next one).",
@@ -986,8 +1071,18 @@ pub fn slot_label(l: Lang, slot: &DiskSlot) -> String {
     sanitize_core_text(&slot.label)
 }
 
-pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice) -> Message {
+/// `computer`: an official one. For the others, the game may be the same and only the machine or the core have changed,
+/// and it may have no disk.
+pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice, computer: bool) -> Message {
     match n {
+        emu_runtime::WorkDirNotice::SourceChanged { previous } if !computer => Message::new(|l| {
+            tr!(
+                l,
+                "Nouvelle copie de travail pour ce jeu ; l'ancienne est gardée dans {}",
+                "New working copy for this game; the old one is kept in {}",
+                shown_file_name(previous)
+            )
+        }),
         emu_runtime::WorkDirNotice::SourceChanged { previous } => Message::new(|l| {
             tr!(
                 l,
@@ -1002,6 +1097,82 @@ pub fn work_dir_notice(n: &emu_runtime::WorkDirNotice) -> Message {
         )
         .into(),
     }
+}
+
+// ---- computers and cartridges of the machines added by the user (design v8.6) -----------------------------------
+
+pub const ENGINE_IN_PLACE: Tr = Tr::new(
+    "Ce moteur de jeu lit vos fichiers directement et pourrait les modifier.",
+    "This game engine reads your files directly and could change them.",
+);
+pub const SEVERAL_MACHINES: Tr = Tr::new(
+    "Plusieurs de vos machines utilisent ce core : leurs réglages ne sont pas appliqués. Lancez le jeu depuis la \
+     bibliothèque.",
+    "Several of your machines use this core: their settings are not applied. Start the game from the library.",
+);
+pub const FIRST_DISK_STARTED: Tr = Tr::new(
+    "Ce core ne sait pas changer de disquette : la première est lancée.",
+    "This core cannot change disks: the first one is started.",
+);
+pub const WHICH_DISK: Tr = Tr::new("Quel disque lancer ?", "Which disk to start?");
+pub const NO_DISK_CHANGE: Tr = Tr::new(
+    "Ce core ne sait pas changer de disquette pendant la partie.",
+    "This core cannot change disks during the game.",
+);
+pub const UNPROTECTED_COPY_KEPT: Tr = Tr::new(
+    "La copie déjà enregistrée est gardée, mais cette partie ne l'utilisera pas.",
+    "The copy already saved is kept, but this session will not use it.",
+);
+
+/// `cause`: one line, in English.
+pub fn disks_refused(l: Lang, cause: &str) -> String {
+    tr!(
+        l,
+        "Le core n'a pas accepté toutes les disquettes du jeu. Cause : {cause}",
+        "The core did not accept all the disks of the game. Cause: {cause}"
+    )
+}
+
+/// `n` starts at 1. The name is that of a file of the user.
+pub fn disk_choice(l: Lang, n: usize, file: &str) -> String {
+    let file = sanitize_core_text(file);
+    tr!(l, "Disquette {n} : {file}", "Disk {n}: {file}")
+}
+
+pub fn too_many_disks(n: usize) -> Message {
+    let max = emu_runtime::MAX_MEDIA_IMAGES;
+    Message::new(|l| {
+        tr!(
+            l,
+            "Ce jeu a {n} disquettes : emu-rust en accepte {max} au plus.",
+            "This game has {n} disks: emu-rust accepts {max} at most."
+        )
+    })
+}
+
+/// The question of a game that is not on disks.
+pub fn unprotected_game(l: Lang, game: &str) -> String {
+    let game = sanitize_core_line(game);
+    tr!(
+        l,
+        "emu-rust ne peut pas protéger la copie de travail de « {game} ». Vous pouvez jouer quand même, mais ce que le \
+         jeu écrira dans son fichier sera perdu en quittant.",
+        "emu-rust cannot protect the working copy of \"{game}\". You can play anyway, but what the game writes to its \
+         file will be lost when you quit."
+    )
+}
+
+fn not_enough_space(needed: u64, free: u64) -> Message {
+    Message::new(|l| {
+        let (needed, free) = (format_size(l, needed), format_size(l, free));
+        tr!(
+            l,
+            "Pas assez de place pour la copie de travail du jeu : il faut {needed}, il reste {free}. Rien n'a été écrit. \
+             Libérez de la place puis relancez.",
+            "Not enough space for the working copy of the game: {needed} needed, {free} free. Nothing was written. Free \
+             some space and try again."
+        )
+    })
 }
 
 // ---- built-in file browser (file_picker.rs) ----------------------------------------------------------------
@@ -1350,6 +1521,14 @@ pub(crate) fn extraction_error(e: &emu_runtime::RuntimeError) -> Option<Message>
                 sanitize_core_line(game)
             )
         }),
+        E::LastCopy => ORIGINAL_MISSING.into(),
+        E::GameMayBeOpen => Message::new(|l| {
+            tr!(
+                l,
+                "impossible de vérifier que le jeu est fermé, à cause de l'emplacement du dossier des sauvegardes.",
+                "cannot check that the game is closed, because of where the saves folder is."
+            )
+        }),
         E::UnprotectedCopy | E::UnprotectedSavedCopy => Message::new(|l| {
             tr!(
                 l,
@@ -1406,6 +1585,7 @@ pub(crate) fn runtime_detail(e: &emu_runtime::RuntimeError) -> String {
     | E::NoContentInArchive(path)
     | E::ContentTooLarge { path, .. }
     | E::DiskFull { path }
+    | E::NotEnoughSpace { path, .. }
     | E::RemovalRefused { path, .. }
     | E::UnrepresentableName(path)
     | E::Libretro(
@@ -1453,6 +1633,7 @@ fn known_reason(e: &emu_runtime::RuntimeError) -> Result<Message, Message> {
                 shown_file_name(path)
             )
         }),
+        E::NotEnoughSpace { needed, free, .. } => not_enough_space(*needed, *free),
         E::DiskInserted => DISKS_INSERTED_REFUSED.into(),
         E::DiskListFull { .. } => DISKS_LIST_FULL.into(),
         E::NoDiskControl => NO_DISK_CONTROL.into(),
@@ -1484,15 +1665,26 @@ fn known_reason(e: &emu_runtime::RuntimeError) -> Result<Message, Message> {
                 shown_file_name(path)
             )
         }),
-        E::ContentTooLarge { path, size } => Message::new(|l| {
-            tr!(
-                l,
-                "{} : trop gros ({}).",
-                "{}: too big ({}).",
-                shown_file_name(path),
-                format_size(l, *size)
-            )
-        }),
+        E::ContentTooLarge { path, size } => {
+            // A bare file and an entry of an archive have their own limits: the one that was passed.
+            let limits = [emu_runtime::MAX_CONTENT_SIZE, emu_runtime::MAX_COPY_BYTES];
+            let limit = limits.into_iter().rev().find(|max| size > max);
+            Message::new(|l| {
+                let (name, size) = (shown_file_name(path), format_size(l, *size));
+                match limit.map(|max| format_size(l, max)) {
+                    Some(max) => tr!(
+                        l,
+                        "{name} : trop gros ({size}, {max} au plus).",
+                        "{name}: too big ({size}, {max} at most)."
+                    ),
+                    None => tr!(
+                        l,
+                        "{name} : trop gros ({size}).",
+                        "{name}: too big ({size})."
+                    ),
+                }
+            })
+        }
         E::Archive { path, message } => {
             let text = Message::new(|l| {
                 tr!(
@@ -1617,12 +1809,33 @@ pub fn launch_error(e: &crate::UiError) -> Message {
                 shown_file_name(path)
             )
         }),
+        U::Runtime(
+            e @ (E::NotEnoughSpace { .. }
+            | E::ContentTooLarge { .. }
+            | E::InvalidMediaSet(_)
+            | E::NoContentInArchive(_)
+            | E::NoDiskControl),
+        ) => runtime_reason(e),
         U::Runtime(E::DiskListFull { .. }) => DISKS_LIST_FULL.into(),
         U::Runtime(E::Libretro(L::CoreCopy { path, source })) => {
             Message::new(|l| core_copy_failed(l, path, source))
         }
         other => Message::same(other.to_string()),
     }
+}
+
+/// The files, below the system folder, without which the core crashes: the game is not started.
+pub fn required_files_missing(core: &str, files: &[String]) -> Message {
+    let files = files.join(", ");
+    Message::new(|l| {
+        tr!(
+            l,
+            "Il manque des fichiers système que vous devez fournir : {files}. Sans eux, le core {core} planterait : \
+             le jeu n'est pas lancé. Copiez-les dans le dossier « system », puis relancez.",
+            "System files that you have to provide are missing: {files}. Without them, the core {core} would crash: \
+             the game was not started. Copy them into the \"system\" folder, then try again."
+        )
+    })
 }
 
 pub fn disk_failed(e: &Message) -> Message {
@@ -1847,7 +2060,7 @@ pub fn format_size(l: Lang, bytes: u64) -> String {
     }
 }
 
-fn format_time(l: Lang, t: Option<std::time::SystemTime>) -> String {
+pub(crate) fn format_time(l: Lang, t: Option<std::time::SystemTime>) -> String {
     t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or_else(
             || Tr::new("date inconnue", "unknown date").get(l).to_owned(),
@@ -2010,6 +2223,7 @@ pub fn disk_error(e: &emu_runtime::RuntimeError) -> Message {
                 shown_file_name(path)
             )
         }),
+        E::NotEnoughSpace { needed, free, .. } => not_enough_space(*needed, *free),
         other => disk_failed(&runtime_reason(other)),
     }
 }
@@ -2290,11 +2504,35 @@ mod tests {
 
     #[test]
     fn kept_working_copies_are_named_without_their_folder() {
-        let notice = work_dir_notice(&emu_runtime::WorkDirNotice::SourceChanged {
+        let changed = emu_runtime::WorkDirNotice::SourceChanged {
             previous: std::path::PathBuf::from("/data/saves/hatari/Game.disks"),
-        });
-        for shown in Lang::ALL.map(|l| notice.shown(l)) {
-            assert!(shown.ends_with(" Game.disks"), "{shown}");
+        };
+        for computer in [true, false] {
+            let notice = work_dir_notice(&changed, computer);
+            for shown in Lang::ALL.map(|l| notice.shown(l)) {
+                assert!(shown.ends_with(" Game.disks"), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_launch_without_enough_space_says_how_much_is_missing() {
+        let error = emu_runtime::RuntimeError::NotEnoughSpace {
+            path: "/private/saves".into(),
+            needed: 3 * 1024 * 1024,
+            free: 1024 * 1024,
+        };
+        let inserted = disk_error(&error);
+        let launched = launch_error(&crate::UiError::Runtime(error));
+        for message in [launched, inserted] {
+            for (l, sizes) in [
+                (Lang::Fr, ["3,0 Mo", "1,0 Mo"]),
+                (Lang::En, ["3.0 MB", "1.0 MB"]),
+            ] {
+                let shown = message.shown(l);
+                assert!(sizes.iter().all(|s| shown.contains(s)), "{shown}");
+                assert!(!shown.contains("private"), "{shown}");
+            }
         }
     }
 

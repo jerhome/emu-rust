@@ -182,6 +182,7 @@ impl LibraryHarness {
                 system: Some(game.system_key.to_owned()),
                 region: None,
                 spec: None,
+                first_disk: None,
             })));
         self.frame()
     }

@@ -2,7 +2,7 @@
 //! happens here, with progress and cancellation. The interface does not depend on the archive format.
 
 use std::cell::{Cell, RefCell};
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -19,7 +19,8 @@ use crate::error::RuntimeError;
 use crate::eviction::Room;
 use crate::identity::GameIdentity;
 use crate::media::{
-    self, ContentSpec, MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, MediaSet, PreparedMedia, has_ext,
+    self, ContentSpec, MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, MediaSet, OneFile, PreparedMedia,
+    has_ext,
 };
 use crate::saves::{FileMode, write_atomic_with};
 use crate::sevenz::{self, SevenZ, is_cancelled, write_error};
@@ -78,6 +79,7 @@ pub struct PrepareProgress<'a> {
 pub struct PreparedLaunch {
     ready: Ready,
     over_limit: Option<u64>,
+    unprotected: UnprotectedCopy,
 }
 
 impl PreparedLaunch {
@@ -91,6 +93,11 @@ impl PreparedLaunch {
     pub(crate) fn into_ready(self) -> Ready {
         self.ready
     }
+
+    /// The answer of the user, for a private copy made at the load.
+    pub(crate) fn unprotected(&self) -> UnprotectedCopy {
+        self.unprotected
+    }
 }
 
 /// What the emulator loads.
@@ -102,6 +109,35 @@ pub(crate) enum Ready {
     Media(ReadyMedia),
     /// A DOS game in a `.7z`, for a core that does not read it.
     Copy(ReadyCopy),
+    /// `EmulatorOptions::private_content`: the core gets a copy.
+    Private(OneFile),
+}
+
+impl Ready {
+    /// Of a `ContentSpec::File` only.
+    pub fn into_private(self) -> Self {
+        match self {
+            Self::Spec(ContentSpec::File(path)) => Self::Private(OneFile {
+                path,
+                extracted: None,
+                floppies: false,
+            }),
+            Self::Extracted(extracted) => Self::Private(OneFile {
+                path: extracted.archive.clone(),
+                extracted: Some(extracted),
+                floppies: false,
+            }),
+            Self::Media(ReadyMedia {
+                floppies_of: Some(path),
+                ..
+            }) => Self::Private(OneFile {
+                path,
+                extracted: None,
+                floppies: true,
+            }),
+            other => other,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -111,6 +147,8 @@ pub(crate) struct ReadyMedia {
     pub locks: GameLocks,
     /// Those the images were chosen with.
     pub extensions: Vec<String>,
+    /// The `.7z` of a `ContentSpec::File` that turned out to hold several floppies.
+    pub floppies_of: Option<PathBuf>,
 }
 
 /// Only the `.info` was known when the images were chosen (`before`): the binary may accept fewer.
@@ -137,7 +175,9 @@ pub(crate) fn check_extensions(
 /// The file of a cartridge, alone in a private folder.
 #[derive(Debug)]
 pub(crate) struct Extracted {
-    archive: String,
+    pub archive: PathBuf,
+    /// The archive as it was read: another file may have taken its place since.
+    pub handle: File,
     pub name: String,
     pub dir: ContentDir,
 }
@@ -151,10 +191,7 @@ impl Extracted {
         }
         match fs::read(&path) {
             Ok(data) => Ok(GameSource::Memory { path, data }),
-            Err(e) => Err(RuntimeError::Extraction {
-                archive: self.archive.clone(),
-                source: sevenz::read_error(e),
-            }),
+            Err(e) => Err(extraction_error(&self.archive, sevenz::read_error(e))),
         }
     }
 }
@@ -188,6 +225,45 @@ fn cartridge<'a>(spec: &'a ContentSpec, extensions: &[String]) -> Option<&'a Pat
 /// Only the DOS cores list `bat`.
 pub(crate) fn is_dos(extensions: &[String]) -> bool {
     media::accepts_ext(extensions, "bat")
+}
+
+/// [`crate::prepare_media`] with the gate of the application and a cancellation, for the dry run of an added computer:
+/// `saves_core_dir` is a folder of its scratch folder (design v8.6 §5.6). Blocks: call it from a worker thread. To be
+/// kept until the core of the dry run is gone.
+pub fn prepare_media_for_try(
+    set: &MediaSet,
+    rules: &MediaRules,
+    accepted_extensions: &[String],
+    saves_core_dir: &Path,
+    gate: &Mutex<()>,
+    cancel: &AtomicBool,
+) -> Result<PreparedMedia, RuntimeError> {
+    let temp_root = crate::content_dir::system_temp_dir();
+    let means = Means {
+        gate_wait: None,
+        copies_wait: COPIES_WAIT,
+        // Nothing written during a dry run is kept.
+        unprotected: UnprotectedCopy::UseTemporary,
+        cancel,
+        ..Means::direct(&temp_root, gate)
+    };
+    let limits = Limits::DEFAULT;
+    let exts = accepted_extensions;
+    let result = if is_cancelled(cancel) {
+        Err(extraction_error(
+            Path::new(&set.name),
+            ArchiveError::Cancelled,
+        ))
+    } else {
+        media::prepare_media_with(set, rules, exts, saves_core_dir, limits, &means)
+    };
+    result.map(|(media, _)| media).map_err(|e| {
+        if is_cancelled(cancel) {
+            extraction_error(Path::new(&set.name), ArchiveError::Cancelled)
+        } else {
+            e
+        }
+    })
 }
 
 /// Extracts what `spec` needs. A `spec` that needs nothing passes through unchanged.
@@ -257,6 +333,7 @@ pub fn prepare_launch(
     Ok(PreparedLaunch {
         ready,
         over_limit: over_limit.get(),
+        unprotected: options.unprotected,
     })
 }
 
@@ -287,7 +364,7 @@ pub(crate) fn prepare_unprepared(
         limits,
     };
     let ready = match spec {
-        ContentSpec::Media { set, rules } => prepare_media(&work, set, rules),
+        ContentSpec::Media { set, rules } => prepare_media(&work, set, rules).map(Ready::Media),
         spec => prepare_in(&work, spec),
     }?;
     Ok((ready, over_limit.get()))
@@ -412,7 +489,7 @@ fn prepare_in(work: &Work<'_>, spec: ContentSpec) -> Result<Ready, RuntimeError>
         ContentSpec::Media { set, rules }
             if !work.extensions.is_empty() && media::lists_7z(&set, &rules, work.extensions) =>
         {
-            prepare_media(work, set, rules)
+            prepare_media(work, set, rules).map(Ready::Media)
         }
         ContentSpec::ZipCopy { archive } => Conversion {
             archive: &archive,
@@ -434,7 +511,13 @@ fn prepare_in(work: &Work<'_>, spec: ContentSpec) -> Result<Ready, RuntimeError>
                         playlist: None,
                         launch: None,
                     };
-                    prepare_media(work, set, MediaRules::new(MediaPolicy::Direct))
+                    let rules = MediaRules::new(MediaPolicy::Direct);
+                    prepare_media(work, set, rules).map(|ready| {
+                        Ready::Media(ReadyMedia {
+                            floppies_of: Some(path.to_path_buf()),
+                            ..ready
+                        })
+                    })
                 }
                 Ok(Taken::Whole) => Ok(Ready::Spec(spec)),
                 Err(e) => Err(extraction_error(path, e)),
@@ -456,7 +539,7 @@ fn prepare_media(
     work: &Work<'_>,
     mut set: MediaSet,
     rules: MediaRules,
-) -> Result<Ready, RuntimeError> {
+) -> Result<ReadyMedia, RuntimeError> {
     work.save_name.clone_into(&mut set.name);
     // Working copies stay flat under `<saves>/<core_id>/` (`<save_name>.disks`), whatever the save directory handed to
     // the core (2.1 identity design §2.1).
@@ -468,12 +551,13 @@ fn prepare_media(
         work.limits,
         &work.means,
     )?;
-    Ok(Ready::Media(ReadyMedia {
+    Ok(ReadyMedia {
         media,
         rules,
         locks,
         extensions: work.extensions.to_vec(),
-    }))
+        floppies_of: None,
+    })
 }
 
 enum Taken {
@@ -511,6 +595,7 @@ fn extract(means: &Means<'_>, path: &Path, extensions: &[String]) -> Result<Take
         None if reads_7z => return Ok(Taken::Whole),
         None => return Err(ArchiveError::NoContent),
     };
+    let handle = archive.file().map_err(sevenz::read_error)?;
     let dir = ContentDir::new_in(means.temp_root).map_err(write_error)?;
     let mut failure = None;
     let written = write_atomic_with(&dir.path().join(&entry.name), FileMode::Private, |file| {
@@ -532,10 +617,8 @@ fn extract(means: &Means<'_>, path: &Path, extensions: &[String]) -> Result<Take
         (Ok(()), None) => {
             tracing::debug!(entry = %entry.name, "content extracted to a temporary file");
             Ok(Taken::One(Extracted {
-                archive: path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                archive: path.to_path_buf(),
+                handle,
                 name: entry.name,
                 dir,
             }))

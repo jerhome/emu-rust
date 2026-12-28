@@ -20,6 +20,7 @@ mod error;
 mod eviction;
 mod exit;
 mod frame;
+mod free_space;
 mod fsname;
 mod gl;
 mod identity;
@@ -83,16 +84,17 @@ pub use crate::input::{
     NullInput, PULSE_FRAMES, PadState, ScriptedInput,
 };
 pub use crate::media::{
-    CARTRIDGE_EXTENSIONS, ContentSpec, DiskSlot, Disks, M3uLaunch, MAX_COPY_BYTES,
-    MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, MediaSet, MultiDisc, NO_GAME_NAME, PreparedMedia,
-    WorkDirNotice, prepare_media, reset_core_game_files, reset_work_dir,
+    AddedRules, CARTRIDGE_EXTENSIONS, ContentSpec, DiskSlot, Disks, FolderSources, M3uLaunch,
+    MAX_COPY_BYTES, MAX_MEDIA_IMAGES, MediaPolicy, MediaRules, MediaSet, MultiDisc, NO_GAME_NAME,
+    PreparedMedia, SecondDrive, WorkDirNotice, WorkFolder, archived_disk_names, delete_work_folder,
+    prepare_media, reset_core_game_files, reset_work_dir, work_folder_sources, work_folders,
 };
 pub use crate::pacing::{
     AudioLevel, DEFAULT_FAST_FORWARD_RATIO, MAX_BURST, PaceDecision, Pacer, Speed, SyncMode,
 };
 pub use crate::prepare::{
     PrepareOptions, PrepareProgress, PreparedLaunch, UnprotectedCopy, needs_preparation,
-    prepare_launch,
+    prepare_launch, prepare_media_for_try,
 };
 pub use crate::resample::{MAX_RATE_ADJUST, StereoResampler, rate_adjust};
 pub use crate::saves::StateOrigin;

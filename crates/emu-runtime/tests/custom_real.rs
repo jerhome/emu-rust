@@ -61,6 +61,7 @@ fn request(core: PathBuf, tmp: &Path, content: Option<PathBuf>, frames: u32) -> 
         scratch_dir: tmp.join("scratch"),
         copy_dir: Some(tmp.join("scratch").join("core-copies")),
         options: Vec::new(),
+        provide_vfs: false,
         frames,
     }
 }

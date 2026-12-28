@@ -141,6 +141,7 @@ fn draft(id: &str, database: &str, extensions: &[&str], dats: &[DatSource]) -> C
         igdb: Some(9002),
         cores: strings(&["demo_core"]),
         ignored_firmware: strings(&["demo.bin"]),
+        computer: false,
         origin: DefinitionOrigin {
             core: "demo_core".into(),
             info_name: Some("Demo (Fictional Core)".into()),
@@ -250,8 +251,8 @@ fn a_definition_is_of_cartridges_or_of_cds_never_both() {
     // CDs in the format of cartridges.
     assert_eq!(refused("format = 2", "format = 1"), forbidden("cue"));
     assert_eq!(
-        refused("format = 2", "format = 4"),
-        DefinitionError::NewerFormat(4)
+        refused("format = 2", "format = 5"),
+        DefinitionError::NewerFormat(5)
     );
     assert_eq!(
         refused(r#"["redump"]"#, r#"["no-intro"]"#),

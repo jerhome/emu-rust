@@ -61,6 +61,16 @@ fn orphans_of_an_rc1_folder_are_listed() {
 }
 
 #[test]
+fn what_the_system_leaves_in_the_folder_is_not_a_disk() {
+    let fx = Fx::new();
+    let before = fx.names();
+    for name in [".DS_Store", "Thumbs.db", "desktop.ini"] {
+        fs::write(fx.work().join(name), b"x").unwrap();
+    }
+    assert_eq!(fx.names(), before);
+}
+
+#[test]
 fn the_current_playlist_is_not_an_orphan() {
     let fx = Fx::new();
     let work = fx.saves().join("G (2).disks");

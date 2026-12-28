@@ -8,11 +8,18 @@
 # Source: the "database" fields of libretro/libretro-core-info (commit eac3a2784d42, 2026-11-02) plus 12 names of
 # libretro/libretro-database (commit f89f09cbe13f, 2026-11-23) that no .info cites yet. "BK-0010/BK-0011" is the
 # only name outside the white list: its local DAT file stem is "BK-0010_BK-0011" (dat_file_stem).
+# Added in 8.6, three machines whose core names none or another one in its .info: "Acorn - BBC Micro", "Apple -
+# Macintosh" and "Commodore - 128". The id of the latter is c128, like c64, and not its reduction "128".
 
 [[machine]]
 database = "2048"
 id = "2048"
 tier = "cartridge"
+
+[[machine]]
+database = "Acorn - BBC Micro"
+id = "bbcmicro"
+tier = "computer"
 
 [[machine]]
 database = "Amstrad - CPC"
@@ -27,6 +34,11 @@ tier = "cartridge"
 [[machine]]
 database = "Apple - II"
 id = "apple2"
+tier = "computer"
+
+[[machine]]
+database = "Apple - Macintosh"
+id = "macintosh"
 tier = "computer"
 
 [[machine]]
@@ -138,6 +150,11 @@ tier = "cartridge"
 database = "Coleco - ColecoVision"
 id = "colecovision"
 tier = "cartridge"
+
+[[machine]]
+database = "Commodore - 128"
+id = "c128"
+tier = "computer"
 
 [[machine]]
 database = "Commodore - 64"
@@ -272,7 +289,7 @@ tier = "cartridge"
 [[machine]]
 database = "Fujitsu - FM Towns"
 id = "fmtowns"
-tier = "computer"
+tier = "disc"
 
 [[machine]]
 database = "Funtech - Super Acan"

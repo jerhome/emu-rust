@@ -84,20 +84,24 @@ for them.
 
 - **Add**: on the **Cores** screen, after **Check for updates**, click **Add a custom system…**. The list shows the
   emulators that are not experimental (**Show all** adds the game engines and the experimental cores) and can be
-  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 9.0), CD formats not supported.
+  filtered by machine. Grayed-out cores say why: hardware rendering (planned for 11.0), CD formats not supported.
   A machine that emu-rust already supports is offered nowhere: not in the list, not in the sheet, not by the search. CD
   machines are described in "CD machines", arcade games in "Arcade".
+- **Pre-tested**: in the list and on the sheet, some machines carry **Manually pre-tested** (green: a person has
+  played on it) or **Automatically pre-tested** (yellow: tests without a player ran at least one game or disk). It
+  does not mean that everything works. The list also offers the BBC Micro, the Commodore 128 and the Macintosh.
 - **The sheet** of a core lists its machines (one checkbox each), its license, the system files it announces (never
-  downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, full keyboard planned for 8.6, no
-  save states). If emu-rust has not examined a core, it first asks for your acceptance, only once per core: it may
-  contain original system files whose status has not been checked. Personal use only.
+  downloaded: **Import a BIOS…** puts yours in place) and its warnings (experimental, no save states). If emu-rust has
+  not examined a core, it first asks for your acceptance, only once per core: it may contain original system files whose
+  status has not been checked. Personal use only.
 - **Next**, emu-rust installs the core, reads its settings in a separate process (a core that crashes does not take the
   application down with it), creates the `roms/<identifier>/` folder, scans and tells you where to put your games.
 - **First launch of each game**: an "Untested custom system" warning; **Test, then launch** runs a test of a few seconds
   in a separate process. A cartridge is tested on a copy: a game that is made of several files, is in an archive or is
   larger than 256 MiB is not tested, and only the warning appears, at each launch. A CD is tested too (see "CD
   machines"), and so is an arcade game (see "Arcade"). **Works for me**
-  removes the warning and the test for this system and this core (not the acceptance of the core).
+  removes the warning and the test for this system and this core (not the acceptance of the core). Computers are
+  described in "Added computers": their test follows other rules. A game engine is not tested.
 - **Settings > Custom systems**: name, extensions, cores (the order matters), ScreenScraper and IGDB numbers,
   **Stop warning about these system files**, **Recalculate from the core** (reads the extensions of the core again),
   **Find the identification database** (three requests at most, only one for a CD machine, by the libretro name of the
@@ -128,7 +132,7 @@ for them.
   bindings screen shows them next to A, B, X, Y once the core has been tried or played once.
 - **Systems with errors**: an unreadable definition is listed with the reason, and its games stay intact. Beyond 256
   definitions, the next ones are ignored: a single line says so, and the list is collapsed.
-- **Limit**: a core that asks for hardware rendering is refused ("planned for 9.0"), even if it was only an option for
+- **Limit**: a core that asks for hardware rendering is refused ("planned for 11.0"), even if it was only an option for
   that core and the game failed to load for another reason.
 
 <!-- section: custom-cd -->
@@ -137,6 +141,9 @@ for them.
 Among the custom systems, some machines read CDs: for example the PC Engine CD, the Amiga CD32 or the Neo Geo CD. You
 add them like the others, with **Add a custom system…**. If the same core runs a machine with cartridges and another
 with CDs (PC Engine and PC Engine CD), they are two systems, each with its own folder.
+
+**FM Towns.** It is a CD machine played with the keyboard and the mouse: the mouse is captured at the first click. It
+does not read floppy disks.
 
 **Formats.** `.cue` with its tracks, `.chd`, and `.iso` if the core accepts it. The `.ccd`, `.toc`, `.nrg` and `.mds`
 formats are not supported: convert the CD to `.chd`. They are reported in the skipped files.
@@ -173,6 +180,182 @@ warn you** either. The Kickstarts of other Amigas do not count for the warning.
 **Test before the launch.** It reads the CD where it is, without copying it. A CD in an archive is extracted first. For
 a game on several discs, only the first one, or the one you chose, is tested.
 
+<!-- section: custom-computers -->
+### Added computers
+
+Among the custom systems, a machine can be a computer. Nothing is guaranteed for these machines.
+
+**Add a computer.** Add the machine like the others, then check **This is a computer (keyboard, mouse, floppy disks)**.
+emu-rust often checks the box itself. When it does not know, it asks "Is this a computer or a console?". There is no box
+for CDs, arcade and game engines (Doom, Quake…).
+
+You can change the box in **Settings > Custom systems**. emu-rust says what will change before saving. The cards are
+grouped, or split, at the next scan. Version 8.5 can no longer read a machine checked as a computer.
+
+**Keyboard and mouse.** Your keys go to the machine. The mouse is captured at the first click in the window, if the
+machine uses it. The host key opens the menu and releases the mouse (see "The host key"). **Host key + M** captures or
+releases the mouse, **Host key + K** opens the virtual keyboard, **Host key + J** switches between keyboard and
+joystick.
+
+In the menu, **Keyboard and mouse…** sets **Keyboard mode (this game)**, **Capture the mouse on click (this game)**
+and **Mouse sensitivity (all games)**.
+
+**Starting mode.** The ZX Spectrum, the Atari 800 and the X68000 start in joystick mode. The other computers start in
+keyboard mode. Your choice for a game is remembered. The **Default mode** of **Settings > Computers** also comes
+before the setting of the machine. Without a game, the machine always starts in keyboard mode. On the ZX Spectrum, the
+controller acts as a "Cursor" joystick: choose that joystick in the game.
+
+**Virtual keyboard.** The ZX Spectrum, the Atari 800, the Thomson, the Apple II, the X68000 and the Macintosh each
+have their own. The VIC-20 and the Commodore 128 show the one of the Commodore 64. The other machines show a PC
+keyboard.
+
+**Special keys.** The keys your keyboard does not have are here. The keyboard page of the help lists them too, under
+**Special keys of the added computers**.
+
+| Machine | Key of the machine = your key |
+|---|---|
+| ZX Spectrum | Caps Shift = Left Shift, Symbol Shift = Left Ctrl |
+| Atari 800 | Option = F2, Select = F3, Start = F4, Reset = F5, Help = F6, Break = Pause, Atari = key below Esc, Clear = Home, Insert = Ins |
+| Thomson | STOP = Tab, CNT = Left Ctrl, RAZ = Alt, ACC = Backspace, INS = Ins, EFF = Del |
+| Apple II | Open Apple = Alt, Closed Apple = Alt Gr, Control = Left Ctrl, Delete = Del, Reset = End |
+| Sharp X68000 | OPT.1 = Alt, OPT.2 = Alt Gr, HELP = F11, BREAK = Pause, UNDO = End, ROLL UP = Page Down, ROLL DOWN = Page Up, KIGOU = Print Screen, TOUROKU = Scroll Lock |
+| Macintosh | ⌘ = Alt, Control = Left Ctrl |
+
+The Commodore 128 has keys of its own (Esc, Alt, Help, numeric pad): type them on the real keyboard. On the BBC Micro,
+F10 is the f0 key.
+
+**Model settings.** In **Core options**, the choice of the model comes first, for the ZX Spectrum, the Atari 800, the
+Thomson, the Apple II and the PC-88. It can be set for one game or for all. Your setting always comes before the one
+of emu-rust. Examples: Star Raiders (Atari 800) needs `400/800 (OS B)`, L'Aigle d'or (Thomson) needs `TO7/70`. In
+L'Aigle d'or, hold the key down for a moment.
+
+**Starting and tapes.** The game starts by itself when the core allows it. On the ZX Spectrum, tapes load by
+themselves, at high speed. On the Thomson, if a tape does not start, press Start on the controller; it loads at normal
+speed. For an MO5 cassette, first choose the MO5 model in **Core options**. On the Atari 800, without your
+`ATARIXL.ROM`, a tape only starts if you set "SIO Acceleration" to `disabled` in **Core options**; it then loads at
+the real speed.
+
+**Saving on Thomson and Apple II.** Write protection is removed on the working copy only. You have nothing to set.
+
+**Starting without a game.** The **Computers** menu of the library also offers the ZX Spectrum, the Atari 800, the
+Thomson, the Apple II, the VIC-20, the Commodore 128, the BBC Micro and the PC-88. A machine is only there if you
+added it and its core is installed.
+
+**System files.** Some machines need them, and you provide them yourself. The sheet of the core names them.
+
+- CD-i: the `cdimono1.zip` BIOS, in `system/same_cdi/bios/`. The game does not start by itself: choose "PLAY CD-I"
+  with the controller.
+- MSX and MSX2: blueMSX needs its `Machines` folder, fMSX its ROM files, in the `system` folder.
+- PC-88: ROM files in `system/quasi88/`. Without them, the screen stays almost empty.
+- FM Towns: the FM Towns system files.
+- PC-98: none. Japanese characters need a font file in `system/np2kai/`.
+- ZX Spectrum, Atari 800, Thomson, Apple II, VIC-20, Commodore 128 and BBC Micro: none to provide.
+
+**Where what the game writes goes.** Your file is never modified. At launch, emu-rust makes a working copy of it, in the
+saves folder. The game writes to this copy. You find it again the next time you play. Each core has its own copy: what
+is written with one does not exist with another.
+
+**What about a machine that is not a computer?** The game also plays on a copy. If it wrote nothing there, the copy is
+removed when you quit and takes no space. Otherwise it is kept and used again. CDs, arcade games and game engines are
+read where they are. Before the first launch, emu-rust warns you: "This game engine reads your files directly and could
+change them." **Works for me** removes this warning.
+
+**Free space.** Before copying, emu-rust checks the free space. If there is not enough, it says so and writes nothing.
+For a copy larger than about 16 MB, it wants to keep about 200 MB more free. The first copy of a large hard disk may
+freeze the window for a moment.
+
+**Several floppy disks.** Games named "(Disk 1)", "(Disk 2)"… in the folder of the machine have only one card. A `.m3u`
+file and an archive with several disk images work too. Depending on the core, you change disks during the game
+(**Disks…** menu, or host key + **D**), or you choose one at launch ("Which disk to start?"). A game has 32 disks at
+most.
+
+**Test before the launch.** All the disks are copied into a test folder. Neither your file nor your working copy is
+touched. Above 64 MB, the game is not tested.
+
+**Reset.** To start again from your file: menu (**Esc**), **Reset disks…** (directly, or in the **Floppy disks**
+screen). The game restarts. On a machine that is not a computer, the entry is called
+**Start over from the original file…**. It only appears if a copy already existed at launch.
+
+**Delete the working copy.** With the game closed, open its **Info** window. There is one button
+**Delete the … working copy (size)…** for each core that has a copy.
+
+In both cases, emu-rust asks for confirmation. What the game wrote is lost. Your original file is not touched, and the
+other saves of the game are kept. For a computer, the save states made with this copy no longer load. If your original
+file cannot be found, nothing is deleted.
+
+On a network share that does not support file locks, **Delete the … working copy** is refused: emu-rust cannot check
+that the game is closed. **Reset disks…** is still possible during the game.
+
+If the copy holds a disk put back in the list with **Put back in the list** and whose original is not known, emu-rust
+asks for one more confirmation before deleting it, during the game as well as in the **Info** window.
+
+**Known limits.**
+
+- The CDs of an added computer are not supported. The FM Towns is a CD machine (see "CD machines").
+- MSX and MSX2: the controller is not guaranteed, the keyboard takes its place. Without the original system files,
+  only cartridges may work.
+- Thomson: the virtual keyboard is the one of the TO models. With an MO5 or MO6, some keys are wrong.
+- Apple II: with Prince of Persia, the screen and the Space and Enter keys work, but we did not manage to move the
+  character.
+- PC-88: the starting setting suits the ROM files of the first model. With newer ones, change the model for the games
+  that need it.
+- BBC Micro: no save states.
+- BBC Micro and Commodore 128: covers may be missing.
+- FM Towns: CD games only, no floppy disks.
+- No machine, official or added, accepts `.cmd`, `.vfl`, `.yaml` and `.rvvm` files, started alone or named in a list.
+  These are text files that name other disks: the core would open them where they are and could change your originals.
+  Start the image, or a `.m3u` list of images.
+- The images copied from one game cannot exceed 2 GiB in total (512 MiB per image in an archive).
+- An added cartridge larger than 2 GiB is refused.
+- In an archive with no floppy or hard disk image, only the first game is used.
+- An archive with a hard disk and floppy disks is taken for a game on several floppy disks.
+- A cartridge core that looks for a file next to the game no longer finds it.
+- A CD, an arcade game or a game engine is read where it is: a core that writes into it would change it.
+- A game engine whose core has no info file is not recognized as such.
+
+<!-- section: custom-x68000 -->
+### Sharp X68000
+
+**System files.** You need two, provided by you: `keropi/iplrom.dat` and `keropi/cgrom.dat`, in the `system` folder.
+**Import a BIOS…** puts them in place. Without them, the game is not launched, because the core would crash. The
+message names the missing files.
+
+**Floppy disks.** The first two disks of a game are already in the two drives. The **Disks…** menu changes the one in
+the second drive. To change the one in the first drive, first set the core option **Swap Disks on Drive** to `FDD0`.
+If a game has more than ten disks, the core sees only the first ten.
+
+**Hard disk.** An `.hdf` image is copied like floppy disks: the game writes to the copy. It has not been tried yet.
+
+**Keyboard and controller.** The game starts in joystick mode. The virtual keyboard is that of the X68000. Only the
+F12 key is not sent to the core. The L2 and R2 buttons of the controller do nothing by default and can be set in
+**Core options**. The internal menu and keyboard of the core are not offered.
+
+**Settings.** The processor speed, the memory and the drive changed by the menu come first in **Core options**.
+
+There is no start without a game.
+
+<!-- section: custom-macintosh -->
+### Macintosh
+
+**Add.** The core is Mini vMac, the machine **Apple - Macintosh**.
+
+**The ROM.** You need your `MacII.ROM` file (**Import a BIOS…**). Without it, emu-rust warns you before the launch,
+with **Launch anyway**; the screen then stays black.
+
+**Disks.** Choose the image, or a list (`.m3u`), before you start the game. For a game on several disks or a list,
+emu-rust asks which disk to start and gives only that one to the core. It cannot be changed during the game: the menu
+of the core loads nothing. A program that asks for a second disk along the way therefore cannot go on.
+
+**Your files.** Your image is never modified: the Mac writes to the working copy, and the core can only read and write
+there. There is no test before the launch: emu-rust says "the test could not be prepared". There are no save states:
+save in the game.
+
+**Mouse and keyboard.** Your mouse moves the pointer, after a click in the window. The game starts in keyboard mode,
+with a Macintosh virtual keyboard. ⌘ is on the Alt key. This core has no Option key. F10, Select and L are not sent:
+they would cut the mouse or open the menu and the keyboard of the core.
+
+**Limits.** SimCity 1.5 crashes (it needs a coprocessor). There is no start without a game.
+
 <!-- section: custom-transfer -->
 ### Export and import a machine
 
@@ -182,6 +365,8 @@ In **Settings > Custom systems**, you can move a machine you added from one comp
   definition of the machine, the keys (keyboard and controller) and the options of its cores. It contains no game, core
   or BIOS, no setting made for a single game and no controller you set up. An option that holds a folder of your
   computer is left out, and the screen says so; still, read the file again before you give it to someone.
+- The file of an added computer cannot be read by version 8.5: it says the file comes from a newer version.
+  **Replace** takes the "computer" box of the file.
 - **Import…**, at the top of the tab, reads such a file. Nothing is written before you have answered the questions
   below.
 - If the machine already exists: **Replace** or **Cancel**. Games and saves are not touched: the machine
@@ -286,7 +471,8 @@ by its checksum and puts it in the right place with the **Import** button.
 - **Top bar**: the search, the **All games**, **Favorites** and **Recent** views, the sort order (by title or
   **Sort: recent**), **Scan**, **ROM folder**, the **Computers** menu, **Cores**, **Help**, **Settings** and **Quit**.
 - **Computers menu**: it starts a machine without a game (Atari ST desktop, Amiga Workbench / AROS, Amstrad CPC or
-  Commodore 64 BASIC). Up and Down arrows to choose, Enter to start, Esc to close.
+  Commodore 64 BASIC). It then lists the machines you added that start without a game (see "Added
+  computers"). Up and Down arrows to choose, Enter to start, Esc to close.
 - **Scan**: the **Scan** button goes through your folders. You can also scan each time the application opens
   (**Settings > Games**). Games are recognized by their content, not only by their name.
 - **Covers**: they are turned off at first. Turn them on in **Settings > Covers**. To try again for the ones
@@ -438,8 +624,8 @@ copies them all. The **Log** button in the footer opens the log without leaving 
 <!-- section: host-key -->
 ### The host key ("computer" systems)
 
-On computers (Atari ST, Amiga, PC DOS, Amstrad CPC, Commodore 64), the keyboard belongs to the game. A shortcut
-therefore uses a separate key, the **host key**: **Right Ctrl** by default.
+On computers (Atari ST, Amiga, PC DOS, Amstrad CPC, Commodore 64 and the computers you added), the keyboard belongs to
+the game. A shortcut therefore uses a separate key, the **host key**: **Right Ctrl** by default.
 
 - Host key alone: opens the menu.
 - Host key + a letter: a shortcut (see the table in section 4).
@@ -458,6 +644,7 @@ There are two kinds of saves.
 - **State refused (Amiga, Atari ST, Commodore 64 and DOS floppy disks)**: a state remembers the working copy it was made
   with. It is refused after **Reset disks…**, after the saves folder has been moved, or if that folder is opened through
   another path (a link, for example).
+  The same applies to the computers you added.
 - **State from before version 8.1 (Amiga, Atari ST)**: emu-rust asks for confirmation before loading it, because the
   game could write to other floppy disks, even those of another game. The suggested answer is **No**.
 - **In-game save**: the one made by the game itself (cartridge with a battery, memory card, save file). It is made

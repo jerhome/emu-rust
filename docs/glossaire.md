@@ -13,6 +13,8 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Fiche `.info` | La fiche d'un core sur le buildbot : nom, systèmes, extensions, BIOS attendus. |
 | Système | Une machine que la bibliothèque connaît (Mega Drive, Amiga, PlayStation…), avec son dossier `roms/<système>/`. |
 | Système officiel / personnalisé | Officiel : livré et essayé avec emu-rust (17 aujourd'hui). Personnalisé (8.0) : une machine que tu ajoutes toi-même depuis l'application, marquée « non testé ». |
+| Pré-testé | Label d'une machine dans la liste « Ajouter un système non testé… » et sur la fiche du core (8.6). « Pré-testé manuellement » (vert) : une personne y a joué avec ce core. « Pré-testé automatiquement » (jaune) : des essais sans joueur ont fait tourner au moins un jeu ou un disque. Une machine n'en a qu'un, et ne devient pas officielle pour autant. |
+| Ordinateur ajouté | Une machine personnalisée qui se comporte comme un ordinateur : clavier complet, souris, disquettes ou cassettes, copie de travail (8.6). |
 | Bascule | Le passage d'une machine que tu as ajoutée vers le système officiel quand emu-rust la prend en charge ; toujours proposée, jamais automatique. |
 | Soft | Le programme entier, jeu ou logiciel (ex. Night Trap, SimCity, System 6.0.8), quel que soit son nombre de supports. |
 | ROM | Le contenu d'un support du soft, copié dans un fichier (`.md`, `.adf`, `.cue`…). Tu les fournis ; emu-rust n'en télécharge que du domaine public ou homebrew. |
@@ -22,7 +24,7 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Fichier d'origine | Un fichier facultatif qui améliore un core (ex. `gba_bios.bin`, ROM Roland MT-32) ; sans lui le jeu marche quand même. |
 | Alias de région | Une autre révision de BIOS PlayStation que tu importes, copiée sous le nom que le core attend pour sa région. |
 | Core résident | Un core qui reste chargé en mémoire d'un jeu à l'autre (ADR 0022). |
-| Rendu logiciel / matériel | Logiciel : le core dessine l'image lui-même (tout jusqu'à la 8.x). Matériel (9.0) : il dessine avec la carte graphique (OpenGL, puis DirectX, Vulkan), pour la 3D et la haute résolution. |
+| Rendu logiciel / matériel | Logiciel : le core dessine l'image lui-même (tout jusqu'à la 8.x). Matériel (11.0) : il dessine avec la puce graphique (OpenGL ; DirectX ou Vulkan si besoin), pour la 3D et la haute résolution. |
 
 ## Bibliothèque et rangement
 
@@ -57,14 +59,14 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Profil de touches | Les touches réglées pour un core et un style de manette. |
 | Noms des boutons du core | Les noms qu'un core donne aux boutons de sa manette (« Option 1 », « Pause »), montrés à côté du bouton dans l'écran des touches d'un système personnalisé (8.0.2). Sans nom annoncé, le bouton garde son nom générique (A, B, X, Y…). |
 | Dry run (essai à blanc) | Pour une machine ajoutée (8.0) : un lancement caché et court du jeu, avant le premier vrai lancement, pour vérifier que le core ne plante pas. |
-| Haute résolution (HD) | Le rendu PlayStation agrandi (×2 à ×8) par swanstation en rendu matériel (9.0). |
+| Haute résolution (HD) | Le rendu PlayStation agrandi (×2 à ×8) par swanstation en rendu matériel (11.0). |
 | Mesurer 60 s | La mesure de fluidité du menu en jeu (9.0) : images par seconde et saccades, dans un rapport copiable. |
 
 ## Archives (8.1)
 
 | Terme | Sens |
 | --- | --- |
-| Copie de travail | La copie qu'emu-rust extrait d'une archive (`.zip`, `.7z`) au lancement et garde d'une partie à l'autre : le core y écrit (disquettes, sauvegardes) sans jamais toucher à l'archive. |
+| Copie de travail | La copie d'un jeu, tirée d'une archive (`.zip`, `.7z`) ou d'une disquette non archivée, qu'emu-rust fait au lancement et garde d'une partie à l'autre : le core y écrit (disquettes, sauvegardes) sans jamais toucher au fichier d'origine. Les cartouches d'une machine ajoutée en ont une aussi (8.6) : elle est retirée à la fin de la partie si le jeu n'y a rien écrit. |
 | Copie DOS d'un `.7z` | Le `.zip` complet qu'emu-rust fabrique à partir d'un jeu DOS en `.7z`, quand le core ne lit pas ce format. Il peut être supprimé sans perte : la progression est enregistrée à part. |
 | Cache d'extraction | La place disque réservée aux copies de travail, aux copies DOS tirées d'un `.7z` et aux CD extraits (2 Go par défaut, réglable). Quand il faut de la place, les moins récemment utilisés sont retirés : les CD extraits et les copies DOS toujours, les disquettes seulement si elles viennent d'un `.7z` et si le jeu n'y a rien écrit. |
 | Préparation | L'extraction ou la conversion d'un `.7z` avant de démarrer l'émulateur, avec une barre de progression et « Annuler ». |

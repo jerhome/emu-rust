@@ -49,6 +49,18 @@ const FILES: &[(&str, &str)] = &[
     ("pc", include_str!("../data/keyboards/pc.toml")),
     ("cpc", include_str!("../data/keyboards/cpc.toml")),
     ("c64", include_str!("../data/keyboards/c64.toml")),
+    (
+        "zx_spectrum",
+        include_str!("../data/keyboards/zx_spectrum.toml"),
+    ),
+    ("atari800", include_str!("../data/keyboards/atari800.toml")),
+    ("thomson", include_str!("../data/keyboards/thomson.toml")),
+    ("apple2", include_str!("../data/keyboards/apple2.toml")),
+    ("x68000", include_str!("../data/keyboards/x68000.toml")),
+    (
+        "macintosh",
+        include_str!("../data/keyboards/macintosh.toml"),
+    ),
 ];
 
 fn known(name: &str) -> bool {
@@ -59,7 +71,8 @@ fn check(id: &str, text: &str) -> Layout {
     let layout: Layout = toml::from_str(text).unwrap_or_else(|e| panic!("{id} : {e}"));
     assert_eq!(layout.id, id);
     assert!(!layout.name.is_empty());
-    assert!(layout.row.len() >= 5, "{id} : trop peu de rangées");
+    // The ZX Spectrum has four rows.
+    assert!(layout.row.len() >= 4, "{id} : trop peu de rangées");
     for key in layout.row.iter().flat_map(|r| &r.keys) {
         assert!(known(&key.key), "{id} : touche inconnue {}", key.key);
         let _ = (&key.fr, &key.de, key.sticky);

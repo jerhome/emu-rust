@@ -228,6 +228,7 @@ fn launch_of(file: &Path) -> LaunchRequest {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     }
 }
 

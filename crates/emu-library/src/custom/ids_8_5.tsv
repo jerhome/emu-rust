@@ -1,0 +1,184 @@
+2048	2048
+Amstrad - CPC	cpc
+Amstrad - GX4000	gx4000
+Apple - II	apple2
+Arduboy Inc - Arduboy	arduboy
+Atari - 2600	atari2600
+Atari - 5200	atari5200
+Atari - 7800	atari7800
+Atari - 8-bit Family	atari8bit
+Atari - Jaguar	jaguar
+Atari - Jaguar CD	jaguarcd
+Atari - Lynx	lynx
+Atari - ST	atarist
+Atomiswave	atomiswave
+Bandai - WonderSwan	wonderswan
+Bandai - WonderSwan Color	wonderswancolor
+BBK	bbk
+BennuGD	bennugd
+BK-0010/BK-0011	bk
+Cannonball	cannonball
+Casio - Loopy	loopy
+Casio - PV-1000	pv1000
+Cave Story	cavestory
+ChaiLove	chailove
+CHIP-8	chip8
+Coleco - ColecoVision	colecovision
+Commodore - 64	c64
+Commodore - Amiga	amiga
+Commodore - CBM-5x0	cbm5x0
+Commodore - CBM-II	cbmii
+Commodore - CD32	cd32
+Commodore - CDTV	cdtv
+Commodore - PET	pet
+Commodore - Plus-4	plus4
+Commodore - VIC-20	vic20
+DICE	dice
+Dingoo A320	dingooa320
+Dinothawr	dinothawr
+DOOM	doom
+Doom 3	doom3
+DOS	dos
+Duke Nukem 3D	dukenukem3d
+Elektor - TV Games Computer	tvgamescomputer
+Emerson - Arcadia 2001	arcadia2001
+Enterprise - 128	enterprise128
+Entex - Adventure Vision	adventurevision
+Epoch - Cassette Vision	cassettevision
+Epoch - Super Cassette Vision	supercassettevision
+eternal	eternal
+Fairchild - Channel F	channelf
+FBNeo - Arcade Games	fbneo
+Flashback	flashback
+Fujitsu - FM Towns	fmtowns
+Funtech - Super Acan	superacan
+gam4980	gam4980
+GCE - Vectrex	vectrex
+Handheld Electronic Game	handheld
+Hartung - Game Master	gamemaster
+HBMAME	hbmame
+HyperScan	hyperscan
+Infocom - Z-Machine	zmachine
+Interton - VC 4000	vc4000
+J2ME	javame
+Jump 'n Bump	jumpnbump
+LeapFrog - Leapster Learning Game System	leapster
+LowRes NX	lowresnx
+Lutro	lutro
+Magnavox - Odyssey2	odyssey2
+MAME	mame
+MAME 2000	mame2000
+MAME 2003	mame2003
+MAME 2003 (Midway)	mame2003midway
+MAME 2003-Plus	mame2003plus
+MAME 2009	mame2009
+MAME 2010	mame2010
+MAME 2015	mame2015
+MAME 2016	mame2016
+Mattel - Intellivision	intellivision
+Microsoft - MSX	msx
+Microsoft - MSX2	msx2
+Microsoft - Xbox	xbox
+Microsoft - Xbox 360	xbox360
+MicroW8	microw8
+Minecraft	minecraft
+Mobile - J2ME	j2me
+MrBoom	mrboom
+Native32	native32
+NEC - PC Engine - TurboGrafx 16	pcengine
+NEC - PC Engine CD - TurboGrafx-CD	pcenginecd
+NEC - PC Engine SuperGrafx	supergrafx
+NEC - PC-88	pc88
+NEC - PC-98	pc98
+NEC - PC-FX	pcfx
+Nicai	nicai
+Nintendo - Family Computer Disk System	fds
+Nintendo - Game Boy	gb
+Nintendo - Game Boy Advance	gba
+Nintendo - Game Boy Advance (e-Cards)	gbaecards
+Nintendo - Game Boy Color	gbc
+Nintendo - GameCube	gamecube
+Nintendo - Nintendo 3DS	n3ds
+Nintendo - Nintendo 64	n64
+Nintendo - Nintendo 64DD	n64dd
+Nintendo - Nintendo DS	nds
+Nintendo - Nintendo DS (Download Play)	ndsdownloadplay
+Nintendo - Nintendo DSi	dsi
+Nintendo - Nintendo DSi (Digital)	dsidigital
+Nintendo - Nintendo DSi Decrypted	dsidecrypted
+Nintendo - Nintendo Entertainment System	nes
+Nintendo - Nintendo Switch	switch
+Nintendo - Pokemon Mini	pokemini
+Nintendo - Satellaview	satellaview
+Nintendo - Sufami Turbo	sufamiturbo
+Nintendo - Super Nintendo Entertainment System	snes
+Nintendo - Virtual Boy	virtualboy
+Nintendo - Wii	wii
+Nintendo - Wii (Digital)	wiidigital
+Nintendo - Wii U	wiiu
+ONScripter	onscripter
+Philips - CD-i	cdi
+Philips - P2000T	p2000t
+Philips - Videopac+	videopac
+PICO-8	pico8
+Playdia	playdia
+PuzzleScript	puzzlescript
+Quake	quake
+Quake II	quake2
+Quake III	quake3
+RCA - Studio II	studio2
+Rick Dangerous	rickdangerous
+RPG Maker	rpgmaker
+RVVM	rvvm
+SAM coupe	samcoupe
+ScummVM	scummvm
+Sega - 32X	32x
+Sega - Beena	beena
+Sega - Dreamcast	dreamcast
+Sega - Game Gear	gamegear
+Sega - Master System - Mark III	mastersystem
+Sega - Mega Drive - Genesis	megadrive
+Sega - Mega-CD - Sega CD	megacd
+Sega - Model 3	model3
+Sega - Naomi	naomi
+Sega - Naomi 2	naomi2
+Sega - PICO	pico
+Sega - Saturn	saturn
+Sega - SG-1000	sg1000
+Sega - ST-V	stv
+Sharp - X1	x1
+Sharp - X68000	x68000
+Sinclair - ZX 81	zx81
+Sinclair - ZX Spectrum	zxspectrum
+Sinclair - ZX Spectrum +3	zxspectrum3
+SNK - Neo Geo	neogeo
+SNK - Neo Geo CD	neogeocd
+SNK - Neo Geo Pocket	ngp
+SNK - Neo Geo Pocket Color	ngpc
+Sony - PlayStation	psx
+Sony - PlayStation 2	ps2
+Sony - PlayStation 3	ps3
+Sony - PlayStation Portable	psp
+Sony - PlayStation Vita	vita
+Sony - PocketStation	pocketstation
+Spectravideo - SVI-318 - SVI-328	svi318
+SPMP8000	spmp8000
+SyobonAction	syobonaction
+The 3DO Company - 3DO	3do
+Thomson - MOTO	moto
+TIC-80	tic80
+Tiger - Game.com	gamecom
+Tomb Raider	tombraider
+Tyrian	tyrian
+uxn	uxn
+Uzebox	uzebox
+VaporSpec	vaporspec
+Videoton - TV-Computer	tvcomputer
+Vircon32	vircon32
+VM Labs - NUON	nuon
+VTech - CreatiVision	creativision
+VTech - V.Smile	vsmile
+WASM-4	wasm4
+Watara - Supervision	supervision
+Wenquxing	wenquxing
+Wolfenstein 3D	wolfenstein3d

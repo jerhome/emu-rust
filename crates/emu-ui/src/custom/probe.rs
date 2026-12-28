@@ -13,7 +13,7 @@ use crate::lang::Message;
 /// Why a probe gave nothing the definition can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProbeFailure {
-    /// The core asks for hardware rendering: planned for 9.0, nothing is written.
+    /// The core asks for hardware rendering: planned for 11.0, nothing is written.
     HardwareRender,
     /// The child could not start: the `.info` alone is used (the core is not at fault).
     NotRun(Message),
@@ -42,6 +42,7 @@ pub(crate) fn probe_core(
         scratch_dir: dir.path().to_owned(),
         copy_dir: Some(dir.copy_dir()),
         options: Vec::new(),
+        provide_vfs: false,
         frames: DRY_RUN_FRAMES,
     };
     run_dry_run_until(command, &request, DRY_RUN_TIMEOUT, cancelled)

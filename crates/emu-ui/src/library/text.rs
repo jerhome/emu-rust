@@ -1736,6 +1736,10 @@ pub const NOT_TRIED_SEVERAL_FILES: Tr = Tr::new(
     "le jeu tient en plusieurs fichiers",
     "the game is made of several files",
 );
+pub const NOT_TRIED_NO_GAME: Tr = Tr::new(
+    "la machine démarre sans jeu",
+    "the machine starts without a game",
+);
 pub const NOT_TRIED_TOO_BIG: Tr = Tr::new(
     "le jeu est trop gros pour être copié",
     "the game is too big to be copied",
@@ -2063,6 +2067,35 @@ pub const EDIT_CORES: Tr = Tr::new(
 pub const EDIT_FIRMWARE: Tr = Tr::new(
     "Ne plus avertir pour ces fichiers système",
     "Stop warning about these system files",
+);
+/// Shown before a change of the box « this is a computer » is saved (design v8.6 §4).
+pub const NATURE_TO_COMPUTER: Tr = Tr::new(
+    "Une version 8.5 ou plus ancienne ne pourra plus lire cette machine. Les états sauvegardés faits jusqu'ici ne se \
+     chargeront plus. Les sauvegardes et ce que les jeux ont écrit sont gardés. Certains jeux en archive repartiront \
+     sur une nouvelle copie ; l'ancienne est gardée et reprise si vous revenez en arrière.",
+    "Version 8.5 and older will no longer be able to read this machine. Save states made until now will no longer \
+     load. Saves and what the games have written are kept. Some games in archives will start again from a new \
+     working copy; the old one is kept and used again if you change the box back.",
+);
+pub const NATURE_TO_CONSOLE: Tr = Tr::new(
+    "Les disquettes ne seront plus regroupées et le clavier ne sera plus réservé au jeu. Ce que les jeux ont écrit \
+     est gardé. Certains jeux en archive repartiront sur une nouvelle copie ; l'ancienne est gardée et reprise si \
+     vous revenez en arrière.",
+    "Floppy disks will no longer be grouped and the keyboard will no longer be reserved for the game. What the games \
+     have written is kept. Some games in archives will start again from a new working copy; the old one is kept and \
+     used again if you change the box back.",
+);
+/// Added to the above when a computer with `img` becomes a console, which does not take it.
+pub const NATURE_LOSES_IMG: Tr = Tr::new(
+    "Les jeux en .img ne seront plus dans la bibliothèque : leurs favoris et leur historique seront perdus. Les \
+     fichiers restent en place.",
+    "Games in .img will no longer be in the library: their favorites and play history will be lost. The files stay \
+     where they are.",
+);
+/// A machine ticked as a computer lacks `img`, which its core reads.
+pub const NATURE_OFFERS_IMG: Tr = Tr::new(
+    "Ce core lit aussi les images de disque dur (.img) : « Recalculer depuis le core » les ajoute.",
+    "This core also reads hard disk images (.img): \"Recalculate from the core\" adds them.",
 );
 pub const EDIT_SAVE: Tr = Tr::new("Enregistrer", "Save");
 pub const EDIT_CANCEL: Tr = Tr::new("Annuler", "Cancel");

@@ -9,21 +9,24 @@
 //!   after closing it, nor a directory handle from two threads at once; file handles are only ever borrowed
 //!   shared (`&File` implements `Read` / `Write` / `Seek`), so concurrent use of one file handle is a logic error
 //!   of the core but not undefined behaviour here.
-//! - Paths: UTF-8 only (else `NULL` / `-1`), not restricted to any directory. This grants no new privilege: the
-//!   core is native code that can already `fopen` anything the process can (design v4.0 §3.1).
+//! - Paths: UTF-8 only (else `NULL` / `-1`), not restricted to any directory unless `Core::confine_vfs` was called
+//!   (`confine.rs`). This grants no new privilege: the core is native code that can already `fopen` anything the
+//!   process can (design v4.0 §3.1).
 //! - No `panic` crosses the boundary (`catch_unwind` ⇒ the function's error value). Errors are not logged: cores
 //!   probe for missing files routinely.
 //! - Access modes as RetroArch's reference implementation: `READ` (must exist), `WRITE` / `READ_WRITE` (create,
 //!   truncate), `WRITE | UPDATE_EXISTING` / `READ_WRITE | UPDATE_EXISTING` (read-write, must exist, kept);
 //!   anything else fails. Hints are ignored. I/O is unbuffered, so `flush` has nothing to do.
 
+use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::fs::{File, OpenOptions, ReadDir};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
+use crate::confine::{self, Confinement, Lease};
 use crate::sys;
 
 /// Interface version written back to the core.
@@ -43,6 +46,8 @@ struct VfsFile {
     file: File,
     /// Exactly the path given to `open` (`get_path` contract); lives as long as the handle.
     path: CString,
+    /// After `file`: released once it is closed.
+    _lease: Option<Lease>,
 }
 
 /// Behind `*mut retro_vfs_dir_handle`.
@@ -153,6 +158,17 @@ unsafe fn dir_ref<'a>(dir: *mut sys::retro_vfs_dir_handle) -> Option<&'a VfsDir>
     unsafe { dir.cast::<VfsDir>().cast_const().as_ref() }
 }
 
+/// The path to act on once `check` accepted that of the core; `None`: refused. Without limits, the same path.
+fn checked(
+    path: &Path,
+    check: impl FnOnce(&Confinement, &Path) -> Option<PathBuf>,
+) -> Option<Cow<'_, Path>> {
+    match confine::current() {
+        Some(limits) => check(&limits, path).map(Cow::Owned),
+        None => Some(Cow::Borrowed(path)),
+    }
+}
+
 fn to_i64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(-1)
 }
@@ -176,7 +192,7 @@ unsafe extern "C" fn vfs_get_path(stream: *mut sys::retro_vfs_file_handle) -> *c
     })
 }
 
-/// `open`: a new handle, or `NULL` (missing file for `READ`, directory, unknown mode, bad path…).
+/// `open`: a new handle, or `NULL` (missing file for `READ`, directory, unknown mode, bad path, refused…).
 ///
 /// # Safety
 /// `path` is null or a NUL-terminated string valid for the call.
@@ -200,7 +216,17 @@ unsafe extern "C" fn vfs_open(
             UPDATE_WRITE | UPDATE_READ_WRITE => options.read(true).write(true),
             _ => return ptr::null_mut(),
         };
-        let Ok(file) = options.open(p) else {
+        let lease = match confine::current() {
+            Some(limits) => {
+                let write = mode != sys::RETRO_VFS_FILE_ACCESS_READ;
+                let Some(lease) = limits.open(p, write) else {
+                    return ptr::null_mut();
+                };
+                Some(lease)
+            }
+            None => None,
+        };
+        let Ok(file) = options.open(lease.as_ref().map_or(p, Lease::path)) else {
             return ptr::null_mut();
         };
         // A read-only open of a directory succeeds on Unix; libretro.h says it must fail.
@@ -209,7 +235,12 @@ unsafe extern "C" fn vfs_open(
         }
         // SAFETY: `path` was checked non-null and NUL-terminated by `path_arg`; copied before returning.
         let path = unsafe { CStr::from_ptr(path) }.to_owned();
-        Box::into_raw(Box::new(VfsFile { file, path })).cast()
+        Box::into_raw(Box::new(VfsFile {
+            file,
+            path,
+            _lease: lease,
+        }))
+        .cast()
     })
 }
 
@@ -402,6 +433,10 @@ unsafe extern "C" fn vfs_remove(path: *const c_char) -> c_int {
         let Some(p) = (unsafe { path_arg(path) }) else {
             return -1;
         };
+        let Some(p) = checked(p, Confinement::may_change) else {
+            return -1;
+        };
+        let p = &*p;
         let result = match std::fs::symlink_metadata(p) {
             Ok(m) if m.is_dir() => std::fs::remove_dir(p),
             Ok(_) => std::fs::remove_file(p).or_else(|e| {
@@ -426,6 +461,12 @@ unsafe extern "C" fn vfs_rename(old_path: *const c_char, new_path: *const c_char
     guard(-1, || {
         // SAFETY: forwarded from this function's contract; only used during the call.
         let (Some(from), Some(to)) = (unsafe { (path_arg(old_path), path_arg(new_path)) }) else {
+            return -1;
+        };
+        let (Some(from), Some(to)) = (
+            checked(from, Confinement::may_change),
+            checked(to, Confinement::may_change),
+        ) else {
             return -1;
         };
         if std::fs::rename(from, to).is_ok() {
@@ -468,6 +509,9 @@ unsafe extern "C" fn vfs_stat(path: *const c_char, size: *mut i32) -> c_int {
         let Some(p) = (unsafe { path_arg(path) }) else {
             return 0;
         };
+        let Some(p) = checked(p, Confinement::may_read) else {
+            return 0;
+        };
         let Ok(meta) = std::fs::metadata(p) else {
             return 0;
         };
@@ -502,6 +546,9 @@ unsafe extern "C" fn vfs_mkdir(dir: *const c_char) -> c_int {
         let Some(p) = (unsafe { path_arg(dir) }) else {
             return -1;
         };
+        let Some(p) = checked(p, Confinement::may_create) else {
+            return -1;
+        };
         match std::fs::create_dir(p) {
             Ok(()) => 0,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => -2,
@@ -522,6 +569,9 @@ unsafe extern "C" fn vfs_opendir(
     guard(ptr::null_mut(), || {
         // SAFETY: forwarded from this function's contract; only used during the call.
         let Some(p) = (unsafe { path_arg(dir) }) else {
+            return ptr::null_mut();
+        };
+        let Some(p) = checked(p, Confinement::may_read) else {
             return ptr::null_mut();
         };
         let Ok(iter) = std::fs::read_dir(p) else {

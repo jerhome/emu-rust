@@ -8,10 +8,33 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::crash;
+use crate::media::take_back;
 
 /// Locks held, released on drop.
 #[derive(Debug, Default)]
-pub(crate) struct GameLocks(Vec<File>);
+pub(crate) struct GameLocks {
+    files: Vec<File>,
+    played: Option<Box<Path>>,
+}
+
+impl Drop for GameLocks {
+    fn drop(&mut self) {
+        let Some(dir) = self.played.take() else {
+            return;
+        };
+        if self.files.is_empty() || std::thread::panicking() {
+            return;
+        }
+        // Without waiting: another window plays on the same copies, and does it when it stops.
+        let alone = self
+            .files
+            .iter()
+            .all(|f| f.unlock().is_ok() && try_lock(f, Mode::Exclusive).is_ok());
+        if alone && let Err(e) = take_back(&dir) {
+            tracing::warn!("save of the core not moved: {}", e.without_path());
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -28,8 +51,14 @@ pub(crate) enum Attempt {
 }
 
 impl GameLocks {
+    /// A core is about to use the working copies of `dir`: once it is unloaded and the locks dropped, what it saved
+    /// elsewhere comes back there ([`take_back`]).
+    pub fn play(&mut self, dir: &Path) {
+        self.played = Some(dir.into());
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.files.is_empty()
     }
 
     /// All the locks of `games` or none, without waiting. `games`: sanitized names; `saves_core_dir` must exist.
@@ -63,7 +92,7 @@ impl GameLocks {
                 continue;
             }
             match try_lock(&file, mode) {
-                Ok(()) => held.0.push(file),
+                Ok(()) => held.files.push(file),
                 Err(TryLockError::WouldBlock) => return Attempt::Busy,
                 Err(TryLockError::Error(e)) => return Attempt::Impossible(e),
             }
@@ -75,13 +104,13 @@ impl GameLocks {
     /// From exclusive to shared. Released in between, conversions are not portable: another process may have taken a
     /// lock (`Busy`, nothing is held any more) or changed the folder before the shared lock (look at it again).
     pub fn share(self) -> Attempt {
-        for file in &self.0 {
+        for file in &self.files {
             if let Err(e) = file.unlock() {
                 return Attempt::Impossible(e);
             }
         }
         crash::between_locks();
-        for file in &self.0 {
+        for file in &self.files {
             match try_lock(file, Mode::Shared) {
                 Ok(()) => {}
                 Err(TryLockError::WouldBlock) => return Attempt::Busy,
@@ -251,7 +280,7 @@ mod tests {
             })
         };
         let locks = held(take());
-        assert_eq!(locks.0.len(), 2);
+        assert_eq!(locks.files.len(), 2);
         assert!(matches!(take(), Attempt::Busy));
         drop(locks);
         held(take());

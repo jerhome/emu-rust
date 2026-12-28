@@ -13,7 +13,8 @@
 # Amiga, Commodore - C128 (JiffyDOS files only), DOS (MT-32 / CM-32L ROMs only, not the BASS libraries);
 # Sega - Mega CD - Sega CD gained its sizes. Sections added in 7.0 (ADR 0021): « Sony - PlayStation » and
 # « 3DO Company, The - 3DO » (exact section name in `System.dat`, not the database name of cores.toml); whole
-# sections, none of these files is ever required (cores fall back to their built-in BIOS).
+# sections, none of these files is ever required (cores fall back to their built-in BIOS). Added in 8.6: « Sharp -
+# X68000 », the three files that px68k reads.
 
 [firmware]
 # Atari - ST
@@ -128,3 +129,7 @@
 "scph9002(7502).bin" = { md5 = "b9d9a0286c33dc6b7237bb13cd46fdee", size = 524288 }
 "psxonpsp660.bin" = { md5 = "c53ca5908936d412331790f4426c6c33", size = 524288 }
 "ps1_rom.bin" = { md5 = "81bbe60ba7a3d1cea1d48c14cbcc647b", size = 524288 }
+# Sharp - X68000
+"keropi/cgrom.dat" = { md5 = "cb0a5cfcf7247a7eab74bb2716260269", size = 786432 }
+"keropi/iplrom.dat" = { md5 = "7fd4caabac1d9169e289f0f7bbf71d8e", size = 131072 }
+"keropi/iplrom30.dat" = { md5 = "f373003710ab4322642f527f567e020a", size = 131072 }

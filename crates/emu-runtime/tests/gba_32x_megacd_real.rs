@@ -473,6 +473,9 @@ fn direct_rules() -> MediaRules {
         max_copy_bytes: MAX_COPY_BYTES,
         m3u_launch: M3uLaunch::None,
         multi_disc: MultiDisc::Playlist,
+        added: None,
+        one_name: None,
+        second_drive: None,
     }
 }
 

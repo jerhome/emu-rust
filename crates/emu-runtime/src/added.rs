@@ -9,9 +9,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::content::io_error;
+use crate::disc_copy::is_system_file;
 use crate::emulator::Emulator;
 use crate::error::{RuntimeError, file_name};
-use crate::media::{Disks, MediaPolicy, has_ext, is_disk_file_name, list_full, lock_folder};
+use crate::media::{
+    Disks, MediaPolicy, changes_of, check_work_dir, copies_of_the_core_in, has_ext,
+    is_disk_file_name, list_full, lock_folder, recover_alone, remove_changes, take_back_some,
+};
 use crate::prepare::Means;
 use crate::saves::{game_name_from_str, read_bounded};
 use crate::work_lock::Mode;
@@ -24,7 +28,7 @@ use crate::workcopy::{
 pub struct AddedDisk {
     /// Working copy handed to the core.
     pub copy: PathBuf,
-    /// Recorded source; `None` for an adopted orphan (« Reprendre »).
+    /// Recorded source; `None` for an orphan adopted in a later session than its removal (« Reprendre »).
     pub source: Option<PathBuf>,
     /// The recorded source still exists (the copy is used either way: progress lives in it).
     pub source_present: bool,
@@ -94,7 +98,12 @@ fn hold_folder(emu: &mut Emulator, dir: &Path) -> Result<(), RuntimeError> {
     let deadline = Instant::now() + means.copies_wait;
     let saves_core_dir = emu.save_root.join(&emu.core_id);
     let game = game_name_from_str(&emu.game_name);
+    // The core knows no copy of this folder yet.
+    if emu.work_note.is_none() {
+        recover_alone(&saves_core_dir, &game, dir)?;
+    }
     emu.copy_locks = lock_folder(&saves_core_dir, &game, dir, Mode::Shared, &means, deadline)?;
+    emu.copy_locks.play(dir);
     Ok(())
 }
 
@@ -241,24 +250,42 @@ impl Disks<'_> {
             return Err(RuntimeError::DiskInserted);
         }
         if let Some(index) = index {
-            if self.current() == Some(index) {
+            if self.current() == Some(index) || self.holds(copy) {
                 return Err(RuntimeError::DiskInserted);
             }
-            self.remove_image(index)?;
-            if let Some(prepared) = self.emulator.prepared.as_mut()
+            // A core with two drives cannot remove an image: this one stays in its list until the end of the session.
+            let removed = !self.has_two_drives();
+            if removed {
+                self.remove_image(index)?;
+            } else if delete_copy {
+                self.note_deleted(copy);
+            }
+            if removed
+                && let Some(prepared) = self.emulator.prepared.as_mut()
                 && prepared.images.get(index as usize).map(PathBuf::as_path) == Some(copy)
             {
                 prepared.images.remove(index as usize);
             }
         }
-        manifest.entries.remove(pos);
+        let changes = if delete_copy {
+            changes_of(&dir, |n| n == name)?
+        } else {
+            Vec::new()
+        };
+        let entry = manifest.entries.remove(pos);
         workcopy::write(&dir, &manifest)?;
+        self.emulator.forgotten.retain(|e| !e.is_named(name));
+        if !delete_copy {
+            self.emulator.forgotten.push(entry);
+        }
         if delete_copy {
+            take_back_some(&dir, |n| n == name)?;
             match fs::remove_file(copy) {
                 Ok(()) => tracing::info!("added disk {} deleted", file_name(copy)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(io_error(copy, e)),
             }
+            remove_changes(&changes);
         }
         tracing::info!("added disk {} forgotten", file_name(copy));
         Ok(())
@@ -291,8 +318,8 @@ impl Disks<'_> {
         Ok(())
     }
 
-    /// « Reprendre »: orphan `name` becomes an added disk (entry `Added` without source) and is added to the
-    /// core's list (not inserted); returns its index.
+    /// « Reprendre »: orphan `name` becomes an added disk and is added to the core's list (not inserted); returns its
+    /// index. Its source is known only when it was removed in this session: the manifest no longer names it.
     pub fn adopt_orphan(&mut self, name: &str) -> Result<u32, RuntimeError> {
         let dir = session_work_dir(self.emulator).ok_or_else(|| {
             RuntimeError::InvalidMediaSet("the session has no working-copy folder".into())
@@ -320,7 +347,12 @@ impl Disks<'_> {
         let index = self.append(&dir.join(name))?;
         // The list had another file of this name, lost since.
         entries.retain(|e| !e.is_named(name));
-        entries.push(ManifestEntry::adopted(name.to_owned(), orphan.size));
+        let removed = self.emulator.forgotten.iter().find(|e| e.copy == name);
+        entries.push(
+            removed
+                .cloned()
+                .unwrap_or_else(|| ManifestEntry::adopted(name.to_owned(), orphan.size)),
+        );
         // With an added disk, the folder is no longer one that only holds files of a `.7z`.
         let manifest = Manifest {
             entries,
@@ -330,21 +362,6 @@ impl Disks<'_> {
         tracing::info!(index, "orphan copy {name} adopted");
         Ok(index)
     }
-}
-
-/// Guard of `reset_work_dir`: a `*.disks` entry directly inside `saves_core_dir`.
-fn check_work_dir(saves_core_dir: &Path, work_dir: &Path) -> Result<(), RuntimeError> {
-    let named_disks = work_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.len() > ".disks".len() && n.ends_with(".disks"));
-    if work_dir.parent() != Some(saves_core_dir) || !named_disks {
-        return Err(refused(
-            work_dir,
-            "not a working-copy folder of the core's save folder",
-        ));
-    }
-    Ok(())
 }
 
 /// A generated playlist larger than this is not ours (same bound as user playlists).
@@ -416,7 +433,35 @@ pub fn orphan_copies(
     scan(saves_core_dir, work_dir, true)
 }
 
-fn scan(
+/// Whether [`scan`] leaves out a file that may hold the only copy of a disk: its name is not UTF-8, or differs from one
+/// of the manifest by the case alone without being that file.
+pub(crate) fn has_unnamed_copy(dir: &Path, entries: &[ManifestEntry]) -> io::Result<bool> {
+    let mut names = HashSet::new();
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        if !item.file_type()?.is_file() {
+            continue;
+        }
+        let Ok(name) = item.file_name().into_string() else {
+            return Ok(true);
+        };
+        names.insert(name);
+    }
+    let known = entries.iter().map(|e| e.copy.as_str());
+    for known in known.chain([MANIFEST_NAME]) {
+        let lower = known.to_lowercase();
+        let other_case = names
+            .iter()
+            .any(|n| n != known && n.to_lowercase() == lower);
+        // A file system that ignores the case may give the file back under the other name.
+        if other_case && (names.contains(known) || fs::symlink_metadata(dir.join(known)).is_err()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(crate) fn scan(
     saves_core_dir: &Path,
     work_dir: &Path,
     clean_temps: bool,
@@ -442,7 +487,7 @@ fn scan(
             continue;
         };
         let meta = fs::symlink_metadata(&path).map_err(|e| io_error(&path, e))?;
-        if !meta.is_file() || referenced.contains(&name, &meta) {
+        if !meta.is_file() || is_system_file(&name) || referenced.contains(&name, &meta) {
             continue;
         }
         let modified = meta.modified().ok();
@@ -470,6 +515,8 @@ fn scan(
             modified,
         });
     }
+    let saves = copies_of_the_core_in(work_dir)?;
+    out.retain(|o| !saves.contains(&o.name));
     if let Some(current) = current_playlist(work_dir, &entries, &out) {
         out.retain(|o| o.name != current);
     }
@@ -564,12 +611,16 @@ pub fn remove_orphan_copies(
             .ok_or_else(|| refused(&path, "not an unreferenced copy"))?;
         selected.push((path, orphan.size));
     }
+    let is_selected = |name: &str| names.iter().any(|n| n == name);
+    take_back_some(work_dir, is_selected)?;
+    let changes = changes_of(work_dir, is_selected)?;
     let mut freed = 0;
     for (path, size) in selected {
         fs::remove_file(&path).map_err(|e| io_error(&path, e))?;
         tracing::info!("orphan copy {} deleted", file_name(&path));
         freed += size;
     }
+    remove_changes(&changes);
     Ok(freed)
 }
 

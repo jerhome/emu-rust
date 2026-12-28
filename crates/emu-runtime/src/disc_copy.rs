@@ -975,7 +975,7 @@ fn added(folder: &Path, is_ours: impl Fn(&str) -> bool) -> io::Result<Vec<PathBu
     let is_known = |name: &str| {
         name == MANIFEST
             || is_temporary(name)
-            || SYSTEM_FILES.iter().any(|s| s.eq_ignore_ascii_case(name))
+            || is_system_file(name)
             || match &manifest {
                 // A track that was left out is not ours.
                 Some(manifest) => {
@@ -993,6 +993,10 @@ fn added(folder: &Path, is_ours: impl Fn(&str) -> bool) -> io::Result<Vec<PathBu
         }
     }
     Ok(added)
+}
+
+pub(crate) fn is_system_file(name: &str) -> bool {
+    SYSTEM_FILES.iter().any(|s| s.eq_ignore_ascii_case(name))
 }
 
 /// A manifest whose writing was cut ([`write_atomic`]).

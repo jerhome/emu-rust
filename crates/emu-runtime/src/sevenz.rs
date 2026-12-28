@@ -179,10 +179,20 @@ impl<'c> SevenZ<'c> {
     /// Files whose name satisfies `accept`, in archive order, `max` at most: folders, links, deletion marks and names
     /// that are no file name are skipped, as in a `.zip`.
     pub fn accepted(&self, accept: impl Fn(&str) -> bool, max: usize) -> Vec<ArchiveEntry> {
+        self.accepted_by(|_, name| accept(name), max)
+    }
+
+    /// Same; `accept` gets the whole name too, as the archive holds it.
+    pub fn accepted_by(
+        &self,
+        accept: impl Fn(&[u8], &str) -> bool,
+        max: usize,
+    ) -> Vec<ArchiveEntry> {
         self.listed()
             .filter(|f| f.kind == ListedKind::File)
             .filter_map(|f| {
-                let name = entry_file_name(f.path.as_bytes()).filter(|n| accept(n))?;
+                let raw = f.path.as_bytes();
+                let name = entry_file_name(raw).filter(|n| accept(raw, n))?;
                 Some(ArchiveEntry {
                     index: f.index,
                     name,

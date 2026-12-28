@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 mod callbacks;
+mod confine;
 mod controllers;
 mod core;
 mod disk;

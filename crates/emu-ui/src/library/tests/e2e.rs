@@ -137,6 +137,7 @@ pub(super) fn options(dirs: &DataDirs, core: &Path, file: &Path) -> LaunchOption
         game_system: None,
         region: None,
         spec: None,
+        first_disk: None,
     }
 }
 
@@ -261,6 +262,8 @@ fn a_reset_waits_for_the_other_window_and_says_so() {
                 patterns: vec!["{game}.save".to_owned()],
                 adopt_marker: Some(marker.clone()),
             }),
+            originals: Vec::new(),
+            told: Vec::new(),
         };
         // This session plays the role of another window.
         let why = reset
@@ -298,6 +301,7 @@ fn play_anyway(h: &mut Harness, core: &Path, file: &Path, saved: bool) -> App {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     h.ui.events.push(LibraryEvent::Launch(Box::new(request)));
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -544,6 +548,7 @@ fn launch(h: &mut Harness, bench: &Bench, core: &str, file: &Path) {
         system: None,
         region: None,
         spec: None,
+        first_disk: None,
     };
     h.ui.events.push(LibraryEvent::Launch(Box::new(request)));
     assert!(h.frame(Vec::new()).is_empty());
@@ -1067,6 +1072,8 @@ fn a_state_of_before_starting_over_is_refused_without_a_question() {
             saves_core_dir: bench.saves(),
             work_dir: app.emulator().work_dir(),
             core_files: None,
+            originals: Vec::new(),
+            told: Vec::new(),
         };
         drop(app);
         assert_eq!(reset.reset_and_report("Game", Message::clone), None);
@@ -1252,6 +1259,7 @@ fn an_imposed_option_is_what_the_game_goes_back_to() {
             igdb: None,
             cores: vec!["puae".into()],
             ignored_firmware: Vec::new(),
+            computer: false,
             origin: emu_library::DefinitionOrigin {
                 core: "puae".into(),
                 info_name: None,
@@ -1290,7 +1298,7 @@ fn an_imposed_option_is_what_the_game_goes_back_to() {
             Some(&game),
             crate::launch_firmware::GameFacts {
                 database: Some("Commodore - CD32"),
-                region: None,
+                ..Default::default()
             },
             &BTreeMap::new(),
             &BTreeMap::new(),

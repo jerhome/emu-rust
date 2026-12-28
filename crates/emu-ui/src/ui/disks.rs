@@ -7,7 +7,10 @@ use emu_runtime::OrphanKind;
 
 use crate::lang;
 
-use super::{CleanDialog, DisksView, Overlay, UiAction, UiData, nav, screen_window, text};
+use super::{
+    CleanDialog, CopyKind, DisksView, Overlay, UiAction, UiData, nav, screen_window, text,
+    warn_last_copies,
+};
 
 const WARN: Color32 = crate::theme::WARN;
 
@@ -36,7 +39,9 @@ pub(super) fn show(
             return;
         };
         if overlay.confirm_reset {
-            ui.colored_label(WARN, text::DISKS_RESET_CONFIRM.get(l));
+            let kind = data.kept_copy.unwrap_or(CopyKind::Official);
+            ui.colored_label(WARN, text::reset_confirm(kind).get(l));
+            warn_last_copies(ui, data.last_copies);
             if row(ui, text::NO.get(l).to_owned(), &mut overlay.focus_first) {
                 overlay.confirm_reset = false;
             }
@@ -85,13 +90,16 @@ pub(super) fn show(
                     ui.label(text::disks_none(disc).get(l));
                 }
                 for slot in &disks.slots {
-                    let mark = if disks.current == Some(slot.index) {
+                    let elsewhere = disks.other_drive == Some(slot.index);
+                    let mark = if elsewhere {
+                        format!("  ({})", text::DISKS_OTHER_DRIVE.get(l))
+                    } else if disks.current == Some(slot.index) {
                         format!("  ({})", text::DISKS_CURRENT.get(l))
                     } else {
                         String::new()
                     };
                     let label = format!("{}. {}{mark}", slot.index + 1, text::slot_label(l, slot));
-                    if row(ui, label, &mut overlay.focus_first) {
+                    if button_row(ui, w, &label, !elsewhere, &mut overlay.focus_first) {
                         actions.push(UiAction::InsertDisk(slot.index));
                     }
                 }
@@ -162,7 +170,10 @@ pub(super) fn show(
 
 fn button_row(ui: &mut Ui, w: f32, label: &str, enabled: bool, focus: &mut bool) -> bool {
     let resp = ui.add_enabled(enabled, Button::new(label).min_size([w, ROW_HEIGHT].into()));
-    nav(&resp, focus);
+    // The first focus is for a row that can be used.
+    if enabled {
+        nav(&resp, focus);
+    }
     resp.clicked()
 }
 

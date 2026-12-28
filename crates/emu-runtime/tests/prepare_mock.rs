@@ -613,13 +613,13 @@ fn disks_of_a_7z_are_locked_until_the_core_is_gone() {
         bench.prepare_spec(&core, spec.clone(), &["st", "m3u"], UnprotectedCopy::Refuse);
     let work = saves(&bench, &core).join("Game.disks");
     // Held from the preparation, whatever thread it ran on.
-    assert!(in_use(reset_work_dir(&saves(&bench, &core), &work)));
+    assert!(in_use(reset_work_dir(&saves(&bench, &core), &work, &[])));
     let options = bench.options();
     let emu = Emulator::load_prepared(&core, prepared.unwrap(), identity, options).unwrap();
     assert_eq!(emu.work_dir().as_deref(), Some(work.as_path()));
     let images = emu.prepared_media().unwrap().images.clone();
     assert_eq!(images, [work.join("Game A.st"), work.join("Game B.st")]);
-    assert!(in_use(reset_work_dir(&saves(&bench, &core), &work)));
+    assert!(in_use(reset_work_dir(&saves(&bench, &core), &work, &[])));
     fs::write(&images[1], b"SAVED!").unwrap();
     drop(emu);
     // Without preparation, from the same copies.
@@ -627,7 +627,7 @@ fn disks_of_a_7z_are_locked_until_the_core_is_gone() {
     let emu = Emulator::load_content_as(&core, spec, identity, bench.options()).unwrap();
     assert_eq!(fs::read(&images[1]).unwrap(), b"SAVED!");
     drop(emu);
-    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+    assert!(reset_work_dir(&saves(&bench, &core), &work, &[]).unwrap());
     assert!(bench.content_dirs().is_empty());
 }
 
@@ -644,7 +644,7 @@ fn a_refused_load_releases_the_copies() {
     let options = bench.options();
     assert!(Emulator::load_prepared(&core, prepared.unwrap(), identity, options).is_err());
     let work = saves(&bench, &core).join("Game.disks");
-    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+    assert!(reset_work_dir(&saves(&bench, &core), &work, &[]).unwrap());
 }
 
 /// The `.info` said `dim`, the binary does not.
@@ -866,7 +866,7 @@ fn a_state_is_only_loaded_with_the_disks_it_was_made_with() {
     assert_accepted(&mut load_in(&bench, &core, &spec, &data, true), 0);
 
     // Started over: other copies, at the same path.
-    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+    assert!(reset_work_dir(&saves(&bench, &core), &work, &[]).unwrap());
     let mut emu = load_in(&bench, &core, &spec, &data, true);
     assert_eq!(emu.work_dir().as_deref(), Some(work.as_path()));
     assert_refused(&mut emu, 0);
@@ -925,7 +925,7 @@ fn a_disk_added_from_the_menu_is_part_of_the_later_states() {
     // The copy is not the session's.
     assert_refused(&mut load_in(&bench, &core, &spec, &data, false), 1);
     let work = saves(&bench, &core).join("Solo.disks");
-    assert!(reset_work_dir(&saves(&bench, &core), &work).unwrap());
+    assert!(reset_work_dir(&saves(&bench, &core), &work, &[]).unwrap());
     let mut emu = load_in(&bench, &core, &spec, &data, true);
     emu.disks().unwrap().add(&extra).unwrap();
     assert_accepted(&mut emu, 0);

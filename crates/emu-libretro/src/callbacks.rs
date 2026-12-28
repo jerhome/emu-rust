@@ -999,13 +999,13 @@ impl EnvState {
             | sys::RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO
             | sys::RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE => true,
             // Recorded then always refused in 8.0 (ADR 0025 §8): the core falls back to software or fails its load,
-            // and the runtime reports "planned for 9.0". Nothing is written back, no core callback is called.
+            // and the runtime reports "planned for 11.0". Nothing is written back, no core callback is called.
             sys::RETRO_ENVIRONMENT_SET_HW_RENDER => {
                 // SAFETY: `struct retro_hw_render_callback *` (in/out); only read, field by field.
                 if let Some(request) = unsafe { hw::read_hw_request(data.cast_const().cast()) } {
                     if !self.logged_commands.contains(&cmd) {
                         self.logged_commands.push(cmd);
-                        tracing::debug!(?request, "SET_HW_RENDER recorded and refused (planned for 9.0)");
+                        tracing::debug!(?request, "SET_HW_RENDER recorded and refused (planned for 11.0)");
                     }
                     self.hw_render = Some(request);
                 }

@@ -251,7 +251,7 @@ fn reduce(name: &str, manufacturer: bool) -> String {
     }
 }
 
-/// Files of a definition, as TOML (format 1, 2 or 3, ADR 0025 §2). The writer and the reader share these shapes.
+/// Files of a definition, as TOML (format 1 to 4, ADR 0025 §2). The writer and the reader share these shapes.
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct RawDefinition {
@@ -387,7 +387,7 @@ fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> 
     let text = std::str::from_utf8(bytes).map_err(|_| syntax("text is not UTF-8"))?;
     let table = parse_bounded_toml(text)?;
     let format = match table.get("format").and_then(toml::Value::as_integer) {
-        Some(n) if n > i64::from(CUSTOM_ARCADE_FORMAT) => {
+        Some(n) if n > i64::from(CUSTOM_COMPUTER_FORMAT) => {
             return Err(DefinitionError::NewerFormat(
                 u32::try_from(n).unwrap_or(u32::MAX),
             ));
@@ -397,7 +397,7 @@ fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> 
     };
     if !matches!(
         format,
-        CUSTOM_FORMAT | CUSTOM_DISC_FORMAT | CUSTOM_ARCADE_FORMAT
+        CUSTOM_FORMAT | CUSTOM_DISC_FORMAT | CUSTOM_ARCADE_FORMAT | CUSTOM_COMPUTER_FORMAT
     ) {
         return Err(syntax("format missing or invalid"));
     }
@@ -407,13 +407,15 @@ fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> 
         return Err(DefinitionError::UnsupportedRender(clip(render)));
     }
     let raw: RawDefinition = table.try_into().map_err(|e| syntax(e.message()))?;
-    // The draft keeps no format, its extensions tell it: a file where the two disagree is refused here.
+    // The draft keeps no format, its extensions tell it (but for a computer, which `validate_fields` checks): a file
+    // where the two disagree is refused here.
     let extensions = &raw.system.extensions;
     let foreign = match format {
         CUSTOM_ARCADE_FORMAT => extensions
             .iter()
             .find(|e| !ARCHIVE_EXTENSIONS.contains(&e.as_str())),
         CUSTOM_DISC_FORMAT => extensions.iter().find(|e| !is_custom_disc_extension(e)),
+        CUSTOM_COMPUTER_FORMAT => None,
         _ => extensions
             .first()
             .filter(|_| all_disc(extensions) || all_archives(extensions)),
@@ -442,6 +444,7 @@ fn parse_definition(bytes: &[u8]) -> Result<CustomSystemDraft, DefinitionError> 
         igdb: raw.system.igdb,
         cores: raw.cores.list,
         ignored_firmware: raw.cores.ignored_firmware,
+        computer: format == CUSTOM_COMPUTER_FORMAT,
         origin: DefinitionOrigin {
             core: raw.origin.core,
             info_name: raw.origin.info_name.map(|n| clean_text(&n)),
@@ -507,6 +510,10 @@ pub(crate) fn build_system(draft: &CustomSystemDraft) -> SystemInfo {
             extensions.push(ext.clone());
         }
     }
+    // Its playlists, in its folder only: never written in the definition.
+    if draft.computer {
+        extensions.push(COMPUTER_PLAYLIST.to_owned());
+    }
     let mut dats: Vec<DatSource> = Vec::new();
     for dat in &draft.dats {
         if !dats.contains(dat) {
@@ -522,7 +529,11 @@ pub(crate) fn build_system(draft: &CustomSystemDraft) -> SystemInfo {
         database: draft.database.clone(),
         screenscraper: draft.screenscraper,
         igdb: draft.igdb,
-        kind: SystemKind::Console,
+        kind: if draft.computer {
+            SystemKind::Computer
+        } else {
+            SystemKind::Console
+        },
         dats,
         folder_games: false,
         default_input: InputDefault::Keyboard,
@@ -728,6 +739,8 @@ pub const CUSTOM_FORMAT: u32 = 1;
 pub const CUSTOM_DISC_FORMAT: u32 = 2;
 /// The arcade machine (8.5): an older version refuses it as a newer format.
 pub const CUSTOM_ARCADE_FORMAT: u32 = 3;
+/// A computer (8.6): an older version refuses it as a newer format.
+pub const CUSTOM_COMPUTER_FORMAT: u32 = 4;
 /// The only id of the arcade machine, refused to a new machine of another kind.
 pub const ARCADE_ID: &str = "arcade";
 pub const MAX_DEFINITION_SIZE: u64 = 64 * 1024;
@@ -742,6 +755,18 @@ pub const DISC_EXTENSIONS_8_0: &[&str] = &[
 pub const CUSTOM_DISC_EXTENSIONS: &[&str] = &["cue", "chd", "iso"];
 pub const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z"];
 pub const PLAYLIST_EXTENSIONS: &[&str] = &["m3u", "m3u8"];
+/// Images of floppies and hard disks (not tapes, snapshots nor programs): the one list for added computers
+/// (design v8.6 §5.3). The official ones keep the shorter list of the scan.
+pub const DISK_IMAGE_EXTENSIONS: &[&str] = &[
+    "dsk", "d64", "d71", "d81", "g64", "nib", "adf", "adz", "dms", "fdi", "ipf", "st", "msa",
+    "dim", "stx", "atr", "xfd", "d88", "xdf", "hdm", "fd", "do", "po", "woz", "trd", "img", "hdf",
+    "88d", "2hd", "dup", "2mg", "2img", "hdv", "dcm", "atx", "sap", "scl",
+];
+
+/// Text files that name disks by their paths (`cmd`: VICE, px68k, np2kai; `vfl`: VICE; `yaml`: AppleWin; `rvvm`: RVVM).
+/// The core opens these where they are, so it could write to the originals instead of the working copies: never an
+/// extension of an added computer.
+const PATH_LIST_EXTENSIONS: &[&str] = &["cmd", "vfl", "yaml", "rvvm"];
 
 /// An active custom definition as the catalog holds it (the system itself is a `SystemInfo` of the catalog).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -773,8 +798,13 @@ pub struct CustomSystemDraft {
     pub igdb: Option<u32>,
     pub cores: Vec<String>,
     pub ignored_firmware: Vec<String>,
+    /// A computer, to be written as [`CUSTOM_COMPUTER_FORMAT`]. Never with CD extensions nor for the arcade machine.
+    pub computer: bool,
     pub origin: DefinitionOrigin,
 }
+
+/// Added to the extensions of a computer in memory ([`build_system`]).
+const COMPUTER_PLAYLIST: &str = "m3u";
 
 fn is_custom_disc_extension(ext: &str) -> bool {
     CUSTOM_DISC_EXTENSIONS.contains(&ext)
@@ -815,27 +845,31 @@ pub fn arcade_cores(current: &[String], core: &str) -> Vec<String> {
 impl CustomSystemDraft {
     /// The arcade machine, written as [`CUSTOM_ARCADE_FORMAT`]: its extensions are exactly [`ARCHIVE_EXTENSIONS`].
     pub fn is_arcade(&self) -> bool {
-        all_archives(&self.extensions)
+        !self.computer && all_archives(&self.extensions)
     }
 
     /// A machine with CDs, written as [`CUSTOM_DISC_FORMAT`]: every extension is one of [`CUSTOM_DISC_EXTENSIONS`].
     pub fn is_disc(&self) -> bool {
-        all_disc(&self.extensions)
+        !self.computer && all_disc(&self.extensions)
     }
 
     pub fn from_custom(catalog: &Catalog, id: &str) -> Option<Self> {
         let custom = catalog.custom(id)?;
         let system = catalog.system(id).filter(|s| s.is_custom())?;
+        let computer = system.kind == SystemKind::Computer;
+        let mut extensions = system.extensions.clone();
+        extensions.retain(|e| !(computer && e == COMPUTER_PLAYLIST));
         Some(CustomSystemDraft {
             id: system.id.clone(),
             name: system.name.clone(),
             database: system.libretro_name().map(str::to_owned),
-            extensions: system.extensions.clone(),
+            extensions,
             dats: system.dats.clone(),
             screenscraper: system.screenscraper,
             igdb: system.igdb,
             cores: custom.cores.clone(),
             ignored_firmware: custom.ignored_firmware.clone(),
+            computer,
             origin: custom.origin.clone(),
         })
     }
@@ -988,8 +1022,12 @@ pub(crate) fn validate_fields(
         }
         let listed = ARCHIVE_EXTENSIONS.contains(&ext.as_str())
             || PLAYLIST_EXTENSIONS.contains(&ext.as_str())
+            || (draft.computer && PATH_LIST_EXTENSIONS.contains(&ext.as_str()))
             // `bin` is the extension of cartridges too (Atari 2600): `cartridge_extensions` decides per core.
-            || (ext != "bin" && DISC_EXTENSIONS_8_0.contains(&ext.as_str()));
+            // An `img` of a computer is a floppy or a hard disk.
+            || (ext != "bin"
+                && !(draft.computer && ext == "img")
+                && DISC_EXTENSIONS_8_0.contains(&ext.as_str()));
         if listed && !disc && !arcade {
             return Err(DefinitionError::ForbiddenExtension(ext.clone()));
         }
@@ -1048,7 +1086,7 @@ pub fn validate_custom(
     validate_fields(draft, &ctx)
 }
 
-/// The text of a definition (format 1, 2 or 3) that is not a file of `systems/`, such as an import: bounded, read and
+/// The text of a definition (format 1 to 4) that is not a file of `systems/`, such as an import: bounded, read and
 /// validated like one ([`Catalog::load`]), without the user's catalog. **Not checked**: that the identifier is free (an
 /// official system or a machine already added may have it), that no other machine has the same `database`, that the
 /// identifier is the name of a file, that the cores are installed. Before using the draft, the caller must go through
@@ -1078,7 +1116,9 @@ fn validate_alone(draft: &CustomSystemDraft) -> Result<(), DefinitionError> {
 /// The file of a definition already validated: the only writer of the format. Refuses what no reader would take back.
 fn definition_text(draft: &CustomSystemDraft) -> Result<String, DefinitionError> {
     let raw = RawDefinition {
-        format: if draft.is_arcade() {
+        format: if draft.computer {
+            CUSTOM_COMPUTER_FORMAT
+        } else if draft.is_arcade() {
             CUSTOM_ARCADE_FORMAT
         } else if draft.is_disc() {
             CUSTOM_DISC_FORMAT
@@ -1595,6 +1635,26 @@ pub fn disc_extensions(core_extensions: &[String]) -> Vec<String> {
         .filter(|ext| core_extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
         .map(|ext| (*ext).to_owned())
         .collect()
+}
+
+/// Those a computer may declare among the ones its core reports (any case): no archive, no playlist, no CD format, no
+/// list of paths. `img` is kept, and `bin` too unless the core also reports `cue`.
+pub fn computer_extensions(reported: &[String]) -> Vec<String> {
+    let cds = reported.iter().any(|e| e.eq_ignore_ascii_case("cue"));
+    let mut kept: Vec<String> = Vec::new();
+    for ext in reported {
+        let ext = ext.to_ascii_lowercase();
+        let e = ext.as_str();
+        let disk = e == "img" || (e == "bin" && !cds);
+        let foreign = ARCHIVE_EXTENSIONS.contains(&e)
+            || PLAYLIST_EXTENSIONS.contains(&e)
+            || PATH_LIST_EXTENSIONS.contains(&e)
+            || (DISC_EXTENSIONS_8_0.contains(&e) && !disk);
+        if is_valid_extension(e) && !foreign && !kept.contains(&ext) {
+            kept.push(ext);
+        }
+    }
+    kept
 }
 
 /// Copy of `emu_assets`' private rule (equality checked by an emu-ui test).

@@ -1,16 +1,16 @@
 //! winit `ApplicationHandler` driving the emulator: `Pacer` scheduling, shortcuts, SRAM flushing, and the egui
 //! overlay (menu open ⇒ emulation paused, keys go to egui instead of the game).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use emu_assets::cores::{CoreActions, CoreId, PadDevices};
-use emu_library::InputDefault;
+use emu_assets::cores::{AddedMachine, CoreActions, CoreId, PadDevices};
 use emu_runtime::{
     AudioConfig, AudioOutput, ContentSpec, CoreOption, CoreOptionCategory, Emulator,
-    EmulatorOptions, GlWindow, InputBackend, InputFrame, LogLevel, M3uLaunch, MAX_BURST,
-    PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode, core_id_from_path,
+    EmulatorOptions, FolderSources, GlWindow, InputBackend, InputFrame, LogLevel, M3uLaunch,
+    MAX_BURST, PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode,
+    core_id_from_path,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -21,6 +21,7 @@ use winit::monitor::MonitorHandle;
 use winit::window::{CursorGrabMode, Fullscreen, WindowAttributes, WindowId};
 
 use crate::computer::dos;
+use crate::computer::drives::second_drive;
 use crate::computer::eightbit::{
     TapeAction, initial_keyboard_mode, joyport_forced_by_name, tape_key, toggle_joyport,
     validate_launch,
@@ -31,9 +32,12 @@ use crate::computer::session::{ComputerInputs, ComputerSession, KeyOutcome};
 use crate::computer::vkbd::{
     KeyboardLayout, VirtualKeyboard, legend_for_layout_value, legend_for_variant,
 };
+use crate::computer::withheld::{Withheld, WithheldInputs};
 use crate::config::{MAX_SCALE, MIN_SCALE};
 use crate::config_computer::KeyboardModeChoice;
+use crate::content::{is_m3u, playlist_files};
 use crate::cores_ui::text::labeled;
+use crate::custom::{machine_input, machine_ports};
 use crate::egui_layer::EguiLayer;
 use crate::game_identity::{StateLoad, state_load_plan};
 use crate::game_options::{GameOptions, LoadedGameOptions};
@@ -43,14 +47,14 @@ use crate::keyboard::{KeyMap, PadStyle, is_computer_profile, profile_key_for};
 use crate::lang::{self, Lang, Message, Tr};
 use crate::launch_firmware::{GameFacts, LaunchVariables, is_added_disc_machine, launch_variables};
 use crate::launch_prepare::{
-    ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, resolve_launch,
+    ContentInput, DiscNotice, PreparedGame, ResolvedLaunch, launch_info, resolve_launch,
 };
 use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
 use crate::ui::{
-    self, AddedDiskView, CaptureOutcome, ComputerView, ConfirmLoad, DisksView, EightBitView,
-    Featured, JoyportView, LaunchView, OsdLevel, Overlay, StatsView, UiAction, UiData,
-    apply_capture, profile_map, text,
+    self, AddedDiskView, CaptureOutcome, ComputerView, ConfirmLoad, CopyKind, DisksView,
+    EightBitView, Featured, JoyportView, LaunchView, OsdLevel, Overlay, StatsView, UiAction,
+    UiData, apply_capture, profile_map, text,
 };
 use crate::{KeyboardInput, LaunchOptions, ScalingChoice, Screen, SyncChoice, UiError};
 
@@ -100,6 +104,37 @@ impl App {
         self.game_scope = this_game_only;
     }
 
+    /// Input mode and virtual keyboard of the session; `None`: no computer session.
+    #[cfg(all(test, unix))]
+    pub(crate) fn session(&self) -> Option<(KeyboardMode, String)> {
+        let c = self.computer.as_ref()?;
+        Some((c.mode, c.vkbd.layout_id()))
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn switch_keyboard_mode(&mut self) {
+        self.toggle_keyboard_mode();
+    }
+
+    /// Those keys held for one frame of the core.
+    pub(crate) fn frame_with_keys(&mut self, keys: &[KeyCode]) {
+        let session = self.computer.as_mut().expect("a computer session");
+        for key in keys {
+            session.on_key(*key, true, false, None, &mut self.keyboard);
+        }
+        self.run_core_frame().unwrap();
+    }
+
+    /// Option keys shown first.
+    pub(crate) fn featured_keys(&self) -> &[String] {
+        self.featured.as_ref().map_or(&[], |f| &f.keys)
+    }
+
+    /// Everything said on the screen so far.
+    pub(crate) fn said(&self) -> String {
+        self.overlay.osd.history_text()
+    }
+
     pub(crate) fn plays_arcade(&self) -> bool {
         self.arcade
     }
@@ -115,7 +150,19 @@ impl App {
 
     pub(crate) fn can_reset_disks(&mut self) -> bool {
         self.refresh_disks();
-        self.disks_view.as_ref().is_some_and(|d| d.can_reset)
+        self.disks_view.as_ref().is_some_and(|d| d.can_reset) || self.kept_copy().is_some()
+    }
+
+    /// As for a core that writes save files of its own beside the copies.
+    #[cfg(test)]
+    pub(crate) fn set_core_saves(&mut self, files: CoreGameFiles) {
+        self.core_files = Some(files);
+    }
+
+    /// As a DOS core: the mock core is not one.
+    #[cfg(test)]
+    pub(crate) fn pretend_dos(&mut self) {
+        self.dos = true;
     }
 
     pub(crate) fn messages(&self) -> Vec<String> {
@@ -144,6 +191,8 @@ impl App {
 
 /// Why a hosted game ends to be started again by the library.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// One at a time: the size difference between variants costs nothing.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Restart {
     /// Options that need a restart.
     Plain,
@@ -156,6 +205,10 @@ pub(crate) enum Restart {
         /// Save files the core wrote for this game (`game_saves`, design v3.0 §3.5.3); `None` when the core
         /// declares none or the game has no content name.
         core_files: Option<CoreGameFiles>,
+        /// Files of the player the game was made from: without them, a copy may be the last one.
+        originals: Vec<PathBuf>,
+        /// Copies of unknown origin that the player was told he loses ([`last_copies`]).
+        told: Vec<String>,
     },
 }
 
@@ -188,6 +241,12 @@ impl Restart {
         clean: impl Fn(&Message) -> Message,
     ) -> Option<Message> {
         let reset = matches!(self, Self::ResetDisks { .. });
+        // The runtime looks at the copies again, once no other window uses them.
+        if self.may_lose_the_last_copy() {
+            let message = clean(&text::reset_failed(title, &text::ORIGINAL_MISSING.into()));
+            tracing::warn!("{}", message.log());
+            return Some(message);
+        }
         match self.apply() {
             Ok(_) => {
                 if reset {
@@ -208,6 +267,25 @@ impl Restart {
         }
     }
 
+    /// A file of the player that was copied is gone, or nothing tells which one it was, and the player was not told.
+    fn may_lose_the_last_copy(&self) -> bool {
+        let Self::ResetDisks {
+            work_dir,
+            originals,
+            told,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let told = |dir: &PathBuf| {
+            emu_runtime::work_folder_sources(dir)
+                .and_then(last_copies)
+                .is_some_and(|names| names.iter().all(|n| told.contains(n)))
+        };
+        !originals_there(originals) || !work_dir.as_ref().is_none_or(told)
+    }
+
     /// Deletes the working copies of the game and the save files the core wrote for it (`ResetDisks` only). The
     /// core must be unloaded. `true` when something was deleted.
     pub(crate) fn apply(&self) -> Result<bool, ResetFailed> {
@@ -217,19 +295,19 @@ impl Restart {
                 saves_core_dir,
                 work_dir,
                 core_files,
+                told,
+                ..
             } => {
                 // First: a refusal (another window) must leave everything in place.
-                let copies = match work_dir {
-                    Some(dir) => {
-                        emu_runtime::reset_work_dir(saves_core_dir, dir).map_err(|error| {
-                            ResetFailed {
+                let copies =
+                    match work_dir {
+                        Some(dir) => emu_runtime::reset_work_dir(saves_core_dir, dir, told)
+                            .map_err(|error| ResetFailed {
                                 disks_reset: false,
                                 error,
-                            }
-                        })?
-                    }
-                    None => false,
-                };
+                            })?,
+                        None => false,
+                    };
                 let files = match core_files {
                     Some(f) => {
                         emu_runtime::reset_core_game_files(&f.dir, &f.content_name, &f.patterns)
@@ -259,6 +337,22 @@ impl Restart {
             }
         }
     }
+}
+
+/// Whether every one of these files is still there, the disks a playlist lists included.
+pub(crate) fn originals_there(originals: &[PathBuf]) -> bool {
+    let there = |path: &PathBuf| path.metadata().is_ok();
+    originals.iter().all(|path| {
+        there(path)
+            && (!is_m3u(path) || playlist_files(path).is_some_and(|disks| disks.iter().all(there)))
+    })
+}
+
+/// The copies of a folder that only the player can give up, for the question to name them: their origin is unknown.
+/// `None`: nothing may be deleted, a file they were made from is gone.
+pub(crate) fn last_copies(folder: FolderSources) -> Option<Vec<String>> {
+    let there = originals_there(&folder.game) && originals_there(&folder.added);
+    there.then_some(folder.unknown)
 }
 
 /// Pad polling period while nothing else wakes the loop (paused game, open menu): gilrs does not wake winit.
@@ -370,6 +464,7 @@ pub(crate) struct App {
     restart: Option<Restart>,
     /// Computer system (ADR 0015): host key, machine keyboard, mouse, virtual keyboard.
     computer: Option<ComputerSession>,
+    withheld: Withheld,
     /// Console: the host key is held (it acts as Ctrl for the 1.0 shortcuts).
     host_held: bool,
     game_options: LoadedGameOptions,
@@ -379,14 +474,22 @@ pub(crate) struct App {
     pub(crate) game_scope: bool,
     /// Global overrides + frontend defaults: what a game override is compared with.
     frontend_options: Vec<(String, String)>,
+    /// Those of an added machine, also in `frontend_options`: its defaults, above those of the core.
+    machine_options: BTreeMap<String, String>,
+    /// [`crate::custom::shared_options`].
+    shared_options: BTreeSet<String>,
     /// Options of this machine above the global overrides ([`crate::launch_firmware::imposed_options`]).
     pub(crate) imposed_options: Vec<(String, String)>,
     /// Board settings that turn arcade free play on: above the defaults, under the settings of the user.
     free_play: BTreeMap<String, String>,
     disks_view: Option<DisksView>,
+    /// Copies whose origin is unknown: named by the question before a reset.
+    pub(crate) last_copies: Vec<String>,
     working_copy: bool,
     /// The files the game was launched with (disk menu: « ajouter une image du même dossier »).
     content_files: Vec<PathBuf>,
+    /// The folder of a game folder, which `content_files` does not have.
+    game_folder: Option<PathBuf>,
     /// Save files of the core deleted with the working copies (« Réinitialiser »).
     core_files: Option<CoreGameFiles>,
     states_warned: bool,
@@ -409,6 +512,8 @@ pub(crate) struct App {
     pad_names: Vec<(emu_runtime::JoypadButton, String)>,
     /// The game belongs to a custom system: the names of the buttons are kept in the cache at the end.
     custom_system: bool,
+    /// The core plays on a private copy of a single file.
+    private_content: bool,
     featured: Option<Featured>,
     soundfont_hint: bool,
     /// System of CDs (`disc = true`): the disk menu and its messages say « CD ».
@@ -536,7 +641,12 @@ fn opens_computer_session(
     asked: bool,
     core_id: &str,
     system: Option<&emu_library::SystemInfo>,
+    machine: Option<&AddedMachine>,
 ) -> bool {
+    // A machine with CDs that is played with the keyboard and the mouse.
+    if machine.is_some_and(|m| m.session) {
+        return true;
+    }
     // A CD32 shares its core with the Amiga, but it is a console.
     let disc_machine = system.is_some_and(is_added_disc_machine);
     !disc_machine && (asked || is_computer_profile(core_id))
@@ -684,6 +794,7 @@ impl App {
         prepared: Option<PreparedGame>,
         hosted: bool,
     ) -> Result<Self, UiError> {
+        crate::launch_prepare::refuse_missing_files(&options)?;
         let core_id = core_id_from_path(&options.core);
         let prefs = crate::cores_ui::preferences(&options.config.cores);
         let typed_id = CoreId::new(&core_id);
@@ -695,8 +806,10 @@ impl App {
                     options.spec.as_ref(),
                     &options.content,
                 );
+                let info = launch_info(&options);
                 let mut resolved = resolve_launch(&ContentInput {
                     spec: naming.as_ref().or(options.spec.as_ref()),
+                    info: info.as_ref(),
                     ..ContentInput::from(&options)
                 })?;
                 if let (Some(_), Some(discs)) = (naming, &options.spec) {
@@ -713,6 +826,7 @@ impl App {
             options_inherited,
             resolution_failed,
             working_copy,
+            private_content,
             launch_kind,
             launch_warning,
             save_scope,
@@ -727,6 +841,8 @@ impl App {
         let facts = GameFacts {
             database: game_database.as_deref(),
             region: options.region,
+            on_copy: crate::content::plays_a_copy(&spec, private_content),
+            guessed: options.game_system.is_none(),
         };
         let no_game = spec == ContentSpec::NoGame;
         // What the core plays says which pad: the names in an archive do not (the `.bin` of a CD).
@@ -735,15 +851,15 @@ impl App {
             _ => options.content.first().map(Path::to_owned),
         }
         .unwrap_or_default();
-        let frontend_options = typed_id
-            .as_ref()
-            .map(|id| prefs.frontend_options(id))
-            .unwrap_or_default();
         let LaunchVariables {
             table_system,
             system: system_info,
             firmware,
             imposed: imposed_options,
+            machine,
+            several_machines,
+            machine_options,
+            frontend: frontend_options,
             options: core_variables,
         } = launch_variables(
             &core_id,
@@ -796,7 +912,8 @@ impl App {
             assets_dir: options.dirs.assets.clone(),
             core_variables,
             cache_dir: options.dirs.cache_dir(),
-            provide_vfs: typed_id.as_ref().is_some_and(|id| prefs.provides_vfs(id)),
+            provide_vfs: typed_id.as_ref().is_some_and(|id| prefs.provides_vfs(id))
+                || machine.as_ref().is_some_and(|m| m.vfs),
             restore_added_disks: true,
             core_save_scope: save_scope,
             fastforward_override: options.auto_fast_load
@@ -807,19 +924,26 @@ impl App {
             variable_state_size: typed_id
                 .as_ref()
                 .is_some_and(|id| prefs.variable_state_size(id)),
-            // Pad mode of the game (design v7.0 §2.4); empty = JOYPAD on every port, as in 6.0.
-            port_devices: launch_pad
-                .map(|(_, id)| crate::pad_mode::port_devices(id))
-                .unwrap_or_default(),
+            // Pad mode of the game (design v7.0 §2.4), then the ports of an added machine; empty = JOYPAD on every
+            // port, as in 6.0.
+            port_devices: machine_ports(
+                launch_pad
+                    .map(|(_, id)| crate::pad_mode::port_devices(id))
+                    .unwrap_or_default(),
+                machine.as_ref(),
+            ),
             // Both for a `.7z` the emulator extracts itself. Written out: a default gate would be another one.
             archive_cache_bytes: options.config.library.archive_cache_bytes(),
             decode_gate: crate::library::decode_gate(),
+            private_content,
         };
         let prepared_over_limit = prepared.as_ref().and_then(|game| game.over_limit());
         let mut emulator = match prepared {
             Some(game) => Emulator::load_prepared(&options.core, game, identity, emulator_options)?,
             None => Emulator::load_content_as(&options.core, spec, identity, emulator_options)?,
         };
+        let withheld = Withheld::of(&core_id);
+        withheld.apply(&mut emulator);
         // Arcade free play (design v8.5 §12), before the first image and anything done to the game.
         let free_play = typed_id.as_ref().map_or_else(BTreeMap::new, |id| {
             let of_core = options.config.core_options.get(&core_id);
@@ -857,8 +981,15 @@ impl App {
             }
         });
         let featured = typed_id.as_ref().and_then(|id| {
-            let system = table_system.clone()?;
-            let keys = prefs.featured_options(id, &system);
+            let mut keys = table_system
+                .as_deref()
+                .map(|system| prefs.featured_options(id, system))
+                .unwrap_or_default();
+            keys.extend(machine.iter().flat_map(|m| m.featured_options.clone()));
+            let system = match &machine {
+                Some(_) => system_info?.name.clone(),
+                None => table_system.clone()?,
+            };
             (!keys.is_empty()).then(|| Featured {
                 title: Message::new(|l| text::featured_title(l, &system)),
                 keys,
@@ -929,9 +1060,15 @@ impl App {
         }
         let now = Instant::now();
         let mut overlay = Overlay::default();
-        let system_input = system_info.map_or(InputDefault::Keyboard, |s| s.default_input);
+        let shared_options = typed_id
+            .as_ref()
+            .map(|id| crate::custom::shared_options(&prefs, id))
+            .unwrap_or_default();
+        let system_input = machine_input(machine.as_ref(), system_info);
         let disc = system_info.is_some_and(|s| s.disc);
-        let computer = opens_computer_session(options.computer, &core_id, system_info).then(|| {
+        let opens =
+            opens_computer_session(options.computer, &core_id, system_info, machine.as_ref());
+        let computer = opens.then(|| {
             let input = &game_options.options.input;
             let mode = initial_keyboard_mode(
                 input.keyboard_mode,
@@ -939,7 +1076,8 @@ impl App {
                 system_input,
                 no_game,
             );
-            let layout_id = keyboard_layout_id(&core_id);
+            let added = system_info.is_some_and(|s| s.is_custom());
+            let layout_id = keyboard_layout_id(&core_id, added, machine.as_ref());
             // The PC legend follows the layout the core types with (computed from the language, or chosen).
             let layout_value = typed_id
                 .as_ref()
@@ -1000,6 +1138,14 @@ impl App {
                 now,
             );
         }
+        if several_machines {
+            overlay.osd.push(
+                text::SEVERAL_MACHINES,
+                OsdLevel::Warn,
+                Duration::from_secs(10),
+                now,
+            );
+        }
         if let Some(warning) = launch_warning {
             overlay
                 .osd
@@ -1047,16 +1193,19 @@ impl App {
                 now,
             );
         }
-        if let Some(notice) = emulator.prepared_media().and_then(|p| p.notice.as_ref()) {
+        if let Some(notice) = emulator.work_dir_notice() {
             let hidden = text::HiddenFolders::of_launch(&options);
+            let computer = !private_content && !system_info.is_some_and(|s| s.is_custom());
             overlay.osd.push(
-                text::work_dir_notice(notice).map(|m| text::display_message(m, &hidden)),
+                text::work_dir_notice(notice, computer).map(|m| text::display_message(m, &hidden)),
                 OsdLevel::Warn,
                 Duration::from_secs(10),
                 now,
             );
         }
-        if let Some(disk) = game_options.options.media.last_disk.filter(|d| *d > 0)
+        // A core with two drives has already filled them.
+        if second_drive(&core_id).is_none()
+            && let Some(disk) = game_options.options.media.last_disk.filter(|d| *d > 0)
             && let Some(mut disks) = emulator.disks()
             && let Err(e) = disks.insert(disk)
         {
@@ -1066,6 +1215,10 @@ impl App {
                 text::runtime_detail(&e)
             );
         }
+        let game_folder = match &options.content {
+            crate::GameContent::Folder { .. } => options.content.first().map(Path::to_owned),
+            _ => None,
+        };
         let content_files = match &options.content {
             crate::GameContent::Files(f) => f.clone(),
             crate::GameContent::NoGame | crate::GameContent::Folder { .. } => Vec::new(),
@@ -1125,6 +1278,7 @@ impl App {
             hosted,
             ended: false,
             restart: None,
+            withheld,
             computer,
             host_held: false,
             game_options,
@@ -1132,11 +1286,15 @@ impl App {
             game_options_dirty,
             game_scope: false,
             frontend_options,
+            machine_options,
+            shared_options,
             imposed_options,
             free_play,
             disks_view: None,
+            last_copies: Vec::new(),
             working_copy,
             content_files,
+            game_folder,
             core_files,
             states_warned: false,
             cache_advice_given: false,
@@ -1153,6 +1311,7 @@ impl App {
             pad_mode,
             pad_names,
             custom_system,
+            private_content,
             featured,
             soundfont_hint,
             disc,
@@ -1396,6 +1555,20 @@ impl App {
         }
     }
 
+    /// What « reset » throws away, `None` when there is nothing to reset (design v8.6 section 5.5).
+    pub(crate) fn kept_copy(&self) -> Option<CopyKind> {
+        // DOS has its own entry, and nothing of a temporary session is kept.
+        let kept = self.hosted && !self.dos && !self.emulator.is_unprotected();
+        if !kept || !self.emulator.has_kept_copy() {
+            return None;
+        }
+        Some(match (self.private_content, self.custom_system) {
+            (true, _) => CopyKind::Cartridge,
+            (false, true) => CopyKind::Computer,
+            (false, false) => CopyKind::Official,
+        })
+    }
+
     /// Disk menu content; `None` without a disk control interface.
     fn refresh_disks(&mut self) {
         let extensions: Vec<String> = self
@@ -1418,6 +1591,7 @@ impl App {
         let mut content = self.content_files.clone();
         self.disks_view = self.emulator.disks().map(|mut d| {
             let current = d.current();
+            let other_drive = d.other_drive();
             let added: Vec<AddedDiskView> = d
                 .added()
                 .into_iter()
@@ -1433,7 +1607,8 @@ impl App {
                         modified: a.modified,
                         size: a.size,
                         source_missing: a.source.is_some() && !a.source_present,
-                        inserted: a.index.is_some() && a.index == current,
+                        inserted: a.index.is_some()
+                            && (a.index == current || a.index == other_drive),
                         copy: a.copy,
                     }
                 })
@@ -1441,6 +1616,7 @@ impl App {
             DisksView {
                 slots: d.slots(),
                 current,
+                other_drive,
                 addable: addable_images(&content, &extensions),
                 can_reset,
                 added,
@@ -1448,9 +1624,13 @@ impl App {
                 disc: self.disc,
             }
         });
+        self.last_copies = work_dir
+            .as_deref()
+            .and_then(emu_runtime::work_folder_sources)
+            .map_or_else(Vec::new, |folder| folder.unknown);
     }
 
-    fn forget_disk(&mut self, copy: &Path, delete: bool) {
+    pub(crate) fn forget_disk(&mut self, copy: &Path, delete: bool) {
         let name = copy
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -1498,7 +1678,7 @@ impl App {
         message.map(|m| text::display_message(m, &hidden))
     }
 
-    fn adopt_orphan(&mut self, name: &str) {
+    pub(crate) fn adopt_orphan(&mut self, name: &str) {
         let result = self.emulator.disks().map(|mut d| d.adopt_orphan(name));
         match result {
             Some(Ok(_)) => {
@@ -1549,7 +1729,7 @@ impl App {
         })
     }
 
-    fn insert_disk(&mut self, index: Option<u32>) {
+    pub(crate) fn insert_disk(&mut self, index: Option<u32>) {
         let now = Instant::now();
         let Some(mut disks) = self.emulator.disks() else {
             self.overlay.osd.push(
@@ -1748,8 +1928,10 @@ impl App {
         let restart = if reset_disks {
             match self.reset_restart() {
                 Ok(restart) => restart,
-                Err(_) => {
-                    self.overlay.set_notice(text::RESET_UNPROTECTED);
+                Err(why) => {
+                    self.overlay.set_notice(why);
+                    // The next question names what this one did not.
+                    self.refresh_disks();
                     return;
                 }
             }
@@ -1760,13 +1942,30 @@ impl App {
         self.exit(event_loop);
     }
 
-    /// What the library does once this game is closed, to reset its disks.
-    pub(crate) fn reset_restart(&self) -> Result<Restart, emu_runtime::RuntimeError> {
-        Ok(Restart::ResetDisks {
+    /// What the library does once this game is closed, to reset its disks; refused with what to tell the player.
+    pub(crate) fn reset_restart(&self) -> Result<Restart, Message> {
+        let work_dir = self
+            .emulator
+            .work_dir_to_reset()
+            .map_err(|_| Message::from(text::RESET_UNPROTECTED))?;
+        let mut originals = self.content_files.clone();
+        originals.extend(self.game_folder.clone());
+        let restart = Restart::ResetDisks {
             saves_core_dir: self.options.dirs.saves.join(&self.core_id),
-            work_dir: self.emulator.work_dir_to_reset()?,
-            core_files: self.core_files.clone(),
-        })
+            work_dir,
+            // « The other saves are kept »: nothing the core wrote beside the copy of an added game is deleted. A DOS
+            // core says it erases its saves, and does whatever the machine.
+            core_files: self
+                .core_files
+                .clone()
+                .filter(|_| self.dos || (!self.custom_system && !self.private_content)),
+            originals,
+            told: self.last_copies.clone(),
+        };
+        if restart.may_lose_the_last_copy() {
+            return Err(text::ORIGINAL_MISSING.into());
+        }
+        Ok(restart)
     }
 
     fn warn_states_once(&mut self) {
@@ -1909,7 +2108,7 @@ impl App {
     }
 
     fn refresh_options(&mut self) {
-        self.core_options = self.emulator.options();
+        self.core_options = self.withheld.shown(self.emulator.options());
         self.categories = self.emulator.option_categories();
     }
 
@@ -2151,8 +2350,10 @@ impl App {
             })
             .or_else(|| self.free_play.get(key).cloned())
             .or_else(|| {
+                // The last one wins, as in the variables of the launch.
                 self.frontend_options
                     .iter()
+                    .rev()
                     .find(|(k, _)| k == key)
                     .map(|(_, v)| v.clone())
             })
@@ -2162,15 +2363,24 @@ impl App {
                     .find(|o| o.key == key)
                     .map(|o| o.default.clone())
             })
+            .map(|value| self.withheld.allowed(key, &value).to_owned())
+    }
+
+    /// Keys of the options the core told of.
+    fn announced_options(&self) -> BTreeSet<String> {
+        self.core_options.iter().map(|o| o.key.clone()).collect()
     }
 
     /// « Réglages par défaut » for this game: no value of its own any more.
     pub(crate) fn default_game_options(&mut self) {
+        self.refresh_options();
+        let announced = self.announced_options();
         let keys: Vec<String> = self
             .game_options
             .options
             .core_options
             .keys()
+            .filter(|k| announced.contains(*k))
             .cloned()
             .collect();
         for k in keys {
@@ -2206,17 +2416,47 @@ impl App {
             .unwrap_or_default()
             .into_iter()
             .collect();
+        let announced = self.announced_options();
         let changes: Vec<(String, String)> = self
             .core_options
             .iter()
-            .filter(|o| o.current != o.default && !self.free_play.contains_key(&o.key))
+            .filter(|o| {
+                o.current != o.default
+                    && !self.free_play.contains_key(&o.key)
+                    && !self.machine_options.contains_key(&o.key)
+            })
             .map(|o| (o.key.clone(), o.default.clone()))
+            .chain(self.machine_options.clone())
             .chain(self.free_play.clone())
+            .filter(|(k, _)| announced.contains(k))
             .collect();
         for (k, v) in changes {
             self.set_option(&k, &v);
         }
+        // Not left to [`Self::set_option`], which keeps a choice equal to the default of this machine.
+        let of_core = &mut self.options.config.core_options;
+        if let Some(saved) = of_core.get_mut(&self.core_id) {
+            saved.retain(|k, _| !announced.contains(k));
+            if saved.is_empty() {
+                of_core.remove(&self.core_id);
+            }
+            self.config_dirty = true;
+        }
         self.refresh_options();
+    }
+
+    /// The disks as the screen shows them.
+    #[cfg(all(test, unix))]
+    pub(crate) fn shown_disks(&mut self) -> &crate::ui::DisksView {
+        self.refresh_disks();
+        self.disks_view.as_ref().expect("a drive")
+    }
+
+    /// The options as the screen shows them.
+    #[cfg(all(test, unix))]
+    pub(crate) fn shown_options(&mut self) -> &[CoreOption] {
+        self.refresh_options();
+        &self.core_options
     }
 
     /// The options of this game, as they will be saved.
@@ -2227,6 +2467,7 @@ impl App {
     }
 
     pub(crate) fn set_option(&mut self, key: &str, value: &str) {
+        let value = self.withheld.allowed(key, value);
         if let Err(e) = self.emulator.set_option(key, value) {
             let shown = self.for_user(&Message::new(|l| text::option_failed(l, &e)));
             self.overlay.osd.error(shown, Instant::now());
@@ -2247,13 +2488,19 @@ impl App {
         if self.game_options.options.core_options.remove(key).is_some() {
             self.game_options_dirty = true;
         }
-        // Free play counts as the default: the value of the core is then a choice, to be kept.
-        let default = self.free_play.get(key).cloned().or_else(|| {
-            self.core_options
-                .iter()
-                .find(|o| o.key == key)
-                .map(|o| o.default.clone())
-        });
+        // Free play counts as the default: the value of the core is then a choice, to be kept. Where the machines of the
+        // core differ, every value is one.
+        let default = self
+            .free_play
+            .get(key)
+            .cloned()
+            .or_else(|| {
+                self.core_options
+                    .iter()
+                    .find(|o| o.key == key)
+                    .map(|o| o.default.clone())
+            })
+            .filter(|_| !self.shared_options.contains(key));
         let saved = self
             .options
             .config
@@ -2576,9 +2823,11 @@ impl App {
         self.request_redraw();
     }
 
-    fn step(&mut self, event_loop: &ActiveEventLoop) {
+    /// One frame of the core, with what every device gives it.
+    fn run_core_frame(&mut self) -> Result<emu_runtime::FrameStatus, emu_runtime::RuntimeError> {
         let pad = self.gamepad.as_mut();
-        let result = match &mut self.computer {
+        let withheld = &self.withheld;
+        match &mut self.computer {
             Some(session) => {
                 let mut inputs = ComputerInputs {
                     pad: &mut self.keyboard,
@@ -2588,6 +2837,10 @@ impl App {
                     inner: &mut inputs,
                     pad,
                 };
+                let mut all = WithheldInputs {
+                    inner: &mut all,
+                    withheld,
+                };
                 self.emulator.run_frame(&mut all, &mut self.audio)
             }
             None => {
@@ -2595,10 +2848,17 @@ impl App {
                     inner: &mut self.keyboard,
                     pad,
                 };
+                let mut all = WithheldInputs {
+                    inner: &mut all,
+                    withheld,
+                };
                 self.emulator.run_frame(&mut all, &mut self.audio)
             }
-        };
-        let status = match result {
+        }
+    }
+
+    fn step(&mut self, event_loop: &ActiveEventLoop) {
+        let status = match self.run_core_frame() {
             Ok(s) => s,
             Err(e) => return self.fail(event_loop, e),
         };
@@ -2712,6 +2972,7 @@ impl App {
         let mut painted = false;
         let stats = self.overlay.show_stats.then(|| self.stats_view());
         let computer_view = self.computer_view();
+        let kept_copy = self.kept_copy();
         let vkbd_open = self.computer.as_ref().is_some_and(|c| c.vkbd.is_open());
         if (self.overlay.visible() || vkbd_open)
             && let (Some(egui), Some(window)) = (&mut self.egui, &self.window)
@@ -2739,6 +3000,8 @@ impl App {
                 eightbit: &self.eightbit,
                 pad_dualshock: self.pad_mode.map(|m| m == PadMode::DualShock),
                 pad_names: &self.pad_names,
+                kept_copy,
+                last_copies: &self.last_copies,
             };
             self.overlay.vkbd_open = vkbd_open;
             let overlay = &mut self.overlay;
@@ -3153,13 +3416,27 @@ impl ApplicationHandler for App {
 }
 
 /// Virtual keyboard and key overrides of a computer core (`data/keyboards/<id>.toml`). Only the layouts of the
-/// released systems: PC, CPC and C64 come with their versions.
-fn keyboard_layout_id(core_id: &str) -> &'static str {
+/// released systems: PC, CPC and C64 come with their versions. `added`: a machine of the player, PC by default;
+/// `machine`: what `cores.toml` says of it.
+fn keyboard_layout_id<'a>(
+    core_id: &str,
+    added: bool,
+    machine: Option<&'a AddedMachine>,
+) -> &'a str {
+    if let Some(id) = machine.and_then(|m| m.keyboard.as_deref()) {
+        if KeyboardLayout::load(id).is_some() {
+            return id;
+        }
+        tracing::warn!("{core_id}: unknown virtual keyboard {id}, that of a PC is shown");
+        return "pc";
+    }
     match core_id {
         "puae" | "puae2021" => "amiga",
         "dosbox_pure" => "pc",
         "cap32" => "cpc",
         "vice_x64" | "vice_x64sc" => "c64",
+        "hatari" | "hatarib" | "hatari2014" => "atari_st",
+        _ if added => "pc",
         _ => "atari_st",
     }
 }
@@ -3270,24 +3547,38 @@ mod tests {
         };
         let cd32 = system(true, SystemOrigin::Custom);
         for core in ["puae", "puae2021"] {
-            assert!(!opens_computer_session(false, core, Some(&cd32)), "{core}");
-            assert!(!opens_computer_session(true, core, Some(&cd32)), "{core}");
+            assert!(
+                !opens_computer_session(false, core, Some(&cd32), None),
+                "{core}"
+            );
+            assert!(
+                !opens_computer_session(true, core, Some(&cd32), None),
+                "{core}"
+            );
         }
         // The floppies of the Amiga, a custom cartridge machine and a core without system stay as they were.
         let floppies = system(false, SystemOrigin::Official);
         let cartridges = system(false, SystemOrigin::Custom);
         for s in [Some(&floppies), Some(&cartridges), None] {
-            assert!(opens_computer_session(false, "puae", s));
-            assert!(!opens_computer_session(false, "genesis_plus_gx", s));
-            assert!(opens_computer_session(true, "genesis_plus_gx", s));
+            assert!(opens_computer_session(false, "puae", s, None));
+            assert!(!opens_computer_session(false, "genesis_plus_gx", s, None));
+            assert!(opens_computer_session(true, "genesis_plus_gx", s, None));
         }
         // An official CD system keeps its rule.
         let official = system(true, SystemOrigin::Official);
         assert!(opens_computer_session(
             true,
             "genesis_plus_gx",
-            Some(&official)
+            Some(&official),
+            None
         ));
+        // Played with the keyboard and the mouse, as the FM Towns.
+        let towns = AddedMachine {
+            session: true,
+            ..AddedMachine::default()
+        };
+        let session = opens_computer_session(false, "geartowns", Some(&cd32), Some(&towns));
+        assert!(session);
     }
 
     #[test]
@@ -3332,9 +3623,15 @@ mod tests {
     fn amiga_cores_get_the_amiga_keyboard_and_its_remap() {
         use crate::computer::input::ComputerKeyboard;
         use emu_runtime::RetroKey;
-        assert_eq!(keyboard_layout_id("puae"), "amiga");
-        assert_eq!(keyboard_layout_id("puae2021"), "amiga");
-        assert_eq!(keyboard_layout_id("hatari"), "atari_st");
+        // A machine added by the user types on a PC keyboard, unless its core has its own.
+        assert_eq!(keyboard_layout_id("px68k", true, None), "pc");
+        assert_eq!(keyboard_layout_id("px68k", false, None), "atari_st");
+        for (core, layout) in [("hatari", "atari_st"), ("puae", "amiga"), ("cap32", "cpc")] {
+            assert_eq!(keyboard_layout_id(core, true, None), layout, "{core}");
+        }
+        assert_eq!(keyboard_layout_id("puae", false, None), "amiga");
+        assert_eq!(keyboard_layout_id("puae2021", false, None), "amiga");
+        assert_eq!(keyboard_layout_id("hatari", false, None), "atari_st");
         let layout = KeyboardLayout::load("amiga").unwrap();
         let key = |name| RetroKey::from_name(name).unwrap();
         let mut kb = ComputerKeyboard::default();
@@ -3352,14 +3649,30 @@ mod tests {
         assert!(kb.is_held(key("ralt")) && kb.is_held(key("a")));
     }
 
+    #[test]
+    fn a_keyboard_of_an_added_machine_is_one_of_emu_rust() {
+        let with = |id: &str| AddedMachine {
+            keyboard: Some(id.into()),
+            ..AddedMachine::default()
+        };
+        let id = |machine: &AddedMachine| {
+            keyboard_layout_id("vice_xvic", true, Some(machine)).to_owned()
+        };
+        for known in ["zx_spectrum", "atari800", "thomson", "apple2", "c64"] {
+            assert_eq!(id(&with(known)), known);
+        }
+        assert_eq!(id(&with("vic20")), "pc");
+        assert_eq!(id(&AddedMachine::default()), "pc");
+    }
+
     /// Design v5.0 §6: CPC and C64 keyboards and their `[remap]` (F1-F10 ⇒ CPC keypad, AltGr ⇒ RESTORE, `<` ⇒ £),
     /// identical on the three OSes; the positional map keeps the other keys.
     #[test]
     fn eight_bit_cores_get_their_keyboards_and_remaps() {
         use emu_runtime::RetroKey;
-        assert_eq!(keyboard_layout_id("cap32"), "cpc");
-        assert_eq!(keyboard_layout_id("vice_x64"), "c64");
-        assert_eq!(keyboard_layout_id("vice_x64sc"), "c64");
+        assert_eq!(keyboard_layout_id("cap32", false, None), "cpc");
+        assert_eq!(keyboard_layout_id("vice_x64", false, None), "c64");
+        assert_eq!(keyboard_layout_id("vice_x64sc", false, None), "c64");
         let key = |name| RetroKey::from_name(name).unwrap();
         let cpc = KeyboardLayout::load("cpc").unwrap();
         let remap = KeyRemap::for_layout(&cpc, &BTreeMap::new());
@@ -3428,6 +3741,7 @@ mod tests {
         for d in [&own, &other] {
             std::fs::create_dir_all(d).unwrap();
             std::fs::write(d.join("a.st"), b"x").unwrap();
+            std::fs::write(d.join(".emu-rust-disks"), b"emu-rust working copies 1\n").unwrap();
         }
         std::fs::write(core.join("disk1.save0.adf"), b"s").unwrap();
         std::fs::write(core.join("other.save0.adf"), b"s").unwrap();
@@ -3440,6 +3754,8 @@ mod tests {
                 patterns: vec!["{game}.save*.adf".to_owned()],
                 adopt_marker: None,
             }),
+            originals: Vec::new(),
+            told: vec!["a.st".to_owned()],
         };
         assert!(restart.apply().unwrap());
         assert!(!own.exists());
@@ -3460,6 +3776,8 @@ mod tests {
             saves_core_dir: core.clone(),
             work_dir: None,
             core_files: None,
+            originals: Vec::new(),
+            told: Vec::new(),
         };
         assert!(!restart.apply().unwrap());
         assert!(kept.join("a.st").is_file());
@@ -3472,6 +3790,8 @@ mod tests {
         let folder = core.join("Jeu.disks");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.st"), b"x").unwrap();
+        let manifest = b"emu-rust working copies 1\n";
+        std::fs::write(folder.join(".emu-rust-disks"), manifest).unwrap();
         let restart = Restart::ResetDisks {
             saves_core_dir: core.clone(),
             work_dir: Some(folder.clone()),
@@ -3482,6 +3802,8 @@ mod tests {
                 patterns: vec!["{game}.save".to_owned()],
                 adopt_marker: None,
             }),
+            originals: Vec::new(),
+            told: vec!["a.st".to_owned()],
         };
         let why = restart
             .reset_and_report("Jeu", |m| m.map(|m| format!("{m} [net]")))
@@ -3513,6 +3835,8 @@ mod tests {
                 patterns: vec!["{game}.save*.adf".to_owned()],
                 adopt_marker: Some(marker.clone()),
             }),
+            originals: Vec::new(),
+            told: Vec::new(),
         };
         let why = restart
             .reset_and_report("Jeu\u{202E}x", Message::clone)

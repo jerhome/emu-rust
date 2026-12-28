@@ -1,4 +1,5 @@
-//! Texts of the machines with CDs added by the user (ADR 0025, design v8.4 section 8).
+//! Texts of the machines with CDs added by the user (ADR 0025, design v8.4 section 8), and of the disks of an added
+//! computer.
 
 use crate::lang::{Lang, Tr, tr};
 use crate::ui::text::sanitize_core_text;
@@ -37,6 +38,20 @@ pub fn disc(l: Lang, n: usize, file: &str) -> String {
     let file = sanitize_core_text(file);
     tr!(l, "Disque {n} : {file}", "Disc {n}: {file}")
 }
+
+pub const NOT_STARTED_WITH_ALL_DISKS: Tr = Tr::new(
+    "Le jeu n'a pas démarré avec toutes ses disquettes.",
+    "The game did not start with all its disks.",
+);
+/// `cause`: one line, in English.
+pub fn cause(l: Lang, cause: &str) -> String {
+    tr!(l, "Cause : {cause}", "Cause: {cause}")
+}
+
+pub const DISKS_CHANGED: Tr = Tr::new(
+    "Les disquettes du jeu ne sont pas celles qui étaient proposées.",
+    "The disks of the game are not the ones that were offered.",
+);
 
 /// Goes on with the line of the end of a scan.
 pub fn unsupported_discs(l: Lang, n: usize) -> String {

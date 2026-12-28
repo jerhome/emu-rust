@@ -3,7 +3,10 @@
 use egui::{Button, Context, RichText};
 
 use super::footer::{self, FooterAction};
-use super::{OsdLevel, Overlay, UiAction, UiData, nav, screen_window, stepper, text};
+use super::{
+    CopyKind, OsdLevel, Overlay, UiAction, UiData, nav, screen_window, stepper, text,
+    warn_last_copies,
+};
 use crate::Screen;
 use crate::computer::eightbit::TapeAction;
 use crate::hotkeys::step_slot;
@@ -50,12 +53,36 @@ pub(super) fn show(
         if overlay.confirm_dos_reset {
             ui.label(RichText::new(text::DOS_RESET_TITLE.get(l)).strong());
             ui.colored_label(crate::theme::WARN, text::DOS_RESET_CONFIRM.get(l));
+            warn_last_copies(ui, data.last_copies);
             if button(ui, text::NO.get(l), true, &mut overlay.focus_first) {
                 overlay.confirm_dos_reset = false;
                 overlay.focus_first = true;
             }
             if button(ui, text::DOS_RESET_YES.get(l), true, &mut false) {
                 overlay.confirm_dos_reset = false;
+                actions.push(UiAction::ResetDisks);
+            }
+            ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
+            return;
+        }
+
+        if overlay.confirm_reset
+            && let Some(kind) = data.kept_copy
+        {
+            let title = text::reset_entry(kind).get(l).trim_end_matches('…');
+            ui.label(RichText::new(title).strong());
+            ui.colored_label(crate::theme::WARN, text::reset_confirm(kind).get(l));
+            warn_last_copies(ui, data.last_copies);
+            // The question about an official machine says it already.
+            if kind != CopyKind::Official {
+                ui.label(text::GAME_RESTARTS.get(l));
+            }
+            if button(ui, text::NO.get(l), true, &mut overlay.focus_first) {
+                overlay.confirm_reset = false;
+                overlay.focus_first = true;
+            }
+            if button(ui, text::reset_yes(kind).get(l), true, &mut false) {
+                overlay.confirm_reset = false;
                 actions.push(UiAction::ResetDisks);
             }
             ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
@@ -121,6 +148,14 @@ pub(super) fn show(
             && button(ui, text::disks_menu(disks.disc).get(l), true, &mut false)
         {
             actions.push(UiAction::Open(Screen::Disks));
+        }
+        // No disk menu to reset the copy from.
+        if let Some(kind) = data.kept_copy
+            && !data.disks.is_some_and(|d| d.can_reset)
+            && button(ui, text::reset_entry(kind).get(l), true, &mut false)
+        {
+            overlay.confirm_reset = true;
+            overlay.focus_first = true;
         }
         if data.eightbit.tape {
             ui.horizontal(|ui| {

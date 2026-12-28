@@ -1,27 +1,96 @@
 //! « Ajouter un système non testé… » (ADR 0025 §9, design 8.0 §1): the list of the cores libretro offers for
 //! machines emu-rust has not tested, the sheet of one core, the acceptance of unexamined content (§7), the install
-//! of the core (the existing manager), then the probe in a child process. The definitions are built here and
-//! handed to the host as an [`AddEvent`]: it writes them, publishes the catalog, creates `roms/<id>/`, scans.
+//! of the core (the existing manager), the probe in a child process, then « computer or console » (design v8.6 §4).
+//! The definitions are built here and handed to the host as an [`AddEvent`]: it writes them, publishes the catalog,
+//! creates `roms/<id>/`, scans.
 //! Nothing here blocks the interface thread: the install and the probe are jobs, polled once per frame.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use egui::{Button, RichText, ScrollArea, TextEdit, Ui};
-use emu_assets::cores::{CoreId, CoreInfo, CorePreferences};
+use emu_assets::cores::{CoreId, CoreInfo, CorePreferences, Pretested};
 use emu_assets::jobs::{Job, JobEvent};
 use emu_library::CustomSystemDraft;
 use emu_runtime::DryRunReport;
 
 use super::rows::Checks;
-use super::{CoresUi, InstallState, RowAction, Snapshot, text};
+use super::{CoresUi, InstallState, RowAction, Snapshot, install_progress, text};
 use crate::custom::{
-    AddRow, AddWarning, Addability, Machine, MachineState, ProbeFailure, add_rows, drafts_for,
-    probe_core, probe_outcome,
+    AddRow, AddWarning, Addability, Machine, MachineState, ProbeFailure, ProposedNature, Support,
+    add_rows, drafts_for, pretested, probe_core, probe_outcome, proposed_nature, row_pretested,
 };
 use crate::dry_run::DryRunCommand;
 use crate::lang::{self, Message};
 use crate::ui::text::sanitize_core_text;
+
+/// `machines`: named after the label unless empty.
+fn pretested_label(ui: &mut Ui, label: Pretested, machines: &str) {
+    let l = lang::of(ui.ctx());
+    let (color, label) = match label {
+        Pretested::Manual => (super::GOOD, text::PRETESTED_MANUAL),
+        Pretested::Automatic => (super::WARNING, text::PRETESTED_AUTOMATIC),
+    };
+    if machines.is_empty() {
+        ui.colored_label(color, label.get(l));
+    } else {
+        ui.colored_label(color, text::labeled(l, label.get(l), machines));
+    }
+}
+
+/// The core of an added machine is not installed: what its row offers.
+struct Repair {
+    install: InstallState,
+    /// Why it cannot be downloaded, `None` when it can.
+    blocked: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum RepairClick {
+    Install,
+    Cancel,
+}
+
+/// The install button of a row, its progress, why it cannot work or how it failed. `focus`: the keyboard goes to
+/// the button drawn. Returns the click and whether the keyboard is on `Cancel`.
+fn repair_ui(ui: &mut Ui, repair: &Repair, focus: bool) -> (Option<RepairClick>, bool) {
+    let l = lang::of(ui.ctx());
+    let mut click = None;
+    let mut on_cancel = false;
+    match &repair.install {
+        InstallState::Running(progress) => {
+            install_progress(ui, *progress);
+            let cancel = ui.button(text::CANCEL.get(l));
+            if focus {
+                cancel.request_focus();
+            }
+            on_cancel = cancel.has_focus();
+            if cancel.clicked() {
+                click = Some(RepairClick::Cancel);
+            }
+        }
+        InstallState::Queued => {
+            ui.spinner();
+        }
+        state => {
+            if let InstallState::Failed(why) = state {
+                crate::copyable::message(ui, super::ERROR, why.shown(l));
+            }
+            let enabled = repair.blocked.is_none();
+            let button = ui.add_enabled(enabled, Button::new(text::ADD_INSTALL_CORE.get(l)));
+            if focus && enabled {
+                button.request_focus();
+            }
+            if button.clicked() {
+                click = Some(RepairClick::Install);
+            }
+            if let Some(why) = &repair.blocked {
+                ui.colored_label(super::WARNING, why);
+            }
+        }
+    }
+    (click, on_cancel)
+}
 
 /// What the add flow asks of its host.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +102,23 @@ pub(crate) enum AddEvent {
 }
 
 type ProbeJob = Job<Result<DryRunReport, ProbeFailure>>;
+
+/// The box « this is a computer » of one machine (design v8.6 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NatureBox {
+    /// In [`Probed::machines`].
+    machine: usize,
+    /// Nothing answered: the question is asked, and « Ajouter » waits.
+    asked: bool,
+    computer: Option<bool>,
+}
+
+/// A core installed and probed, its definitions still to write.
+struct Probed {
+    info: CoreInfo,
+    machines: Vec<Machine>,
+    report: Option<DryRunReport>,
+}
 
 enum Stage {
     Closed,
@@ -55,6 +141,11 @@ enum Stage {
         machines: Vec<Machine>,
         job: ProbeJob,
     },
+    /// Computer or console, before writing: cartridge machines and computers only.
+    Nature {
+        probed: Box<Probed>,
+        boxes: Vec<NatureBox>,
+    },
 }
 
 pub(super) struct AddUi {
@@ -62,7 +153,13 @@ pub(super) struct AddUi {
     show_all: bool,
     search: String,
     focus: bool,
+    /// The keyboard goes to the repair button of this row at the next frame.
+    focus_repair: Option<CoreId>,
+    /// The keyboard is on the `Cancel` of this row's install: it must not be lost when the button goes.
+    on_cancel: Option<CoreId>,
     error: Option<Message>,
+    /// The core whose install failure `error` tells: its row does not repeat it.
+    error_core: Option<CoreId>,
     /// `content_accepted` of the configuration, kept in step by the host.
     accepted: BTreeSet<String>,
     events: Vec<AddEvent>,
@@ -81,7 +178,10 @@ impl Default for AddUi {
             show_all: false,
             search: String::new(),
             focus: false,
+            focus_repair: None,
+            on_cancel: None,
             error: None,
+            error_core: None,
             accepted: BTreeSet::new(),
             events: Vec::new(),
             command: None,
@@ -95,7 +195,7 @@ impl Default for AddUi {
 fn machine_note(l: lang::Lang, state: MachineState) -> Option<&'static str> {
     match state {
         MachineState::Available => None,
-        MachineState::AlreadyAdded => Some(text::MACHINE_ADDED.get(l)),
+        MachineState::AlreadyAdded { .. } => Some(text::MACHINE_ADDED.get(l)),
         MachineState::NoDiscFormat => Some(text::MACHINE_NO_DISC_FORMAT.get(l)),
         MachineState::JoinsArcade => Some(text::MACHINE_JOINS_ARCADE.get(l)),
     }
@@ -134,6 +234,8 @@ impl CoresUi {
     pub(crate) fn open_add(&mut self) {
         self.add.stage = Stage::List;
         self.add.focus = true;
+        self.add.focus_repair = None;
+        self.add.on_cancel = None;
         self.add.error = None;
     }
 
@@ -196,17 +298,23 @@ impl CoresUi {
         };
         let installed: BTreeSet<&CoreId> = snapshot.installed.iter().map(|c| &c.id).collect();
         let demo = self.add.demo;
-        let downloadable = |id: &CoreId| {
+        let catalog = emu_library::catalog();
+        // The core of an added machine keeps its row when it cannot be downloaded: the row says why.
+        let listed = |id: &CoreId| {
             demo || installed.contains(id)
                 || snapshot
                     .catalog
                     .as_ref()
                     .is_some_and(|c| c.cores.contains_key(id))
+                || catalog
+                    .customs()
+                    .any(|c| c.cores.iter().any(|x| x == id.as_str()))
         };
         add_rows(
             &snapshot.infos,
-            &downloadable,
-            emu_library::catalog(),
+            &listed,
+            &|id| installed.contains(id),
+            catalog,
             &self.prefs,
             self.add.show_all || all,
             if all { "" } else { &self.add.search },
@@ -217,6 +325,43 @@ impl CoresUi {
         self.manager
             .as_ref()
             .is_some_and(|m| m.installed().iter().any(|c| &c.id == core))
+    }
+
+    /// Whether `core` is installed or can be: the list also holds cores that are neither (see `add_rows_now`).
+    fn obtainable(&self, core: &CoreId) -> bool {
+        self.add.demo
+            || self.snapshot.as_ref().is_some_and(|s| {
+                s.installed.iter().any(|c| &c.id == core)
+                    || s.catalog
+                        .as_ref()
+                        .is_some_and(|c| c.cores.contains_key(core))
+            })
+    }
+
+    /// `Some` when a machine of the row was added with this core and the core is not installed.
+    fn repair_of(&self, l: lang::Lang, row: &AddRow) -> Option<Repair> {
+        let snapshot = self.snapshot.as_ref()?;
+        let needed = row
+            .machines
+            .iter()
+            .any(|m| m.state == MachineState::AlreadyAdded { with_core: true });
+        if !needed || snapshot.installed.iter().any(|c| c.id == row.core) {
+            return None;
+        }
+        let blocked = match &snapshot.catalog {
+            None => Some(text::add_core_list_unknown(l)),
+            Some(c) if !c.cores.contains_key(&row.core) => {
+                Some(text::ADD_CORE_NOT_OFFERED.get(l).to_owned())
+            }
+            Some(_) => None,
+        };
+        let told_above =
+            self.add.error.is_some() && self.add.error_core.as_ref() == Some(&row.core);
+        let install = match self.install_state(&row.core) {
+            InstallState::Failed(_) if told_above => InstallState::Idle,
+            state => state,
+        };
+        Some(Repair { install, blocked })
     }
 
     /// Once per frame (from `poll`): the install in progress, the probe in progress.
@@ -235,6 +380,7 @@ impl CoresUi {
 
     fn back_to_list(&mut self, error: Option<Message>) -> Stage {
         self.add.error = error;
+        self.add.error_core = None;
         self.add.focus = true;
         Stage::List
     }
@@ -247,9 +393,13 @@ impl CoresUi {
     ) -> Stage {
         match self.install_state(&core) {
             InstallState::Queued | InstallState::Running(_) => Stage::Installing { core, machines },
-            InstallState::Failed(why) => self.back_to_list(Some(Message::new(|l| {
-                text::add_install_failed(l, why.shown(l))
-            }))),
+            InstallState::Failed(why) => {
+                let list = self.back_to_list(Some(Message::new(|l| {
+                    text::add_install_failed(l, why.shown(l))
+                })));
+                self.add.error_core = Some(core);
+                list
+            }
             InstallState::Idle if self.core_installed(&core) => {
                 self.start_probe(core, machines, ctx)
             }
@@ -335,6 +485,55 @@ impl CoresUi {
                 text::add_failed_probe(l, text::ADD_NO_SHEET.get(l))
             })));
         };
+        let probed = Probed {
+            info,
+            machines,
+            report,
+        };
+        let boxes = self.nature_boxes(&probed);
+        if boxes.is_empty() {
+            return self.write_drafts(probed);
+        }
+        self.add.focus = true;
+        Stage::Nature {
+            probed: Box::new(probed),
+            boxes,
+        }
+    }
+
+    /// None for a game engine, a CD or the arcade machine.
+    fn nature_boxes(&self, probed: &Probed) -> Vec<NatureBox> {
+        let info = &probed.info;
+        if info.is_game_engine() {
+            return Vec::new();
+        }
+        probed
+            .machines
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.support == Support::Cartridge)
+            .map(|(machine, m)| {
+                let database = m.database.as_deref();
+                let computer = match proposed_nature(database, probed.report.as_ref(), info) {
+                    ProposedNature::Computer => Some(true),
+                    ProposedNature::Console => Some(false),
+                    ProposedNature::Ask => None,
+                };
+                NatureBox {
+                    machine,
+                    asked: computer.is_none(),
+                    computer,
+                }
+            })
+            .collect()
+    }
+
+    fn write_drafts(&mut self, probed: Probed) -> Stage {
+        let Probed {
+            info,
+            machines,
+            report,
+        } = probed;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -372,6 +571,7 @@ impl CoresUi {
                 machines,
                 job,
             } => self.add_probing(ui, escape, core, machines, job),
+            Stage::Nature { probed, boxes } => self.add_nature(ui, escape, probed, boxes),
         };
     }
 
@@ -402,10 +602,27 @@ impl CoresUi {
         } else if rows.is_empty() {
             ui.label(text::ADD_NO_MATCH.get(l));
         }
+        let repairs: Vec<(Option<Repair>, bool)> = rows
+            .iter()
+            .map(|row| (self.repair_of(l, row), self.obtainable(&row.core)))
+            .collect();
+        let focus_repair = self.add.focus_repair.take();
+        let on_cancel = self.add.on_cancel.take();
+        // Installed before its `Cancel` was ever drawn: no button left to give the keyboard to.
+        if let Some(core) = &focus_repair
+            && !rows
+                .iter()
+                .zip(&repairs)
+                .any(|(row, (repair, _))| repair.is_some() && row.core == *core)
+        {
+            self.add.focus = true;
+            ui.ctx().request_repaint();
+        }
+        let mut clicked: Option<(CoreId, RepairClick)> = None;
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for row in &rows {
+                for (row, (repair, obtainable)) in rows.iter().zip(&repairs) {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
@@ -423,6 +640,10 @@ impl CoresUi {
                                     .weak(),
                             );
                         });
+                        if let Some((label, names)) = row_pretested(&self.prefs, row) {
+                            let names = sanitize_core_text(&names.join(", "));
+                            pretested_label(ui, label, &names);
+                        }
                         ui.horizontal_wrapped(|ui| {
                             let (label, ok) = match &row.verdict {
                                 Addability::Ok { .. } => (None, true),
@@ -438,11 +659,37 @@ impl CoresUi {
                                 ui.colored_label(super::WARNING, label);
                             }
                             let any = row.machines.iter().any(|m| m.state.tickable());
+                            if repair.is_some() {
+                                let missing = text::MACHINE_ADDED_NO_CORE.get(l);
+                                // Among machines still to tick, which one is meant.
+                                if any {
+                                    let names: Vec<&str> = row
+                                        .machines
+                                        .iter()
+                                        .filter(|m| {
+                                            m.state
+                                                == MachineState::AlreadyAdded { with_core: true }
+                                        })
+                                        .map(|m| m.name.as_str())
+                                        .collect();
+                                    let names = sanitize_core_text(&names.join(", "));
+                                    ui.colored_label(
+                                        super::WARNING,
+                                        text::labeled(l, &names, missing),
+                                    );
+                                } else {
+                                    ui.colored_label(super::WARNING, missing);
+                                }
+                            }
                             // An addable core with nothing left to tick says why, once per reason.
                             if ok && !any {
                                 let mut notes: Vec<&str> = row
                                     .machines
                                     .iter()
+                                    .filter(|m| {
+                                        repair.is_none()
+                                            || !matches!(m.state, MachineState::AlreadyAdded { .. })
+                                    })
                                     .filter_map(|m| machine_note(l, m.state))
                                     .collect();
                                 notes.sort_unstable();
@@ -451,19 +698,55 @@ impl CoresUi {
                                     ui.colored_label(super::WARNING, note);
                                 }
                             }
-                            if ui
-                                .add_enabled(ok && any, Button::new(text::ADD_CHOOSE.get(l)))
-                                .clicked()
+                            // With the core to install and nothing to tick, « Choisir » has no use.
+                            if (repair.is_none() || any)
+                                && ui
+                                    .add_enabled(
+                                        ok && any && *obtainable,
+                                        Button::new(text::ADD_CHOOSE.get(l)),
+                                    )
+                                    .clicked()
                             {
                                 next = Some(Stage::Sheet {
                                     core: row.core.clone(),
                                     checked: default_checked(&row.machines),
                                 });
                             }
+                            if let Some(repair) = repair {
+                                let focus = focus_repair.as_ref() == Some(&row.core);
+                                let (click, cancel_focused) = repair_ui(ui, repair, focus);
+                                if cancel_focused {
+                                    self.add.on_cancel = Some(row.core.clone());
+                                }
+                                if let Some(click) = click {
+                                    clicked = Some((row.core.clone(), click));
+                                }
+                            }
                         });
                     });
                 }
             });
+        // The `Cancel` that had the keyboard is gone: to the retry button after a failure, else to « Fermer ».
+        if let Some(core) = on_cancel {
+            match self.install_state(&core) {
+                InstallState::Running(_) => {}
+                InstallState::Failed(_) => self.add.focus_repair = Some(core),
+                _ => self.add.focus = true,
+            }
+            ui.ctx().request_repaint();
+        }
+        if let Some((core, click)) = clicked {
+            match click {
+                RepairClick::Install => {
+                    // The row tells what comes of it: no older message stays above.
+                    self.add.error = None;
+                    self.add.focus_repair = Some(core.clone());
+                    self.apply(RowAction::Install(core), ui.ctx());
+                }
+                RepairClick::Cancel => self.apply(RowAction::CancelInstall(core), ui.ctx()),
+            }
+            ui.ctx().request_repaint();
+        }
         if escape && next.is_none() {
             next = Some(Stage::Closed);
         }
@@ -505,7 +788,6 @@ impl CoresUi {
                     super::WARNING,
                     match warning {
                         AddWarning::Experimental => text::WARN_EXPERIMENTAL.get(l),
-                        AddWarning::KeyboardNeeded => text::WARN_KEYBOARD.get(l),
                         AddWarning::NoSavestates => text::WARN_NO_SAVESTATES.get(l),
                         AddWarning::UnverifiedContent => text::WARN_UNVERIFIED.get(l),
                         AddWarning::NoFileCheck => text::WARN_NO_FILE_CHECK.get(l),
@@ -532,6 +814,9 @@ impl CoresUi {
                 }
                 if let Some(note) = note {
                     ui.label(RichText::new(note).small().weak());
+                }
+                if let Some(label) = pretested(&self.prefs, &core, machine) {
+                    pretested_label(ui, label, "");
                 }
             });
         }
@@ -636,6 +921,72 @@ impl CoresUi {
             }
             Some(false) => self.back_to_list(None),
             None => Stage::Accept { core, machines },
+        }
+    }
+
+    fn add_nature(
+        &mut self,
+        ui: &mut Ui,
+        escape: bool,
+        mut probed: Box<Probed>,
+        mut boxes: Vec<NatureBox>,
+    ) -> Stage {
+        let l = lang::of(ui.ctx());
+        ui.heading(text::ADD_TITLE.get(l));
+        ui.label(sanitize_core_text(&probed.info.display_name));
+        let mut focus = std::mem::take(&mut self.add.focus);
+        for nature in &mut boxes {
+            let Some(machine) = probed.machines.get(nature.machine) else {
+                continue;
+            };
+            ui.label(RichText::new(sanitize_core_text(&machine.name)).strong());
+            let first = if nature.asked {
+                ui.label(text::NATURE_QUESTION.get(l));
+                let computer = text::NATURE_COMPUTER.get(l);
+                let first = ui.radio_value(&mut nature.computer, Some(true), computer);
+                ui.radio_value(
+                    &mut nature.computer,
+                    Some(false),
+                    text::NATURE_CONSOLE.get(l),
+                );
+                first
+            } else {
+                let mut on = nature.computer == Some(true);
+                let first = ui.checkbox(&mut on, text::COMPUTER_BOX.get(l));
+                nature.computer = Some(on);
+                first
+            };
+            if std::mem::take(&mut focus) {
+                first.request_focus();
+            }
+        }
+        let answered = boxes.iter().all(|b| b.computer.is_some());
+        let mut next = None;
+        ui.horizontal(|ui| {
+            if ui.button(text::ADD_CANCEL.get(l)).clicked() {
+                next = Some(false);
+            }
+            if ui
+                .add_enabled(answered, Button::new(text::ADD_CONFIRM.get(l)))
+                .clicked()
+            {
+                next = Some(true);
+            }
+        });
+        if escape && next.is_none() {
+            next = Some(false);
+        }
+        match next {
+            Some(true) => {
+                for nature in &boxes {
+                    if let Some(machine) = probed.machines.get_mut(nature.machine) {
+                        machine.computer = nature.computer == Some(true);
+                    }
+                }
+                self.write_drafts(*probed)
+            }
+            Some(false) => self.back_to_list(None),
+            None => Stage::Nature { probed, boxes },
         }
     }
 
@@ -747,7 +1098,6 @@ fn demo_infos() -> std::collections::BTreeMap<CoreId, CoreInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::custom::Support;
 
     fn machine(name: &str, state: MachineState) -> Machine {
         Machine {
@@ -755,6 +1105,7 @@ mod tests {
             name: name.to_owned(),
             state,
             support: Support::Cartridge,
+            computer: false,
         }
     }
 
@@ -826,6 +1177,106 @@ mod tests {
             !texts.iter().any(|t| t.contains("Super Nintendo")),
             "{texts:?}"
         );
+    }
+
+    /// Every text of one pass with its colour.
+    fn painted(ctx: &egui::Context, ui: &mut CoresUi) -> Vec<(String, egui::Color32)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    let color = t.galley.job.sections.first().map(|s| s.format.color);
+                    out.push((t.galley.text().to_owned(), color.unwrap_or_default()));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |root| {
+            ui.show(root);
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        out.shapes
+            .iter()
+            .for_each(|s| collect(&s.shape, &mut texts));
+        texts
+    }
+
+    #[test]
+    fn a_machine_already_tried_has_one_label() {
+        use crate::lang::Lang;
+        use emu_assets::cores::{AddedMachine, Pretested};
+        const PCE: &str = "NEC - PC Engine - TurboGrafx 16";
+        const CD: &str = "NEC - PC Engine CD - TurboGrafx-CD";
+        let (manual, automatic) = (Some(Pretested::Manual), Some(Pretested::Automatic));
+        let labels_of = |pce, cd, lang: Lang| {
+            let (_tmp, ctx, mut ui) = list_of(&format!("{PCE}|{CD}"));
+            lang::set(&ctx, lang);
+            let info = "display_name = \"Mixed core\"\ncategories = \"Emulator\"\n\
+                 database = \"NEC - PC Engine - TurboGrafx 16|NEC - PC Engine CD - TurboGrafx-CD\"\n\
+                 supported_extensions = \"pce|cue\"\n";
+            let id = CoreId::new("mixed").unwrap();
+            let info = emu_assets::cores::parse_info(id.clone(), info).unwrap();
+            ui.snapshot.as_mut().unwrap().infos = [(id.clone(), info)].into();
+            let entry = |database: &str, pretested| AddedMachine {
+                core: "mixed".into(),
+                database: Some(database.into()),
+                pretested,
+                ..AddedMachine::default()
+            };
+            ui.prefs = ui
+                .prefs
+                .clone()
+                .with_added_machines(vec![entry(PCE, pce), entry(CD, cd)]);
+            let labels = |ui: &mut CoresUi| -> Vec<(String, egui::Color32)> {
+                painted(&ctx, ui);
+                let mut texts = painted(&ctx, ui);
+                texts.retain(|(t, _)| t.starts_with("Pré-testé") || t.contains("pre-tested"));
+                texts
+            };
+            let list = labels(&mut ui);
+            ui.add.stage = Stage::Sheet {
+                core: id,
+                checked: vec![true, false],
+            };
+            (list, labels(&mut ui))
+        };
+        let label = |text: &str, color| vec![(text.to_owned(), color)];
+        let (green, yellow) = (crate::theme::OK, crate::theme::WARN);
+        let one = |text: &str| label(text, yellow);
+        assert_eq!(
+            labels_of(automatic, automatic, Lang::Fr).0,
+            one("Pré-testé automatiquement")
+        );
+        assert_eq!(
+            labels_of(manual, manual, Lang::En).0,
+            label("Manually pre-tested", green)
+        );
+        // Only one of them: named in the list, beside its name on the sheet.
+        let (list, sheet) = labels_of(None, automatic, Lang::Fr);
+        assert_eq!(list, one(&format!("Pré-testé automatiquement : {CD}")));
+        assert_eq!(sheet, one("Pré-testé automatiquement"));
+        let (list, _) = labels_of(None, automatic, Lang::En);
+        assert_eq!(list, one(&format!("Automatically pre-tested: {CD}")));
+        // Both: the manual one alone in the list.
+        let (list, sheet) = labels_of(manual, automatic, Lang::Fr);
+        assert_eq!(
+            list,
+            label(&format!("Pré-testé manuellement : {PCE}"), green)
+        );
+        assert_eq!(
+            sheet,
+            [
+                ("Pré-testé manuellement".to_owned(), green),
+                ("Pré-testé automatiquement".to_owned(), yellow)
+            ]
+        );
+        assert_eq!(labels_of(None, None, Lang::Fr), (vec![], vec![]));
     }
 
     #[test]
@@ -922,6 +1373,15 @@ mod tests {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
+            // Nothing is known of the fictional machine: answered « a console ».
+            ui.add.stage = match std::mem::replace(&mut ui.add.stage, Stage::Closed) {
+                Stage::Nature { probed, boxes } => {
+                    assert!(boxes.iter().all(|b| b.asked), "{boxes:?}");
+                    ui.write_drafts(*probed)
+                }
+                other => other,
+            };
+            events.extend(ui.take_add_events());
             Some((tmp, ui, events))
         }
 
@@ -960,7 +1420,7 @@ mod tests {
             };
             assert!(events.is_empty(), "{events:?}");
             assert!(matches!(ui.add.stage, Stage::List));
-            assert!(ui.add.error.as_ref().unwrap().log().contains("9.0"));
+            assert!(ui.add.error.as_ref().unwrap().log().contains("11.0"));
         }
 
         /// The view draws in every stage, with the keyboard focus set once and Échap stepping back.
@@ -1159,7 +1619,12 @@ mod tests {
             let machines = chosen(&rows[0].machines, &default_checked(&rows[0].machines));
             ui.add.stage = ui.begin_install(rows[0].core.clone(), machines, &ctx);
             assert!(matches!(ui.add.stage, Stage::Installing { .. }));
-            wait(&mut ui, &|ui| matches!(ui.add.stage, Stage::Closed));
+            wait(&mut ui, &|ui| matches!(ui.add.stage, Stage::Nature { .. }));
+            let Stage::Nature { probed, .. } = std::mem::replace(&mut ui.add.stage, Stage::Closed)
+            else {
+                panic!("no question");
+            };
+            ui.add.stage = ui.write_drafts(*probed);
             assert!(ui.core_installed(&rows[0].core));
             let events = ui.take_add_events();
             let [AddEvent::Drafts(drafts)] = events.as_slice() else {
