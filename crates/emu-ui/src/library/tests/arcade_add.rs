@@ -115,7 +115,7 @@ fn drafts(core: &str) -> Vec<CustomSystemDraft> {
     let infos = std::collections::BTreeMap::from([(info.id.clone(), info.clone())]);
     let prefs = CorePreferences::builtin();
     let catalog = emu_library::catalog();
-    let rows = add_rows(&infos, &|_| true, catalog, &prefs, true, "");
+    let rows = add_rows(&infos, &|_| true, &|_| true, catalog, &prefs, true, "");
     drafts_for(&info, &rows[0].machines, None, catalog, 1, "t").drafts
 }
 

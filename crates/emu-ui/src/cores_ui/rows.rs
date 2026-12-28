@@ -626,6 +626,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_removed_core_of_an_added_system_stays_in_the_supported_list_to_be_installed_again() {
+        let prefs = CorePreferences::builtin().with_custom_systems(
+            &[("Sinclair - ZX Spectrum".to_owned(), vec![id("zzspec")])],
+            &[],
+        );
+        let catalog = catalog(&[remote("zzspec", 1)]);
+        let rows = rows(
+            &[],
+            Some(&catalog),
+            &BTreeMap::new(),
+            &prefs,
+            &RowFilter::default(),
+            None,
+            &Checks::default(),
+        );
+        let row = find(&rows, "zzspec");
+        assert_eq!(row.state, CoreState::NotInstalled);
+        assert!(row.downloadable);
+    }
+
     fn check(wanted: &str, state: FirmwareState, others: &[&str]) -> FirmwareCheck {
         FirmwareCheck {
             wanted: Some(wanted.to_owned()),

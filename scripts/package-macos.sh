@@ -19,6 +19,7 @@ name="emu-rust-${VERSION}-macos-x86_64"
 for f in "$BIN" ${LICENSES:+"$LICENSES"} packaging/README.txt packaging/THIRD-PARTY-DATA.txt packaging/macos/Info.plist packaging/icon/emu-rust.icns LICENSE-MIT LICENSE-APACHE; do
     [[ -f $f ]] || { echo "missing: $f" >&2; exit 1; }
 done
+python3 -I scripts/make-icns.py --check packaging/icon/emu-rust.icns
 lipo -archs "$BIN" | grep -qx x86_64 || { echo "$BIN is not an x86_64-only Mach-O binary" >&2; exit 1; }
 # Minimum OS recorded by the linker (MACOSX_DEPLOYMENT_TARGET=10.13): must run on the Monterey test Mac.
 scripts/check-macos-minos.sh "$BIN" 12.0

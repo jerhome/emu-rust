@@ -839,6 +839,15 @@ pub fn add_no_info(l: Lang) -> String {
     )
 }
 
+pub fn add_core_list_unknown(l: Lang) -> String {
+    tr!(
+        l,
+        "La liste des cores n'est pas connue : « {} » la télécharge.",
+        "The core list is not known yet: \"{}\" downloads it.",
+        REFRESH.get(l)
+    )
+}
+
 pub fn add_firmware_note(l: Lang) -> String {
     tr!(
         l,
@@ -857,6 +866,13 @@ pub const ADD_NO_DISC_FORMAT: Tr = Tr::new(
     "CD formats not supported",
 );
 pub const MACHINE_ADDED: Tr = Tr::new("déjà ajouté", "already added");
+pub const MACHINE_ADDED_NO_CORE: Tr =
+    Tr::new("déjà ajouté, core absent", "already added, core missing");
+pub const ADD_INSTALL_CORE: Tr = Tr::new("Installer le core", "Install the core");
+pub const ADD_CORE_NOT_OFFERED: Tr = Tr::new(
+    "Ce core n'est pas proposé au téléchargement pour cette plateforme.",
+    "This core is not offered for download on this platform.",
+);
 pub const MACHINE_NO_DISC_FORMAT: Tr = Tr::new(
     "formats de CD non pris en charge",
     "CD formats not supported",

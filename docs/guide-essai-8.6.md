@@ -1,13 +1,13 @@
 # Guide d'essai — version 8.6 (ordinateurs)
 
-Version à essayer : **8.6.0-rc.1**, sur le Mac puis sur le PC Windows.
+Version à essayer : **8.6.0-rc.2**, sur le Mac puis sur le PC Windows.
 
-Empreintes SHA-256 des archives (commit `e332bc0`) :
+Empreintes SHA-256 des archives : ajoutées ici après la publication.
 
-- Mac Intel : `9667eff2d08fa578f45f3163761517a45bce8ed02199837992ede8e9f19b2f03`
-- Windows : `d7b03b289d367b4f8e27bf5654f9af189f82fff6f9758785a119929796fac855`
+Les étapes 1 à 9 ont été faites sur le Mac avec la rc.1 : **ne pas les refaire**. Avec la rc.2, il reste les étapes
+11 et 12 sur le Mac, et l'étape 10 sur le PC.
 
-**Vérifier le build** : le bas de la fenêtre affiche `emu-rust 8.6.0-rc.1+<commit>`. Sur le Mac, avant le premier
+**Vérifier le build** : le bas de la fenêtre affiche `emu-rust 8.6.0-rc.2+<commit>`. Sur le Mac, avant le premier
 lancement, dans un terminal ouvert dans le dossier décompressé : `xattr -dr com.apple.quarantine emu-rust.app`.
 
 **Avant de commencer** : fermez emu-rust et copiez ailleurs le dossier de données
@@ -45,11 +45,23 @@ l'écran est différent, notez le texte réel.
    `Prince of Persia (Apple II).zip`. Quand l'écran demande la disquette 3 dans le lecteur 2 : dans
    « Options du core », réglez le lecteur du menu des disquettes sur « Drive 2 », choisissez la 3e dans
    « Disquettes… », puis appuyez sur une touche. On doit voir : le jeu démarrer. Notez si le personnage se déplace.
-9. **Thomson et démarrage sans jeu.** Ajoutez **Thomson - MOTO**, lancez L'Aigle d'or, avec le modèle `TO7/70` dans
-   « Options du core » (pas TO8, qui reste bloqué). Si rien ne part, Start à la manette ; au message du magnétophone,
-   attendez 10 secondes puis Espace. Ensuite, dans le menu « Ordinateurs », démarrez le Thomson ou l'Apple II sans
-   jeu. On doit voir : le jeu jouable en maintenant les flèches, puis la machine seule, prête à recevoir du texte.
+9. **Thomson et démarrage sans jeu.** Ajoutez **Thomson - MOTO** et lancez L'Aigle d'or. **D'abord le modèle** : dans
+   « Options du core », choisissez `TO7/70`, puis quittez le jeu et relancez-le (sans ce réglage, le jeu reste
+   bloqué). Ensuite :
+   - si rien ne part, Start à la manette ; au message du magnétophone, attendez 10 secondes, puis Espace ;
+   - Espace encore, pour passer le titre, l'histoire et l'écran des commandes ;
+   - après « Chargement en cours », tapez **1** pour entrer dans le château ;
+   - jouez au clavier, en maintenant les flèches (la manette n'agit pas sur le personnage).
+
+   Puis, dans le menu « Ordinateurs », démarrez le Thomson ou l'Apple II sans jeu. On doit voir : le jeu jouable, puis
+   la machine seule, prête à recevoir du texte.
 
 10. **Sur le PC Windows, un essai court.** Installez la version, ajoutez le Macintosh ou le X68000 (étape 1 ou 5) et jouez quelques
     minutes, puis Prince of Persia sur Apple II (étape 8). On doit voir : image, son, clavier et souris comme sur le
     Mac, avec la touche hôte **Ctrl droit**.
+
+11. **Core supprimé puis réinstallé (Mac, rc.2).** Dans « Cores », supprimez le core du Thomson (theodore), puis ouvrez
+    « Ajouter un système non testé… » et cherchez-le. On doit voir : « déjà ajouté, core absent » et « Installer le
+    core ». Cliquez : le core s'installe, et L'Aigle d'or se lance avec votre réglage `TO7/70`.
+12. **Icône (Mac, rc.2).** Dans le Finder, regardez `emu-rust.app` en liste puis en icônes. On doit voir : une manette
+    bleue sur fond sombre, nette.

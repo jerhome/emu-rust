@@ -2,6 +2,18 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.6.0-rc.2] - 2026-12-28
+
+Deux corrections après l'essai de la 8.6.0-rc.1 sur Mac (neuf étapes OK ; Windows pas encore essayé). Le reste ne change
+pas.
+
+### Corrigé
+
+- **Core supprimé d'une machine ajoutée** : dans « Ajouter un système non testé… », « Choisir » restait grisé sans rien
+  proposer. La ligne dit maintenant « déjà ajouté, core absent », avec un bouton « Installer le core ». La machine, ses
+  jeux et ses réglages ne changent pas.
+- **Icône de l'application sur Mac** : en petite taille, le Finder affichait des pixels au hasard sur un écran non Retina.
+
 ## [8.6.0-rc.1] - 2026-12-28
 
 Ordinateurs ajoutés (#36, premier lot de la 8.6) : parmi les systèmes non testés, une machine peut être un ordinateur.

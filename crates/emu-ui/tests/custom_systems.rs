@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use emu_ui::assets::cores::Platform;
@@ -1116,4 +1116,249 @@ fn ticking_a_machine_whose_core_reads_img_offers_the_recalculation() {
         h.click(BOX);
         assert_eq!(shows(&h, ADDS_IMG), offered, "{read}: {:#?}", h.drawn());
     }
+}
+
+// ---- the core of an added machine, removed: installed again from the « add » view ------------------------------
+
+const MISSING: &str = "déjà ajouté, core absent";
+const INSTALL_CORE: &str = "Installer le core";
+const ZX: &str = "Sinclair - ZX Spectrum";
+
+/// A local buildbot serving `zzspec` and its `.info`.
+struct Bot {
+    rt: tokio::runtime::Runtime,
+    server: wiremock::MockServer,
+    /// Dropped: the core, kept back until then, is answered.
+    release: Option<mpsc::Sender<()>>,
+}
+
+struct Held {
+    until: Mutex<mpsc::Receiver<()>>,
+    answer: wiremock::ResponseTemplate,
+}
+
+impl wiremock::Respond for Held {
+    fn respond(&self, _: &wiremock::Request) -> wiremock::ResponseTemplate {
+        // Returns at once when the sender is gone; the limit only keeps a failed test from hanging.
+        let _ = self.until.lock().unwrap().recv_timeout(WAIT);
+        self.answer.clone()
+    }
+}
+
+fn zip_of(name: &str, data: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    writer
+        .start_file(name, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(data).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+fn zzspec_file(root: &Root) -> PathBuf {
+    let platform = Platform::current().unwrap();
+    root.dirs
+        .cores
+        .join(format!("zzspec_libretro.{}", platform.library_extension()))
+}
+
+/// The core is answered with `status`, at once unless `held`. `databases`: the machines of the `.info`.
+fn bot(status: u16, held: bool, databases: &str) -> Bot {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let platform = Platform::current().unwrap();
+    let rt = mock_runtime();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let serve = |at: String, response: ResponseTemplate| {
+        let mock = Mock::given(method("GET")).and(path(at));
+        rt.block_on(mock.respond_with(response).mount(&server));
+    };
+    let latest = format!("/nightly/{}/latest", platform.buildbot_dir());
+    let name = format!("zzspec_libretro.{}", platform.library_extension());
+    serve(
+        format!("{latest}/.index-extended"),
+        ResponseTemplate::new(200).set_body_string(format!(
+            "2026-11-20 {:08x} {name}.zip\n",
+            crc32fast::hash(b"zzspec")
+        )),
+    );
+    let (release, until) = mpsc::channel();
+    let core = Held {
+        until: Mutex::new(until),
+        answer: ResponseTemplate::new(status).set_body_bytes(zip_of(&name, b"zzspec")),
+    };
+    let mock = Mock::given(method("GET")).and(path(format!("{latest}/{name}.zip")));
+    rt.block_on(mock.respond_with(core).mount(&server));
+    let info = zip_of(
+        "zzspec_libretro.info",
+        format!(
+            "display_name = \"Core zzspec\"\ncategories = \"Emulator\"\ndatabase = \"{databases}\"\n\
+             supported_extensions = \"tap\"\nhw_render = \"false\"\n"
+        )
+        .as_bytes(),
+    );
+    serve(
+        "/assets/frontend/info.zip".into(),
+        ResponseTemplate::new(200).set_body_bytes(info),
+    );
+    Bot {
+        rt,
+        server,
+        release: held.then_some(release),
+    }
+}
+
+impl Bot {
+    fn cores_asked(&self) -> usize {
+        let requests = self.rt.block_on(self.server.received_requests()).unwrap();
+        let core = |r: &&wiremock::Request| r.url.path().contains("zzspec_libretro.");
+        requests.iter().filter(core).count()
+    }
+}
+
+/// A machine added with `zzspec`, the core put there by hand, the library on the local buildbot.
+fn added_with_zzspec(root: &Root, bot: &Bot) -> (LibraryHarness, PathBuf) {
+    let mut machine = draft("zzspecm", Some("Sinclair - ZX Spectrum"), &["tap"]);
+    machine.cores = vec!["zzspec".into()];
+    machine.origin.core = "zzspec".into();
+    write_custom(&root.dirs.custom_systems, &machine, &Catalog::official()).unwrap();
+    emu_ui::publish_catalog(&root.dirs);
+    install_core(root, "zzspec", "Emulator", "Sinclair - ZX Spectrum", "tap");
+    let mut h = harness(root);
+    h.set_buildbot(&bot.server.uri());
+    (h, root.dirs.custom_systems.join("zzspecm.toml"))
+}
+
+fn drawn_has(h: &LibraryHarness, part: &str) -> bool {
+    h.drawn().iter().any(|t| t.contains(part))
+}
+
+fn until(h: &mut LibraryHarness, what: &str, done: impl Fn(&LibraryHarness) -> bool) {
+    for _ in 0..1000 {
+        h.frame();
+        if done(h) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never {what}: {:#?}", h.drawn());
+}
+
+/// The catalog checked, then the core removed from the list of the « Cores » screen.
+fn check_and_remove(root: &Root, h: &mut LibraryHarness) {
+    h.click("Cores");
+    h.click("Vérifier les mises à jour");
+    until(h, "checked", |h| drawn_has(h, "Catalogue vérifié"));
+    h.click("Supprimer");
+    h.click("Oui, supprimer");
+    until(h, "removed", |h| {
+        !zzspec_file(root).exists() && !drawn_has(h, "Suppression")
+    });
+}
+
+/// Keyboard only: `Tab` to the button, then `Entrée`.
+fn press(h: &mut LibraryHarness, label: &str) {
+    for _ in 0..80 {
+        if h.focused().as_deref() == Some(label) {
+            h.key(egui::Key::Enter);
+            return;
+        }
+        h.key(egui::Key::Tab);
+    }
+    panic!("the keyboard never reaches {label}: {:#?}", h.drawn());
+}
+
+#[test]
+fn the_removed_core_of_an_added_machine_is_installed_again_from_the_add_view() {
+    let _guard = lock();
+    let root = root();
+    let mut bot = bot(200, true, ZX);
+    let (mut h, definition) = added_with_zzspec(&root, &bot);
+    let before = std::fs::read(&definition).unwrap();
+    // Put there by hand: nothing to install.
+    h.click("Cores");
+    h.click("Ajouter un système non testé…");
+    h.wait_text("déjà ajouté");
+    assert!(!drawn_has(&h, MISSING) && !drawn_has(&h, INSTALL_CORE));
+    h.click("Fermer");
+    h.click("Retour");
+
+    check_and_remove(&root, &mut h);
+    h.click("Ajouter un système non testé…");
+    h.wait_text(MISSING);
+    assert!(!drawn_has(&h, "Choisir"), "{:#?}", h.drawn());
+    press(&mut h, INSTALL_CORE);
+    // Running: seen, and no second install to start.
+    h.wait_text("Annuler");
+    assert!(!drawn_has(&h, INSTALL_CORE), "{:#?}", h.drawn());
+    assert_eq!(h.focused().as_deref(), Some("Annuler"));
+    h.key(egui::Key::Tab);
+    bot.release = None;
+    until(&mut h, "installed", |h| {
+        drawn_has(h, "déjà ajouté") && !drawn_has(h, MISSING) && !drawn_has(h, "Annuler")
+    });
+    assert!(!drawn_has(&h, INSTALL_CORE));
+    assert_eq!(std::fs::read(zzspec_file(&root)).unwrap(), b"zzspec");
+    assert_eq!(bot.cores_asked(), 1);
+    assert_eq!(std::fs::read(&definition).unwrap(), before);
+}
+
+#[test]
+fn a_download_that_fails_is_said_in_the_add_view_and_can_be_tried_again() {
+    let _guard = lock();
+    let root = root();
+    let bot = bot(404, false, ZX);
+    let (mut h, _) = added_with_zzspec(&root, &bot);
+    check_and_remove(&root, &mut h);
+    h.click("Ajouter un système non testé…");
+    h.click(INSTALL_CORE);
+    h.wait_text("404");
+    assert!(drawn_has(&h, MISSING) && drawn_has(&h, INSTALL_CORE));
+    h.click(INSTALL_CORE);
+    until(&mut h, "asked again", |_| bot.cores_asked() == 2);
+}
+
+#[test]
+fn without_the_list_of_cores_the_button_is_disabled_and_says_why() {
+    let _guard = lock();
+    let root = root();
+    let bot = bot(200, false, ZX);
+    let (mut h, _) = added_with_zzspec(&root, &bot);
+    // The list was never checked, and the core is gone.
+    std::fs::remove_file(zzspec_file(&root)).unwrap();
+    h.click("Cores");
+    h.click("Ajouter un système non testé…");
+    h.wait_text("La liste des cores n'est pas connue");
+    assert!(drawn_has(&h, MISSING) && !drawn_has(&h, "Choisir"));
+    h.click(INSTALL_CORE);
+    for _ in 0..10 {
+        h.frame();
+    }
+    assert_eq!(bot.cores_asked(), 0);
+    assert!(!zzspec_file(&root).exists());
+}
+
+#[test]
+fn a_row_with_a_machine_left_to_add_has_both_buttons_and_tells_a_failure_once() {
+    let _guard = lock();
+    let root = root();
+    let bot = bot(404, false, "Sinclair - ZX Spectrum|Sinclair - ZX 81");
+    let (mut h, _) = added_with_zzspec(&root, &bot);
+    check_and_remove(&root, &mut h);
+    h.click("Ajouter un système non testé…");
+    h.wait_text(MISSING);
+    assert!(drawn_has(&h, "Choisir") && drawn_has(&h, INSTALL_CORE));
+    let told = |h: &LibraryHarness| h.drawn().iter().filter(|t| t.contains("404")).count();
+    h.click("Choisir");
+    h.click("Ajouter");
+    h.click("Accepter et continuer");
+    h.wait_text("404");
+    h.frame();
+    assert_eq!(told(&h), 1, "{:#?}", h.drawn());
+    // Tried again from the row: still one message.
+    h.click(INSTALL_CORE);
+    until(&mut h, "asked again", |h| {
+        bot.cores_asked() == 2 && told(h) > 0 && drawn_has(h, INSTALL_CORE)
+    });
+    assert_eq!(told(&h), 1, "{:#?}", h.drawn());
 }

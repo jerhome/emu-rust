@@ -15,7 +15,7 @@ use emu_library::CustomSystemDraft;
 use emu_runtime::DryRunReport;
 
 use super::rows::Checks;
-use super::{CoresUi, InstallState, RowAction, Snapshot, text};
+use super::{CoresUi, InstallState, RowAction, Snapshot, install_progress, text};
 use crate::custom::{
     AddRow, AddWarning, Addability, Machine, MachineState, ProbeFailure, ProposedNature, Support,
     add_rows, drafts_for, pretested, probe_core, probe_outcome, proposed_nature, row_pretested,
@@ -36,6 +36,60 @@ fn pretested_label(ui: &mut Ui, label: Pretested, machines: &str) {
     } else {
         ui.colored_label(color, text::labeled(l, label.get(l), machines));
     }
+}
+
+/// The core of an added machine is not installed: what its row offers.
+struct Repair {
+    install: InstallState,
+    /// Why it cannot be downloaded, `None` when it can.
+    blocked: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum RepairClick {
+    Install,
+    Cancel,
+}
+
+/// The install button of a row, its progress, why it cannot work or how it failed. `focus`: the keyboard goes to
+/// the button drawn. Returns the click and whether the keyboard is on `Cancel`.
+fn repair_ui(ui: &mut Ui, repair: &Repair, focus: bool) -> (Option<RepairClick>, bool) {
+    let l = lang::of(ui.ctx());
+    let mut click = None;
+    let mut on_cancel = false;
+    match &repair.install {
+        InstallState::Running(progress) => {
+            install_progress(ui, *progress);
+            let cancel = ui.button(text::CANCEL.get(l));
+            if focus {
+                cancel.request_focus();
+            }
+            on_cancel = cancel.has_focus();
+            if cancel.clicked() {
+                click = Some(RepairClick::Cancel);
+            }
+        }
+        InstallState::Queued => {
+            ui.spinner();
+        }
+        state => {
+            if let InstallState::Failed(why) = state {
+                crate::copyable::message(ui, super::ERROR, why.shown(l));
+            }
+            let enabled = repair.blocked.is_none();
+            let button = ui.add_enabled(enabled, Button::new(text::ADD_INSTALL_CORE.get(l)));
+            if focus && enabled {
+                button.request_focus();
+            }
+            if button.clicked() {
+                click = Some(RepairClick::Install);
+            }
+            if let Some(why) = &repair.blocked {
+                ui.colored_label(super::WARNING, why);
+            }
+        }
+    }
+    (click, on_cancel)
 }
 
 /// What the add flow asks of its host.
@@ -99,7 +153,13 @@ pub(super) struct AddUi {
     show_all: bool,
     search: String,
     focus: bool,
+    /// The keyboard goes to the repair button of this row at the next frame.
+    focus_repair: Option<CoreId>,
+    /// The keyboard is on the `Cancel` of this row's install: it must not be lost when the button goes.
+    on_cancel: Option<CoreId>,
     error: Option<Message>,
+    /// The core whose install failure `error` tells: its row does not repeat it.
+    error_core: Option<CoreId>,
     /// `content_accepted` of the configuration, kept in step by the host.
     accepted: BTreeSet<String>,
     events: Vec<AddEvent>,
@@ -118,7 +178,10 @@ impl Default for AddUi {
             show_all: false,
             search: String::new(),
             focus: false,
+            focus_repair: None,
+            on_cancel: None,
             error: None,
+            error_core: None,
             accepted: BTreeSet::new(),
             events: Vec::new(),
             command: None,
@@ -132,7 +195,7 @@ impl Default for AddUi {
 fn machine_note(l: lang::Lang, state: MachineState) -> Option<&'static str> {
     match state {
         MachineState::Available => None,
-        MachineState::AlreadyAdded => Some(text::MACHINE_ADDED.get(l)),
+        MachineState::AlreadyAdded { .. } => Some(text::MACHINE_ADDED.get(l)),
         MachineState::NoDiscFormat => Some(text::MACHINE_NO_DISC_FORMAT.get(l)),
         MachineState::JoinsArcade => Some(text::MACHINE_JOINS_ARCADE.get(l)),
     }
@@ -171,6 +234,8 @@ impl CoresUi {
     pub(crate) fn open_add(&mut self) {
         self.add.stage = Stage::List;
         self.add.focus = true;
+        self.add.focus_repair = None;
+        self.add.on_cancel = None;
         self.add.error = None;
     }
 
@@ -233,17 +298,23 @@ impl CoresUi {
         };
         let installed: BTreeSet<&CoreId> = snapshot.installed.iter().map(|c| &c.id).collect();
         let demo = self.add.demo;
-        let downloadable = |id: &CoreId| {
+        let catalog = emu_library::catalog();
+        // The core of an added machine keeps its row when it cannot be downloaded: the row says why.
+        let listed = |id: &CoreId| {
             demo || installed.contains(id)
                 || snapshot
                     .catalog
                     .as_ref()
                     .is_some_and(|c| c.cores.contains_key(id))
+                || catalog
+                    .customs()
+                    .any(|c| c.cores.iter().any(|x| x == id.as_str()))
         };
         add_rows(
             &snapshot.infos,
-            &downloadable,
-            emu_library::catalog(),
+            &listed,
+            &|id| installed.contains(id),
+            catalog,
             &self.prefs,
             self.add.show_all || all,
             if all { "" } else { &self.add.search },
@@ -254,6 +325,43 @@ impl CoresUi {
         self.manager
             .as_ref()
             .is_some_and(|m| m.installed().iter().any(|c| &c.id == core))
+    }
+
+    /// Whether `core` is installed or can be: the list also holds cores that are neither (see `add_rows_now`).
+    fn obtainable(&self, core: &CoreId) -> bool {
+        self.add.demo
+            || self.snapshot.as_ref().is_some_and(|s| {
+                s.installed.iter().any(|c| &c.id == core)
+                    || s.catalog
+                        .as_ref()
+                        .is_some_and(|c| c.cores.contains_key(core))
+            })
+    }
+
+    /// `Some` when a machine of the row was added with this core and the core is not installed.
+    fn repair_of(&self, l: lang::Lang, row: &AddRow) -> Option<Repair> {
+        let snapshot = self.snapshot.as_ref()?;
+        let needed = row
+            .machines
+            .iter()
+            .any(|m| m.state == MachineState::AlreadyAdded { with_core: true });
+        if !needed || snapshot.installed.iter().any(|c| c.id == row.core) {
+            return None;
+        }
+        let blocked = match &snapshot.catalog {
+            None => Some(text::add_core_list_unknown(l)),
+            Some(c) if !c.cores.contains_key(&row.core) => {
+                Some(text::ADD_CORE_NOT_OFFERED.get(l).to_owned())
+            }
+            Some(_) => None,
+        };
+        let told_above =
+            self.add.error.is_some() && self.add.error_core.as_ref() == Some(&row.core);
+        let install = match self.install_state(&row.core) {
+            InstallState::Failed(_) if told_above => InstallState::Idle,
+            state => state,
+        };
+        Some(Repair { install, blocked })
     }
 
     /// Once per frame (from `poll`): the install in progress, the probe in progress.
@@ -272,6 +380,7 @@ impl CoresUi {
 
     fn back_to_list(&mut self, error: Option<Message>) -> Stage {
         self.add.error = error;
+        self.add.error_core = None;
         self.add.focus = true;
         Stage::List
     }
@@ -284,9 +393,13 @@ impl CoresUi {
     ) -> Stage {
         match self.install_state(&core) {
             InstallState::Queued | InstallState::Running(_) => Stage::Installing { core, machines },
-            InstallState::Failed(why) => self.back_to_list(Some(Message::new(|l| {
-                text::add_install_failed(l, why.shown(l))
-            }))),
+            InstallState::Failed(why) => {
+                let list = self.back_to_list(Some(Message::new(|l| {
+                    text::add_install_failed(l, why.shown(l))
+                })));
+                self.add.error_core = Some(core);
+                list
+            }
             InstallState::Idle if self.core_installed(&core) => {
                 self.start_probe(core, machines, ctx)
             }
@@ -489,10 +602,27 @@ impl CoresUi {
         } else if rows.is_empty() {
             ui.label(text::ADD_NO_MATCH.get(l));
         }
+        let repairs: Vec<(Option<Repair>, bool)> = rows
+            .iter()
+            .map(|row| (self.repair_of(l, row), self.obtainable(&row.core)))
+            .collect();
+        let focus_repair = self.add.focus_repair.take();
+        let on_cancel = self.add.on_cancel.take();
+        // Installed before its `Cancel` was ever drawn: no button left to give the keyboard to.
+        if let Some(core) = &focus_repair
+            && !rows
+                .iter()
+                .zip(&repairs)
+                .any(|(row, (repair, _))| repair.is_some() && row.core == *core)
+        {
+            self.add.focus = true;
+            ui.ctx().request_repaint();
+        }
+        let mut clicked: Option<(CoreId, RepairClick)> = None;
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for row in &rows {
+                for (row, (repair, obtainable)) in rows.iter().zip(&repairs) {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
@@ -529,11 +659,37 @@ impl CoresUi {
                                 ui.colored_label(super::WARNING, label);
                             }
                             let any = row.machines.iter().any(|m| m.state.tickable());
+                            if repair.is_some() {
+                                let missing = text::MACHINE_ADDED_NO_CORE.get(l);
+                                // Among machines still to tick, which one is meant.
+                                if any {
+                                    let names: Vec<&str> = row
+                                        .machines
+                                        .iter()
+                                        .filter(|m| {
+                                            m.state
+                                                == MachineState::AlreadyAdded { with_core: true }
+                                        })
+                                        .map(|m| m.name.as_str())
+                                        .collect();
+                                    let names = sanitize_core_text(&names.join(", "));
+                                    ui.colored_label(
+                                        super::WARNING,
+                                        text::labeled(l, &names, missing),
+                                    );
+                                } else {
+                                    ui.colored_label(super::WARNING, missing);
+                                }
+                            }
                             // An addable core with nothing left to tick says why, once per reason.
                             if ok && !any {
                                 let mut notes: Vec<&str> = row
                                     .machines
                                     .iter()
+                                    .filter(|m| {
+                                        repair.is_none()
+                                            || !matches!(m.state, MachineState::AlreadyAdded { .. })
+                                    })
                                     .filter_map(|m| machine_note(l, m.state))
                                     .collect();
                                 notes.sort_unstable();
@@ -542,19 +698,55 @@ impl CoresUi {
                                     ui.colored_label(super::WARNING, note);
                                 }
                             }
-                            if ui
-                                .add_enabled(ok && any, Button::new(text::ADD_CHOOSE.get(l)))
-                                .clicked()
+                            // With the core to install and nothing to tick, « Choisir » has no use.
+                            if (repair.is_none() || any)
+                                && ui
+                                    .add_enabled(
+                                        ok && any && *obtainable,
+                                        Button::new(text::ADD_CHOOSE.get(l)),
+                                    )
+                                    .clicked()
                             {
                                 next = Some(Stage::Sheet {
                                     core: row.core.clone(),
                                     checked: default_checked(&row.machines),
                                 });
                             }
+                            if let Some(repair) = repair {
+                                let focus = focus_repair.as_ref() == Some(&row.core);
+                                let (click, cancel_focused) = repair_ui(ui, repair, focus);
+                                if cancel_focused {
+                                    self.add.on_cancel = Some(row.core.clone());
+                                }
+                                if let Some(click) = click {
+                                    clicked = Some((row.core.clone(), click));
+                                }
+                            }
                         });
                     });
                 }
             });
+        // The `Cancel` that had the keyboard is gone: to the retry button after a failure, else to « Fermer ».
+        if let Some(core) = on_cancel {
+            match self.install_state(&core) {
+                InstallState::Running(_) => {}
+                InstallState::Failed(_) => self.add.focus_repair = Some(core),
+                _ => self.add.focus = true,
+            }
+            ui.ctx().request_repaint();
+        }
+        if let Some((core, click)) = clicked {
+            match click {
+                RepairClick::Install => {
+                    // The row tells what comes of it: no older message stays above.
+                    self.add.error = None;
+                    self.add.focus_repair = Some(core.clone());
+                    self.apply(RowAction::Install(core), ui.ctx());
+                }
+                RepairClick::Cancel => self.apply(RowAction::CancelInstall(core), ui.ctx()),
+            }
+            ui.ctx().request_repaint();
+        }
         if escape && next.is_none() {
             next = Some(Stage::Closed);
         }

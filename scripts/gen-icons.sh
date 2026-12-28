@@ -54,19 +54,9 @@ convert "$work/16.png" "$work/24.png" "$work/32.png" "$work/48.png" "$work/64.pn
     -strip "$work/emu-rust.ico"
 install -m 644 "$work/emu-rust.ico" "$out/emu-rust.ico"
 
-# .icns: container of PNG payloads (big-endian: magic, total length, then type + length + data).
-python3 -I - "$work" "$out/emu-rust.icns" <<'PY'
-import struct, sys
-work, dest = sys.argv[1:3]
-# (OSType, pixel size); the @2x types reuse the next size up.
-types = [("icp4", 16), ("icp5", 32), ("icp6", 64), ("ic07", 128), ("ic08", 256), ("ic09", 512),
-         ("ic10", 1024), ("ic11", 32), ("ic12", 64), ("ic13", 256), ("ic14", 512)]
-body = b""
-for t, size in types:
-    data = open(f"{work}/{size}.png", "rb").read()
-    body += t.encode("ascii") + struct.pack(">I", 8 + len(data)) + data
-open(dest, "wb").write(b"icns" + struct.pack(">I", 8 + len(body)) + body)
-PY
+# .icns: 16 and 32 px as raw planes, the larger sizes as PNG (see make-icns.py).
+python3 -I scripts/make-icns.py "$work" "$out/emu-rust.icns"
+python3 -I scripts/make-icns.py --check "$out/emu-rust.icns"
 
 # Linux hicolor tree (copied into the tar.gz by package-linux.sh).
 for s in 16 32 48 64 128 256 512; do
