@@ -168,7 +168,7 @@ pub(crate) fn bar<T: Copy + PartialEq>(
 
 /// What had the focus is gone (a button that did its work, a window): the arrows would have nothing to start from.
 /// Not after a click, which takes the focus away on purpose.
-fn lost_focus(ctx: &Context, had: Id) -> bool {
+pub(crate) fn lost_focus(ctx: &Context, had: Id) -> bool {
     let focused = ctx.memory(|m| m.focused()).is_some();
     let clicked = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
     ctx.data_mut(|d| {
