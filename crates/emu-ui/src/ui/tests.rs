@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, vec2};
 use emu_runtime::{CoreOptionValue, JoypadButton};
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use emu_runtime::DiskSlot;
@@ -256,7 +257,11 @@ pub(crate) struct Fixture {
     states_refused: bool,
     ctx: Context,
     config: Config,
-    slots: Vec<Option<u64>>,
+    slots: Vec<StateSlot>,
+    /// Picture of the state of each slot.
+    pictures: Vec<Option<StatePicture>>,
+    /// Last pixel of each texture the interface asked for.
+    textures: RefCell<HashMap<egui::TextureId, Color32>>,
     options: Vec<CoreOption>,
     categories: Vec<CoreOptionCategory>,
     computer: Option<ComputerView>,
@@ -269,12 +274,13 @@ pub(crate) struct Fixture {
     pad_names: Vec<(JoypadButton, String)>,
     kept_copy: Option<CopyKind>,
     last_copies: Vec<String>,
+    window: egui::Vec2,
 }
 
 impl Fixture {
     pub(crate) fn new() -> Self {
-        let mut slots = vec![None; 10];
-        slots[0] = Some(1_795_100_400);
+        let mut slots = vec![StateSlot::Empty; 10];
+        slots[0] = SAVED;
         Self {
             ctx: {
                 let ctx = Context::default();
@@ -283,6 +289,8 @@ impl Fixture {
             },
             config: Config::default(),
             slots,
+            pictures: (0..10).map(|_| None).collect(),
+            textures: RefCell::default(),
             options: vec![opt(
                 "mock_color",
                 Some("video"),
@@ -302,39 +310,91 @@ impl Fixture {
             pad_names: Vec::new(),
             kept_copy: None,
             last_copies: Vec::new(),
+            window: vec2(800.0, 600.0),
         }
     }
 
     fn pass(&self, overlay: &mut Overlay, slot: u8, keys: &[Key]) -> Vec<UiAction> {
-        let events = keys
-            .iter()
-            .flat_map(|k| {
-                [true, false].map(|pressed| Event::Key {
-                    key: *k,
-                    physical_key: None,
-                    pressed,
-                    repeat: false,
-                    modifiers: Modifiers::NONE,
-                })
-            })
-            .collect();
-        self.pass_events(overlay, slot, events)
+        self.pass_events(overlay, slot, key_events(keys))
     }
 
     fn pass_events(&self, overlay: &mut Overlay, slot: u8, events: Vec<Event>) -> Vec<UiAction> {
+        self.draw(overlay, &self.data(slot), events).0
+    }
+
+    /// One pass on the window: what it asks for, and what is seen on it.
+    fn draw(
+        &self,
+        overlay: &mut Overlay,
+        data: &UiData<'_>,
+        events: Vec<Event>,
+    ) -> (Vec<UiAction>, Seen) {
+        let window = Rect::from_min_size(Pos2::ZERO, self.window);
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            screen_rect: Some(window),
             events,
             ..RawInput::default()
         };
-        let data = self.data(slot);
         let mut actions = Vec::new();
-        self.ctx
-            .run_pass(raw, |ctx| {
-                actions = crate::app::game_frame(ctx, overlay, &data, None);
-            })
-            .drop_without_applying_deltas();
-        actions
+        let mut out = self.ctx.run_pass(raw, |ctx| {
+            actions = crate::app::game_frame(ctx, overlay, data, None);
+        });
+        let mut textures = self.textures.borrow_mut();
+        for (id, deltas) in &out.textures_delta.set {
+            for delta in deltas.iter().filter(|d| d.pos.is_none()) {
+                let egui::ImageData::Color(image) = &delta.image;
+                textures.insert(*id, *image.pixels.last().unwrap());
+            }
+        }
+        out.textures_delta.clear();
+        let mut seen = Seen::default();
+        for clipped in out.shapes {
+            let clip = clipped.clip_rect.intersect(window).expand(1.0);
+            seen.add(&clipped.shape, clip, &textures);
+        }
+        (actions, seen)
+    }
+
+    /// Lets the window take its size and a scroll finish; what is then seen.
+    fn settled(&self, overlay: &mut Overlay, slot: u8) -> Seen {
+        for _ in 0..30 {
+            self.pass(overlay, slot, &[]);
+        }
+        self.draw(overlay, &self.data(slot), Vec::new()).1
+    }
+
+    /// `key` pressed until the focus stays where it is or comes back to a row it left. Each row that has the focus must
+    /// be entirely visible; what is then seen.
+    fn walk(&self, overlay: &mut Overlay, key: Key) -> Vec<(Id, Seen)> {
+        let mut rows: Vec<(Id, Seen)> = Vec::new();
+        for _ in 0..80 {
+            let seen = self.settled(overlay, 0);
+            let id = self.ctx.memory(|m| m.focused()).expect("a focused row");
+            if rows.iter().any(|(row, _)| *row == id) {
+                return rows;
+            }
+            let row = self.ctx.read_response(id).unwrap();
+            assert!(
+                row.interact_rect.height() >= row.rect.height() - 1.0,
+                "{key:?}, {}, row {}: {seen:?}",
+                self.window,
+                rows.len()
+            );
+            rows.push((id, seen));
+            self.keys(overlay, 0, &[key]);
+        }
+        panic!("{key:?}: no end");
+    }
+
+    /// One key, the slot it chooses being the one shown next.
+    fn choose(&self, overlay: &mut Overlay, slot: &mut u8, key: Key) -> Seen {
+        for action in self.keys(overlay, *slot, &[key]) {
+            match action {
+                UiAction::SelectSlot(n) => *slot = n,
+                other => panic!("{other:?}"),
+            }
+        }
+        self.settled(overlay, *slot)
     }
 
     /// The texts painted by a few passes on a screen tall enough for every row to be on it (a label out of view is
@@ -360,7 +420,7 @@ impl Fixture {
         texts
     }
 
-    fn data(&self, slot: u8) -> UiData<'_> {
+    pub(crate) fn data(&self, slot: u8) -> UiData<'_> {
         UiData {
             states_refused: self.states_refused,
             game: "jeu",
@@ -369,6 +429,7 @@ impl Fixture {
             config: &self.config,
             slot,
             slots: &self.slots,
+            picture: self.pictures[usize::from(slot)].as_ref(),
             options: &self.options,
             categories: &self.categories,
             hosted: self.hosted,
@@ -399,6 +460,21 @@ impl Fixture {
         self.keys(overlay, 0, keys)
     }
 
+    /// One key, or none, on a screen that shows `data`: what it asks for, and the pictures then seen (size and last
+    /// pixel).
+    #[cfg(unix)]
+    pub(crate) fn press(
+        &self,
+        overlay: &mut Overlay,
+        data: &UiData<'_>,
+        key: Option<Key>,
+    ) -> (Vec<UiAction>, Vec<(egui::Vec2, Color32)>) {
+        let mut actions = self.draw(overlay, data, key_events(key.as_slice())).0;
+        let (more, seen) = self.draw(overlay, data, Vec::new());
+        actions.extend(more);
+        (actions, seen.pictures)
+    }
+
     fn keys(&self, overlay: &mut Overlay, slot: u8, keys: &[Key]) -> Vec<UiAction> {
         let mut all = Vec::new();
         for k in keys {
@@ -407,6 +483,68 @@ impl Fixture {
         }
         all
     }
+}
+
+fn key_events(keys: &[Key]) -> Vec<Event> {
+    keys.iter()
+        .flat_map(|k| {
+            [true, false].map(|pressed| Event::Key {
+                key: *k,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            })
+        })
+        .collect()
+}
+
+/// Entirely visible in the window: what a player can read and look at.
+#[derive(Debug, Default)]
+struct Seen {
+    texts: Vec<String>,
+    /// Size and last pixel.
+    pictures: Vec<(egui::Vec2, Color32)>,
+}
+
+impl Seen {
+    fn add(
+        &mut self,
+        shape: &egui::Shape,
+        clip: Rect,
+        textures: &HashMap<egui::TextureId, Color32>,
+    ) {
+        if let egui::Shape::Vec(shapes) = shape {
+            shapes.iter().for_each(|s| self.add(s, clip, textures));
+            return;
+        }
+        let rect = shape.visual_bounding_rect();
+        if !clip.contains_rect(rect) {
+            return;
+        }
+        if let egui::Shape::Text(t) = shape {
+            self.texts.push(t.galley.text().to_owned());
+        } else if shape.texture_id() != egui::TextureId::default() {
+            self.pictures
+                .push((rect.size(), textures[&shape.texture_id()]));
+        }
+    }
+
+    fn says(&self, text: &str) -> bool {
+        self.texts.iter().any(|t| t == text)
+    }
+}
+
+/// 2026-11-19 15:00 UTC.
+const SAVED: StateSlot = StateSlot::Saved {
+    created_unix: 1_795_100_400,
+};
+
+fn picture(width: usize, height: usize, color: Color32) -> Option<StatePicture> {
+    Some(StatePicture::from_pixels(egui::ColorImage::filled(
+        [width, height],
+        color,
+    )))
 }
 
 #[derive(Debug)]
@@ -582,6 +720,210 @@ fn menu_tab_reaches_save() {
     let mut o = opened(Screen::Menu, &f);
     let actions = f.keys(&mut o, 0, &[Key::Tab, Key::Tab, Key::Tab, Key::Enter]);
     assert_eq!(actions, vec![UiAction::SaveState]);
+}
+
+#[test]
+fn a_picture_takes_no_step_of_the_keyboard() {
+    let mut f = Fixture::new();
+    f.pictures[0] = picture(120, 160, Color32::RED);
+    let mut o = opened(Screen::Menu, &f);
+    let actions = f.keys(&mut o, 0, &[Key::Tab, Key::Tab, Key::Tab, Key::Enter]);
+    assert_eq!(actions, vec![UiAction::SaveState]);
+}
+
+/// Each in its proportions, as large as 320 x 160 allows.
+#[test]
+fn the_menu_shows_the_picture_of_the_chosen_slot() {
+    let mut f = Fixture::new();
+    f.slots = vec![SAVED; 10];
+    f.pictures[0] = picture(120, 160, Color32::RED);
+    f.pictures[1] = picture(320, 80, Color32::BLUE);
+    f.pictures[9] = picture(64, 64, Color32::GREEN);
+    let mut o = opened(Screen::Menu, &f);
+    let mut slot = 0;
+    f.keys(&mut o, slot, &[Key::Tab, Key::Tab]);
+    let red = [(vec2(120.0, 160.0), Color32::RED)];
+    let blue = [(vec2(320.0, 80.0), Color32::BLUE)];
+    let green = [(vec2(160.0, 160.0), Color32::GREEN)];
+    assert_eq!(f.settled(&mut o, slot).pictures, red);
+    assert_eq!(f.choose(&mut o, &mut slot, Key::ArrowRight).pictures, blue);
+    assert_eq!(f.choose(&mut o, &mut slot, Key::ArrowRight).pictures, []);
+    assert_eq!(f.choose(&mut o, &mut slot, Key::ArrowLeft).pictures, blue);
+    assert_eq!(f.choose(&mut o, &mut slot, Key::ArrowLeft).pictures, red);
+    assert_eq!(f.choose(&mut o, &mut slot, Key::ArrowLeft).pictures, green);
+}
+
+#[test]
+fn the_menu_says_what_the_chosen_slot_holds() {
+    for (lang, expected) in [
+        (
+            Lang::Fr,
+            [
+                "sauvegardé le 2026-11-19 15:00 (UTC)",
+                "sauvegardé le 2026-11-19 15:00 (UTC), pas d'image",
+                "illisible",
+                "vide",
+            ],
+        ),
+        (
+            Lang::En,
+            [
+                "saved on 2026-11-19 15:00 (UTC)",
+                "saved on 2026-11-19 15:00 (UTC), no picture",
+                "unreadable",
+                "empty",
+            ],
+        ),
+    ] {
+        let mut f = Fixture::new();
+        f.config.ui.language = Some(lang);
+        f.slots[1] = SAVED;
+        f.slots[2] = StateSlot::Unreadable;
+        f.pictures[0] = picture(120, 160, Color32::RED);
+        let mut o = opened(Screen::Menu, &f);
+        let mut slot = 0;
+        let mut seen = f.choose(&mut o, &mut slot, Key::Tab);
+        f.choose(&mut o, &mut slot, Key::Tab);
+        for text in expected {
+            assert!(seen.says(text), "{text}: {seen:?}");
+            let others = expected.iter().filter(|t| **t != text);
+            assert_eq!(others.filter(|t| seen.says(t)).count(), 0, "{seen:?}");
+            seen = f.choose(&mut o, &mut slot, Key::ArrowRight);
+        }
+    }
+}
+
+const LOW_WINDOWS: [egui::Vec2; 2] = [vec2(800.0, 600.0), vec2(640.0, 480.0)];
+
+/// The longest menu, higher than `window`.
+fn long_menu(window: egui::Vec2) -> (Fixture, Overlay) {
+    let mut f = computer_fixture();
+    f.window = window;
+    f.pictures[0] = picture(120, 160, Color32::RED);
+    f.eightbit.tape = true;
+    f.pad_dualshock = Some(false);
+    let mut o = opened(Screen::Menu, &f);
+    o.osd.info(Message::same("said"), Instant::now());
+    (f, o)
+}
+
+/// With Tab, and with the directions, all a pad has.
+#[test]
+fn the_menu_scrolls_to_the_row_that_has_the_focus() {
+    // With its counter of messages, if any.
+    let at_the_end = |seen: &Seen| seen.texts.iter().any(|t| t.starts_with("Journal"));
+    for window in LOW_WINDOWS {
+        for there in [Key::Tab, Key::ArrowDown] {
+            let (f, mut o) = long_menu(window);
+            assert!(!at_the_end(&f.settled(&mut o, 0)));
+            let down = f.walk(&mut o, there);
+            // Below « Copier », the buttons of the footer are to its right.
+            let beside = f.walk(&mut o, Key::ArrowRight);
+            let ends = [down.last().unwrap(), beside.last().unwrap()];
+            assert!(
+                at_the_end(&ends[usize::from(there == Key::ArrowDown)].1),
+                "{there:?} {window}: {ends:?}"
+            );
+            let mut walks = vec![&down];
+            let up;
+            if there == Key::ArrowDown {
+                up = f.walk(&mut o, Key::ArrowUp);
+                assert_eq!(up.last().unwrap().0, down[0].0, "back to the first row");
+                walks.push(&up);
+            }
+            // « Emplacement ».
+            let slot = down[2].0;
+            for walk in walks {
+                let (_, seen) = walk.iter().find(|(id, _)| *id == slot).unwrap();
+                assert_eq!(seen.pictures, [(vec2(120.0, 160.0), Color32::RED)]);
+                assert!(
+                    seen.says("sauvegardé le 2026-11-19 15:00 (UTC)"),
+                    "{seen:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Asked from a menu scrolled down to its state rows.
+#[test]
+fn the_questions_about_a_state_fit_in_a_low_window() {
+    let load = ConfirmLoad {
+        slot: 0,
+        from_menu: true,
+        has_disks: true,
+        doubts: OTHER_FILE,
+    };
+    for window in LOW_WINDOWS {
+        for (load, yes) in [(Some(load), "Oui, charger"), (None, "Oui, remplacer")] {
+            let (f, mut o) = long_menu(window);
+            f.keys(&mut o, 0, &[Key::ArrowDown; 4]);
+            f.settled(&mut o, 0);
+            match load {
+                Some(confirm) => o.ask_load_confirmation(confirm),
+                None => o.ask_save_confirmation(0),
+            }
+            let down = f.walk(&mut o, Key::ArrowDown);
+            assert_eq!(down.len(), 2, "« Non », then « Oui »");
+            assert!(down[0].1.says("Non") && down[1].1.says(yes), "{down:?}");
+            assert_eq!(down[0].1.pictures.len(), 1, "{down:?}");
+            let up = f.walk(&mut o, Key::ArrowUp);
+            assert_eq!(up.last().unwrap().0, down[0].0);
+        }
+    }
+}
+
+/// The wheel is free to leave the focused row, but the menu opens on it.
+#[test]
+fn a_menu_opened_again_shows_its_first_row() {
+    for window in LOW_WINDOWS {
+        let (f, mut o) = long_menu(window);
+        assert!(f.settled(&mut o, 0).says("Reprendre"));
+        let wheel = vec![
+            Event::PointerMoved(egui::pos2(300.0, 200.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -10_000.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ];
+        f.pass_events(&mut o, 0, wheel);
+        assert!(!f.settled(&mut o, 0).says("Reprendre"), "{window}");
+        o.back();
+        assert!(!o.is_open());
+        // The game draws no interface: no pass in between.
+        o.open(Screen::Menu);
+        let seen = f.settled(&mut o, 0);
+        assert!(seen.says("Reprendre"), "{window}: {seen:?}");
+        assert_eq!(f.keys(&mut o, 0, &[Key::Enter]), vec![UiAction::Resume]);
+    }
+}
+
+#[test]
+fn the_lists_of_the_other_screens_follow_the_directions() {
+    let mut f = computer_fixture();
+    f.options = (0..40)
+        .map(|i| opt(&format!("option {i:02}"), None, &["a", "b"], "a", true))
+        .collect();
+    f.disks.as_mut().unwrap().addable = (0..40)
+        .map(|i| PathBuf::from(format!("Disk {i:02}.st")))
+        .collect();
+    for window in LOW_WINDOWS {
+        f.window = window;
+        for (screen, rows) in [
+            (Screen::CoreOptions, 40),
+            (Screen::Keys, 12),
+            (Screen::Disks, 40),
+        ] {
+            let mut o = opened(screen, &f);
+            let down = f.walk(&mut o, Key::ArrowDown);
+            assert!(down.len() >= rows, "{screen:?}: {}", down.len());
+            let up = f.walk(&mut o, Key::ArrowUp);
+            assert!(up.len() >= rows, "{screen:?}: {}", up.len());
+        }
+    }
 }
 
 #[test]
@@ -1212,6 +1554,104 @@ fn state_confirmation_defaults_to_no() {
     assert_eq!(f.keys(&mut o, 0, &[Key::Enter]), vec![UiAction::Resume]);
 }
 
+#[test]
+fn the_question_before_loading_shows_the_state() {
+    let mut f = Fixture::new();
+    f.pictures[0] = picture(120, 160, Color32::RED);
+    let confirm = ConfirmLoad {
+        slot: 0,
+        from_menu: true,
+        has_disks: true,
+        doubts: OTHER_FILE,
+    };
+    let mut o = slot_fixture_menu(&f, confirm);
+    let seen = f.settled(&mut o, 0);
+    assert!(seen.says("Charger cet état ?"), "{seen:?}");
+    assert!(
+        seen.says("sauvegardé le 2026-11-19 15:00 (UTC)"),
+        "{seen:?}"
+    );
+    assert_eq!(seen.pictures, [(vec2(120.0, 160.0), Color32::RED)]);
+}
+
+/// The menu, asking whether to replace the state of slot 3.
+fn asked_to_replace(f: &Fixture) -> Overlay {
+    let mut o = opened(Screen::Menu, f);
+    o.ask_save_confirmation(3);
+    f.settled(&mut o, 3);
+    o
+}
+
+#[test]
+fn the_question_before_replacing_shows_what_would_be_lost() {
+    for (lang, expected, unreadable) in [
+        (
+            Lang::Fr,
+            [
+                "Remplacer cet état ?",
+                "État 3 : il sera remplacé par la partie en cours.",
+                "Non",
+                "Oui, remplacer",
+                "sauvegardé le 2026-11-19 15:00 (UTC)",
+            ],
+            "illisible",
+        ),
+        (
+            Lang::En,
+            [
+                "Replace this state?",
+                "State 3: it will be replaced with the current game.",
+                "No",
+                "Yes, replace",
+                "saved on 2026-11-19 15:00 (UTC)",
+            ],
+            "unreadable",
+        ),
+    ] {
+        let mut f = Fixture::new();
+        f.config.ui.language = Some(lang);
+        f.slots[3] = SAVED;
+        f.pictures[3] = picture(120, 160, Color32::BLUE);
+        let mut o = asked_to_replace(&f);
+        let seen = f.settled(&mut o, 3);
+        for text in expected {
+            assert!(seen.says(text), "{text}: {seen:?}");
+        }
+        assert_eq!(seen.pictures, [(vec2(120.0, 160.0), Color32::BLUE)]);
+        f.slots[3] = StateSlot::Unreadable;
+        f.pictures[3] = None;
+        assert!(f.settled(&mut o, 3).says(unreadable));
+    }
+}
+
+#[test]
+fn replacing_a_state_defaults_to_no() {
+    let mut f = Fixture::new();
+    f.slots[3] = SAVED;
+    let menu_again = |mut o: Overlay| {
+        assert_eq!(o.screen(), Some(Screen::Menu));
+        assert!(!f.settled(&mut o, 3).says("Remplacer cet état ?"));
+        // Its first row has the focus.
+        assert_eq!(f.keys(&mut o, 3, &[Key::Enter]), vec![UiAction::Resume]);
+    };
+    let mut o = asked_to_replace(&f);
+    assert!(f.keys(&mut o, 3, &[Key::Enter]).is_empty());
+    menu_again(o);
+    let mut o = asked_to_replace(&f);
+    o.back();
+    menu_again(o);
+    let mut o = asked_to_replace(&f);
+    assert_eq!(
+        f.keys(&mut o, 3, &[Key::Tab, Key::Enter]),
+        vec![UiAction::ConfirmSaveState(3)]
+    );
+    menu_again(o);
+    // Opened again: the question is forgotten.
+    let mut o = asked_to_replace(&f);
+    o.open(Screen::Menu);
+    menu_again(o);
+}
+
 /// One question, whatever the number of reasons to ask it.
 #[test]
 fn a_state_confirmation_says_every_risk_at_once() {
@@ -1502,7 +1942,7 @@ fn launch_text_is_edited_by_keyboard() {
 fn states_refused_are_greyed_and_explained() {
     let mut f = Fixture::new();
     f.states_refused = true;
-    f.slots[0] = Some(1);
+    f.slots[0] = SAVED;
     for n in 0..8 {
         let mut o = opened(Screen::Menu, &f);
         let mut keys = vec![Key::ArrowDown; n];

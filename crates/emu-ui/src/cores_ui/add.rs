@@ -949,7 +949,7 @@ impl CoresUi {
         let l = lang::of(ui.ctx());
         ui.heading(text::ADD_TITLE.get(l));
         ui.label(sanitize_core_text(&probed.info.display_name));
-        let page = egui::Id::unique("add-nature");
+        let page = egui::Id::unique(("add-nature", &probed.info.id));
         let area = page_area(ui, page, true, |ui| {
             let mut focus = std::mem::take(&mut self.add.focus);
             let mut stops = Vec::new();
@@ -1717,9 +1717,7 @@ mod tests {
             Some((tmp, ctx, cores))
         }
 
-        fn nature() -> Option<(tempfile::TempDir, egui::Context, CoresUi)> {
-            let (tmp, ctx, mut cores, core) = long_add()?;
-            let info = cores.manager().unwrap().info(&core).unwrap();
+        fn nature_stage(info: CoreInfo) -> Stage {
             let machines = (0..30)
                 .map(|i| machine(&format!("Machine {i:02}"), MachineState::Available))
                 .collect();
@@ -1730,14 +1728,20 @@ mod tests {
                     computer: None,
                 })
                 .collect();
-            cores.add.stage = Stage::Nature {
+            Stage::Nature {
                 probed: Box::new(Probed {
                     info,
                     machines,
                     report: None,
                 }),
                 boxes,
-            };
+            }
+        }
+
+        fn nature() -> Option<(tempfile::TempDir, egui::Context, CoresUi)> {
+            let (tmp, ctx, mut cores, core) = long_add()?;
+            let info = cores.manager().unwrap().info(&core).unwrap();
+            cores.add.stage = nature_stage(info);
             settled(&ctx, &mut cores);
             Some((tmp, ctx, cores))
         }
@@ -1825,6 +1829,25 @@ mod tests {
                     assert!(sees(&texts, "Machine 00"), "{texts:?}");
                 }
             }
+        }
+
+        #[test]
+        fn the_nature_questions_of_another_core_start_at_the_top() {
+            let Some((_tmp, ctx, mut cores)) = nature() else {
+                return;
+            };
+            let core = CoreId::new("fictional").unwrap();
+            let mut other = cores.manager().unwrap().info(&core).unwrap();
+            other.id = CoreId::new("other").unwrap();
+            frame(&ctx, &mut cores, wheel(-100_000.0));
+            let texts = settled(&ctx, &mut cores);
+            assert!(sees(&texts, "Machine 29"), "{texts:?}");
+            frame(&ctx, &mut cores, vec![press(egui::Key::Escape)]);
+            settled(&ctx, &mut cores);
+            assert!(matches!(cores.add.stage, Stage::List));
+            cores.add.stage = nature_stage(other);
+            let texts = settled(&ctx, &mut cores);
+            assert!(sees(&texts, "Machine 00"), "{texts:?}");
         }
 
         #[test]

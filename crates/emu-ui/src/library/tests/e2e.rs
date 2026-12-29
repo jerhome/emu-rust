@@ -370,6 +370,16 @@ fn an_unprotected_copy_is_played_on_a_temporary_one() {
         let said = app.try_states();
         let why = crate::ui::text::STATES_REFUSED.get(Lang::Fr);
         assert_eq!(said.iter().filter(|m| *m == why).count(), 2, "{said:?}");
+        // The menu refuses too, without asking about the state it would replace.
+        let state = app.emulator().state_path(0).unwrap();
+        std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+        std::fs::write(&state, b"held").unwrap();
+        app.open_menu();
+        app.state_action(crate::ui::UiAction::SaveState);
+        assert_eq!(app.messages().iter().filter(|m| *m == why).count(), 3);
+        assert_eq!(std::fs::read(&state).unwrap(), b"held");
+        app.press_in_menu(&crate::ui::tests::Fixture::new(), &[Key::Enter]);
+        assert!(!app.overlay.is_open(), "« Reprendre », not a question");
         assert!(app.reset_restart().is_err());
         assert_eq!(app.emulator().work_dir(), None);
         let temporary = images(app.emulator());
@@ -1136,6 +1146,103 @@ fn a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad() {
             assert_eq!(last.contains(&expected), loaded, "{what}: {last:?}");
             assert_eq!(last.len(), usize::from(loaded), "{what}: {last:?}");
         }
+    }
+}
+
+/// The menu asks before it replaces what a slot holds, and « Non » or Esc write nothing. An empty slot and the shortcuts
+/// ask nothing.
+#[test]
+fn the_menu_asks_before_it_replaces_a_state() {
+    use crate::gamepad::{GamepadInput, GamepadSource, PadButton};
+    use crate::ui::tests::Fixture;
+    if in_child("the_menu_asks_before_it_replaces_a_state", "st|m3u") {
+        const SAVE: [Key; 4] = [Key::Tab, Key::Tab, Key::Tab, Key::Enter];
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        let state = app.emulator().state_path(0).unwrap();
+        let saved = |app: &App| {
+            let said = app.messages();
+            said.iter().filter(|m| *m == "État 0 sauvegardé.").count()
+        };
+        let screen = Fixture::new();
+        app.open_menu();
+        app.press_in_menu(&screen, &SAVE);
+        assert_eq!(saved(&app), 1, "nothing to lose");
+        assert!(state.is_file());
+
+        // As made long ago, then a file that is not a state.
+        edit_state(app.emulator(), |h| h.created_unix = 1);
+        let old = std::fs::read(&state).unwrap();
+        for held in [old.as_slice(), b"not a state"] {
+            std::fs::write(&state, held).unwrap();
+            let before = saved(&app);
+            for no in [Key::Enter, Key::Escape] {
+                app.open_menu();
+                app.press_in_menu(&screen, &SAVE);
+                app.press_in_menu(&screen, &[no]);
+                assert!(app.overlay.is_open(), "{no:?}: back to the menu");
+                assert_eq!(std::fs::read(&state).unwrap(), held, "{no:?}");
+                assert_eq!(saved(&app), before, "{no:?}");
+            }
+            app.open_menu();
+            app.press_in_menu(&screen, &SAVE);
+            app.press_in_menu(&screen, &[Key::Tab, Key::Enter]);
+            assert!(app.overlay.is_open());
+            assert_eq!(saved(&app), before + 1);
+            let (header, _) = app.emulator().state_info(0).unwrap();
+            assert!(header.created_unix > 1);
+        }
+
+        app.close_overlay();
+        let hotkeys = Config::default().hotkeys;
+        let keyboard = hotkeys.action_for(hotkeys.save_state).unwrap();
+        let pad =
+            GamepadInput::<Box<dyn GamepadSource>>::hotkey_for(PadButton::Mode, PadButton::R1)
+                .unwrap();
+        for shortcut in [keyboard, pad] {
+            let before = saved(&app);
+            app.state_hotkey(shortcut);
+            assert_eq!(saved(&app), before + 1);
+            assert!(!app.overlay.is_open());
+        }
+    }
+}
+
+/// Saved from the menu, a state shows its own picture at once, in the place of the one it replaced.
+#[test]
+fn a_state_saved_from_the_menu_shows_its_picture() {
+    use crate::ui::tests::Fixture;
+    if in_child("a_state_saved_from_the_menu_shows_its_picture", "st|m3u") {
+        let bench = Bench::new("hatari", "st|m3u|zip");
+        let mut app = bench.play(&bench.disks("st"));
+        let screen = Fixture::new();
+        // The image of the mock (64 x 48) in 320 x 160, and its last pixel, five bits for each color.
+        let play = |app: &mut App, color: &str| {
+            app.emulator().set_option("mock_color", color).unwrap();
+            app.frame_with_keys(&[]);
+            let [.., r, g, b, _] = *app.emulator().frame().pixels() else {
+                panic!("no image");
+            };
+            let [r, g, b] = [r, g, b].map(|v| (v & 0xf8) | (v >> 5));
+            (egui::vec2(213.0, 160.0), egui::Color32::from_rgb(r, g, b))
+        };
+        let red = play(&mut app, "red");
+        app.open_menu();
+        assert_eq!(app.press_in_menu(&screen, &[]), []);
+        let save = [Key::Tab, Key::Tab, Key::Tab, Key::Enter];
+        assert_eq!(app.press_in_menu(&screen, &save), [red]);
+        app.close_overlay();
+
+        let blue = play(&mut app, "blue");
+        assert_ne!(red, blue);
+        app.open_menu();
+        assert_eq!(app.press_in_menu(&screen, &save), [red], "the question");
+        let replace = [Key::Tab, Key::Enter];
+        assert_eq!(app.press_in_menu(&screen, &replace), [blue]);
+        // Another slot, and back.
+        let next = [Key::Tab, Key::Tab, Key::ArrowRight];
+        assert_eq!(app.press_in_menu(&screen, &next), []);
+        assert_eq!(app.press_in_menu(&screen, &[Key::ArrowLeft]), [blue]);
     }
 }
 

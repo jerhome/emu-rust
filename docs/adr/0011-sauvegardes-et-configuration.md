@@ -2,7 +2,7 @@
 
 Statut : accepté (2026-11-19). Précise ADR 0006 (emplacements). **Amendée le 2026-11-21** (section
 « Amendement 2.1 » en fin de document) : identité de jeu (`save_name`), dossier de sauvegarde des homonymes,
-ligne `game_fp` des savestates.
+ligne `game_fp` des savestates. **Amendement 8.6.1 proposé le 2026-12-29** (fin de document) : image des états.
 
 ## Contexte
 
@@ -85,3 +85,24 @@ StateOrigin}`, `Emulator::{load_content_as, identity, content_name, state_origin
    (défaut Non), jamais de refus définitif.
 5. Conséquences : interopérabilité RetroArch des `.srm` au nom nu conservée ; retour à la 2.0 sans perte pour les
    noms nus (les fichiers `<base> (n).*` sont alors ignorés). Schéma de `library.sqlite` inchangé (v3).
+
+## Amendement 8.6.1 (2026-12-29) — image d'un état
+
+Statut : **proposé**, jusqu'à la fin des relectures. Ticket #42, `docs/specs/v8.6.1-images-etats-grill.md`. Contrat,
+mesures et découpage : `docs/design/v8.6.1-images-etats.md`.
+
+1. **Dans le fichier de l'état**, écrite avec lui en une fois : ligne d'en-tête optionnelle `picture=<PNG en base64>`,
+   toujours la dernière. Format toujours en **version 1**. Pas de fichier à côté : une copie ou un remplacement ne peut
+   pas séparer l'image de son état.
+2. **Budget** : en-tête entier de 40 Kio au plus. La 8.6.0 refuse un en-tête de plus de 64 Kio, et surtout un fichier de
+   plus de 64 Kio au-delà de la taille d'état annoncée par le core. L'image est réduite jusqu'à tenir, sinon abandonnée.
+3. **Contenu** : dernière image reçue du core, redressée, aux proportions de l'écran, 320 × 160 pixels au plus. Pas
+   d'image si elle ne correspond pas à l'état enregistré.
+4. **L'image n'est jamais nécessaire** : si elle ne peut pas être faite, l'état est enregistré sans elle. La somme de
+   contrôle continue de ne couvrir que la charge utile. L'image est séparée de l'en-tête avant son analyse : abîmée,
+   elle compte comme absente et l'état se charge. Elle est protégée par les sommes du PNG et bornée avant décodage.
+5. **Lecteurs** : seul le menu en jeu décode l'image, pour l'emplacement choisi. Le chargement et le ménage des copies
+   de travail la sautent.
+6. Conséquences : un état fait par la 8.6.1 se charge en 8.6.0. Dans la 8.6.0 seulement, une image abîmée peut faire
+   refuser l'état, et un core à taille d'état variable a moins de marge (24 Kio au lieu de 64). La 8.6.1 élargit sa
+   propre limite de lecture. Un état grossit de 40 Kio au plus.

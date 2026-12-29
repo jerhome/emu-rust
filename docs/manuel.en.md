@@ -641,6 +641,11 @@ There are two kinds of saves.
 - **Save state**: a complete snapshot of the game at a given moment. There are several slots. **F2** saves, **F4**
   loads, **F6** / **F7** change the slot. Caution: for games on floppy disks, the state does not contain the floppy
   disks.
+- **State picture**: the menu shows a small picture of the game, taken when the state was saved, for the chosen slot.
+  States made before version 8.6.1 load as before, with "no picture" next to the date. A state saved right after a load
+  or a reset, before the game has resumed, has no picture either.
+- **Replacing a state**: "Save state", in the menu, asks before replacing a state and shows its picture. The suggested
+  answer is **No**. **F2** and the controller shortcut replace it at once, without asking.
 - **State refused (Amiga, Atari ST, Commodore 64 and DOS floppy disks)**: a state remembers the working copy it was made
   with. It is refused after **Reset disks…**, after the saves folder has been moved, or if that folder is opened through
   another path (a link, for example).

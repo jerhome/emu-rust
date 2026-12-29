@@ -736,6 +736,7 @@ mod tests {
                 config: &config,
                 slot: 0,
                 slots: &[],
+                picture: None,
                 options: &[],
                 categories: &[],
                 hosted: false,

@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use emu_libretro::{
     AvInfo, ControllerType, Core, CoreConfig, CoreMessage, CoreOption, CoreOptionCategory,
@@ -16,7 +16,7 @@ use crate::audio::{AudioSink, NullSink};
 use crate::content::{self, Limits};
 use crate::error::{RuntimeError, file_name};
 use crate::eviction::Room;
-use crate::frame::{FrameRgba, convert_frame, upright_geometry};
+use crate::frame::{FrameRgba, try_convert_frame, upright_geometry};
 use std::collections::VecDeque;
 
 use crate::content_dir::{ContentDir, system_temp_dir};
@@ -29,12 +29,14 @@ use crate::media::{
 };
 use crate::prepare::{self, Means, PreparedLaunch, Ready, UnprotectedCopy};
 use crate::saves::{
-    FileMode, STATE_SLOTS, StateFileError, StateHeader, StateOrigin, core_id_from_path,
-    decode_state, encode_state, read_bounded, read_state_header, write_atomic,
+    FileMode, MAX_HEADER_LEN, STATE_SLOTS, StateFileError, StateHeader, StateOrigin, StateSlot,
+    core_id_from_path, decode_state, encode_state_with, read_bounded, read_state_header,
+    read_state_header_and_picture, write_atomic,
 };
 use crate::snapshot::{
     SnapshotLimits, SnapshotStatus, snapshot_folder, snapshot_path, snapshot_status, validate_start,
 };
+use crate::state_picture;
 use crate::work_lock::GameLocks;
 use crate::work_note::WorkNote;
 use crate::workcopy::ManifestEntry;
@@ -179,6 +181,8 @@ pub struct Emulator {
     /// Cached copy so `av_info()` is infallible; refreshed when the core reports a change.
     av_info: AvInfo,
     frame: FrameRgba,
+    /// `frame` shows the state the machine is in: false until an image follows a loaded state or a reset.
+    frame_is_current: bool,
     input: InputFrame,
     frame_count: u64,
     pub(crate) core_id: String,
@@ -735,6 +739,7 @@ impl Emulator {
             core,
             av_info,
             frame: FrameRgba::default(),
+            frame_is_current: false,
             input: InputFrame::default(),
             frame_count: 0,
             core_id,
@@ -901,10 +906,12 @@ impl Emulator {
             audio,
             frame: &mut self.frame,
             video_updated: false,
+            converted: false,
             polled: Polled::default(),
         };
         let result = self.core.run(&mut bridge);
         let video_updated = bridge.video_updated;
+        self.frame_is_current |= bridge.converted;
         let polled = bridge.polled;
         self.keyboard_polled |= polled.keyboard;
         self.mouse_polled |= polled.mouse;
@@ -983,6 +990,7 @@ impl Emulator {
     pub fn reset(&mut self) {
         // `reset_with` rather than `Core::reset`: only it reads back a rotation asked for during `retro_reset`.
         self.core.reset_with(&mut Muted);
+        self.frame_is_current = false;
         self.refresh_av_info();
     }
 
@@ -1005,9 +1013,11 @@ impl Emulator {
             audio: &mut audio,
             frame: &mut self.frame,
             video_updated: false,
+            converted: false,
             polled: Polled::default(),
         };
         self.core.reset_with(&mut bridge);
+        self.frame_is_current = bridge.converted;
         self.keyboard_polled |= bridge.polled.keyboard;
         self.mouse_polled |= bridge.polled.mouse;
         self.refresh_av_info();
@@ -1136,6 +1146,7 @@ impl Emulator {
 
     pub fn unserialize_state(&mut self, data: &[u8]) -> Result<(), RuntimeError> {
         self.core.unserialize(data)?;
+        self.frame_is_current = false;
         Ok(())
     }
 
@@ -1154,10 +1165,30 @@ impl Emulator {
             game_fp: self.identity.game_fp(),
             work_dir: Some(self.work_note.as_str().to_owned()),
         };
-        write_atomic(&path, &encode_state(&header, &payload), FileMode::Default)
-            .map_err(io_err(&path))?;
+        let bytes = encode_state_with(&header, &payload, |room| self.state_picture(room));
+        write_atomic(&path, &bytes, FileMode::Default).map_err(io_err(&path))?;
         tracing::info!(slot, "state saved to {}", file_name(&path));
         Ok(path)
+    }
+
+    /// Text of the picture of a state saved now, of at most `max_len` characters. A failure only costs the picture.
+    fn state_picture(&self, max_len: usize) -> Option<String> {
+        if !self.frame_is_current || self.frame.pixels().is_empty() {
+            tracing::debug!("state saved without a picture: no image of it yet");
+            return None;
+        }
+        let start = Instant::now();
+        let aspect = self.av_info.geometry.display_aspect();
+        match state_picture::encode(&self.frame, aspect, max_len) {
+            Ok(text) => {
+                tracing::debug!(elapsed = ?start.elapsed(), len = text.len(), "picture of the state made");
+                Some(text)
+            }
+            Err(e) => {
+                tracing::warn!("state saved without a picture: {e}");
+                None
+            }
+        }
     }
 
     /// Reads, `decode_state`s (`WrongCore` if another core id), refuses a state made with other working copies
@@ -1166,7 +1197,8 @@ impl Emulator {
     pub fn load_state(&mut self, slot: u8) -> Result<(), RuntimeError> {
         self.check_protected()?;
         let path = self.state_path(slot)?;
-        let max = self.core.serialize_size() + STATE_READ_MARGIN;
+        // The picture does not use up the margin.
+        let max = self.core.serialize_size() + MAX_HEADER_LEN + STATE_READ_MARGIN;
         let bytes = read_bounded(&path, max).map_err(io_err(&path))?;
         if bytes.len() > max {
             return Err(StateFileError::Truncated.into());
@@ -1195,9 +1227,11 @@ impl Emulator {
         if let Err(e) = self.core.unserialize(payload) {
             if let Err(restore) = self.core.unserialize(&backup) {
                 tracing::error!("cannot restore the running state after a failed load: {restore}");
+                self.frame_is_current = false;
             }
             return Err(e.into());
         }
+        self.frame_is_current = false;
         tracing::info!(slot, "state loaded from {}", file_name(&path));
         Ok(())
     }
@@ -1209,6 +1243,46 @@ impl Emulator {
         let modified = file.metadata().and_then(|m| m.modified()).ok()?;
         let header = read_state_header(io::BufReader::new(file)).ok()?;
         Some((header, modified))
+    }
+
+    /// What slot `slot` holds. Reads the header only and never decodes the picture. `Empty` for an invalid slot.
+    pub fn state_slot(&self, slot: u8) -> StateSlot {
+        self.read_slot(slot).0
+    }
+
+    /// [`Self::state_slot`] with the picture of the state, both from a single read of the file. The picture is upright,
+    /// with square pixels, at most 320 x 160. `None`: no picture, or one that cannot be read (logged).
+    pub fn state_preview(&self, slot: u8) -> (StateSlot, Option<FrameRgba>) {
+        let (state, picture) = self.read_slot(slot);
+        let picture = picture.and_then(|text| {
+            state_picture::decode(&text)
+                .inspect_err(|e| tracing::warn!(slot, "picture of the state not readable: {e}"))
+                .ok()
+        });
+        (state, picture)
+    }
+
+    /// What slot `slot` holds, and the text of its picture.
+    fn read_slot(&self, slot: u8) -> (StateSlot, Option<Vec<u8>>) {
+        let Ok(path) = self.state_path(slot) else {
+            return (StateSlot::Empty, None);
+        };
+        // Not `exists`: saving would also replace a broken link or a file that cannot be opened.
+        if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            return (StateSlot::Empty, None);
+        }
+        let read = fs::File::open(&path)
+            .ok()
+            .and_then(|file| read_state_header_and_picture(io::BufReader::new(file)).ok());
+        match read {
+            Some((header, picture)) => (
+                StateSlot::Saved {
+                    created_unix: header.created_unix,
+                },
+                picture,
+            ),
+            None => (StateSlot::Unreadable, None),
+        }
     }
 
     pub fn options(&mut self) -> Vec<CoreOption> {
@@ -1326,6 +1400,8 @@ struct Bridge<'a> {
     audio: &'a mut dyn AudioSink,
     frame: &'a mut FrameRgba,
     video_updated: bool,
+    /// `frame` was replaced: false for a malformed image, unlike `video_updated`.
+    converted: bool,
     polled: Polled,
 }
 
@@ -1339,7 +1415,7 @@ struct Polled {
 impl FrontendHandler for Bridge<'_> {
     fn video_refresh(&mut self, frame: Option<VideoFrame<'_>>) {
         if let Some(frame) = frame {
-            convert_frame(&frame, self.frame);
+            self.converted |= try_convert_frame(&frame, self.frame);
             self.video_updated = true;
         }
     }
@@ -1561,6 +1637,7 @@ mod tests {
             audio: &mut audio,
             frame: &mut frame,
             video_updated: false,
+            converted: false,
             polled: Polled::default(),
         };
         bridge.input_state(query(0, InputDevice::Joypad, 0));
@@ -1569,6 +1646,35 @@ mod tests {
         assert!(bridge.polled.mouse && !bridge.polled.keyboard);
         bridge.input_state(query(0, InputDevice::Keyboard, 13));
         assert!(bridge.polled.keyboard);
+    }
+
+    /// The image kept is the one of before: it must not pass for that of a state just loaded.
+    #[test]
+    fn bridge_does_not_count_a_malformed_image_as_converted() {
+        let input = InputFrame::default();
+        let mut audio = CollectSink::default();
+        let mut frame = FrameRgba::default();
+        let mut bridge = Bridge {
+            input: &input,
+            audio: &mut audio,
+            frame: &mut frame,
+            video_updated: false,
+            converted: false,
+            polled: Polled::default(),
+        };
+        let mut send = |data: &[u8]| {
+            bridge.video_refresh(Some(VideoFrame {
+                data,
+                width: 2,
+                height: 1,
+                pitch: 8,
+                format: PixelFormat::Xrgb8888,
+                rotation: Rotation::None,
+            }));
+            (bridge.video_updated, bridge.converted)
+        };
+        assert_eq!(send(&[0; 7]), (true, false));
+        assert_eq!(send(&[0; 8]), (true, true));
     }
 
     #[test]
@@ -1581,6 +1687,7 @@ mod tests {
             audio: &mut audio,
             frame: &mut frame,
             video_updated: false,
+            converted: false,
             polled: Polled::default(),
         };
         bridge.video_refresh(None);

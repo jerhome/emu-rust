@@ -17,11 +17,14 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use emu_runtime::{
-    CollectSink, Emulator, EmulatorOptions, InputBackend, JoypadButton, MemoryKind, NullInput,
-    RuntimeError, STATE_SLOTS, ScriptedInput, StateFileError, StateHeader, decode_state,
-    encode_state,
+    CollectSink, Emulator, EmulatorOptions, FrameRgba, InputBackend, JoypadButton, MemoryKind,
+    NullInput, RuntimeError, STATE_SLOTS, ScriptedInput, StateFileError, StateHeader, StateSlot,
+    decode_state, encode_state,
 };
 use env_guard::EnvGuard;
 use mock_core::Variant;
@@ -32,6 +35,13 @@ static LOCK: Mutex<()> = Mutex::new(());
 
 fn lock() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
 }
 
 const ROM: &[u8] = b"mock content: any bytes seed the image";
@@ -238,6 +248,354 @@ fn state_slots_survive_sessions() {
     run(&mut emu, &mut NullInput, 3);
     emu.load_state(3).unwrap();
     assert_eq!(run(&mut emu, &mut NullInput, 25), (prints, audio));
+}
+
+#[test]
+fn a_slot_is_empty_until_a_state_is_saved_in_it() {
+    let _guard = lock();
+    let env = Env::new();
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 3);
+    assert_eq!(emu.state_slot(2), StateSlot::Empty);
+    assert_eq!(emu.state_slot(STATE_SLOTS), StateSlot::Empty);
+
+    let start = unix_now();
+    emu.save_state(2).unwrap();
+    let end = unix_now();
+    let StateSlot::Saved { created_unix } = emu.state_slot(2) else {
+        panic!("{:?}", emu.state_slot(2));
+    };
+    assert!((start..=end).contains(&created_unix), "{created_unix}");
+    assert_eq!(emu.state_slot(3), StateSlot::Empty);
+}
+
+#[test]
+fn a_slot_that_holds_anything_else_is_unreadable() {
+    let _guard = lock();
+    let env = Env::new();
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 3);
+    let good = fs::read(emu.save_state(0).unwrap()).unwrap();
+
+    let slot_path = |slot| emu.state_path(slot).unwrap();
+    fs::write(slot_path(0), &good[..20]).unwrap();
+    fs::write(slot_path(1), b"").unwrap();
+    fs::write(slot_path(2), b"not a state").unwrap();
+    fs::create_dir(slot_path(3)).unwrap();
+    std::os::unix::fs::symlink(env.root().join("missing"), slot_path(4)).unwrap();
+    for (slot, what) in ["cut", "no byte", "other file", "folder", "broken link"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(emu.state_slot(slot as u8), StateSlot::Unreadable, "{what}");
+    }
+    assert_eq!(emu.state_slot(5), StateSlot::Empty);
+}
+
+/// What is kept of a channel: 5 bits.
+fn kept(v: u32) -> u8 {
+    let v = (v & 0xff) >> 3;
+    (v * 8 + v / 4) as u8
+}
+
+fn rgb(picture: &FrameRgba, x: u32, y: u32) -> [u8; 3] {
+    let at = (y * picture.width() + x) as usize * 4;
+    picture.pixels()[at..at + 3].try_into().unwrap()
+}
+
+#[test]
+fn a_state_shows_its_picture_in_another_session() {
+    let _guard = lock();
+    let env = Env::new();
+    // The picture has the size of the image: pixels are compared one by one.
+    let _vars = EnvGuard::set(&[("MOCK_GEOMETRY", "320x160,2")]);
+    let rom = env.rom();
+    let saved = {
+        let mut emu = env.load(Variant::Default, &rom).unwrap();
+        run(&mut emu, &mut NullInput, 2);
+        emu.save_state(1).unwrap();
+        emu.state_slot(1)
+    };
+
+    let emu = env.load(Variant::Default, &rom).unwrap();
+    let (slot, picture) = emu.state_preview(1);
+    assert!(matches!(slot, StateSlot::Saved { .. }), "{slot:?}");
+    assert_eq!(slot, saved);
+    let picture = picture.expect("a picture");
+    assert_eq!((picture.width(), picture.height()), (320, 160));
+    for y in 0..160 {
+        for x in 0..320 {
+            assert_eq!(
+                rgb(&picture, x, y),
+                [kept(x), kept(y), kept(x >> 8)],
+                "{x},{y}"
+            );
+        }
+    }
+    assert_eq!(emu.state_preview(2), (StateSlot::Empty, None));
+    assert_eq!(emu.state_preview(STATE_SLOTS), (StateSlot::Empty, None));
+}
+
+/// Plays 2 frames with `vars`, saves in slot 0 and reads the picture back.
+fn picture_with(vars: &[(&str, &str)]) -> Option<FrameRgba> {
+    let env = Env::new();
+    let _vars = EnvGuard::set(vars);
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 2);
+    emu.save_state(0).unwrap();
+    let (slot, picture) = emu.state_preview(0);
+    assert!(matches!(slot, StateSlot::Saved { .. }), "{slot:?}");
+    emu.load_state(0).unwrap();
+    picture
+}
+
+#[test]
+fn a_picture_has_the_shape_of_the_screen() {
+    let _guard = lock();
+    for (geometry, size) in [
+        ("320x240,1.3333334", (213, 160)),
+        ("160x144,1.1111112", (178, 160)),
+        ("256x224,2", (320, 160)),
+        // Too wide for the height.
+        ("320x16,20", (320, 16)),
+        ("320x200,2.5", (320, 128)),
+        // No usable ratio: that of the pixels.
+        ("256x240,0", (171, 160)),
+        ("256x240,-1", (171, 160)),
+        ("256x240,nan", (171, 160)),
+        ("256x240,inf", (171, 160)),
+        ("256x240,-inf", (171, 160)),
+        ("1x1,1", (160, 160)),
+        ("64x48,1e30", (320, 1)),
+        ("64x48,1e-30", (1, 160)),
+    ] {
+        let picture = picture_with(&[("MOCK_GEOMETRY", geometry)]).expect(geometry);
+        assert_eq!((picture.width(), picture.height()), size, "{geometry}");
+    }
+
+    // Enlarged: each pixel is a square.
+    let picture = picture_with(&[("MOCK_GEOMETRY", "4x2,2")]).unwrap();
+    for (x, y) in [(0, 0), (79, 79), (80, 79), (159, 80), (240, 0), (319, 159)] {
+        assert_eq!(rgb(&picture, x, y), [kept(x / 80), kept(y / 80), 0]);
+    }
+    // Shrunk: a column is the average of the row, (0 + ... + 255 + 0 + ... + 63) / 320 = 108.3 in red.
+    let picture = picture_with(&[("MOCK_GEOMETRY", "320x160,1e-30")]).unwrap();
+    for y in 0..160 {
+        assert_eq!(rgb(&picture, 0, y), [kept(108), kept(y), 0], "{y}");
+    }
+}
+
+#[test]
+fn a_state_without_any_image_is_saved_without_a_picture() {
+    let _guard = lock();
+    assert_eq!(picture_with(&[("MOCK_NO_FRAME", "1")]), None);
+}
+
+#[test]
+fn an_image_repeated_by_the_core_is_the_picture() {
+    let _guard = lock();
+    let vars = [("MOCK_GEOMETRY", "320x160,2"), ("MOCK_DUPE_AT_FRAME", "1")];
+    let picture = picture_with(&vars).expect("a picture");
+    assert_eq!(rgb(&picture, 100, 50), [kept(100), kept(50), 0]);
+}
+
+/// The image on screen is the one of before until the core sends another.
+#[test]
+fn a_picture_is_never_that_of_another_moment() {
+    let _guard = lock();
+    let env = Env::new();
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 5);
+    emu.save_state(0).unwrap();
+    let has_picture = |emu: &mut Emulator| {
+        emu.save_state(1).unwrap();
+        emu.state_preview(1).1.is_some()
+    };
+    assert!(has_picture(&mut emu));
+
+    type Jump = fn(&mut Emulator);
+    let jumps: [(&str, Jump); 4] = [
+        ("state", |emu| emu.load_state(0).unwrap()),
+        ("raw state", |emu| {
+            let now = emu.serialize_state().unwrap();
+            emu.unserialize_state(&now).unwrap();
+        }),
+        ("reset", |emu| emu.reset()),
+        ("reset with keys", |emu| emu.reset_with_keys(&[])),
+    ];
+    for (what, jump) in jumps {
+        jump(&mut emu);
+        assert!(!has_picture(&mut emu), "{what}");
+        run(&mut emu, &mut NullInput, 1);
+        assert!(has_picture(&mut emu), "{what}, then an image");
+    }
+    // Nothing was loaded: the game and its image are the same.
+    emu.load_state(7).unwrap_err();
+    assert!(has_picture(&mut emu));
+    drop(emu);
+
+    // A repeated image is still the one of before.
+    let _vars = EnvGuard::set(&[("MOCK_DUPE_AT_FRAME", "3")]);
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 5);
+    emu.load_state(0).unwrap();
+    run(&mut emu, &mut NullInput, 1);
+    assert!(!has_picture(&mut emu));
+}
+
+fn le_u32(bytes: &[u8]) -> usize {
+    u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize
+}
+
+/// The limits of 8.6.0, which has to load the states of today.
+#[test]
+fn a_picture_hard_to_compress_stays_within_the_limits_of_8_6_0() {
+    let _guard = lock();
+    let env = Env::new();
+    let _vars = EnvGuard::set(&[("MOCK_GEOMETRY", "320x240,2"), ("MOCK_NOISE", "1")]);
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 2);
+    let state = fs::read(emu.save_state(0).unwrap()).unwrap();
+    let picture = emu.state_preview(0).1.expect("a picture");
+    assert_eq!(picture.width(), 2 * picture.height());
+    assert!(picture.width() < 320, "{}", picture.width());
+
+    let header_len = le_u32(&state[12..]);
+    assert!(header_len <= 40_960, "{header_len}");
+    let header = std::str::from_utf8(&state[16..16 + header_len]).unwrap();
+    let lines: Vec<&str> = header.strip_suffix('\n').unwrap().split('\n').collect();
+    assert!(lines.iter().all(|l| l.contains('=')));
+    let pictures = lines.iter().filter(|l| l.starts_with("picture=")).count();
+    assert_eq!(pictures, 1);
+    assert!(lines.last().unwrap().starts_with("picture="));
+    // The payload of the mock core has 64 bytes; its length and its checksum have 8 each.
+    assert_eq!(le_u32(&state[16 + header_len..]), 64);
+    assert_eq!(state.len(), 16 + header_len + 8 + 64 + 8);
+    assert!(state.len() <= 64 + 65_536);
+}
+
+/// The size of the states of some cores changes: a picture must not use up the slack left for it.
+#[test]
+fn a_picture_does_not_count_in_the_size_of_a_state() {
+    let _guard = lock();
+    let env = Env::new();
+    // States of 60000 bytes, then of 64 from the 20th frame.
+    let _vars = EnvGuard::set(&[
+        ("MOCK_GEOMETRY", "320x240,2"),
+        ("MOCK_NOISE", "1"),
+        ("MOCK_STATE_SIZE", "60000,64"),
+    ]);
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 2);
+    let path = emu.save_state(0).unwrap();
+    assert!(fs::metadata(path).unwrap().len() > 64 + 65_536);
+    run(&mut emu, &mut NullInput, 30);
+    emu.load_state(0).unwrap();
+}
+
+/// `state` with another text of picture.
+fn with_picture(state: &[u8], picture: &[u8]) -> Vec<u8> {
+    let end = 16 + le_u32(&state[12..]);
+    let key = b"\npicture=";
+    let at = state.windows(key.len()).position(|w| w == key).unwrap();
+    let mut header = state[16..at].to_vec();
+    header.extend_from_slice(key);
+    header.extend_from_slice(picture);
+    header.push(b'\n');
+    let mut out = state[..12].to_vec();
+    out.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&state[end..]);
+    out
+}
+
+/// A grey PNG image, with a comment.
+fn png(width: u32, height: u32, color: png::ColorType, comment: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(color);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .add_text_chunk("Comment".into(), comment.into())
+        .unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    let len = width as usize * height as usize * color.samples();
+    writer.write_image_data(&vec![128; len]).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+#[test]
+fn a_damaged_picture_only_costs_the_picture() {
+    let _guard = lock();
+    let env = Env::new();
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 3);
+    let path = emu.save_state(0).unwrap();
+    let state = fs::read(&path).unwrap();
+    let saved = emu.state_slot(0);
+    let expected = emu.serialize_state().unwrap();
+
+    let base64 = |bytes: &[u8]| STANDARD_NO_PAD.encode(bytes).into_bytes();
+    let good = png(320, 160, png::ColorType::Rgb, "");
+    fs::write(&path, with_picture(&state, &base64(&good))).unwrap();
+    assert!(emu.state_preview(0).1.is_some(), "the picture of the test");
+
+    let changed = |at: usize, byte: u8| {
+        let mut text = base64(&good);
+        text[at] = byte;
+        text
+    };
+    let middle = good.windows(4).position(|w| w == b"IDAT").unwrap() + 10;
+    let mut flipped = good.clone();
+    flipped[middle] ^= 1;
+    let cases = [
+        ("not UTF-8", changed(40, 0xff)),
+        ("line break", changed(40, b'\n')),
+        ("not base64", changed(40, b'!')),
+        ("bad checksum", base64(&flipped)),
+        ("cut", base64(&good[..middle])),
+        ("end missing", base64(&good[..good.len() - 12])),
+        ("not a PNG", base64(b"GIF89a")),
+        ("too wide", base64(&png(321, 160, png::ColorType::Rgb, ""))),
+        ("too high", base64(&png(320, 161, png::ColorType::Rgb, ""))),
+        ("huge", base64(&png(60_000, 100, png::ColorType::Rgb, ""))),
+        ("grey", base64(&png(32, 16, png::ColorType::Grayscale, ""))),
+        (
+            "text too long",
+            base64(&png(32, 16, png::ColorType::Rgb, &"x".repeat(31_000))),
+        ),
+        ("empty", Vec::new()),
+    ];
+    for (what, picture) in cases {
+        fs::write(&path, with_picture(&state, &picture)).unwrap();
+        let (slot, picture) = emu.state_preview(0);
+        assert_eq!((slot, picture.is_some()), (saved, false), "{what}");
+        assert_eq!(emu.state_slot(0), saved, "{what}");
+        run(&mut emu, &mut NullInput, 2);
+        emu.load_state(0).expect(what);
+        assert_eq!(emu.serialize_state().unwrap(), expected, "{what}");
+    }
+}
+
+#[test]
+fn a_state_of_8_6_0_has_no_picture_and_loads() {
+    let _guard = lock();
+    let env = Env::new();
+    let mut emu = env.load(Variant::Default, &env.rom()).unwrap();
+    run(&mut emu, &mut NullInput, 3);
+    let path = emu.save_state(0).unwrap();
+    let state = fs::read(&path).unwrap();
+    let (header, payload) = decode_state(&state).unwrap();
+    let old = encode_state(&header, payload);
+    assert!(!old.windows(8).any(|w| w == b"picture="));
+    fs::write(&path, old).unwrap();
+    let created_unix = header.created_unix;
+    assert_eq!(
+        emu.state_preview(0),
+        (StateSlot::Saved { created_unix }, None)
+    );
+    emu.load_state(0).unwrap();
 }
 
 #[test]

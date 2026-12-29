@@ -32,6 +32,7 @@ mod resample;
 mod saves;
 mod sevenz;
 mod snapshot;
+mod state_picture;
 mod stored_zip;
 mod timing;
 mod work_lock;
@@ -101,8 +102,8 @@ pub use crate::saves::StateOrigin;
 pub use crate::saves::adopt_family_save;
 pub use crate::saves::{
     FileMode, STATE_FORMAT_VERSION, STATE_MAGIC, STATE_SLOTS, StateFileError, StateHeader,
-    core_id_from_path, decode_state, encode_state, game_name_from_path, sram_path, state_path,
-    write_atomic,
+    StateSlot, core_id_from_path, decode_state, encode_state, game_name_from_path, sram_path,
+    state_path, write_atomic,
 };
 pub use crate::snapshot::{
     SnapshotLimits, SnapshotReport, SnapshotStatus, snapshot_folder, snapshot_path, snapshot_status,

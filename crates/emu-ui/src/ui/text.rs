@@ -17,6 +17,7 @@ pub const SLOT: Tr = Tr::new("Emplacement", "Slot");
 pub const SAVE_STATE: Tr = Tr::new("Sauvegarder l'état", "Save state");
 pub const LOAD_STATE: Tr = Tr::new("Charger l'état", "Load state");
 pub const SLOT_EMPTY: Tr = Tr::new("vide", "empty");
+pub const SLOT_UNREADABLE: Tr = Tr::new("illisible", "unreadable");
 pub const HELP: Tr = Tr::new("Aide", "Help");
 pub const KEYS: Tr = Tr::new("Configuration des touches", "Key bindings");
 pub const CORE_OPTIONS: Tr = Tr::new("Options du core", "Core options");
@@ -122,6 +123,14 @@ pub fn slot_value(slot: u8) -> String {
 
 pub fn slot_saved_at(l: Lang, date: &str) -> String {
     tr!(l, "sauvegardé le {date} (UTC)", "saved on {date} (UTC)")
+}
+
+pub fn slot_saved_without_picture(l: Lang, date: &str) -> String {
+    tr!(
+        l,
+        "sauvegardé le {date} (UTC), pas d'image",
+        "saved on {date} (UTC), no picture"
+    )
 }
 
 pub fn state_saved(l: Lang, slot: u8) -> String {
@@ -1969,6 +1978,8 @@ pub const STATE_OTHER_CONTENT: Tr = Tr::new(
     "This state may come from another file with the same name.",
 );
 pub const STATE_LOAD_YES: Tr = Tr::new("Oui, charger", "Yes, load");
+pub const STATE_REPLACE_TITLE: Tr = Tr::new("Remplacer cet état ?", "Replace this state?");
+pub const STATE_REPLACE_YES: Tr = Tr::new("Oui, remplacer", "Yes, replace");
 /// Made before 8.1 by a core that writes to the paths kept in the state (ADR 0027).
 pub const STATE_OTHER_DISKS: Tr = Tr::new(
     "Cet état a été fait avant la version 8.1 : le charger peut faire écrire le jeu \
@@ -1990,6 +2001,14 @@ fn state_doubts(l: Lang, doubts: StateDoubts, has_disks: bool) -> String {
 pub fn state_confirm(l: Lang, confirm: &super::ConfirmLoad) -> String {
     let why = state_doubts(l, confirm.doubts, confirm.has_disks);
     tr!(l, "État {} : {why}", "State {}: {why}", confirm.slot)
+}
+
+pub fn state_replace(l: Lang, slot: u8) -> String {
+    tr!(
+        l,
+        "État {slot} : il sera remplacé par la partie en cours.",
+        "State {slot}: it will be replaced with the current game."
+    )
 }
 
 /// No menu to ask in: the state is not loaded.

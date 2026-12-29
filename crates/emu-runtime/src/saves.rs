@@ -322,7 +322,14 @@ pub(crate) fn read_bounded(path: &Path, max: usize) -> io::Result<Vec<u8>> {
 }
 
 /// Reads only the container header (`16 + header_len` bytes), for menus: no payload, no checksum check.
-pub(crate) fn read_state_header(mut input: impl Read) -> Result<StateHeader, StateFileError> {
+pub(crate) fn read_state_header(input: impl Read) -> Result<StateHeader, StateFileError> {
+    Ok(read_state_header_and_picture(input)?.0)
+}
+
+/// [`read_state_header`] with the text of the picture, neither checked nor decoded.
+pub(crate) fn read_state_header_and_picture(
+    mut input: impl Read,
+) -> Result<(StateHeader, Option<Vec<u8>>), StateFileError> {
     let mut fixed = [0u8; 16];
     let n = read_full(&mut input, &mut fixed).map_err(|_| StateFileError::Truncated)?;
     let magic_len = n.min(STATE_MAGIC.len());
@@ -344,7 +351,8 @@ pub(crate) fn read_state_header(mut input: impl Read) -> Result<StateHeader, Sta
     if read_full(&mut input, &mut header).map_err(|_| StateFileError::Truncated)? < header_len {
         return Err(StateFileError::Truncated);
     }
-    parse_header(&header)
+    let (lines, picture) = split_picture(&header);
+    Ok((parse_header(lines)?, picture.map(<[u8]>::to_vec)))
 }
 
 fn read_full(input: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
@@ -400,6 +408,19 @@ pub enum StateOrigin {
     Unknown,
 }
 
+/// What a slot holds, for the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateSlot {
+    /// No file.
+    Empty,
+    /// Something is there, but not a state that can be read: saving would replace it.
+    Unreadable,
+    Saved {
+        /// Seconds since the Unix epoch, from the header.
+        created_unix: u64,
+    },
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StateFileError {
@@ -419,10 +440,33 @@ pub enum StateFileError {
 
 /// Little-endian container:
 /// `STATE_MAGIC` | `u32` version | `u32` header length | header (UTF-8 `key=value\n` lines: `core_id`,
-/// `core_version`, `game`, `created_unix`, optional `game_fp`, optional `work_dir`; unknown keys
-/// ignored) | `u64` payload length | payload |
+/// `core_version`, `game`, `created_unix`, optional `game_fp`, optional `work_dir`, optional `picture`, always last;
+/// unknown keys ignored) | `u64` payload length | payload |
 /// `u64` FNV-1a 64 of the payload.
+///
+/// Written here without a picture.
 pub fn encode_state(header: &StateHeader, payload: &[u8]) -> Vec<u8> {
+    container(&header_text(header), payload)
+}
+
+/// [`encode_state`] with the text `picture` gives, asked for with the most characters it may have.
+pub(crate) fn encode_state_with(
+    header: &StateHeader,
+    payload: &[u8],
+    picture: impl FnOnce(usize) -> Option<String>,
+) -> Vec<u8> {
+    let mut text = header_text(header);
+    const KEY: &str = "picture=";
+    let room = MAX_HEADER_WITH_PICTURE.checked_sub(text.len() + KEY.len() + 1);
+    if let Some(picture) = room.and_then(picture) {
+        text.push_str(KEY);
+        text.push_str(&picture);
+        text.push('\n');
+    }
+    container(&text, payload)
+}
+
+fn header_text(header: &StateHeader) -> String {
     // Line breaks in a value would split it into bogus keys, and the length cap keeps the header under
     // `MAX_HEADER_LEN`: core-provided strings are not trusted.
     let clean = |v: &str| -> String {
@@ -446,6 +490,10 @@ pub fn encode_state(header: &StateHeader, payload: &[u8]) -> Vec<u8> {
         text.push_str(&format!("work_dir={}\n", clean(note)));
     }
     // At most 6 × MAX_VALUE_CHARS × 4 bytes + keys, well below `MAX_HEADER_LEN`.
+    text
+}
+
+fn container(text: &str, payload: &[u8]) -> Vec<u8> {
     let header_len = text.len() as u32;
     let mut out = Vec::with_capacity(8 + 4 + 4 + text.len() + 8 + payload.len() + 8);
     out.extend_from_slice(&STATE_MAGIC);
@@ -459,7 +507,10 @@ pub fn encode_state(header: &StateHeader, payload: &[u8]) -> Vec<u8> {
 }
 
 /// Header text larger than this is rejected without being parsed.
-const MAX_HEADER_LEN: usize = 64 * 1024;
+pub(crate) const MAX_HEADER_LEN: usize = 64 * 1024;
+/// Largest header written with a picture. 8.6.0 refuses a file of more than 64 KiB over the size the core gives for its
+/// states: the rest of them is left to the cores whose states change size.
+pub(crate) const MAX_HEADER_WITH_PICTURE: usize = 40 * 1024;
 const MAX_VALUE_CHARS: usize = 1024;
 
 pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -490,6 +541,22 @@ impl<'a> Cursor<'a> {
         let mut a = [0u8; 8];
         a.copy_from_slice(self.take(8)?);
         Ok(u64::from_le_bytes(a))
+    }
+}
+
+/// Cuts the picture off a header, before anything is parsed: damaged, it must not cost the state. It is the last line, and
+/// `header_text` leaves no line break in a value that could imitate it.
+fn split_picture(header: &[u8]) -> (&[u8], Option<&[u8]>) {
+    const START: &[u8] = b"\npicture=";
+    match header.windows(START.len()).position(|w| w == START) {
+        Some(at) => {
+            let picture = &header[at + START.len()..];
+            (
+                &header[..at],
+                Some(picture.strip_suffix(b"\n").unwrap_or(picture)),
+            )
+        }
+        None => (header, None),
     }
 }
 
@@ -554,7 +621,7 @@ pub fn decode_state(bytes: &[u8]) -> Result<(StateHeader, &[u8]), StateFileError
         return Err(StateFileError::Checksum);
     }
     // Parsed last: a corrupt file is reported as such rather than as a bad header.
-    let header = parse_header(header)?;
+    let header = parse_header(split_picture(header).0)?;
     Ok((header, payload))
 }
 

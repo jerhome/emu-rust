@@ -151,6 +151,7 @@
  *                   row y is 0x00RRGGBB with RR = x & 255, GG = y, BB = x >> 8, identical at every frame, whatever the
  *                   pad, the options and the content. No symmetry, every pixel unique (exact in XRGB8888 only).
  *                   The core never turns it: like a real one, it announces its rotation and sends the image as is.
+ *   MOCK_NOISE      set (with MOCK_GEOMETRY) -> pseudo-random pixels instead of the chart, the same at every frame.
  *   MOCK_DUPE_AT_FRAME=<n>  retro_run repeats the previous image, video_cb(NULL, w, h, 0), when the counter is >= n.
  *   MOCK_GEOMETRY_RESET=<w>x<h>[,<aspect>]  (with MOCK_GEOMETRY) retro_reset sends SET_GEOMETRY (37) with it, and the
  *                   image takes this size.
@@ -1527,7 +1528,7 @@ static void v8_run_hooks(void) {
 }
 
 /* ---- v8.5 protocol (see header): rotation, geometry, repeated image ---- */
-static bool chart_on, rotation_run_pending;
+static bool chart_on, noise_on, rotation_run_pending;
 static long rotation_run_at = -1, dupe_at = -1;
 
 /* Sends the requests of `list` and appends the answers to mock-rotation.txt; false when it contains "fail". */
@@ -1558,6 +1559,7 @@ static bool send_rotations(const char *when, const char *list) {
 
 static void read_geometry(const char *v) {
     unsigned w = 0, h = 0;
+    noise_on = env_flag("MOCK_NOISE");
     chart_on = v && sscanf(v, "%ux%u", &w, &h) == 2 && w >= 1 && w <= MAX_WIDTH && h >= 1 && h <= MAX_HEIGHT;
     img_w = chart_on ? w : WIDTH;
     img_h = chart_on ? h : HEIGHT;
@@ -1656,6 +1658,16 @@ static void v85_run_hooks(void) {
 
 static void draw_chart(void) {
     unsigned x, y;
+    if (noise_on) {
+        uint32_t v = 2463534242u; /* xorshift32 */
+        for (x = 0; x < img_w * img_h; x++) {
+            v ^= v << 13;
+            v ^= v >> 17;
+            v ^= v << 5;
+            frame_pixels[x] = v & 0x00FFFFFFu;
+        }
+        return;
+    }
     for (y = 0; y < img_h; y++)
         for (x = 0; x < img_w; x++) frame_pixels[y * img_w + x] = ((x & 0xFFu) << 16) | (y << 8) | (x >> 8);
 }

@@ -104,6 +104,11 @@ impl FrameRgba {
 /// A frame whose `data` is too short for its declared geometry (core bug) is rejected with a warning and leaves
 /// `dst` unchanged.
 pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
+    try_convert_frame(src, dst);
+}
+
+/// [`convert_frame`]; false for a rejected frame.
+pub(crate) fn try_convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) -> bool {
     let width = src.width as usize;
     let height = src.height as usize;
     let bpp = src.format.bytes_per_pixel();
@@ -113,7 +118,7 @@ pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
         width.checked_mul(height).and_then(|n| n.checked_mul(4)),
     ) else {
         tracing::warn!(width, height, "ignoring video frame with overflowing size");
-        return;
+        return false;
     };
     let required = match height {
         0 => 0,
@@ -127,7 +132,7 @@ pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
             len = src.data.len(),
             "ignoring malformed video frame"
         );
-        return;
+        return false;
     }
 
     (dst.width, dst.height) = if src.rotation.swaps_sides() {
@@ -139,7 +144,7 @@ pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
     // `resize` keeps the allocation when the size is unchanged: no per-frame allocation.
     dst.pixels.resize(dst_len, 0);
     if dst_len == 0 {
-        return;
+        return true;
     }
     if src.rotation != Rotation::None {
         match src.format {
@@ -149,7 +154,7 @@ pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
                 rotate(src, &mut dst.pixels, |p| xrgb1555(u16::from_ne_bytes(p)));
             }
         }
-        return;
+        return true;
     }
 
     let src_rows = src.data.chunks(src.pitch.max(1)).take(height);
@@ -162,6 +167,7 @@ pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
             PixelFormat::Xrgb1555 => convert_row_16(src_row, dst_row, xrgb1555),
         }
     }
+    true
 }
 
 /// Geometry of the image once upright: sides swapped and aspect corrected for an odd rotation.

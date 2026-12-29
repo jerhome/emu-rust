@@ -4,7 +4,26 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage :
 
 ## [8.6.1] - non publiée
 
+### Ajouté
+
+- **Images des états sauvegardés** (#42), pour toutes les machines : le menu en jeu montre une petite image du jeu pour
+  l'emplacement choisi, à côté de sa date. Elle est aussi dans la question « Charger cet état ? ».
+- **« Remplacer cet état ? »** : « Sauvegarder l'état », dans le menu, demande avant de remplacer un état, avec son image
+  et « Non » par défaut. F2 et la manette sauvegardent toujours sans question.
+
+### Modifié
+
+- **Menu en jeu** : il défile quand la fenêtre est petite.
+
+### À savoir en venant de la 8.6.0
+
+- Les anciens états se chargent comme avant, sans image. Un état fait par la 8.6.1 se charge aussi en 8.6.0.
+
 ### Corrigé
+
+- **Menu en jeu et ses pages** (options du core, touches, disquettes) : dans une petite fenêtre, la ligne choisie avec les
+  flèches ou la manette pouvait sortir de l'écran. La page la suit maintenant.
+- **« Ajouter un système non testé… »** : la page d'un core ne s'ouvre plus déjà défilée après celle d'un autre.
 
 - **Docker, jeu dans le navigateur (noVNC) : clavier muet** : la souris marchait, mais aucune touche n'arrivait à
   emu-rust, ni dans la bibliothèque ni en jeu.
