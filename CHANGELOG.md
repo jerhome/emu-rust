@@ -2,6 +2,15 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
+## [8.6.1] - non publiée
+
+### Corrigé
+
+- **Docker, jeu dans le navigateur (noVNC) : clavier muet** : la souris marchait, mais aucune touche n'arrivait à
+  emu-rust, ni dans la bibliothèque ni en jeu.
+- **Docker, jeu dans le navigateur : redémarrage impossible** : après `docker stop` puis `docker start`, emu-rust
+  s'arrêtait aussitôt. Les données n'étaient pas touchées.
+
 ## [8.6.0] - 2026-12-28
 
 Le contenu des versions d'essai rc.1 et rc.2, avec une correction.

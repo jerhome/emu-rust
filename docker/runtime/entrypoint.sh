@@ -29,10 +29,23 @@ if [[ "${EMU_DISPLAY:-host}" == "novnc" ]]; then
     args=(--no-audio "$@")
     export DISPLAY=:99
     unset WAYLAND_DISPLAY
+    # A stopped container keeps the previous screen's files: with the old socket emu-rust would start before Xvfb,
+    # with the old lock files Xvfb refuses to start. novnc only: otherwise /tmp/.X11-unix is the host's.
+    rm -f /tmp/.X99-lock /tmp/.tX99-lock /tmp/.X11-unix/X99
     Xvfb :99 -screen 0 "${EMU_RESOLUTION:-1280x720x24}" -nolisten tcp &
-    for _ in $(seq 50); do [[ -e /tmp/.X11-unix/X99 ]] && break; sleep 0.1; done
+    xvfb=$!
+    for _ in $(seq 100); do
+        if [[ -S /tmp/.X11-unix/X99 ]] || ! kill -0 "$xvfb" 2>/dev/null; then break; fi
+        sleep 0.1
+    done
+    if [[ ! -S /tmp/.X11-unix/X99 ]]; then
+        echo "entrypoint: the virtual screen (Xvfb) did not start within 10 s, see its messages above" >&2
+        exit 1
+    fi
     x11vnc -display :99 -forever -shared -nopw -localhost -quiet &
     websockify --web /usr/share/novnc 6080 localhost:5900 &
+    # Without it no key reaches emu-rust. Separate process: if it fails, emu-rust still runs.
+    python3 -I /usr/local/bin/x11-focus &
     if [[ "${EMU_KEEP_ALIVE:-0}" == "1" ]]; then
         # Keep the virtual screen up for debugging even if emu-rust exits (e.g. a crash at startup).
         /usr/local/bin/emu-rust "${args[@]}" || true

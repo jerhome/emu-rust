@@ -32,6 +32,8 @@ RUN useradd --create-home --uid 1000 emu && mkdir -p /data/roms /data/system /da
 COPY --from=build /src/target/release/emu-rust /usr/local/bin/emu-rust
 COPY docker/runtime/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY docker/runtime/sound-check.sh /usr/local/bin/sound-check
+# noVNC mode only: the virtual screen has no window manager to give the window the keyboard.
+COPY docker/runtime/x11-focus.py /usr/local/bin/x11-focus
 COPY LICENSE-MIT LICENSE-APACHE packaging/THIRD-PARTY-DATA.txt /usr/share/doc/emu-rust/
 
 USER emu

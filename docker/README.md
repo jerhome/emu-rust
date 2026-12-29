@@ -241,4 +241,8 @@ docker compose -f docker/compose.yaml run --rm emu-wslg --core /data/cores/genes
 docker compose -f docker/compose.yaml --profile novnc up --build emu-novnc
 ```
 
+En noVNC, l'entrypoint donne le clavier à la fenêtre (`x11-focus`, faute de gestionnaire de fenêtres). Contrôle
+automatique d'une image (clavier, `docker stop` / `start`, `docker kill`), aussi lancé par le workflow de version :
+`scripts/test-docker-novnc.sh <image>`.
+
 Si le bip est absent : vérifier que `/mnt/wslg/PulseServer` existe dans WSL (`ls /mnt/wslg`), puis `wsl --shutdown`.
