@@ -4,12 +4,25 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-29 18:06 — 8.6.1 en cours, branche `wip-8.6.1`
+
+- **Fait** (`20054c8` à `86f57db`, version 8.6.1) : #43, Docker en noVNC (clavier, redémarrage, contrôle
+  `scripts/test-docker-novnc.sh` dans `release.yml`) ; pages Détails d'un core et « Ajouter un système non testé… » qui
+  défilent ; focus rendu après l'import d'un BIOS.
+- **Vérifié** : `check.sh` complet, 3544 tests réussis, 0 échec, `window` comprise ; fabrication à blanc verte sur
+  `faac2f4` (image complète, 10 redémarrages, arrêt brutal). Trois relectures, rien de bloquant ni de majeur.
+- **Prochaine action** : grill de #42 (images des états sauvegardés) avec l'utilisateur, puis le coder sur cette branche.
+- **À faire avec #42** : dans `cores_ui/add.rs`, identifiant de page `add-nature` à rendre propre à chaque core (sinon la page
+  du core suivant s'ouvre déjà défilée).
+- **Pas essayé en vrai** : défilement avec une manette, et avec la vraie liste de FinalBurn Neo.
+- **À la publication** (accord de l'utilisateur) : date dans le CHANGELOG, « Version stable » des deux README, feuille de
+  route.
+
 ## État au 2026-12-29 17:01 — essai Linux et Docker de la 8.6.0 fait
 
 - **Linux (WSL)** : installation et jeu OK.
 - **Docker dans le navigateur** : KO avec l'image publiée (clavier muet, redémarrage qui échoue). OK après correction à la main
   dans le conteneur d'essai, sauvegarde F2 / F4 comprise. Ticket #43 (8.6.1) : causes et correction essayée.
-- **Prochaine action** : décision de l'utilisateur sur la 8.6.1 (#42 et #43) ; ne rien commencer sans son accord.
 
 ## État au 2026-12-28 22:35 — 8.6.0 publiée
 
