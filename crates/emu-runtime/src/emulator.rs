@@ -16,7 +16,7 @@ use crate::audio::{AudioSink, NullSink};
 use crate::content::{self, Limits};
 use crate::error::{RuntimeError, file_name};
 use crate::eviction::Room;
-use crate::frame::{FrameRgba, try_convert_frame, upright_geometry};
+use crate::frame::{FrameRgba, convert_frame, upright_geometry};
 use std::collections::VecDeque;
 
 use crate::content_dir::{ContentDir, system_temp_dir};
@@ -1415,7 +1415,7 @@ struct Polled {
 impl FrontendHandler for Bridge<'_> {
     fn video_refresh(&mut self, frame: Option<VideoFrame<'_>>) {
         if let Some(frame) = frame {
-            self.converted |= try_convert_frame(&frame, self.frame);
+            self.converted |= convert_frame(&frame, self.frame);
             self.video_updated = true;
         }
     }

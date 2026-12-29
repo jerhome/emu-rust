@@ -218,18 +218,24 @@ pub struct Featured {
     pub keys: Vec<String>,
 }
 
+/// The slot and state rows of the menu, and the answers to its questions about a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateAction {
+    SelectSlot(u8),
+    Save,
+    /// Save into slot `n` after the player agreed to replace what it holds.
+    ConfirmSave(u8),
+    Load,
+    /// Load slot `n` after the player confirmed a state that may come from another file of the same name.
+    ConfirmLoad(u8),
+}
+
 /// What the app must do after an egui pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiAction {
     Resume,
     Reset,
-    SelectSlot(u8),
-    SaveState,
-    /// Save into slot `n` after the player agreed to replace what it holds.
-    ConfirmSaveState(u8),
-    LoadState,
-    /// Load slot `n` after the player confirmed a state that may come from another file of the same name.
-    ConfirmLoadState(u8),
+    State(StateAction),
     Open(Screen),
     SetLanguage(Lang),
     Back,

@@ -15,9 +15,36 @@ const MAX_SIZE: (u32, u32) = (320, 160);
 /// What the decoder may allocate: far more than a picture of `MAX_SIZE` needs.
 const DECODER_BYTES: usize = 1 << 20;
 
+/// Why there is no picture. Only logged: the state is saved, or loaded, without it.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PictureError {
+    #[error("empty image")]
+    Empty,
+    #[error("does not fit in {0} characters")]
+    NoRoom(usize),
+    #[error("{0} characters")]
+    TextTooLong(usize),
+    #[error("{width}x{height} pixels")]
+    BadSize { width: u32, height: u32 },
+    #[error("not 8-bit RGB")]
+    NotRgb8,
+    #[error("partial image")]
+    Partial,
+    #[error(transparent)]
+    Base64(#[from] base64::DecodeError),
+    #[error(transparent)]
+    Encoding(#[from] png::EncodingError),
+    #[error(transparent)]
+    Decoding(#[from] png::DecodingError),
+}
+
 /// PNG of `frame` in base64, with square pixels for a display ratio of `aspect`: the largest one of at most `max_len`
 /// characters.
-pub(crate) fn encode(frame: &FrameRgba, aspect: f32, max_len: usize) -> Result<String, String> {
+pub(crate) fn encode(
+    frame: &FrameRgba,
+    aspect: f32,
+    max_len: usize,
+) -> Result<String, PictureError> {
     // Length and area of the last attempt: a smaller picture hardly ever takes fewer characters per pixel.
     let mut tried: Option<(usize, usize)> = None;
     for (i, size) in SIZES.into_iter().enumerate() {
@@ -27,49 +54,47 @@ pub(crate) fn encode(frame: &FrameRgba, aspect: f32, max_len: usize) -> Result<S
         if hopeless && i + 1 < SIZES.len() {
             continue;
         }
-        let pixels = resize(frame, width, height).ok_or("empty image")?;
-        let png = write_png(width, height, &pixels).map_err(|e| e.to_string())?;
+        let pixels = resize(frame, width, height).ok_or(PictureError::Empty)?;
+        let png = write_png(width, height, &pixels)?;
         let len = (png.len() * 4).div_ceil(3);
         if len <= max_len {
             return Ok(STANDARD_NO_PAD.encode(png));
         }
         tried = Some((len, area));
     }
-    Err(format!("does not fit in {max_len} characters"))
+    Err(PictureError::NoRoom(max_len))
 }
 
 /// Reads back [`encode`]. The text is untrusted: everything is bounded before anything is allocated for it.
-pub(crate) fn decode(text: &[u8]) -> Result<FrameRgba, String> {
+pub(crate) fn decode(text: &[u8]) -> Result<FrameRgba, PictureError> {
     if text.len() > MAX_HEADER_WITH_PICTURE {
-        return Err(format!("{} characters", text.len()));
+        return Err(PictureError::TextTooLong(text.len()));
     }
-    let png = STANDARD_NO_PAD.decode(text).map_err(|e| e.to_string())?;
+    let png = STANDARD_NO_PAD.decode(text)?;
     let limits = png::Limits {
         bytes: DECODER_BYTES,
     };
-    let mut reader = png::Decoder::new_with_limits(Cursor::new(png), limits)
-        .read_info()
-        .map_err(|e| e.to_string())?;
+    let mut reader = png::Decoder::new_with_limits(Cursor::new(png), limits).read_info()?;
     let (width, height) = reader.info().size();
     if !(1..=MAX_SIZE.0).contains(&width) || !(1..=MAX_SIZE.1).contains(&height) {
-        return Err(format!("{width}x{height} pixels"));
+        return Err(PictureError::BadSize { width, height });
     }
     if reader.output_color_type() != (png::ColorType::Rgb, png::BitDepth::Eight) {
-        return Err("not 8-bit RGB".to_owned());
+        return Err(PictureError::NotRgb8);
     }
     let mut rgb = vec![0; width as usize * height as usize * 3];
-    let read = reader.next_frame(&mut rgb).map_err(|e| e.to_string())?;
+    let read = reader.next_frame(&mut rgb)?;
     if read.buffer_size() != rgb.len() {
-        return Err("partial image".to_owned());
+        return Err(PictureError::Partial);
     }
-    reader.finish().map_err(|e| e.to_string())?;
+    reader.finish()?;
     let rgba = rgb
         .as_chunks::<3>()
         .0
         .iter()
         .flat_map(|&[r, g, b]| [r, g, b, 255])
         .collect();
-    FrameRgba::from_rgba(width, height, rgba).ok_or_else(|| "wrong size".to_owned())
+    FrameRgba::from_rgba(width, height, rgba).ok_or(PictureError::Partial)
 }
 
 /// Largest size of ratio `aspect` within `max`, at least 1 x 1. Any `aspect` is safe: float casts saturate.
@@ -152,10 +177,12 @@ mod tests {
     fn a_picture_that_cannot_be_made_is_an_error() {
         for (width, height) in [(0, 0), (0, 5), (5, 0)] {
             let empty = FrameRgba::from_rgba(width, height, Vec::new()).unwrap();
-            assert!(encode(&empty, 1.0, 40_000).is_err(), "{width}x{height}");
+            let error = encode(&empty, 1.0, 40_000).unwrap_err();
+            assert!(matches!(error, PictureError::Empty), "{width}x{height}");
         }
         let frame = FrameRgba::from_rgba(1, 1, vec![9; 4]).unwrap();
         assert!(encode(&frame, 1.0, 40_000).is_ok());
-        assert!(encode(&frame, 1.0, 10).is_err(), "no room");
+        let error = encode(&frame, 1.0, 10).unwrap_err();
+        assert!(matches!(error, PictureError::NoRoom(10)));
     }
 }

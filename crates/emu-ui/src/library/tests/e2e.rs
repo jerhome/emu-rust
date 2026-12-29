@@ -375,7 +375,7 @@ fn an_unprotected_copy_is_played_on_a_temporary_one() {
         std::fs::create_dir_all(state.parent().unwrap()).unwrap();
         std::fs::write(&state, b"held").unwrap();
         app.open_menu();
-        app.state_action(crate::ui::UiAction::SaveState);
+        app.state_action(crate::ui::StateAction::Save);
         assert_eq!(app.messages().iter().filter(|m| *m == why).count(), 3);
         assert_eq!(std::fs::read(&state).unwrap(), b"held");
         app.press_in_menu(&crate::ui::tests::Fixture::new(), &[Key::Enter]);
@@ -1107,7 +1107,7 @@ fn a_state_of_before_starting_over_is_refused_without_a_question() {
 #[test]
 fn a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad() {
     use crate::gamepad::{GamepadInput, GamepadSource, PadButton};
-    use crate::ui::{UiAction, tests::Fixture};
+    use crate::ui::{StateAction, UiAction, tests::Fixture};
     if in_child(
         "a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad",
         "st|m3u",
@@ -1136,7 +1136,7 @@ fn a_state_asked_about_is_loaded_on_yes_from_the_keyboard_or_the_pad() {
             let actions = screen.answer(&mut app.overlay, &keys);
             match actions.as_slice() {
                 [UiAction::Resume] => app.close_overlay(),
-                [UiAction::ConfirmLoadState(slot)] => app.confirm_load_state(*slot),
+                [UiAction::State(StateAction::ConfirmLoad(slot))] => app.confirm_load_state(*slot),
                 other => panic!("{what}: {other:?}"),
             }
             assert!(!app.overlay.is_open(), "{what}: back to the game");

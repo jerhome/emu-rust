@@ -102,13 +102,8 @@ impl FrameRgba {
 /// 6-bit `v` → `(v << 2) | (v >> 4)`; XRGB8888 ignores the X byte.
 ///
 /// A frame whose `data` is too short for its declared geometry (core bug) is rejected with a warning and leaves
-/// `dst` unchanged.
-pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) {
-    try_convert_frame(src, dst);
-}
-
-/// [`convert_frame`]; false for a rejected frame.
-pub(crate) fn try_convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) -> bool {
+/// `dst` unchanged: the only case that returns false.
+pub fn convert_frame(src: &VideoFrame<'_>, dst: &mut FrameRgba) -> bool {
     let width = src.width as usize;
     let height = src.height as usize;
     let bpp = src.format.bytes_per_pixel();

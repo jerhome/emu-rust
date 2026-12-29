@@ -390,7 +390,7 @@ impl Fixture {
     fn choose(&self, overlay: &mut Overlay, slot: &mut u8, key: Key) -> Seen {
         for action in self.keys(overlay, *slot, &[key]) {
             match action {
-                UiAction::SelectSlot(n) => *slot = n,
+                UiAction::State(StateAction::SelectSlot(n)) => *slot = n,
                 other => panic!("{other:?}"),
             }
         }
@@ -633,9 +633,9 @@ fn menu_slot_row_steps_with_left_right() {
         0,
         &[Key::ArrowDown, Key::ArrowDown, Key::ArrowRight],
     );
-    assert_eq!(actions, vec![UiAction::SelectSlot(1)]);
+    assert_eq!(actions, vec![UiAction::State(StateAction::SelectSlot(1))]);
     let actions = f.keys(&mut o, 0, &[Key::ArrowLeft]);
-    assert_eq!(actions, vec![UiAction::SelectSlot(9)]);
+    assert_eq!(actions, vec![UiAction::State(StateAction::SelectSlot(9))]);
 }
 
 /// DOS (design v4.0 §2.2-§2.3): boot program and reset of the game's changes, keyboard only; the reset asks
@@ -719,7 +719,7 @@ fn menu_tab_reaches_save() {
     let f = Fixture::new();
     let mut o = opened(Screen::Menu, &f);
     let actions = f.keys(&mut o, 0, &[Key::Tab, Key::Tab, Key::Tab, Key::Enter]);
-    assert_eq!(actions, vec![UiAction::SaveState]);
+    assert_eq!(actions, vec![UiAction::State(StateAction::Save)]);
 }
 
 #[test]
@@ -728,7 +728,7 @@ fn a_picture_takes_no_step_of_the_keyboard() {
     f.pictures[0] = picture(120, 160, Color32::RED);
     let mut o = opened(Screen::Menu, &f);
     let actions = f.keys(&mut o, 0, &[Key::Tab, Key::Tab, Key::Tab, Key::Enter]);
-    assert_eq!(actions, vec![UiAction::SaveState]);
+    assert_eq!(actions, vec![UiAction::State(StateAction::Save)]);
 }
 
 /// Each in its proportions, as large as 320 x 160 allows.
@@ -1541,7 +1541,7 @@ fn state_confirmation_defaults_to_no() {
     let mut o = slot_fixture_menu(&f, confirm);
     assert_eq!(
         f.keys(&mut o, 0, &[Key::Tab, Key::Enter]),
-        vec![UiAction::ConfirmLoadState(0)]
+        vec![UiAction::State(StateAction::ConfirmLoad(0))]
     );
     // From a shortcut: « Non » resumes the game.
     let mut o = slot_fixture_menu(
@@ -1643,7 +1643,7 @@ fn replacing_a_state_defaults_to_no() {
     let mut o = asked_to_replace(&f);
     assert_eq!(
         f.keys(&mut o, 3, &[Key::Tab, Key::Enter]),
-        vec![UiAction::ConfirmSaveState(3)]
+        vec![UiAction::State(StateAction::ConfirmSave(3))]
     );
     menu_again(o);
     // Opened again: the question is forgotten.
@@ -1951,7 +1951,7 @@ fn states_refused_are_greyed_and_explained() {
         assert!(
             !actions
                 .iter()
-                .any(|a| matches!(a, UiAction::SaveState | UiAction::LoadState)),
+                .any(|a| matches!(a, UiAction::State(StateAction::Save | StateAction::Load))),
             "{actions:?}"
         );
     }

@@ -5,8 +5,8 @@ use emu_runtime::StateSlot;
 
 use super::footer::{self, FooterAction};
 use super::{
-    CopyKind, OsdLevel, Overlay, UiAction, UiData, focus_arrived, nav, screen_window, state_view,
-    stepper, text, warn_last_copies,
+    CopyKind, OsdLevel, Overlay, StateAction, UiAction, UiData, focus_arrived, nav, screen_window,
+    state_view, stepper, text, warn_last_copies,
 };
 use crate::Screen;
 use crate::computer::eightbit::TapeAction;
@@ -46,7 +46,7 @@ pub(super) fn show(
             }
             if button(ui, text::STATE_LOAD_YES.get(l), true, &mut false) {
                 overlay.confirm_load = None;
-                actions.push(UiAction::ConfirmLoadState(confirm.slot));
+                actions.push(UiAction::State(StateAction::ConfirmLoad(confirm.slot)));
             }
             ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
             return;
@@ -63,7 +63,7 @@ pub(super) fn show(
             if button(ui, text::STATE_REPLACE_YES.get(l), true, &mut false) {
                 overlay.confirm_save = None;
                 overlay.focus_first = true;
-                actions.push(UiAction::ConfirmSaveState(slot));
+                actions.push(UiAction::State(StateAction::ConfirmSave(slot)));
             }
             ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
             return;
@@ -127,7 +127,9 @@ pub(super) fn show(
         let delta = stepper(ui, &resp);
         if delta != 0 {
             let step = i8::try_from(delta.clamp(-1, 1)).unwrap_or(0);
-            actions.push(UiAction::SelectSlot(step_slot(data.slot, step)));
+            actions.push(UiAction::State(StateAction::SelectSlot(step_slot(
+                data.slot, step,
+            ))));
         }
         let block = state_view::show(ui, data);
         if focus_arrived(&resp) {
@@ -139,10 +141,10 @@ pub(super) fn show(
         );
         let states = !data.states_refused;
         if button(ui, text::SAVE_STATE.get(l), states, &mut false) {
-            actions.push(UiAction::SaveState);
+            actions.push(UiAction::State(StateAction::Save));
         }
         if button(ui, text::LOAD_STATE.get(l), states && saved, &mut false) {
-            actions.push(UiAction::LoadState);
+            actions.push(UiAction::State(StateAction::Load));
         }
         if !states {
             ui.label(RichText::new(text::STATES_REFUSED.get(l)).weak());

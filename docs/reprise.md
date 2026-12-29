@@ -4,16 +4,18 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## État au 2026-12-29 18:06 — 8.6.1 en cours, branche `wip-8.6.1`
+## État au 2026-12-29 19:36 — 8.6.1 codée, branche `wip-8.6.1`
 
-- **Fait** (`20054c8` à `86f57db`, version 8.6.1) : #43, Docker en noVNC (clavier, redémarrage, contrôle
-  `scripts/test-docker-novnc.sh` dans `release.yml`) ; pages Détails d'un core et « Ajouter un système non testé… » qui
-  défilent ; focus rendu après l'import d'un BIOS.
-- **Vérifié** : `check.sh` complet, 3544 tests réussis, 0 échec, `window` comprise ; fabrication à blanc verte sur
-  `faac2f4` (image complète, 10 redémarrages, arrêt brutal). Trois relectures, rien de bloquant ni de majeur.
-- **Prochaine action** : grill de #42 (images des états sauvegardés) avec l'utilisateur, puis le coder sur cette branche.
-- **À faire avec #42** : dans `cores_ui/add.rs`, identifiant de page `add-nature` à rendre propre à chaque core (sinon la page
-  du core suivant s'ouvre déjà défilée).
+- **#43 fermé** : Docker en noVNC (clavier, redémarrage, contrôle `scripts/test-docker-novnc.sh` dans `release.yml`), CI verte
+  sur les trois systèmes. Les pages de cores défilent.
+- **#42 codé et relu** : images des états, « Remplacer cet état ? », menu qui défile et suit le focus aux flèches et à la
+  manette. Contrat : `docs/design/v8.6.1-images-etats.md` ; ADR 0011 amendée. Il se ferme à la fusion dans `main`.
+- **Vérifié** : `check.sh` complet sur le code final, 3573 tests réussis, 0 échec, `window` comprise. États échangés dans les deux
+  sens avec le vrai code de la 8.6.0 (1942, Maniac Mansion C64).
+- **Mesuré sur le Mac** (30 sauvegardes par jeu, 10 ms au plus par image) : 1942, 1,6 ms en médiane et 2,5 ms au pire ;
+  Metal Slug 3, 4,3 et 7,2 ms. Coupures de son : pas mesurables sans fenêtre, à écouter à l'essai (étape 3 du guide).
+- **Prochaine action** : l'essai de l'utilisateur sur le Mac avec 1942 (`docs/guide-essai-8.6.1.md`), puis son accord pour
+  `main` et `v8.6.1`.
 - **Pas essayé en vrai** : défilement avec une manette, et avec la vraie liste de FinalBurn Neo.
 - **À la publication** (accord de l'utilisateur) : date dans le CHANGELOG, « Version stable » des deux README, feuille de
   route.

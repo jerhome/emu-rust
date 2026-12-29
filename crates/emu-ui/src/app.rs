@@ -53,8 +53,8 @@ use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
 use crate::ui::{
     self, AddedDiskView, CaptureOutcome, ComputerView, ConfirmLoad, CopyKind, DisksView,
-    EightBitView, Featured, JoyportView, LaunchView, OsdLevel, Overlay, StatePicture, StatsView,
-    UiAction, UiData, apply_capture, profile_map, text,
+    EightBitView, Featured, JoyportView, LaunchView, OsdLevel, Overlay, StateAction, StatePicture,
+    StatsView, UiAction, UiData, apply_capture, profile_map, text,
 };
 use crate::{KeyboardInput, LaunchOptions, ScalingChoice, Screen, SyncChoice, UiError};
 
@@ -209,7 +209,8 @@ impl App {
             for action in actions {
                 match action {
                     UiAction::Resume => self.close_overlay(),
-                    other => self.state_action(other),
+                    UiAction::State(action) => self.state_action(action),
+                    other => panic!("not a state row: {other:?}"),
                 }
             }
         }
@@ -490,7 +491,7 @@ pub(crate) struct App {
     pub(crate) overlay: Overlay,
     /// What each slot holds; refreshed when the menu opens and after a save.
     slots: Vec<StateSlot>,
-    /// Picture of the state in `slot`, from the same read as `slots[slot]` ([`Self::read_slot`]).
+    /// Picture of the state in `slot`, from the same read as `slots[slot]` ([`Self::refresh_slot`]).
     picture: Option<StatePicture>,
     core_options: Vec<CoreOption>,
     categories: Vec<CoreOptionCategory>,
@@ -2146,25 +2147,31 @@ impl App {
     }
 
     fn refresh_slots(&mut self) {
+        let chosen = self.read_picture();
         self.slots = (0..STATE_SLOTS)
             .map(|s| {
                 if s == self.slot {
-                    StateSlot::Empty
+                    chosen
                 } else {
                     self.emulator.state_slot(s)
                 }
             })
             .collect();
-        self.read_slot();
     }
 
     /// Reads the chosen slot again, with its picture: the date and the picture shown are always those of one file.
-    fn read_slot(&mut self) {
-        let (held, picture) = self.emulator.state_preview(self.slot);
+    fn refresh_slot(&mut self) {
+        let held = self.read_picture();
         if let Some(slot) = self.slots.get_mut(usize::from(self.slot)) {
             *slot = held;
         }
+    }
+
+    /// Replaces the picture by the one of the chosen slot; what this slot holds, from the same read.
+    fn read_picture(&mut self) -> StateSlot {
+        let (held, picture) = self.emulator.state_preview(self.slot);
         self.picture = picture.map(StatePicture::new);
+        held
     }
 
     fn refresh_options(&mut self) {
@@ -2370,26 +2377,24 @@ impl App {
         }
     }
 
-    /// The slot and state rows of the menu, and the answers to its questions about a state.
-    pub(crate) fn state_action(&mut self, action: UiAction) {
+    pub(crate) fn state_action(&mut self, action: StateAction) {
         match action {
-            UiAction::SelectSlot(slot) => {
+            StateAction::SelectSlot(slot) => {
                 self.slot = slot;
-                self.read_slot();
+                self.refresh_slot();
             }
-            UiAction::SaveState => self.request_save_state(),
-            UiAction::ConfirmSaveState(slot) => {
+            StateAction::Save => self.request_save_state(),
+            StateAction::ConfirmSave(slot) => {
                 self.slot = slot;
                 self.save_state();
             }
-            UiAction::LoadState => {
-                self.read_slot();
+            StateAction::Load => {
+                self.refresh_slot();
                 if self.request_load_state(true) {
                     self.close_overlay();
                 }
             }
-            UiAction::ConfirmLoadState(slot) => self.confirm_load_state(slot),
-            _ => {}
+            StateAction::ConfirmLoad(slot) => self.confirm_load_state(slot),
         }
     }
 
@@ -2400,7 +2405,7 @@ impl App {
             self.refuse_states();
             return;
         }
-        self.read_slot();
+        self.refresh_slot();
         if self.slots.get(usize::from(self.slot)) == Some(&StateSlot::Empty) {
             self.save_state();
         } else {
@@ -2636,11 +2641,7 @@ impl App {
                         .info(text::DOS_CHANGE_PROGRAM_DONE, Instant::now());
                     self.close_overlay();
                 }
-                UiAction::SelectSlot(_)
-                | UiAction::SaveState
-                | UiAction::ConfirmSaveState(_)
-                | UiAction::LoadState
-                | UiAction::ConfirmLoadState(_) => self.state_action(action),
+                UiAction::State(action) => self.state_action(action),
                 UiAction::Open(screen) => self.open_screen(screen),
                 UiAction::SetLanguage(lang) => self.set_language(lang),
                 UiAction::Back => self.go_back(),

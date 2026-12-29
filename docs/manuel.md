@@ -659,8 +659,10 @@ Il y a deux sortes de sauvegarde.
   **F2** sauvegarde, **F4** charge, **F6** / **F7** changent d'emplacement.
   Attention : sur les jeux à disquettes, l'état ne contient pas les disquettes.
 - **Image d'un état** : le menu montre une petite image du jeu, prise au moment de la sauvegarde, pour l'emplacement
-  choisi. Les états faits avant la version 8.6.1 se chargent comme avant, avec « pas d'image » à côté de la date. Un état
+  choisi, et dans la question « Charger cet état ? ».
+  Les états faits avant la version 8.6.1 se chargent comme avant, avec « pas d'image » à côté de la date. Un état
   sauvegardé juste après un chargement ou une réinitialisation, sans que le jeu ait repris, n'a pas d'image non plus.
+  « Illisible » veut dire que le fichier de cet emplacement ne peut pas être lu.
 - **Remplacer un état** : « Sauvegarder l'état », dans le menu, demande avant de remplacer un état et montre son image.
   La réponse proposée est **Non**. **F2** et le raccourci de la manette remplacent tout de suite, sans question.
 - **État refusé (disquettes Amiga, Atari ST, Commodore 64 et DOS)** : un état se souvient de la copie de travail avec

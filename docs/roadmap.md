@@ -71,7 +71,7 @@ Convention : une version faite et fusionnée dans `main` commence sa cellule « 
 Idées gardées, sans numéro de version : on les place dans une version quand l'utilisateur le décide.
 
 - **Images des états sauvegardés** (codées pour la 8.6.1, #42, pas encore publiée ; décision de l'utilisateur du 2026-12-26, conception de la 8.5) : une petite image par
-  état, pour toutes les machines. Aujourd'hui, le menu en jeu ne montre que la date de l'emplacement
+  état, pour toutes les machines. Jusqu'à la 8.6.0, le menu en jeu ne montre que la date de l'emplacement
   choisi. Décisions : `docs/specs/v8.6.1-images-etats-grill.md`.
 - **Désarchivage plus « tout terrain »** (9.x, #41 : `.rar`, `.lzh` et `.lha` ; demande de l'utilisateur du 2026-12-22) : chercher une
   solution plus robuste et plus large que celle de la 8.1. Limites connues de la 8.1 (ADR 0027) : une panique du décodeur

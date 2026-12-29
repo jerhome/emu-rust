@@ -2,7 +2,7 @@
 
 Statut : accepté (2026-11-19). Précise ADR 0006 (emplacements). **Amendée le 2026-11-21** (section
 « Amendement 2.1 » en fin de document) : identité de jeu (`save_name`), dossier de sauvegarde des homonymes,
-ligne `game_fp` des savestates. **Amendement 8.6.1 proposé le 2026-12-29** (fin de document) : image des états.
+ligne `game_fp` des savestates. **Amendée le 2026-12-29** (« Amendement 8.6.1 », fin de document) : image des états.
 
 ## Contexte
 
@@ -88,7 +88,7 @@ StateOrigin}`, `Emulator::{load_content_as, identity, content_name, state_origin
 
 ## Amendement 8.6.1 (2026-12-29) — image d'un état
 
-Statut : **proposé**, jusqu'à la fin des relectures. Ticket #42, `docs/specs/v8.6.1-images-etats-grill.md`. Contrat,
+Statut : **accepté** (2026-12-29). Ticket #42, `docs/specs/v8.6.1-images-etats-grill.md`. Contrat,
 mesures et découpage : `docs/design/v8.6.1-images-etats.md`.
 
 1. **Dans le fichier de l'état**, écrite avec lui en une fois : ligne d'en-tête optionnelle `picture=<PNG en base64>`,
