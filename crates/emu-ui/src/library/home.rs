@@ -845,7 +845,7 @@ fn new_press(ui: &Ui, key: Key) -> bool {
 }
 
 /// An arrow for the widget that has the focus: nobody else sees it, and egui does not move the focus with it.
-pub(super) fn take_arrow(ui: &Ui, key: Key) -> bool {
+pub(crate) fn take_arrow(ui: &Ui, key: Key) -> bool {
     let pressed = ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
     if pressed {
         ui.memory_mut(|m| m.move_focus(FocusDirection::None));

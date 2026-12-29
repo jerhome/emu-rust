@@ -4,21 +4,48 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## Rappel d'ouverture : essai Linux et Docker
+## État au 2026-12-29 21:47 — 8.6.1, essai fait, publication en cours
 
-**À rappeler à l'utilisateur au début de chaque session emu-rust** (demandé le 2026-12-28), tant qu'il ne l'a pas fait :
-jouer l'essai Linux (PC, WSL) et Docker (Mac, conteneur `emu-essai` déjà prêt, port 6080), quatre étapes courtes : <https://claude.ai/artifact/JS8mWem4McAmdmEvjzGWHr>.
-Une fois rempli, retirer ce rappel.
+- **Essai de l'utilisateur sur le Mac** (1942, `ec8a630`) : étapes 2 à 5 OK (image, sauvegarde en pleine partie, menu à la
+  manette, relance). Étape 1, un ancien état, pas faite ; l'échange avec la 8.6.0 est vérifié par ailleurs.
+- **Accord donné** pour `main`, `v8.6.1` et la fermeture de #42. La page des versions de GitHub dit si elle est en ligne.
+- **Ensuite** (décision du 2026-12-29) : dépôt privé pour la 9.0, avant tout nouveau code.
 
-## État au 2026-12-28 21:39 — 8.6.0 validée, publication en cours
+## État au 2026-12-29 19:36 — 8.6.1 codée, branche `wip-8.6.1`
 
-- **Essais de l'utilisateur** : Mac et PC OK (Macintosh, X68000, Thomson) ; Apple II à trois disquettes OK sous Windows avec
-  la 8.6.0 fabriquée à blanc. Pas de rc.3. Accord donné pour `main`, `v8.6.0` et la fermeture de #27, #36 à #39.
-- **Correction Apple II sous Windows** : `applewin` ne coupe les chemins que sur « / » (`media/core_path.rs`,
-  `media/core_copies.rs`). Une étape de CI a lancé le vrai core sous Windows, puis a été retirée.
-- **Après la publication** : point de reprise à compléter, fiche Linux et Docker à lire quand elle sera remplie.
+- **#43 fermé** : Docker en noVNC (clavier, redémarrage, contrôle `scripts/test-docker-novnc.sh` dans `release.yml`), CI verte
+  sur les trois systèmes. Les pages de cores défilent.
+- **#42 codé et relu** : images des états, « Remplacer cet état ? », menu qui défile et suit le focus aux flèches et à la
+  manette. Contrat : `docs/design/v8.6.1-images-etats.md` ; ADR 0011 amendée. Il se ferme à la fusion dans `main`.
+- **Vérifié** : `check.sh` complet sur le code final, 3573 tests réussis, 0 échec, `window` comprise. États échangés dans les deux
+  sens avec le vrai code de la 8.6.0 (1942, Maniac Mansion C64).
+- **Mesuré sur le Mac** (30 sauvegardes par jeu, 10 ms au plus par image) : 1942, 1,6 ms en médiane et 2,5 ms au pire ;
+  Metal Slug 3, 4,3 et 7,2 ms. Coupures de son : pas mesurables sans fenêtre, à écouter à l'essai (étape 3 du guide).
+- **Prochaine action** : l'essai de l'utilisateur sur le Mac avec 1942 (`docs/guide-essai-8.6.1.md`), puis son accord pour
+  `main` et `v8.6.1`.
+- **Pas essayé en vrai** : défilement avec une manette, et avec la vraie liste de FinalBurn Neo.
+- **À la publication** (accord de l'utilisateur) : date dans le CHANGELOG, « Version stable » des deux README, feuille de
+  route.
+
+## État au 2026-12-29 17:01 — essai Linux et Docker de la 8.6.0 fait
+
+- **Linux (WSL)** : installation et jeu OK.
+- **Docker dans le navigateur** : KO avec l'image publiée (clavier muet, redémarrage qui échoue). OK après correction à la main
+  dans le conteneur d'essai, sauvegarde F2 / F4 comprise. Ticket #43 (8.6.1) : causes et correction essayée.
+
+## État au 2026-12-28 22:35 — 8.6.0 publiée
+
+- **Publiée** le 2026-12-28 à 22:32 : étiquette `v8.6.0` sur `7d46c2f` = `main`, archives et empreintes contrôlées, image
+  Docker `8.6.0`. Vérification complète : 3533 tests réussis, 0 échec ; CI verte. #8, #27 et #36 à #39 fermés.
+- **Essais de l'utilisateur** : Mac et PC OK (Macintosh, X68000, Thomson, Apple II à trois disquettes sous Windows).
+- **Pas de 8.7** : la 8.6 est la dernière 8.x. L'arcade à disque dur et les archives (`.rar`, `.lzh`, `.lha`) passent en 9.x
+  (#41).
+- **8.6.1 à l'étude** (#42, `question`) : images des états sauvegardés. L'utilisateur y réfléchit ; ne rien commencer sans son
+  accord.
 - **Oric** : un core libretro existe depuis octobre 2026 (<https://github.com/WizzardSK/oricutron-libretro>), hors du site
   officiel. Décision de l'utilisateur : rien à essayer avant qu'il y soit.
+- **Correction Apple II sous Windows** : `applewin` ne coupe les chemins que sur « / » (`media/core_path.rs`,
+  `media/core_copies.rs`). Vérifiée en CI avec le vrai core (étape temporaire, retirée ; voir `5127ecc`).
 - **Limites notées, non corrigées** : sur un disque sans verrous, deux fenêtres sur le même jeu Apple II peuvent perdre
   une sauvegarde ; accents dans les chemins sous Windows, pas vérifiés avec `applewin`.
 

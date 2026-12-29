@@ -51,6 +51,7 @@ use emu_runtime::ContentSpec;
 use self::covers::{CoverProvider, Covers, Placeholder};
 use self::custom_launch::CustomDialog;
 use self::custom_systems::AfterPublish;
+pub(crate) use self::home::take_arrow;
 pub(crate) use self::host::run;
 pub(crate) use self::prepare::DISC_CONTENTS;
 pub(crate) use self::worker::decode_gate;

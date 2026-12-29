@@ -1,11 +1,12 @@
 //! In-game menu (menu key).
 
-use egui::{Button, Context, RichText};
+use egui::{Button, Context, RichText, ScrollArea, Ui};
+use emu_runtime::StateSlot;
 
 use super::footer::{self, FooterAction};
 use super::{
-    CopyKind, OsdLevel, Overlay, UiAction, UiData, nav, screen_window, stepper, text,
-    warn_last_copies,
+    CopyKind, OsdLevel, Overlay, StateAction, UiAction, UiData, focus_arrived, nav, screen_window,
+    state_view, stepper, text, warn_last_copies,
 };
 use crate::Screen;
 use crate::computer::eightbit::TapeAction;
@@ -22,7 +23,7 @@ pub(super) fn show(
 ) {
     let l = lang::of(ctx);
     let title = format!("{} — {}", text::MENU_TITLE.get(l), data.game);
-    screen_window(ctx, &title, |ui, _| {
+    scrolling_window(ctx, &title, |ui| {
         let w = ui.available_width();
         let button = |ui: &mut egui::Ui, label: &str, enabled: bool, focus: &mut bool| {
             let resp = ui.add_enabled(enabled, Button::new(label).min_size([w, ROW_HEIGHT].into()));
@@ -33,6 +34,7 @@ pub(super) fn show(
         if let Some(confirm) = overlay.confirm_load {
             ui.label(RichText::new(text::STATE_CONFIRM_TITLE.get(l)).strong());
             ui.colored_label(crate::theme::WARN, text::state_confirm(l, &confirm));
+            state_view::show(ui, data);
             // The safe answer comes first and has the focus.
             if button(ui, text::NO.get(l), true, &mut overlay.focus_first) {
                 overlay.confirm_load = None;
@@ -44,7 +46,24 @@ pub(super) fn show(
             }
             if button(ui, text::STATE_LOAD_YES.get(l), true, &mut false) {
                 overlay.confirm_load = None;
-                actions.push(UiAction::ConfirmLoadState(confirm.slot));
+                actions.push(UiAction::State(StateAction::ConfirmLoad(confirm.slot)));
+            }
+            ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
+            return;
+        }
+
+        if let Some(slot) = overlay.confirm_save {
+            ui.label(RichText::new(text::STATE_REPLACE_TITLE.get(l)).strong());
+            ui.colored_label(crate::theme::WARN, text::state_replace(l, slot));
+            state_view::show(ui, data);
+            if button(ui, text::NO.get(l), true, &mut overlay.focus_first) {
+                overlay.confirm_save = None;
+                overlay.focus_first = true;
+            }
+            if button(ui, text::STATE_REPLACE_YES.get(l), true, &mut false) {
+                overlay.confirm_save = None;
+                overlay.focus_first = true;
+                actions.push(UiAction::State(StateAction::ConfirmSave(slot)));
             }
             ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
             return;
@@ -97,7 +116,6 @@ pub(super) fn show(
         }
         ui.separator();
 
-        let saved = data.slots.get(usize::from(data.slot)).copied().flatten();
         let resp = ui.add(
             Button::new(crate::cores_ui::text::labeled(
                 l,
@@ -106,28 +124,27 @@ pub(super) fn show(
             ))
             .min_size([w, ROW_HEIGHT].into()),
         );
-        nav(&resp, &mut false);
         let delta = stepper(ui, &resp);
         if delta != 0 {
             let step = i8::try_from(delta.clamp(-1, 1)).unwrap_or(0);
-            actions.push(UiAction::SelectSlot(step_slot(data.slot, step)));
+            actions.push(UiAction::State(StateAction::SelectSlot(step_slot(
+                data.slot, step,
+            ))));
         }
-        let info = saved.map_or_else(
-            || text::SLOT_EMPTY.get(l).to_owned(),
-            |t| text::slot_saved_at(l, &text::format_unix_utc(t)),
+        let block = state_view::show(ui, data);
+        if focus_arrived(&resp) {
+            ui.scroll_to_rect(resp.rect.union(block.rect), None);
+        }
+        let saved = matches!(
+            data.slots.get(usize::from(data.slot)),
+            Some(StateSlot::Saved { .. })
         );
-        ui.label(RichText::new(info).weak());
         let states = !data.states_refused;
         if button(ui, text::SAVE_STATE.get(l), states, &mut false) {
-            actions.push(UiAction::SaveState);
+            actions.push(UiAction::State(StateAction::Save));
         }
-        if button(
-            ui,
-            text::LOAD_STATE.get(l),
-            states && saved.is_some(),
-            &mut false,
-        ) {
-            actions.push(UiAction::LoadState);
+        if button(ui, text::LOAD_STATE.get(l), states && saved, &mut false) {
+            actions.push(UiAction::State(StateAction::Load));
         }
         if !states {
             ui.label(RichText::new(text::STATES_REFUSED.get(l)).weak());
@@ -211,14 +228,38 @@ pub(super) fn show(
             actions.push(UiAction::Quit);
         }
         ui.label(RichText::new(text::NAV_HINT.get(l)).small().weak());
-        recent_messages(ui, &overlay.osd);
+        follow_focus(ui, |ui| recent_messages(ui, &overlay.osd));
         ui.separator();
-        match footer::contents(ui) {
+        match follow_focus(ui, footer::contents) {
             Some(FooterAction::OpenLog) => actions.push(UiAction::Open(Screen::Journal)),
             Some(FooterAction::SetLanguage(lang)) => actions.push(UiAction::SetLanguage(lang)),
             None => {}
         }
     });
+}
+
+/// The menu is taller than a small window: it then scrolls, over all the height there is.
+fn scrolling_window(ctx: &Context, title: &str, add: impl FnOnce(&mut Ui)) {
+    screen_window(ctx, title, |ui, max_height| {
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .max_height(max_height)
+            .min_scrolled_height(max_height)
+            .show(ui, add);
+    });
+}
+
+/// Buttons shared with screens that do not scroll: the one that takes the focus is made visible here.
+fn follow_focus<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let shown = ui.scope(add);
+    let focused = ui.memory(|m| m.focused());
+    if let Some(button) = focused.and_then(|id| ui.ctx().read_response(id))
+        && shown.response.rect.contains(button.rect.center())
+        && focus_arrived(&button)
+    {
+        button.scroll_to_me(None);
+    }
+    shown.inner
 }
 
 /// Latest toasts, selectable, with one « Copier » for all of them; hidden when there is none.

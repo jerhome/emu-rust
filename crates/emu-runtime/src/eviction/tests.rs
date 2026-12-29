@@ -23,7 +23,7 @@ use crate::prepare::tests::support::{self, Method};
 use crate::prepare::tests::test_dir::TestDir;
 use crate::prepare::tests::write_dated;
 use crate::prepare::{PrepareOptions, PreparedLaunch, Ready, UnprotectedCopy, prepare_launch};
-use crate::saves::{StateHeader, encode_state};
+use crate::saves::{StateHeader, encode_state, encode_state_with};
 use crate::sevenz::test_point;
 use crate::work_note::WorkNote;
 use crate::zip_copy::{clear_zip_copies, zip_copy_path};
@@ -272,16 +272,37 @@ impl Bench {
     }
 
     fn state(&self, core: &str, file: &str, work_dir: Option<&str>) {
-        let header = StateHeader {
+        let state = encode_state(&Self::header(core, work_dir), b"p");
+        self.write_state(core, file, &state);
+    }
+
+    fn state_with_picture(&self, core: &str, file: &str, work_dir: &str, picture: &[u8]) {
+        let header = Self::header(core, Some(work_dir));
+        // The text is replaced afterwards: a damaged one is not always a string.
+        let filler = "?".repeat(picture.len());
+        let mut state = encode_state_with(&header, b"p", |_| Some(filler.clone()));
+        let at = state
+            .windows(filler.len())
+            .position(|w| w == filler.as_bytes())
+            .unwrap();
+        state[at..at + picture.len()].copy_from_slice(picture);
+        self.write_state(core, file, &state);
+    }
+
+    fn write_state(&self, core: &str, file: &str, state: &[u8]) {
+        fs::create_dir_all(self.states(core)).unwrap();
+        fs::write(self.states(core).join(file), state).unwrap();
+    }
+
+    fn header(core: &str, work_dir: Option<&str>) -> StateHeader {
+        StateHeader {
             core_id: core.into(),
             core_version: "1".into(),
             game: "any".into(),
             created_unix: 1,
             game_fp: None,
             work_dir: work_dir.map(str::to_owned),
-        };
-        fs::create_dir_all(self.states(core)).unwrap();
-        fs::write(self.states(core).join(file), encode_state(&header, b"p")).unwrap();
+        }
     }
 }
 
@@ -974,6 +995,21 @@ fn copies_a_state_of_another_name_was_made_with_are_kept() {
         let other = dir.with_file_name("Old (2).disks");
         b.state(ST, "Else.state4", Some(&note(&other)));
     }));
+}
+
+/// Read for its note, whatever its picture is.
+#[test]
+fn a_state_with_a_picture_holds_its_own_copies_only() {
+    let note = |dir: &Path| WorkNote::of(dir).as_str().to_owned();
+    for picture in [&b"iVBORw0KGgo"[..], b"\xff\xfe broken\nline"] {
+        assert!(kept_with(|b, dir| {
+            b.state_with_picture(ST, "Else.state4", &note(dir), picture);
+        }));
+        assert!(!kept_with(|b, dir| {
+            let other = dir.with_file_name("Old (2).disks");
+            b.state_with_picture(ST, "Else.state4", &note(&other), picture);
+        }));
+    }
 }
 
 #[test]

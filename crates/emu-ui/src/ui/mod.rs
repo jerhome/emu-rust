@@ -14,6 +14,7 @@ pub(crate) mod log_panel;
 mod menu;
 mod options;
 mod osd;
+mod state_view;
 pub(crate) mod tabs;
 pub(crate) mod text;
 
@@ -24,10 +25,12 @@ use std::time::{Instant, SystemTime};
 use egui::{Align2, Color32, Context, EventFilter, Id, Key, LayerId, Order, Response, Ui};
 use emu_runtime::{
     AudioStatus, CoreOption, CoreOptionCategory, DiskSlot, JoypadButton, M3uLaunch, OrphanCopy,
+    StateSlot,
 };
 use winit::keyboard::KeyCode;
 
 pub use self::osd::{Osd, OsdLevel};
+pub use self::state_view::StatePicture;
 use crate::Screen;
 use crate::computer::eightbit::TapeAction;
 use crate::computer::input::KeyboardMode;
@@ -215,16 +218,24 @@ pub struct Featured {
     pub keys: Vec<String>,
 }
 
+/// The slot and state rows of the menu, and the answers to its questions about a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateAction {
+    SelectSlot(u8),
+    Save,
+    /// Save into slot `n` after the player agreed to replace what it holds.
+    ConfirmSave(u8),
+    Load,
+    /// Load slot `n` after the player confirmed a state that may come from another file of the same name.
+    ConfirmLoad(u8),
+}
+
 /// What the app must do after an egui pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiAction {
     Resume,
     Reset,
-    SelectSlot(u8),
-    SaveState,
-    LoadState,
-    /// Load slot `n` after the player confirmed a state that may come from another file of the same name.
-    ConfirmLoadState(u8),
+    State(StateAction),
     Open(Screen),
     SetLanguage(Lang),
     Back,
@@ -390,8 +401,10 @@ pub struct UiData<'a> {
     pub style: PadStyle,
     pub config: &'a Config,
     pub slot: u8,
-    /// `created_unix` of each slot's state, `None` if the slot is empty (cached by the app).
-    pub slots: &'a [Option<u64>],
+    /// What each slot holds (cached by the app).
+    pub slots: &'a [StateSlot],
+    /// Picture of the state in `slot`, read with `slots[slot]`.
+    pub picture: Option<&'a StatePicture>,
     pub options: &'a [CoreOption],
     pub categories: &'a [CoreOptionCategory],
     /// Launched from the library: « Quitter » becomes « Retour à la bibliothèque ».
@@ -443,6 +456,8 @@ pub struct Overlay {
     disk_delete_confirm: bool,
     clean: Option<CleanDialog>,
     confirm_load: Option<ConfirmLoad>,
+    /// Slot whose state « Sauvegarder l'état » would replace.
+    confirm_save: Option<u8>,
     /// Launch text being edited on the options screen (design v5.0 §4).
     launch_edit: Option<String>,
     pub osd: Osd,
@@ -470,6 +485,7 @@ impl Default for Overlay {
             disk_delete_confirm: false,
             clean: None,
             confirm_load: None,
+            confirm_save: None,
             launch_edit: None,
             osd: Osd::default(),
             help: crate::help::HelpState::default(),
@@ -508,6 +524,7 @@ impl Overlay {
         self.disk_delete_confirm = false;
         self.clean = None;
         self.confirm_load = None;
+        self.confirm_save = None;
         self.launch_edit = None;
     }
 
@@ -515,6 +532,12 @@ impl Overlay {
     /// from a shortcut). The safe answer gets the focus.
     pub fn ask_load_confirmation(&mut self, confirm: ConfirmLoad) {
         self.confirm_load = Some(confirm);
+        self.focus_first = true;
+    }
+
+    /// Opens the question asked before replacing the state of `slot`. The safe answer gets the focus.
+    pub fn ask_save_confirmation(&mut self, slot: u8) {
+        self.confirm_save = Some(slot);
         self.focus_first = true;
     }
 
@@ -545,6 +568,10 @@ impl Overlay {
                 } else {
                     self.close();
                 }
+            }
+            Some(Screen::Menu) if self.confirm_save.is_some() => {
+                self.confirm_save = None;
+                self.focus_first = true;
             }
             Some(Screen::Menu) if self.confirm_reset => {
                 self.confirm_reset = false;
@@ -661,6 +688,11 @@ pub fn show(ctx: &Context, overlay: &mut Overlay, data: &UiData<'_>) -> Vec<UiAc
             Screen::VirtualKeyboard => {}
         }
     }
+    // On a button that does not scroll to itself, or on a row drawn before it got the focus: the next one is new.
+    let followed = ctx.data(|d| d.get_temp::<Id>(followed_row()));
+    if followed != ctx.memory(|m| m.focused()) {
+        forget_focus(ctx);
+    }
     osd::show(
         ctx,
         &overlay.osd,
@@ -703,10 +735,33 @@ pub(crate) fn warn_last_copies(ui: &mut Ui, names: &[String]) {
 fn nav(resp: &Response, focus_first: &mut bool) {
     if std::mem::take(focus_first) {
         resp.request_focus();
+        // Even if it had the focus already: the screen may open scrolled away from it.
+        forget_focus(&resp.ctx);
     }
-    if resp.gained_focus() {
+    if focus_arrived(resp) {
         resp.scroll_to_me(None);
     }
+}
+
+/// Row the last scroll followed the focus to.
+fn followed_row() -> Id {
+    Id::unique("followed-row")
+}
+
+fn forget_focus(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<Id>(followed_row()));
+}
+
+/// True once each time the focus comes to `resp`, so that the wheel can then leave it. Not `gained_focus`: it misses a
+/// focus moved by the arrows, which egui does between two passes.
+fn focus_arrived(resp: &Response) -> bool {
+    let arrived =
+        resp.has_focus() && resp.ctx.data(|d| d.get_temp(followed_row())) != Some(resp.id);
+    if arrived {
+        resp.ctx
+            .data_mut(|d| d.insert_temp(followed_row(), resp.id));
+    }
+    arrived
 }
 
 /// A value row driven by Left / Right while focused (Enter or a click steps forward). Returns the step.

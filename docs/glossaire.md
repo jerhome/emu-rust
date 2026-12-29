@@ -55,6 +55,7 @@ perso sont dans `../agents-home/docs/glossaire.md`.
 | Menu en jeu | Le menu ouvert pendant une partie (Ctrl droit ou bouton PS) : sauvegardes, disques, derniers messages. |
 | Sauvegarde (SRAM / carte mémoire) | La sauvegarde faite par le jeu lui-même (`saves/<core>/<jeu>.srm`), propre à chaque core. |
 | Save state (état sauvegardé) | Une photo complète de la partie à un instant, faite par emu-rust, rechargeable. |
+| Image d'un état | La petite image du jeu enregistrée avec un état sauvegardé et montrée dans le menu en jeu. À ne pas confondre avec la jaquette. |
 | Input mode (mode d'entrée) | Comment tes touches ou ta manette sont données au core (Joystick, DualShock, clavier complet). |
 | Profil de touches | Les touches réglées pour un core et un style de manette. |
 | Noms des boutons du core | Les noms qu'un core donne aux boutons de sa manette (« Option 1 », « Pause »), montrés à côté du bouton dans l'écran des touches d'un système personnalisé (8.0.2). Sans nom annoncé, le bouton garde son nom générique (A, B, X, Y…). |
@@ -90,6 +91,7 @@ Termes employés dans l'interface anglaise :
 | Core | Core |
 | Save state (état sauvegardé) | Save state |
 | Emplacement (d'un état) | Slot |
+| Image d'un état | State picture |
 | Manette | Controller |
 | Jaquette | Cover |
 | Journal (page) | Log |

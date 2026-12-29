@@ -127,6 +127,7 @@ fn vertical_screens_on_mock_core() {
     a_change_during_a_reset(&lib);
     another_event_of_a_reset_is_reported_once(&lib);
     a_repeated_image_keeps_the_last_one(&lib);
+    the_picture_of_a_state_is_upright(&lib);
     the_next_game_starts_unrotated(&lib);
     #[cfg(target_os = "linux")]
     the_next_game_starts_unrotated(&mock_core::build(Variant::NoDelete));
@@ -326,6 +327,30 @@ fn a_repeated_image_keeps_the_last_one(lib: &Path) {
     assert!(game.run().av_info_changed, "the change is not lost");
     assert_eq!(game.size(), (240, 256));
     assert_eq!(game.geometry(), geometry(240, 256, 0.75));
+}
+
+fn the_picture_of_a_state_is_upright(lib: &Path) {
+    let (tl, tr, bl, br) = ([0, 0, 0], [255, 0, 0], [0, 239, 0], [255, 239, 0]);
+    for (turns, corners) in [("1", [tr, br, tl, bl]), ("3", [bl, tl, br, tr])] {
+        let mut game = start(
+            lib,
+            &[("MOCK_ROTATION", turns), ("MOCK_GEOMETRY", "256x240,0.75")],
+        );
+        game.run();
+        game.emu.save_state(0).unwrap();
+        let picture = game.emu.state_preview(0).1.expect("a picture");
+        assert_eq!((picture.width(), picture.height()), (120, 160), "{turns}");
+        for ((x, y), corner) in [(0, 0), (119, 0), (0, 159), (119, 159)]
+            .into_iter()
+            .zip(corners)
+        {
+            let at = (y * 120 + x) * 4;
+            let rgb = &picture.pixels()[at..at + 3];
+            // A pixel is the average of 2 or 3 of the image, then loses 3 bits.
+            let near = rgb.iter().zip(corner).all(|(&a, b)| a.abs_diff(b) < 10);
+            assert!(near, "{turns} {x},{y}: {rgb:?} for {corner:?}");
+        }
+    }
 }
 
 fn the_next_game_starts_unrotated(lib: &Path) {

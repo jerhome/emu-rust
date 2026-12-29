@@ -508,18 +508,17 @@ fn core_choice_lists_single_core_systems_too() {
     assert!(systems.iter().any(|(_, c)| c.len() > 1), "choices kept");
 }
 
+/// Every text of `shape`.
+fn walk(shape: &egui::Shape, text: &mut impl FnMut(&egui::epaint::TextShape)) {
+    match shape {
+        egui::Shape::Text(t) => text(t),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, text)),
+        _ => {}
+    }
+}
+
 /// Everything the screen shows in `lang`, one text per line.
 fn drawn(ui: &mut CoresUi, lang: Lang) -> String {
-    fn collect(shape: &egui::Shape, out: &mut String) {
-        match shape {
-            egui::Shape::Text(t) => {
-                out.push_str(t.galley.text());
-                out.push('\n');
-            }
-            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
-            _ => {}
-        }
-    }
     let ctx = egui::Context::default();
     lang::set(&ctx, lang);
     let mut texts = String::new();
@@ -537,9 +536,12 @@ fn drawn(ui: &mut CoresUi, lang: Lang) -> String {
             ui.show(root);
         });
         out.textures_delta.clear();
-        out.shapes
-            .iter()
-            .for_each(|s| collect(&s.shape, &mut texts));
+        for s in &out.shapes {
+            walk(&s.shape, &mut |t| {
+                texts.push_str(t.galley.text());
+                texts.push('\n');
+            });
+        }
     }
     texts
 }
@@ -692,13 +694,7 @@ fn the_import_of_a_missing_bios_starts_from_its_line() {
     let ctx = egui::Context::default();
     let key = |key, modifiers| egui::RawInput {
         focused: true,
-        events: vec![egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        }],
+        events: vec![key_event(key, modifiers)],
         ..egui::RawInput::default()
     };
     let mut run = |raw| {
@@ -895,4 +891,325 @@ fn the_tab_takes_the_focus_of_a_button_that_is_gone() {
         );
         assert_eq!(cores.tab, before);
     }
+}
+
+/// The `fixture` plus 40 optional BIOS on the manual core. `verified`: all present and matching, so that no line
+/// has a button.
+fn long_details(verified: bool) -> Option<(tempfile::TempDir, DataDirs)> {
+    let (tmp, dirs) = fixture()?;
+    let mut info = String::from(
+        "display_name = \"Handmade\"\ndatabase = \"Nintendo - Game Boy\"\nfirmware_count = 40\n",
+    );
+    let mut notes = Vec::new();
+    for i in 0..40 {
+        info.push_str(&format!(
+            "firmware{i}_desc = \"bios\"\nfirmware{i}_path = \"bios{i:02}.bin\"\nfirmware{i}_opt = \"true\"\n"
+        ));
+        // MD5 of `x`.
+        notes.push(format!(
+            "(!) bios{i:02}.bin (md5): 9dd4e461268c8034f5c8564e155c67a6"
+        ));
+        if verified {
+            fs::write(dirs.system.join(format!("bios{i:02}.bin")), b"x").unwrap();
+        }
+    }
+    info.push_str(&format!("notes = \"{}\"\n", notes.join("|")));
+    fs::write(dirs.cores.join("info").join("handmade_libretro.info"), info).unwrap();
+    Some((tmp, dirs))
+}
+
+const LAST_BIOS: &str = "bios39.bin";
+
+/// One frame of the screen and of its import dialog, as the library draws them, in a window of `size`. Returns the
+/// texts really on screen (whole, inside their clip), and `END …` for those whose last line is.
+pub(super) fn frame_in(
+    size: egui::Vec2,
+    ctx: &egui::Context,
+    cores: &mut CoresUi,
+    events: Vec<egui::Event>,
+) -> Vec<String> {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let raw = egui::RawInput {
+        focused: true,
+        screen_rect: Some(screen),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut out = ctx.run_ui(raw, |root| {
+        cores.show(root);
+        if cores.import.is_active()
+            && let Some(closed) = cores.import.show(root.ctx())
+            && closed.installed
+        {
+            cores.mark_dirty();
+        }
+    });
+    out.textures_delta.clear();
+    let mut texts = Vec::new();
+    for s in &out.shapes {
+        let clip = s.clip_rect.intersect(screen).expand(1.0);
+        walk(&s.shape, &mut |t| {
+            let r = t.visual_bounding_rect();
+            if clip.contains_rect(r) {
+                texts.push(t.galley.text().to_owned());
+            }
+            if clip.contains(r.left_bottom()) {
+                texts.push(format!("END {}", t.galley.text()));
+            }
+        });
+    }
+    texts
+}
+
+/// A low window, wide enough for one row of header buttons.
+pub(super) const LOW: egui::Vec2 = egui::vec2(1100.0, 450.0);
+
+pub(super) fn frame(
+    ctx: &egui::Context,
+    cores: &mut CoresUi,
+    events: Vec<egui::Event>,
+) -> Vec<String> {
+    frame_in(LOW, ctx, cores, events)
+}
+
+fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+pub(super) fn press(key: egui::Key) -> egui::Event {
+    key_event(key, egui::Modifiers::NONE)
+}
+
+pub(super) fn wheel(dy: f32) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(egui::pos2(200.0, 160.0)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        },
+    ]
+}
+
+/// Lets a scroll or a focus move finish.
+pub(super) fn settled(ctx: &egui::Context, cores: &mut CoresUi) -> Vec<String> {
+    for _ in 0..30 {
+        frame(ctx, cores, Vec::new());
+    }
+    frame(ctx, cores, Vec::new())
+}
+
+pub(super) fn sees(texts: &[String], wanted: &str) -> bool {
+    texts.iter().any(|t| t == wanted)
+}
+
+fn details_of(dirs: &DataDirs, ctx: &egui::Context) -> (CoresUi, Vec<String>) {
+    let mut cores = ui_for(dirs);
+    cores.detail = Some(id("handmade"));
+    let texts = settled(ctx, &mut cores);
+    (cores, texts)
+}
+
+fn assert_header(texts: &[String]) {
+    assert!(sees(texts, text::DETAIL_CLOSE.get(Lang::Fr)), "{texts:?}");
+    assert!(sees(texts, "Handmade"), "{texts:?}");
+    assert!(sees(texts, text::NAV_HINT.get(Lang::Fr)), "{texts:?}");
+}
+
+#[test]
+fn long_details_scroll_with_the_wheel() {
+    let Some((_tmp, dirs)) = long_details(false) else {
+        return;
+    };
+    // A second core with as long a list.
+    let info = dirs.cores.join("info");
+    fs::copy(
+        info.join("handmade_libretro.info"),
+        info.join("gambatte_libretro.info"),
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let (mut cores, texts) = details_of(&dirs, &ctx);
+    assert!(sees(&texts, "bios00.bin"), "{texts:?}");
+    assert!(!sees(&texts, LAST_BIOS), "{texts:?}");
+    frame(&ctx, &mut cores, wheel(-100_000.0));
+    let texts = settled(&ctx, &mut cores);
+    assert!(sees(&texts, LAST_BIOS), "{texts:?}");
+    assert_header(&texts);
+    // The details of another core start at the top.
+    cores.detail_firmware = cores.firmware_for(&id("gambatte"));
+    cores.detail = Some(id("gambatte"));
+    let texts = settled(&ctx, &mut cores);
+    assert!(sees(&texts, "bios00.bin"), "{texts:?}");
+}
+
+#[test]
+fn long_details_without_any_button_scroll_with_the_arrows() {
+    let Some((_tmp, dirs)) = long_details(true) else {
+        return;
+    };
+    for (down, up) in [
+        (egui::Key::ArrowDown, egui::Key::ArrowUp),
+        (egui::Key::PageDown, egui::Key::PageUp),
+    ] {
+        let ctx = egui::Context::default();
+        let (mut cores, texts) = details_of(&dirs, &ctx);
+        assert!(!sees(&texts, text::IMPORT_ONE.get(Lang::Fr)), "{texts:?}");
+        assert!(!sees(&texts, LAST_BIOS), "{texts:?}");
+        // From « Retour », the first focus of the screen, to « Fermer le détail ».
+        frame(&ctx, &mut cores, vec![press(egui::Key::ArrowDown)]);
+        for _ in 0..60 {
+            frame(&ctx, &mut cores, vec![press(down)]);
+        }
+        let texts = settled(&ctx, &mut cores);
+        assert!(sees(&texts, LAST_BIOS), "{down:?} {texts:?}");
+        assert_header(&texts);
+        for _ in 0..60 {
+            frame(&ctx, &mut cores, vec![press(up)]);
+        }
+        let texts = settled(&ctx, &mut cores);
+        assert!(sees(&texts, "bios00.bin"), "{up:?} {texts:?}");
+    }
+}
+
+/// The widget that has the focus, if it is entirely on screen.
+pub(super) fn focused_on_screen(ctx: &egui::Context) -> Option<egui::Id> {
+    let id = ctx.memory(|m| m.focused())?;
+    let r = ctx.read_response(id)?;
+    (r.interact_rect.height() >= r.rect.height() - 1.0 && r.rect.bottom() <= 450.0).then_some(id)
+}
+
+#[test]
+fn the_arrows_and_tab_bring_the_focused_button_on_screen() {
+    let Some((_tmp, dirs)) = long_details(false) else {
+        return;
+    };
+    for key in [egui::Key::ArrowDown, egui::Key::Tab] {
+        let ctx = egui::Context::default();
+        let (mut cores, _) = details_of(&dirs, &ctx);
+        frame(&ctx, &mut cores, vec![press(egui::Key::ArrowDown)]);
+        frame(&ctx, &mut cores, Vec::new());
+        let close = ctx.memory(|m| m.focused()).unwrap();
+        let mut seen = BTreeSet::new();
+        // One button per BIOS: each takes the focus in turn, on screen.
+        for _ in 0..40 {
+            frame(&ctx, &mut cores, vec![press(key)]);
+            settled(&ctx, &mut cores);
+            let focused = focused_on_screen(&ctx).expect("focused button on screen");
+            assert!(seen.insert(focused.value()), "{key:?}: {}", seen.len());
+        }
+        let texts = settled(&ctx, &mut cores);
+        assert!(sees(&texts, LAST_BIOS), "{key:?} {texts:?}");
+        if key == egui::Key::ArrowDown {
+            for _ in 0..80 {
+                frame(&ctx, &mut cores, vec![press(egui::Key::ArrowUp)]);
+                frame(&ctx, &mut cores, Vec::new());
+                if ctx.memory(|m| m.focused()) == Some(close) {
+                    break;
+                }
+            }
+            assert_eq!(ctx.memory(|m| m.focused()), Some(close));
+        }
+    }
+}
+
+#[test]
+fn the_import_dialog_keeps_its_keys_and_wheel() {
+    let Some((_tmp, dirs)) = long_details(true) else {
+        return;
+    };
+    let ctx = egui::Context::default();
+    let (mut cores, _) = details_of(&dirs, &ctx);
+    frame(&ctx, &mut cores, vec![press(egui::Key::ArrowDown)]);
+    cores.import.force_builtin_browser(dirs.system.clone());
+    cores.import.start(None);
+    assert!(cores.import.is_active());
+    for _ in 0..20 {
+        frame(&ctx, &mut cores, vec![press(egui::Key::PageDown)]);
+    }
+    let texts = settled(&ctx, &mut cores);
+    assert!(sees(&texts, "bios00.bin"), "{texts:?}");
+}
+
+/// Focus on the button of the first BIOS, « Importer » pressed, `files` added while the dialog is open, then Esc.
+fn import_then_close(dirs: &DataDirs, files: &[String]) -> (egui::Context, CoresUi) {
+    let ctx = egui::Context::default();
+    let (mut cores, _) = details_of(dirs, &ctx);
+    cores.import.force_builtin_browser(dirs.system.clone());
+    for _ in 0..2 {
+        frame(&ctx, &mut cores, vec![press(egui::Key::ArrowDown)]);
+        settled(&ctx, &mut cores);
+    }
+    frame(&ctx, &mut cores, vec![press(egui::Key::Enter)]);
+    settled(&ctx, &mut cores);
+    assert!(cores.import.is_active());
+    for file in files {
+        fs::write(dirs.system.join(file), b"x").unwrap();
+    }
+    // What the dialog does once it has installed something.
+    if !files.is_empty() {
+        cores.mark_dirty();
+    }
+    frame(&ctx, &mut cores, vec![press(egui::Key::Escape)]);
+    settled(&ctx, &mut cores);
+    assert!(!cores.import.is_active());
+    assert!(cores.detail.is_some());
+    (ctx, cores)
+}
+
+/// The focused button opens the import of `file`.
+fn assert_imports(ctx: &egui::Context, cores: &mut CoresUi, file: &str) {
+    assert!(focused_on_screen(ctx).is_some(), "no focus");
+    frame(ctx, cores, vec![press(egui::Key::Enter)]);
+    let texts = settled(ctx, cores);
+    assert!(
+        sees(&texts, &text::import_wanted(Lang::Fr, file)),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_cancelled_import_gives_the_focus_back_to_its_button() {
+    let Some((_tmp, dirs)) = long_details(false) else {
+        return;
+    };
+    let (ctx, mut cores) = import_then_close(&dirs, &[]);
+    assert_imports(&ctx, &mut cores, "bios00.bin");
+}
+
+#[test]
+fn an_imported_bios_leaves_the_focus_to_the_next_button() {
+    let Some((_tmp, dirs)) = long_details(false) else {
+        return;
+    };
+    let (ctx, mut cores) = import_then_close(&dirs, &["bios00.bin".to_owned()]);
+    let texts = settled(&ctx, &mut cores);
+    assert!(
+        sees(&texts, "bios00.bin"),
+        "the page did not jump: {texts:?}"
+    );
+    assert_imports(&ctx, &mut cores, "bios01.bin");
+}
+
+#[test]
+fn with_no_button_left_after_an_import_the_arrows_still_scroll() {
+    let Some((_tmp, dirs)) = long_details(false) else {
+        return;
+    };
+    let all: Vec<String> = (0..40).map(|i| format!("bios{i:02}.bin")).collect();
+    let (ctx, mut cores) = import_then_close(&dirs, &all);
+    assert!(focused_on_screen(&ctx).is_some(), "no focus");
+    for _ in 0..60 {
+        frame(&ctx, &mut cores, vec![press(egui::Key::ArrowDown)]);
+    }
+    let texts = settled(&ctx, &mut cores);
+    assert!(sees(&texts, LAST_BIOS), "{texts:?}");
 }

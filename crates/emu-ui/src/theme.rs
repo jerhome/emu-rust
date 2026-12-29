@@ -25,6 +25,8 @@ pub(crate) const SP_S: f32 = 8.0;
 pub(crate) const SP_M: f32 = 12.0;
 pub(crate) const SP_L: f32 = 20.0;
 pub(crate) const RADIUS: u8 = 6;
+/// One press of Up or Down in a text or a page that scrolls.
+pub(crate) const SCROLL_STEP: f32 = 40.0;
 pub(crate) const FOCUS_WIDTH: f32 = 2.0;
 
 /// Applies the theme. Focus stays the main signal (keyboard / pad navigation has no pointer to follow).

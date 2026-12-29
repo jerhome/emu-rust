@@ -12,6 +12,8 @@ default = ["audio-cpal"]
 audio-cpal = ["dep:cpal"]
 
 [dependencies]
+# Picture of the savestates; same version as reqwest. MIT OR Apache-2.0.
+base64 = "0.23"
 cpal = { workspace = true, optional = true }
 crc32fast = "1.5"
 emu-libretro = { workspace = true }

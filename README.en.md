@@ -7,7 +7,7 @@ covers and launches each one with the right emulator. Emulation is done by exist
 [libretro](https://www.libretro.com/) cores, which the application installs for you. A personal project, with an
 interface in English and French.
 
-**Stable version: 8.6.0** ([download](../../releases/latest) · [what's new](CHANGELOG.md) (in French) ·
+**Stable version: 8.6.1** ([download](../../releases/latest) · [what's new](CHANGELOG.md) (in French) ·
 [manual](docs/manuel.en.md))
 
 The application **never** downloads a commercial game or BIOS: provide your own files.

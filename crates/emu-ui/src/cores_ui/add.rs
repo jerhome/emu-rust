@@ -15,7 +15,7 @@ use emu_library::CustomSystemDraft;
 use emu_runtime::DryRunReport;
 
 use super::rows::Checks;
-use super::{CoresUi, InstallState, RowAction, Snapshot, install_progress, text};
+use super::{CoresUi, InstallState, RowAction, Snapshot, install_progress, page_area, text};
 use crate::custom::{
     AddRow, AddWarning, Addability, Machine, MachineState, ProbeFailure, ProposedNature, Support,
     add_rows, drafts_for, pretested, probe_core, probe_outcome, proposed_nature, row_pretested,
@@ -775,74 +775,80 @@ impl CoresUi {
         };
         let info: Option<CoreInfo> = self.manager.as_ref().and_then(|m| m.info(&core));
         ui.heading(sanitize_core_text(&row.name));
-        if let Some(license) = &row.license {
-            ui.label(text::labeled(
-                l,
-                text::ADD_LICENSE.get(l),
-                &sanitize_core_text(license),
-            ));
-        }
-        if let Addability::Ok { warnings } = &row.verdict {
-            for warning in warnings {
-                ui.colored_label(
-                    super::WARNING,
-                    match warning {
-                        AddWarning::Experimental => text::WARN_EXPERIMENTAL.get(l),
-                        AddWarning::NoSavestates => text::WARN_NO_SAVESTATES.get(l),
-                        AddWarning::UnverifiedContent => text::WARN_UNVERIFIED.get(l),
-                        AddWarning::NoFileCheck => text::WARN_NO_FILE_CHECK.get(l),
-                    },
-                );
+        let page = egui::Id::unique(("add-sheet", &core));
+        let area = page_area(ui, page, true, |ui| {
+            if let Some(license) = &row.license {
+                ui.label(text::labeled(
+                    l,
+                    text::ADD_LICENSE.get(l),
+                    &sanitize_core_text(license),
+                ));
             }
-        }
-        ui.label(RichText::new(text::ADD_MACHINES.get(l)).strong());
-        let mut next = None;
-        for (i, machine) in row.machines.iter().enumerate() {
-            let note = machine_note(l, machine.state);
-            ui.horizontal_wrapped(|ui| {
-                let enabled = machine.state.tickable();
-                let mut on = checked.get(i).copied().unwrap_or(false) && enabled;
-                let first = ui.add_enabled(
-                    enabled,
-                    egui::Checkbox::new(&mut on, sanitize_core_text(&machine.name)),
-                );
-                if i == 0 && std::mem::take(&mut self.add.focus) {
-                    first.request_focus();
+            if let Addability::Ok { warnings } = &row.verdict {
+                for warning in warnings {
+                    ui.colored_label(
+                        super::WARNING,
+                        match warning {
+                            AddWarning::Experimental => text::WARN_EXPERIMENTAL.get(l),
+                            AddWarning::NoSavestates => text::WARN_NO_SAVESTATES.get(l),
+                            AddWarning::UnverifiedContent => text::WARN_UNVERIFIED.get(l),
+                            AddWarning::NoFileCheck => text::WARN_NO_FILE_CHECK.get(l),
+                        },
+                    );
                 }
-                if let Some(slot) = checked.get_mut(i) {
-                    *slot = on;
-                }
-                if let Some(note) = note {
-                    ui.label(RichText::new(note).small().weak());
-                }
-                if let Some(label) = pretested(&self.prefs, &core, machine) {
-                    pretested_label(ui, label, "");
-                }
-            });
-        }
-        if let Some(info) = &info
-            && !info.firmware.is_empty()
-        {
-            ui.label(RichText::new(text::ADD_FIRMWARE.get(l)).strong());
-            for file in &info.firmware {
-                let kind = if file.optional {
-                    text::ADD_OPTIONAL.get(l)
-                } else {
-                    text::ADD_REQUIRED.get(l)
-                };
-                ui.label(format!("{} ({kind})", sanitize_core_text(&file.path)));
             }
-            ui.label(RichText::new(text::add_firmware_note(l)).small().weak());
-        }
+            ui.label(RichText::new(text::ADD_MACHINES.get(l)).strong());
+            let mut boxes = Vec::new();
+            for (i, machine) in row.machines.iter().enumerate() {
+                let note = machine_note(l, machine.state);
+                ui.horizontal_wrapped(|ui| {
+                    let enabled = machine.state.tickable();
+                    let mut on = checked.get(i).copied().unwrap_or(false) && enabled;
+                    let first = ui.add_enabled(
+                        enabled,
+                        egui::Checkbox::new(&mut on, sanitize_core_text(&machine.name)),
+                    );
+                    if i == 0 && std::mem::take(&mut self.add.focus) {
+                        first.request_focus();
+                    }
+                    if let Some(slot) = checked.get_mut(i) {
+                        *slot = on;
+                    }
+                    if let Some(note) = note {
+                        ui.label(RichText::new(note).small().weak());
+                    }
+                    if let Some(label) = pretested(&self.prefs, &core, machine) {
+                        pretested_label(ui, label, "");
+                    }
+                    boxes.push(first);
+                });
+            }
+            if let Some(info) = &info
+                && !info.firmware.is_empty()
+            {
+                ui.label(RichText::new(text::ADD_FIRMWARE.get(l)).strong());
+                for file in &info.firmware {
+                    let kind = if file.optional {
+                        text::ADD_OPTIONAL.get(l)
+                    } else {
+                        text::ADD_REQUIRED.get(l)
+                    };
+                    ui.label(format!("{} ({kind})", sanitize_core_text(&file.path)));
+                }
+                ui.label(RichText::new(text::add_firmware_note(l)).small().weak());
+            }
+            boxes
+        });
         let picked = chosen(&row.machines, &checked);
+        let mut next = None;
+        let mut below = Vec::new();
         ui.horizontal(|ui| {
-            if ui.button(text::ADD_BACK.get(l)).clicked() {
+            let back = ui.button(text::ADD_BACK.get(l));
+            if back.clicked() {
                 next = Some(Stage::List);
             }
-            if ui
-                .add_enabled(!picked.is_empty(), Button::new(text::ADD_CONFIRM.get(l)))
-                .clicked()
-            {
+            let confirm = ui.add_enabled(!picked.is_empty(), Button::new(text::ADD_CONFIRM.get(l)));
+            if confirm.clicked() {
                 next = Some(if needs_accept(&self.prefs, &self.add.accepted, &core) {
                     Stage::Accept {
                         core: core.clone(),
@@ -852,7 +858,9 @@ impl CoresUi {
                     self.begin_install(core.clone(), picked.clone(), ctx)
                 });
             }
+            below = vec![back, confirm];
         });
+        self.page_keys(ui, page, &area, &[], &area.inner, &below);
         if escape && next.is_none() {
             next = Some(Stage::List);
         }
@@ -893,8 +901,12 @@ impl CoresUi {
     ) -> Stage {
         let l = lang::of(ui.ctx());
         ui.heading(text::ACCEPT_TITLE.get(l));
-        ui.label(text::accept_body(l, core.as_str()));
+        let page = egui::Id::unique(("add-accept", &core));
+        let area = page_area(ui, page, true, |ui| {
+            ui.label(text::accept_body(l, core.as_str()));
+        });
         let mut next = None;
+        let mut below = Vec::new();
         ui.horizontal(|ui| {
             // The safe choice first.
             let cancel = ui.button(text::ADD_CANCEL.get(l));
@@ -904,10 +916,13 @@ impl CoresUi {
             if cancel.clicked() {
                 next = Some(false);
             }
-            if ui.button(text::ACCEPT_YES.get(l)).clicked() {
+            let yes = ui.button(text::ACCEPT_YES.get(l));
+            if yes.clicked() {
                 next = Some(true);
             }
+            below = vec![cancel, yes];
         });
+        self.page_keys(ui, page, &area, &[], &[], &below);
         if escape && next.is_none() {
             next = Some(false);
         }
@@ -934,45 +949,54 @@ impl CoresUi {
         let l = lang::of(ui.ctx());
         ui.heading(text::ADD_TITLE.get(l));
         ui.label(sanitize_core_text(&probed.info.display_name));
-        let mut focus = std::mem::take(&mut self.add.focus);
-        for nature in &mut boxes {
-            let Some(machine) = probed.machines.get(nature.machine) else {
-                continue;
-            };
-            ui.label(RichText::new(sanitize_core_text(&machine.name)).strong());
-            let first = if nature.asked {
-                ui.label(text::NATURE_QUESTION.get(l));
-                let computer = text::NATURE_COMPUTER.get(l);
-                let first = ui.radio_value(&mut nature.computer, Some(true), computer);
-                ui.radio_value(
-                    &mut nature.computer,
-                    Some(false),
-                    text::NATURE_CONSOLE.get(l),
-                );
-                first
-            } else {
-                let mut on = nature.computer == Some(true);
-                let first = ui.checkbox(&mut on, text::COMPUTER_BOX.get(l));
-                nature.computer = Some(on);
-                first
-            };
-            if std::mem::take(&mut focus) {
-                first.request_focus();
+        let page = egui::Id::unique(("add-nature", &probed.info.id));
+        let area = page_area(ui, page, true, |ui| {
+            let mut focus = std::mem::take(&mut self.add.focus);
+            let mut stops = Vec::new();
+            for nature in &mut boxes {
+                let Some(machine) = probed.machines.get(nature.machine) else {
+                    continue;
+                };
+                ui.label(RichText::new(sanitize_core_text(&machine.name)).strong());
+                let first = if nature.asked {
+                    ui.label(text::NATURE_QUESTION.get(l));
+                    let computer = text::NATURE_COMPUTER.get(l);
+                    let first = ui.radio_value(&mut nature.computer, Some(true), computer);
+                    let second = ui.radio_value(
+                        &mut nature.computer,
+                        Some(false),
+                        text::NATURE_CONSOLE.get(l),
+                    );
+                    stops.extend([first.clone(), second]);
+                    first
+                } else {
+                    let mut on = nature.computer == Some(true);
+                    let first = ui.checkbox(&mut on, text::COMPUTER_BOX.get(l));
+                    nature.computer = Some(on);
+                    stops.push(first.clone());
+                    first
+                };
+                if std::mem::take(&mut focus) {
+                    first.request_focus();
+                }
             }
-        }
+            stops
+        });
         let answered = boxes.iter().all(|b| b.computer.is_some());
         let mut next = None;
+        let mut below = Vec::new();
         ui.horizontal(|ui| {
-            if ui.button(text::ADD_CANCEL.get(l)).clicked() {
+            let cancel = ui.button(text::ADD_CANCEL.get(l));
+            if cancel.clicked() {
                 next = Some(false);
             }
-            if ui
-                .add_enabled(answered, Button::new(text::ADD_CONFIRM.get(l)))
-                .clicked()
-            {
+            let confirm = ui.add_enabled(answered, Button::new(text::ADD_CONFIRM.get(l)));
+            if confirm.clicked() {
                 next = Some(true);
             }
+            below = vec![cancel, confirm];
         });
+        self.page_keys(ui, page, &area, &[], &area.inner, &below);
         if escape && next.is_none() {
             next = Some(false);
         }
@@ -1637,6 +1661,231 @@ mod tests {
             assert_eq!(drafts[0].extensions, ["fic"]);
             assert_eq!(drafts[0].cores, ["fictional"]);
             assert!(ui.add.error.is_none());
+        }
+    }
+
+    /// The stages of the add view in a window too low for them.
+    mod long_stages {
+        use std::fs;
+
+        use emu_assets::cores::Platform;
+
+        use super::*;
+        use crate::Config;
+        use crate::config::DataDirs;
+        use crate::cores_ui::tests::{
+            LOW, focused_on_screen, frame, frame_in, press, sees, settled, wheel,
+        };
+        use crate::lang::Lang;
+
+        const NAME: &str = "Fictional core";
+
+        /// A core installed by hand whose `.info` declares 40 BIOS, and the add view open.
+        fn long_add() -> Option<(tempfile::TempDir, egui::Context, CoresUi, CoreId)> {
+            let platform = Platform::current()?;
+            let tmp = tempfile::tempdir().unwrap();
+            let dirs = DataDirs::under(tmp.path());
+            dirs.create_all().unwrap();
+            let file = format!("fictional_libretro.{}", platform.library_extension());
+            fs::write(dirs.cores.join(file), b"x").unwrap();
+            let mut info = format!(
+                "display_name = \"{NAME}\"\ncategories = \"Emulator\"\ndatabase = \"Acme - Fictional\"\n\
+                 supported_extensions = \"fic\"\nfirmware_count = 40\n"
+            );
+            for i in 0..40 {
+                info.push_str(&format!(
+                    "firmware{i}_path = \"fw{i:02}.bin\"\nfirmware{i}_opt = \"true\"\n"
+                ));
+            }
+            let dir = dirs.cores.join("info");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("fictional_libretro.info"), info).unwrap();
+            let mut cores = CoresUi::open(&dirs, &Config::default());
+            let ctx = egui::Context::default();
+            frame(&ctx, &mut cores, Vec::new());
+            cores.open_add();
+            Some((tmp, ctx, cores, CoreId::new("fictional").unwrap()))
+        }
+
+        fn sheet() -> Option<(tempfile::TempDir, egui::Context, CoresUi)> {
+            let (tmp, ctx, mut cores, core) = long_add()?;
+            cores.add.stage = Stage::Sheet {
+                core,
+                checked: vec![true],
+            };
+            settled(&ctx, &mut cores);
+            Some((tmp, ctx, cores))
+        }
+
+        fn nature_stage(info: CoreInfo) -> Stage {
+            let machines = (0..30)
+                .map(|i| machine(&format!("Machine {i:02}"), MachineState::Available))
+                .collect();
+            let boxes = (0..30)
+                .map(|machine| NatureBox {
+                    machine,
+                    asked: true,
+                    computer: None,
+                })
+                .collect();
+            Stage::Nature {
+                probed: Box::new(Probed {
+                    info,
+                    machines,
+                    report: None,
+                }),
+                boxes,
+            }
+        }
+
+        fn nature() -> Option<(tempfile::TempDir, egui::Context, CoresUi)> {
+            let (tmp, ctx, mut cores, core) = long_add()?;
+            let info = cores.manager().unwrap().info(&core).unwrap();
+            cores.add.stage = nature_stage(info);
+            settled(&ctx, &mut cores);
+            Some((tmp, ctx, cores))
+        }
+
+        fn assert_sheet_frame(texts: &[String]) {
+            for wanted in [
+                NAME,
+                text::ADD_BACK.get(Lang::Fr),
+                text::ADD_CONFIRM.get(Lang::Fr),
+            ] {
+                assert!(sees(texts, wanted), "{wanted}: {texts:?}");
+            }
+        }
+
+        #[test]
+        fn the_sheet_scrolls_with_the_wheel() {
+            let Some((_tmp, ctx, mut cores)) = sheet() else {
+                return;
+            };
+            let note = text::add_firmware_note(Lang::Fr);
+            let texts = settled(&ctx, &mut cores);
+            assert!(!sees(&texts, &note), "{texts:?}");
+            assert_sheet_frame(&texts);
+            frame(&ctx, &mut cores, wheel(-100_000.0));
+            let texts = settled(&ctx, &mut cores);
+            assert!(sees(&texts, &note), "{texts:?}");
+            assert_sheet_frame(&texts);
+        }
+
+        #[test]
+        fn the_sheet_scrolls_with_the_keys() {
+            let note = text::add_firmware_note(Lang::Fr);
+            for (down, up) in [
+                (egui::Key::ArrowDown, egui::Key::ArrowUp),
+                (egui::Key::PageDown, egui::Key::PageUp),
+            ] {
+                let Some((_tmp, ctx, mut cores)) = sheet() else {
+                    return;
+                };
+                for _ in 0..60 {
+                    frame(&ctx, &mut cores, vec![press(down)]);
+                }
+                let texts = settled(&ctx, &mut cores);
+                assert!(sees(&texts, &note), "{down:?} {texts:?}");
+                assert_sheet_frame(&texts);
+                // A page at a time leaves the focus where it was.
+                if down == egui::Key::ArrowDown {
+                    assert!(focused_on_screen(&ctx).is_some(), "focus");
+                }
+                for _ in 0..60 {
+                    frame(&ctx, &mut cores, vec![press(up)]);
+                }
+                let texts = settled(&ctx, &mut cores);
+                assert!(
+                    sees(&texts, text::ADD_MACHINES.get(Lang::Fr)),
+                    "{up:?} {texts:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_nature_questions_follow_the_focus() {
+            for key in [egui::Key::ArrowDown, egui::Key::Tab] {
+                let Some((_tmp, ctx, mut cores)) = nature() else {
+                    return;
+                };
+                let texts = settled(&ctx, &mut cores);
+                assert!(!sees(&texts, "Machine 29"), "{texts:?}");
+                // Two radios per machine, then « Annuler »: « Ajouter » waits for the answers.
+                for _ in 0..60 {
+                    frame(&ctx, &mut cores, vec![press(key)]);
+                    settled(&ctx, &mut cores);
+                    assert!(focused_on_screen(&ctx).is_some(), "{key:?}");
+                }
+                let texts = settled(&ctx, &mut cores);
+                assert!(sees(&texts, "Machine 29"), "{key:?} {texts:?}");
+                assert!(sees(&texts, text::ADD_CANCEL.get(Lang::Fr)), "{texts:?}");
+                assert!(sees(&texts, text::ADD_CONFIRM.get(Lang::Fr)), "{texts:?}");
+                if key == egui::Key::ArrowDown {
+                    for _ in 0..90 {
+                        frame(&ctx, &mut cores, vec![press(egui::Key::ArrowUp)]);
+                        frame(&ctx, &mut cores, Vec::new());
+                    }
+                    let texts = settled(&ctx, &mut cores);
+                    assert!(sees(&texts, "Machine 00"), "{texts:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn the_nature_questions_of_another_core_start_at_the_top() {
+            let Some((_tmp, ctx, mut cores)) = nature() else {
+                return;
+            };
+            let core = CoreId::new("fictional").unwrap();
+            let mut other = cores.manager().unwrap().info(&core).unwrap();
+            other.id = CoreId::new("other").unwrap();
+            frame(&ctx, &mut cores, wheel(-100_000.0));
+            let texts = settled(&ctx, &mut cores);
+            assert!(sees(&texts, "Machine 29"), "{texts:?}");
+            frame(&ctx, &mut cores, vec![press(egui::Key::Escape)]);
+            settled(&ctx, &mut cores);
+            assert!(matches!(cores.add.stage, Stage::List));
+            cores.add.stage = nature_stage(other);
+            let texts = settled(&ctx, &mut cores);
+            assert!(sees(&texts, "Machine 00"), "{texts:?}");
+        }
+
+        #[test]
+        fn the_acceptance_scrolls_with_the_wheel_and_the_arrows() {
+            let long = "x".repeat(60);
+            let size = egui::vec2(LOW.x / 3.0, 230.0);
+            for by_wheel in [true, false] {
+                let Some((_tmp, ctx, mut cores, _)) = long_add() else {
+                    return;
+                };
+                let core = CoreId::new(&long).unwrap();
+                let body = format!("END {}", text::accept_body(Lang::Fr, &long));
+                cores.add.stage = Stage::Accept {
+                    core,
+                    machines: Vec::new(),
+                };
+                let mut texts = Vec::new();
+                for _ in 0..30 {
+                    texts = frame_in(size, &ctx, &mut cores, Vec::new());
+                }
+                assert!(!sees(&texts, &body), "{texts:?}");
+                let events = || {
+                    if by_wheel {
+                        wheel(-100_000.0)
+                    } else {
+                        vec![press(egui::Key::ArrowDown)]
+                    }
+                };
+                for _ in 0..30 {
+                    frame_in(size, &ctx, &mut cores, events());
+                }
+                for _ in 0..30 {
+                    texts = frame_in(size, &ctx, &mut cores, Vec::new());
+                }
+                assert!(sees(&texts, &body), "{by_wheel} {texts:?}");
+                assert!(sees(&texts, text::ADD_CANCEL.get(Lang::Fr)), "{texts:?}");
+                assert!(sees(&texts, text::ACCEPT_YES.get(Lang::Fr)), "{texts:?}");
+            }
         }
     }
 }

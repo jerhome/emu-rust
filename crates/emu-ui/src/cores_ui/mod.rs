@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::{Button, Color32, RichText, ScrollArea, Ui};
+use egui::scroll_area::ScrollAreaOutput;
+use egui::{Button, Color32, Key, Modifiers, Response, RichText, ScrollArea, Ui};
 use emu_assets::cores::{
     BuildbotSource, CoreDirs, CoreError, CoreId, CoreInfo, CoreManager, CorePreferences,
     FirmwareHash, FirmwareState, FirmwareStatus, InstalledCore, KnownFirmware, Origin, Platform,
@@ -43,6 +44,8 @@ use crate::Config;
 use crate::config::DataDirs;
 use crate::config_library::CoresConfig;
 use crate::lang::{self, Lang, Message, Tr};
+use crate::library::take_arrow;
+use crate::theme::SCROLL_STEP;
 use crate::ui::tabs::{self, CoresTab, Tab};
 use crate::ui::text::sanitize_core_text;
 
@@ -1403,6 +1406,30 @@ impl CoresUi {
             ui.label(text::no_catalog_hint(l));
             return;
         };
+        // What does not fit scrolls; the button and the name above stay.
+        let page = egui::Id::unique(("core-details", id));
+        let area = page_area(ui, page, false, |ui| self.detail_body(ui, id, &info));
+        self.page_keys(ui, page, &area, &[close], &area.inner, &[]);
+    }
+
+    /// [`scroll_keys`], unless a window over the page has the keys.
+    fn page_keys<R>(
+        &self,
+        ui: &Ui,
+        page: egui::Id,
+        area: &ScrollAreaOutput<R>,
+        above: &[Response],
+        inside: &[Response],
+        below: &[Response],
+    ) {
+        if !self.modal_open && !self.import.is_active() {
+            scroll_keys(ui, page, area, above, inside, below);
+        }
+    }
+
+    /// What scrolls under the name of the core; returns its buttons, in order.
+    fn detail_body(&mut self, ui: &mut Ui, id: &CoreId, info: &CoreInfo) -> Vec<Response> {
+        let l = lang::of(ui.ctx());
         if let Some(d) = &info.description {
             ui.label(sanitize_core_text(d));
         }
@@ -1413,6 +1440,7 @@ impl CoresUi {
                 &info.extensions.join(", "),
             ));
         }
+        let mut buttons = Vec::new();
         ui.separator();
         ui.label(RichText::new(text::DETAIL_FIRMWARE.get(l)).strong());
         let statuses = &self.detail_firmware;
@@ -1452,10 +1480,12 @@ impl CoresUi {
                     color,
                     text::firmware_detail_state(l, &f.spec.path, &f.state, seen, sha1_only),
                 );
-                if !matches!(f.state, FirmwareState::Ok)
-                    && ui.small_button(text::IMPORT_ONE.get(l)).clicked()
-                {
-                    self.import.start(Some(f.spec.path.clone()));
+                if !matches!(f.state, FirmwareState::Ok) {
+                    let button = ui.small_button(text::IMPORT_ONE.get(l));
+                    if button.clicked() {
+                        self.import.start(Some(f.spec.path.clone()));
+                    }
+                    buttons.push(button);
                 }
             });
         }
@@ -1463,7 +1493,8 @@ impl CoresUi {
             f.spec.path.starts_with("vice/JiffyDOS_") && matches!(f.state, FirmwareState::Ok)
         });
         if jiffy_present && id.as_str().starts_with("vice_x64") {
-            if ui.button(text::JIFFYDOS_USE_FOR_ALL.get(l)).clicked() {
+            let button = ui.button(text::JIFFYDOS_USE_FOR_ALL.get(l));
+            if button.clicked() {
                 self.detail_option = Some((
                     id.as_str().to_owned(),
                     JIFFYDOS_OPTION.to_owned(),
@@ -1471,6 +1502,7 @@ impl CoresUi {
                 ));
                 self.detail_note = Some(text::JIFFYDOS_USED_FOR_ALL);
             }
+            buttons.push(button);
             if let Some(note) = &self.detail_note {
                 ui.colored_label(GOOD, note.get(l));
             }
@@ -1485,6 +1517,144 @@ impl CoresUi {
                 .small()
                 .weak(),
         );
+        buttons
+    }
+}
+
+/// What scrolls on a page, at the offset [`scroll_keys`] asked for. `buttons`: a row of them follows, which stays on
+/// screen; the area is then no taller than its content.
+fn page_area<R>(
+    ui: &mut Ui,
+    page: egui::Id,
+    buttons: bool,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> ScrollAreaOutput<R> {
+    let mut area = ScrollArea::vertical()
+        .id_salt(page)
+        .auto_shrink([false, buttons]);
+    if buttons {
+        let row = ui.spacing().interact_size.y + 2.0 * ui.spacing().item_spacing.y;
+        area = area
+            .max_height((ui.available_height() - row).max(0.0))
+            .min_scrolled_height(SCROLL_STEP);
+    }
+    if let Some(offset) = ui.data_mut(|d| d.remove_temp::<f32>(page)) {
+        area = area.vertical_scroll_offset(offset);
+    }
+    area.show(ui, content)
+}
+
+/// Keyboard and pad on a page whose middle scrolls: `inside` are the buttons of `area`, `above` and `below` those
+/// that stay in sight. Up and down go to the next button when it is near, else they scroll, so that lines without a
+/// button are reached too; at both ends they are left to egui, which moves the focus out of the page. A button or a
+/// window that goes takes the focus with it: it is given back, without moving the page.
+fn scroll_keys<R>(
+    ui: &Ui,
+    page: egui::Id,
+    area: &ScrollAreaOutput<R>,
+    above: &[Response],
+    inside: &[Response],
+    below: &[Response],
+) {
+    let ctx = ui.ctx();
+    let usable = |all: &[Response]| all.iter().filter(|r| r.enabled()).cloned().collect();
+    let [above, inside, below]: [Vec<Response>; 3] = [above, inside, below].map(usable);
+    let view = area.inner_rect;
+    let max = (area.content_size.y - view.height()).max(0.0);
+    let start = area.state.clamped_offset().y;
+    let mut offset = start;
+    let in_view =
+        |r: &Response| r.rect.top() >= view.top() - 1.0 && r.rect.bottom() <= view.bottom() + 1.0;
+    // The least scroll that shows all of `r`.
+    let reveal = |offset: &mut f32, r: &Response| {
+        let margin = crate::theme::SP_XS;
+        if r.rect.top() < view.top() {
+            *offset = start - (view.top() - r.rect.top() + margin);
+        } else if r.rect.bottom() > view.bottom() {
+            *offset = start + (r.rect.bottom() - view.bottom() + margin);
+        }
+    };
+
+    let screenful = (view.height() - SCROLL_STEP).max(SCROLL_STEP);
+    for (key, step) in [(Key::PageUp, -screenful), (Key::PageDown, screenful)] {
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+            offset += step;
+        }
+    }
+    // A button that `Tab` or left and right reached.
+    for button in inside.iter().filter(|b| b.gained_focus()) {
+        reveal(&mut offset, button);
+    }
+
+    let at = inside.iter().position(Response::has_focus);
+    let on_above = above.iter().any(Response::has_focus);
+    let on_below = below.iter().any(Response::has_focus);
+    let remembered = page.with("focus-at");
+    if let Some(at) = at {
+        ctx.data_mut(|d| d.insert_temp(remembered, at));
+    } else if on_above || on_below {
+        ctx.data_mut(|d| d.remove_temp::<usize>(remembered));
+    }
+    if tabs::lost_focus(ctx, page.with("focused")) {
+        // The button at the same place (the next one when it went), else the one that closes the page.
+        let same = ctx
+            .data(|d| d.get_temp::<usize>(remembered))
+            .and_then(|at| inside.get(at));
+        let target = same
+            .filter(|r| in_view(r))
+            .or_else(|| above.first())
+            .or_else(|| inside.iter().find(|r| in_view(r)))
+            .or_else(|| below.first());
+        if let Some(button) = target {
+            button.request_focus();
+            ctx.request_repaint();
+        }
+    } else if at.is_some() || on_above || on_below {
+        if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
+            let from = match at {
+                Some(at) => at + 1,
+                None if on_above => 0,
+                None => inside.len(),
+            };
+            // The first one that is not already scrolled past.
+            let next = inside[from..].iter().find(|b| b.rect.bottom() > view.top());
+            if let Some(button) = next.filter(|b| b.rect.top() <= view.bottom() + SCROLL_STEP) {
+                take_arrow(ui, Key::ArrowDown);
+                button.request_focus();
+                reveal(&mut offset, button);
+            } else if start < max - 0.5 && take_arrow(ui, Key::ArrowDown) {
+                offset += SCROLL_STEP;
+            } else if at.is_some()
+                && let Some(button) = below.first()
+                && take_arrow(ui, Key::ArrowDown)
+            {
+                button.request_focus();
+            }
+        } else if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
+            let to = at.unwrap_or(if on_above { 0 } else { inside.len() });
+            let previous = inside[..to]
+                .iter()
+                .rev()
+                .find(|b| b.rect.top() < view.bottom());
+            if let Some(button) = previous.filter(|b| b.rect.bottom() >= view.top() - SCROLL_STEP) {
+                take_arrow(ui, Key::ArrowUp);
+                button.request_focus();
+                reveal(&mut offset, button);
+            } else if start > 0.5 && take_arrow(ui, Key::ArrowUp) {
+                offset -= SCROLL_STEP;
+            } else if !on_above
+                && let Some(button) = above.last()
+                && take_arrow(ui, Key::ArrowUp)
+            {
+                button.request_focus();
+            }
+        }
+    }
+
+    let offset = offset.clamp(0.0, max);
+    if (offset - start).abs() > 0.5 {
+        ctx.data_mut(|d| d.insert_temp(page, offset));
+        ctx.request_repaint();
     }
 }
 

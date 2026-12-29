@@ -22,6 +22,7 @@ use crate::content::is_m3u;
 use crate::file_picker::{self, BrowserOutcome, FileBrowser, PickerBackend};
 use crate::lang::{self, Lang, Message, Tr, tr};
 use crate::launch_prepare::{named_by_playlist, naming_spec};
+use crate::theme::SCROLL_STEP;
 use crate::ui::text::{
     ORIGINAL_MISSING, format_size, format_time, preparation_error, reset_confirm,
     sanitize_core_line,
@@ -31,8 +32,6 @@ use crate::{GameContent, cores_ui};
 
 /// Taller, the list scrolls.
 const LIST_H: f32 = 360.0;
-/// One press of Up or Down in the list.
-const SCROLL_STEP: f32 = 40.0;
 
 const DELETE_COPY_YES: Tr = Tr::new("Supprimer", "Delete");
 const DELETING_COPY: Tr = Tr::new("Suppression…", "Deleting…");

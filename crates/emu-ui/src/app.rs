@@ -9,7 +9,7 @@ use emu_assets::cores::{AddedMachine, CoreActions, CoreId, PadDevices};
 use emu_runtime::{
     AudioConfig, AudioOutput, ContentSpec, CoreOption, CoreOptionCategory, Emulator,
     EmulatorOptions, FolderSources, GlWindow, InputBackend, InputFrame, LogLevel, M3uLaunch,
-    MAX_BURST, PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, SyncMode,
+    MAX_BURST, PULSE_FRAMES, PaceDecision, Pacer, STATE_SLOTS, Scaling, StateSlot, SyncMode,
     core_id_from_path,
 };
 use winit::application::ApplicationHandler;
@@ -53,8 +53,8 @@ use crate::pad_mode::{PAD_PORTS, PadMode};
 use crate::shutdown;
 use crate::ui::{
     self, AddedDiskView, CaptureOutcome, ComputerView, ConfirmLoad, CopyKind, DisksView,
-    EightBitView, Featured, JoyportView, LaunchView, OsdLevel, Overlay, StatsView, UiAction,
-    UiData, apply_capture, profile_map, text,
+    EightBitView, Featured, JoyportView, LaunchView, OsdLevel, Overlay, StateAction, StatePicture,
+    StatsView, UiAction, UiData, apply_capture, profile_map, text,
 };
 use crate::{KeyboardInput, LaunchOptions, ScalingChoice, Screen, SyncChoice, UiError};
 
@@ -173,6 +173,48 @@ impl App {
     pub(crate) fn ask_to_load(&mut self, from_menu: bool) -> (bool, Vec<String>) {
         let loaded = self.request_load_state(from_menu);
         (loaded, self.messages())
+    }
+
+    /// The menu, although nothing can draw it here.
+    pub(crate) fn open_menu(&mut self) {
+        self.menu_without_window = true;
+        self.open_screen(Screen::Menu);
+    }
+
+    /// Keys pressed in the menu, drawn by `screen`; what they ask for is done. The pictures seen at the end, with their
+    /// last pixel.
+    pub(crate) fn press_in_menu(
+        &mut self,
+        screen: &ui::tests::Fixture,
+        keys: &[egui::Key],
+    ) -> Vec<(egui::Vec2, egui::Color32)> {
+        let keys = keys.iter().copied().map(Some);
+        let mut seen = Vec::new();
+        for key in [None, None].into_iter().chain(keys).chain([None]) {
+            let key = if key == Some(egui::Key::Escape) {
+                self.go_back();
+                None
+            } else {
+                key
+            };
+            let data = UiData {
+                states_refused: self.emulator.is_unprotected(),
+                slot: self.slot,
+                slots: &self.slots,
+                picture: self.picture.as_ref(),
+                ..screen.data(0)
+            };
+            let (actions, pictures) = screen.press(&mut self.overlay, &data, key);
+            seen = pictures;
+            for action in actions {
+                match action {
+                    UiAction::Resume => self.close_overlay(),
+                    UiAction::State(action) => self.state_action(action),
+                    other => panic!("not a state row: {other:?}"),
+                }
+            }
+        }
+        seen
     }
 
     /// The save and load keys of the config; what they said.
@@ -447,8 +489,10 @@ pub(crate) struct App {
     next_flush: Instant,
     fullscreen: bool,
     pub(crate) overlay: Overlay,
-    /// `created_unix` per slot; refreshed when the menu opens and after a save (reading a slot verifies the file).
-    slots: Vec<Option<u64>>,
+    /// What each slot holds; refreshed when the menu opens and after a save.
+    slots: Vec<StateSlot>,
+    /// Picture of the state in `slot`, from the same read as `slots[slot]` ([`Self::refresh_slot`]).
+    picture: Option<StatePicture>,
     core_options: Vec<CoreOption>,
     categories: Vec<CoreOptionCategory>,
     config_dirty: bool,
@@ -1265,6 +1309,7 @@ impl App {
             fullscreen: false,
             overlay,
             slots: Vec::new(),
+            picture: None,
             core_options: Vec::new(),
             categories: Vec::new(),
             config_dirty: false,
@@ -2102,9 +2147,31 @@ impl App {
     }
 
     fn refresh_slots(&mut self) {
+        let chosen = self.read_picture();
         self.slots = (0..STATE_SLOTS)
-            .map(|s| self.emulator.state_info(s).map(|(h, _)| h.created_unix))
+            .map(|s| {
+                if s == self.slot {
+                    chosen
+                } else {
+                    self.emulator.state_slot(s)
+                }
+            })
             .collect();
+    }
+
+    /// Reads the chosen slot again, with its picture: the date and the picture shown are always those of one file.
+    fn refresh_slot(&mut self) {
+        let held = self.read_picture();
+        if let Some(slot) = self.slots.get_mut(usize::from(self.slot)) {
+            *slot = held;
+        }
+    }
+
+    /// Replaces the picture by the one of the chosen slot; what this slot holds, from the same read.
+    fn read_picture(&mut self) -> StateSlot {
+        let (held, picture) = self.emulator.state_preview(self.slot);
+        self.picture = picture.map(StatePicture::new);
+        held
     }
 
     fn refresh_options(&mut self) {
@@ -2307,6 +2374,42 @@ impl App {
                 self.request_load_state(false);
             }
             _ => {}
+        }
+    }
+
+    pub(crate) fn state_action(&mut self, action: StateAction) {
+        match action {
+            StateAction::SelectSlot(slot) => {
+                self.slot = slot;
+                self.refresh_slot();
+            }
+            StateAction::Save => self.request_save_state(),
+            StateAction::ConfirmSave(slot) => {
+                self.slot = slot;
+                self.save_state();
+            }
+            StateAction::Load => {
+                self.refresh_slot();
+                if self.request_load_state(true) {
+                    self.close_overlay();
+                }
+            }
+            StateAction::ConfirmLoad(slot) => self.confirm_load_state(slot),
+        }
+    }
+
+    /// « Sauvegarder l'état » of the menu: asks before it replaces anything.
+    fn request_save_state(&mut self) {
+        // Before any question about the state.
+        if self.emulator.is_unprotected() {
+            self.refuse_states();
+            return;
+        }
+        self.refresh_slot();
+        if self.slots.get(usize::from(self.slot)) == Some(&StateSlot::Empty) {
+            self.save_state();
+        } else {
+            self.overlay.ask_save_confirmation(self.slot);
         }
     }
 
@@ -2538,16 +2641,7 @@ impl App {
                         .info(text::DOS_CHANGE_PROGRAM_DONE, Instant::now());
                     self.close_overlay();
                 }
-                UiAction::SelectSlot(s) => self.slot = s,
-                UiAction::SaveState => self.save_state(),
-                UiAction::LoadState => {
-                    if self.request_load_state(true) {
-                        self.close_overlay();
-                    }
-                }
-                UiAction::ConfirmLoadState(slot) => {
-                    self.confirm_load_state(slot);
-                }
+                UiAction::State(action) => self.state_action(action),
                 UiAction::Open(screen) => self.open_screen(screen),
                 UiAction::SetLanguage(lang) => self.set_language(lang),
                 UiAction::Back => self.go_back(),
@@ -2985,6 +3079,7 @@ impl App {
                 config: &self.options.config,
                 slot: self.slot,
                 slots: &self.slots,
+                picture: self.picture.as_ref(),
                 options: &self.core_options,
                 categories: &self.categories,
                 hosted: self.hosted,
