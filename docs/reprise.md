@@ -4,11 +4,12 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
-## Rappel d'ouverture : essai Linux et Docker
+## État au 2026-12-29 17:01 — essai Linux et Docker de la 8.6.0 fait
 
-**À rappeler à l'utilisateur au début de chaque session emu-rust** (demandé le 2026-12-28), tant qu'il ne l'a pas fait :
-jouer l'essai Linux (PC, WSL) et Docker (Mac, conteneur `emu-essai` déjà prêt, port 6080), quatre étapes courtes : <https://claude.ai/artifact/JS8mWem4McAmdmEvjzGWHr>.
-Une fois rempli, retirer ce rappel.
+- **Linux (WSL)** : installation et jeu OK.
+- **Docker dans le navigateur** : KO avec l'image publiée (clavier muet, redémarrage qui échoue). OK après correction à la main
+  dans le conteneur d'essai, sauvegarde F2 / F4 comprise. Ticket #43 (8.6.1) : causes et correction essayée.
+- **Prochaine action** : décision de l'utilisateur sur la 8.6.1 (#42 et #43) ; ne rien commencer sans son accord.
 
 ## État au 2026-12-28 22:35 — 8.6.0 publiée
 
