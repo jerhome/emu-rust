@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::{Button, Color32, RichText, ScrollArea, Ui};
+use egui::{Button, Color32, Key, Modifiers, Response, RichText, ScrollArea, Ui, vec2};
 use emu_assets::cores::{
     BuildbotSource, CoreDirs, CoreError, CoreId, CoreInfo, CoreManager, CorePreferences,
     FirmwareHash, FirmwareState, FirmwareStatus, InstalledCore, KnownFirmware, Origin, Platform,
@@ -43,6 +43,7 @@ use crate::Config;
 use crate::config::DataDirs;
 use crate::config_library::CoresConfig;
 use crate::lang::{self, Lang, Message, Tr};
+use crate::library::take_arrow;
 use crate::ui::tabs::{self, CoresTab, Tab};
 use crate::ui::text::sanitize_core_text;
 
@@ -52,6 +53,8 @@ const WARNING: Color32 = crate::theme::WARN;
 const ERROR: Color32 = crate::theme::ERROR;
 const GOOD: Color32 = crate::theme::OK;
 const INFO: Color32 = crate::theme::ACCENT;
+/// One press of Up or Down in the details of a core.
+const SCROLL_STEP: f32 = 40.0;
 
 /// Bar, size or spinner of a running install; `progress`: `(done, total)` bytes once known.
 fn install_progress(ui: &mut Ui, progress: Option<(u64, Option<u64>)>) {
@@ -1403,6 +1406,22 @@ impl CoresUi {
             ui.label(text::no_catalog_hint(l));
             return;
         };
+        // What does not fit scrolls; the button and the name above stay.
+        ScrollArea::vertical()
+            .id_salt(("core-details", id))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut stops = vec![close];
+                stops.extend(self.detail_body(ui, id, &info));
+                if !self.modal_open && !self.import.is_active() {
+                    scroll_keys(ui, &stops);
+                }
+            });
+    }
+
+    /// What scrolls under the name of the core; returns its buttons, in order.
+    fn detail_body(&mut self, ui: &mut Ui, id: &CoreId, info: &CoreInfo) -> Vec<Response> {
+        let l = lang::of(ui.ctx());
         if let Some(d) = &info.description {
             ui.label(sanitize_core_text(d));
         }
@@ -1413,6 +1432,7 @@ impl CoresUi {
                 &info.extensions.join(", "),
             ));
         }
+        let mut buttons = Vec::new();
         ui.separator();
         ui.label(RichText::new(text::DETAIL_FIRMWARE.get(l)).strong());
         let statuses = &self.detail_firmware;
@@ -1452,10 +1472,12 @@ impl CoresUi {
                     color,
                     text::firmware_detail_state(l, &f.spec.path, &f.state, seen, sha1_only),
                 );
-                if !matches!(f.state, FirmwareState::Ok)
-                    && ui.small_button(text::IMPORT_ONE.get(l)).clicked()
-                {
-                    self.import.start(Some(f.spec.path.clone()));
+                if !matches!(f.state, FirmwareState::Ok) {
+                    let button = ui.small_button(text::IMPORT_ONE.get(l));
+                    if button.clicked() {
+                        self.import.start(Some(f.spec.path.clone()));
+                    }
+                    buttons.push(button);
                 }
             });
         }
@@ -1463,7 +1485,8 @@ impl CoresUi {
             f.spec.path.starts_with("vice/JiffyDOS_") && matches!(f.state, FirmwareState::Ok)
         });
         if jiffy_present && id.as_str().starts_with("vice_x64") {
-            if ui.button(text::JIFFYDOS_USE_FOR_ALL.get(l)).clicked() {
+            let button = ui.button(text::JIFFYDOS_USE_FOR_ALL.get(l));
+            if button.clicked() {
                 self.detail_option = Some((
                     id.as_str().to_owned(),
                     JIFFYDOS_OPTION.to_owned(),
@@ -1471,6 +1494,7 @@ impl CoresUi {
                 ));
                 self.detail_note = Some(text::JIFFYDOS_USED_FOR_ALL);
             }
+            buttons.push(button);
             if let Some(note) = &self.detail_note {
                 ui.colored_label(GOOD, note.get(l));
             }
@@ -1485,6 +1509,60 @@ impl CoresUi {
                 .small()
                 .weak(),
         );
+        buttons
+    }
+}
+
+/// Keyboard and pad in the details of a core. `stops`: the close button, above the scrolled area, then its buttons.
+/// Up and down go to the next button when it is near, else they scroll, so that lines without a button are reached
+/// too; at both ends they are left to egui, which moves the focus out of the area.
+fn scroll_keys(ui: &Ui, stops: &[Response]) {
+    // Called inside the scroll area: the clip is what is seen, `min_rect` the whole content.
+    let (view, content) = (ui.clip_rect(), ui.min_rect());
+    let page = (view.height() - SCROLL_STEP).max(SCROLL_STEP);
+    for (key, step) in [(Key::PageUp, page), (Key::PageDown, -page)] {
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+            ui.scroll_with_delta(vec2(0.0, step));
+        }
+    }
+    // A button that `Tab` or left and right reached.
+    for button in stops.iter().skip(1).filter(|b| b.gained_focus()) {
+        button.scroll_to_me(None);
+    }
+    let Some(at) = stops.iter().position(Response::has_focus) else {
+        return;
+    };
+    let focus = |button: &Response| {
+        button.request_focus();
+        button.scroll_to_me(None);
+    };
+    if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
+        // The first one that is not already scrolled past.
+        let next = stops[at + 1..]
+            .iter()
+            .find(|b| b.rect.bottom() > view.top());
+        if let Some(button) = next.filter(|b| b.rect.top() <= view.bottom() + SCROLL_STEP) {
+            take_arrow(ui, Key::ArrowDown);
+            focus(button);
+        } else if content.bottom() > view.bottom() && take_arrow(ui, Key::ArrowDown) {
+            ui.scroll_with_delta(vec2(0.0, -SCROLL_STEP));
+        }
+    } else if ui.input(|i| i.key_pressed(Key::ArrowUp)) && at > 0 {
+        let previous = stops[1..at]
+            .iter()
+            .rev()
+            .find(|b| b.rect.top() < view.bottom());
+        if let Some(button) = previous.filter(|b| b.rect.bottom() >= view.top() - SCROLL_STEP) {
+            take_arrow(ui, Key::ArrowUp);
+            focus(button);
+        } else if content.top() < view.top() && take_arrow(ui, Key::ArrowUp) {
+            ui.scroll_with_delta(vec2(0.0, SCROLL_STEP));
+        } else if take_arrow(ui, Key::ArrowUp) {
+            stops[0].request_focus();
+        }
+    } else if content.top() < view.top() && take_arrow(ui, Key::ArrowUp) {
+        // On the close button, down the page: up scrolls back first.
+        ui.scroll_with_delta(vec2(0.0, SCROLL_STEP));
     }
 }
 

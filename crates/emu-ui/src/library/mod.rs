@@ -20,6 +20,7 @@ pub(crate) mod firmware_gate;
 mod grid;
 mod home;
 mod home_text;
+pub(crate) use self::home::take_arrow;
 mod host;
 mod infos;
 mod pad_settings;

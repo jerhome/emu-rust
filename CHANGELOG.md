@@ -10,6 +10,8 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage :
   emu-rust, ni dans la bibliothèque ni en jeu.
 - **Docker, jeu dans le navigateur : redémarrage impossible** : après `docker stop` puis `docker start`, emu-rust
   s'arrêtait aussitôt. Les données n'étaient pas touchées.
+- **Détails d'un core, longue liste de BIOS** (FinalBurn Neo par exemple) : la page défile enfin, à la souris, au
+  clavier ou à la manette.
 
 ## [8.6.0] - 2026-12-28
 
