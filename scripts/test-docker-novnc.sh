@@ -3,17 +3,19 @@
 # library, then ten `docker stop` / `docker start` and one start after `docker kill`.
 #   scripts/test-docker-novnc.sh <image>
 # The game is the mock core (tests/mock-core), built in the pinned build image of docker/runtime/Dockerfile.
-# Env: EMU_TEST_NAME (prefix of containers and volumes), MOCK_CC_IMAGE (compiler image), RESTARTS (default 10).
-# Publishes no port and needs no network. Exit code: 0 if every check passed, 1 otherwise, 2 for a usage error.
+# Env: RESTARTS (default 10).
+# Publishes no port, and the containers get no network where the image is under test. The build image is pulled if the
+# daemon does not have it (buildx keeps its own copy elsewhere).
+# Exit code: 0 if every check passed, 1 if one failed, 2 if the check could not run (usage, build image).
 # Runs with bash 3.2 (macOS) too.
 set -euo pipefail
 
 image=${1:-}
 [[ -n $image ]] || { echo "usage: test-docker-novnc.sh <image>" >&2; exit 2; }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-name="${EMU_TEST_NAME:-emu-novnc-test}-$$"
+name="emu-novnc-test-$$"
 restarts=${RESTARTS:-10}
-cc_image=${MOCK_CC_IMAGE:-$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' "$root/docker/runtime/Dockerfile")}
+cc_image=$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' "$root/docker/runtime/Dockerfile")
 [[ -n $cc_image ]] || { echo "no build image found in docker/runtime/Dockerfile" >&2; exit 2; }
 tmp="$(mktemp -d)"
 failures=0
@@ -72,6 +74,19 @@ check_game() { # label
 }
 
 echo "== mock core ($cc_image)"
+# A passing failure of Docker Hub must not block a release.
+if ! docker image inspect "$cc_image" >/dev/null 2>&1; then
+    for wait in 5 15 30 0; do
+        docker pull -q "$cc_image" && break
+        if ((wait == 0)); then
+            echo "CANNOT RUN THE CHECK: the build image $cc_image could not be pulled (4 attempts)." >&2
+            echo "The image under test was not checked." >&2
+            exit 2
+        fi
+        echo "pull failed, retrying in $wait s" >&2
+        sleep "$wait"
+    done
+fi
 docker run --rm -i "$cc_image" sh -c 'cat >/tmp/mock.c &&
     cc -shared -fPIC -O1 -std=c99 -o /tmp/mock.so /tmp/mock.c && cat /tmp/mock.so' \
     <"$root/tests/mock-core/mock_core.c" >"$tmp/mock_core.so"
