@@ -2,7 +2,7 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage : [SemVer](https://semver.org/lang/fr/).
 
-## [8.6.1] - non publiée
+## [8.6.1] - 2026-12-29
 
 ### Ajouté
 
@@ -24,7 +24,6 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versionnage :
 - **Menu en jeu et ses pages** (options du core, touches, disquettes) : dans une petite fenêtre, la ligne choisie avec les
   flèches ou la manette pouvait sortir de l'écran. La page la suit maintenant.
 - **« Ajouter un système non testé… »** : la page d'un core ne s'ouvre plus déjà défilée après celle d'un autre.
-
 - **Docker, jeu dans le navigateur (noVNC) : clavier muet** : la souris marchait, mais aucune touche n'arrivait à
   emu-rust, ni dans la bibliothèque ni en jeu.
 - **Docker, jeu dans le navigateur : redémarrage impossible** : après `docker stop` puis `docker start`, emu-rust

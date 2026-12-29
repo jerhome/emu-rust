@@ -7,7 +7,7 @@ jaquettes et lance chacun avec le bon émulateur. L'émulation est faite par des
 [libretro](https://www.libretro.com/) existants, que l'application installe pour vous. Projet à usage personnel,
 interface en français et en anglais.
 
-**Version stable : 8.6.0** ([télécharger](../../releases/latest) · [nouveautés](CHANGELOG.md) · [manuel](docs/manuel.md))
+**Version stable : 8.6.1** ([télécharger](../../releases/latest) · [nouveautés](CHANGELOG.md) · [manuel](docs/manuel.md))
 
 L'application ne télécharge **jamais** de jeu ni de BIOS commercial : fournissez vos propres fichiers.
 

@@ -4,6 +4,13 @@
 Mis à jour à chaque fin de session. **En début de session : `git fetch` puis lire ce fichier** (règle commune
 d'agents-home, ajoutée après la divergence du 2026-11-25).
 
+## État au 2026-12-29 21:47 — 8.6.1, essai fait, publication en cours
+
+- **Essai de l'utilisateur sur le Mac** (1942, `ec8a630`) : étapes 2 à 5 OK (image, sauvegarde en pleine partie, menu à la
+  manette, relance). Étape 1, un ancien état, pas faite ; l'échange avec la 8.6.0 est vérifié par ailleurs.
+- **Accord donné** pour `main`, `v8.6.1` et la fermeture de #42. La page des versions de GitHub dit si elle est en ligne.
+- **Ensuite** (décision du 2026-12-29) : dépôt privé pour la 9.0, avant tout nouveau code.
+
 ## État au 2026-12-29 19:36 — 8.6.1 codée, branche `wip-8.6.1`
 
 - **#43 fermé** : Docker en noVNC (clavier, redémarrage, contrôle `scripts/test-docker-novnc.sh` dans `release.yml`), CI verte
